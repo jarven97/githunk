@@ -2,17 +2,16 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext,
-    ReviewPopoverComposerData, review_severity_color, review_severity_rank,
+    ActiveDiffPopover, ReviewAnnotationData, ReviewOverlayContext, ReviewPopoverComposerData,
+    review_severity_color, review_severity_rank,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, Focusable, Pixels, div, px, relative, rems};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, div, px, relative, rems};
 
 use super::{
     DiffGutterMarkerKind, REVIEW_CATEGORIES, REVIEW_SEVERITIES, category_label,
@@ -33,7 +32,6 @@ pub fn render_review_gutter_popover(
         DiffSide::Modified => "mod",
     };
     let is_open = active_popover.is_some_and(|active| &active.anchor == pos);
-    let active_mode = active_popover.map(|active| active.mode);
     let tint = if comments.is_empty() {
         colors.primary
     } else if let Some(highest) = comments
@@ -133,7 +131,9 @@ pub fn render_review_gutter_popover(
     };
 
     let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
-    let trigger = Button::new(ElementId::Name(
+    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
+    let pos_for_open = pos.clone();
+    Button::new(ElementId::Name(
         format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
     ))
     .debug_selector(move || selector.clone())
@@ -141,70 +141,14 @@ pub fn render_review_gutter_popover(
     .p_0()
     .size(row_height)
     .rounded_xs()
-    .child(marker_visual);
-
-    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
-    let pos_for_open = pos.clone();
-    let pos_for_content = pos.clone();
-    let ctx_for_content = Rc::clone(overlay_ctx);
-    let comments_for_content: Vec<ReviewAnnotationData> = comments.to_vec();
-    let popover_id = ElementId::Name(
-        format!(
-            "review-gutter-popover:{}:{side_tag}:{}",
-            pos.path(),
-            pos.line()
-        )
-        .into(),
-    );
-    let compose_focus = (is_open && active_mode == Some(DiffPopoverMode::Compose))
-        .then(|| {
-            overlay_ctx
-                .composer
-                .as_ref()
-                .map(|c| c.comment_input.read(cx).focus_handle(cx))
-        })
-        .flatten();
-    let active_mode_for_content = active_mode;
-
-    let mut popover = Popover::new(popover_id)
-        .anchor(Anchor::TopLeft)
-        .offset(px(6.0))
-        .arrow(true)
-        .overlay_closable(true)
-        .open(is_open)
-        .on_open_change(move |open, window, cx| {
-            on_toggle_popover(pos_for_open.clone(), *open, window, cx);
-        })
-        .trigger(trigger);
-    if let Some(handle) = compose_focus {
-        popover = popover.track_focus(&handle);
-    }
-    popover
-        .content(move |_, _, cx| {
-            let colors = cx.theme().colors;
-            if active_mode_for_content == Some(DiffPopoverMode::Compose)
-                && let Some(composer) = ctx_for_content.composer.as_ref()
-            {
-                return render_review_compose_popover_body(
-                    &pos_for_content,
-                    composer,
-                    &ctx_for_content,
-                    colors,
-                    cx,
-                );
-            }
-            render_review_view_popover_body(
-                &pos_for_content,
-                &comments_for_content,
-                &ctx_for_content,
-                colors,
-                cx,
-            )
-        })
-        .into_any_element()
+    .child(marker_visual)
+    .on_click(move |_, window, cx| {
+        on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);
+    })
+    .into_any_element()
 }
 
-fn render_review_view_popover_body(
+pub(super) fn render_review_view_popover_body(
     pos: &DiffLinePosition,
     comments: &[ReviewAnnotationData],
     overlay_ctx: &Rc<ReviewOverlayContext>,
@@ -221,7 +165,7 @@ fn render_review_view_popover_body(
 
     div()
         .debug_selector(|| "review-popover-content".into())
-        .w(rems(22.0))
+        .w_full()
         .flex()
         .flex_col()
         .gap_2()
@@ -432,7 +376,7 @@ fn render_review_view_popover_body(
         .into_any_element()
 }
 
-fn render_review_compose_popover_body(
+pub(super) fn render_review_compose_popover_body(
     pos: &DiffLinePosition,
     composer: &ReviewPopoverComposerData,
     overlay_ctx: &Rc<ReviewOverlayContext>,
@@ -463,7 +407,7 @@ fn render_review_compose_popover_body(
 
     div()
         .debug_selector(|| "review-popover-content".into())
-        .w(rems(22.0))
+        .w_full()
         .flex()
         .flex_col()
         .gap_2()

@@ -1,16 +1,18 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use githunk_core::{
     DiffDocumentFile, DiffFileStatus, DiffInlineSlotAnchor, DiffLinePosition, DiffSelection,
-    DiffSide, DiffTextAnchor, ExpandDirection, LineKind, SplitCell,
+    DiffSide, DiffTextAnchor, DiffTextPosition, ExpandDirection, LineKind, SplitCell,
 };
 use githunk_plugin_api::{
     DiffDecoration, DiffGutterLane, FileHeaderActionRenderFn, GutterMarkerRenderFn,
     InlineWidgetRenderFn,
 };
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tag::Tag;
@@ -18,7 +20,7 @@ use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FontWeight, HighlightStyle, Hsla, MouseButton, Pixels,
-    SharedString, Window, div, px, relative, rems,
+    SharedString, Window, canvas, div, px, relative, rems,
 };
 
 use super::highlight::build_line_styled_text;
@@ -28,10 +30,13 @@ pub type HunkActionRenderFn = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> 
 pub type ExpandContextCallback = Rc<dyn Fn(usize, usize, ExpandDirection, &mut Window, &mut App)>;
 pub type FileViewedCallback = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 pub type LineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
+pub type LineHoverCallback = Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
+pub type TextHoverCallback = Rc<dyn Fn(Option<&DiffTextPosition>, &mut Window, &mut App)>;
+pub type SplitRatioChangeCallback = Rc<dyn Fn(f32, bool, &mut Window, &mut App)>;
 pub type GutterAddCommentCallback = Rc<dyn Fn(githunk_core::DiffLineRange, &mut Window, &mut App)>;
 
 pub(crate) type LineKey = (String, DiffSide, usize);
-pub(crate) type SearchByLineMap = HashMap<LineKey, Vec<(Range<usize>, bool)>>;
+pub(crate) type SearchByLineMap = HashMap<LineKey, Vec<(Range<usize>, Option<Hsla>, bool)>>;
 pub(crate) type SyntaxByLineMap = HashMap<LineKey, Vec<(Range<usize>, HighlightStyle)>>;
 
 #[derive(Clone)]
@@ -57,6 +62,8 @@ pub(crate) struct NativeDiffRowContext {
     pub on_expand_context: Option<ExpandContextCallback>,
     pub on_file_viewed_toggle: Option<FileViewedCallback>,
     pub on_line_click: Option<LineClickCallback>,
+    pub on_line_hover: Option<LineHoverCallback>,
+    pub on_text_hover: Option<TextHoverCallback>,
     pub decorations: Rc<Vec<DiffDecoration>>,
     pub search_by_line: Rc<SearchByLineMap>,
     pub syntax_by_file_line: Rc<SyntaxByLineMap>,
@@ -354,8 +361,6 @@ pub(crate) fn render_inline_widget_row(
         .bg(ctx.colors.background)
         .border_b_1()
         .border_color(ctx.colors.border.opacity(0.6))
-        // Isolate embedded widgets (comment editors, suggestion buttons) from
-        // diff-level drag selection so widgets own their own focus/selection.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(body)
@@ -408,7 +413,6 @@ fn compute_byte_offset_for_click(
     shaped.closest_index_for_x(local_x)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_gutter_controls(
     pos: &DiffLinePosition,
     ctx: &NativeDiffRowContext,
@@ -496,9 +500,138 @@ fn render_gutter_controls(
         .into_any_element()
 }
 
+fn render_code_viewport(
+    text: &str,
+    styled: gpui_kit::StyledText,
+    pos: DiffLinePosition,
+    scroll_x: Pixels,
+    ctx: &NativeDiffRowContext,
+) -> AnyElement {
+    let cell_origin_x = Rc::new(Cell::new(px(0.0)));
+    let origin_for_canvas = Rc::clone(&cell_origin_x);
+    let origin_for_down = Rc::clone(&cell_origin_x);
+    let origin_for_move = Rc::clone(&cell_origin_x);
+    let text_for_down = text.to_owned();
+    let text_for_move = text.to_owned();
+    let font_down = ctx.font_family.clone();
+    let font_move = ctx.font_family.clone();
+    let font_size = ctx.font_size;
+    let fg = ctx.colors.foreground;
+    let state_down = ctx.state.clone();
+    let state_move = ctx.state.clone();
+    let pos_down = pos.clone();
+    let pos_move = pos;
+    let on_line_click = ctx.on_line_click.clone();
+    let on_text_hover = ctx.on_text_hover.clone();
+    let on_text_hover_move = ctx.on_text_hover.clone();
+    let on_line_hover = ctx.on_line_hover.clone();
+
+    div()
+        .id("source")
+        .test_support()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .cursor_text()
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    origin_for_canvas.set(bounds.left());
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let local_x = (event.position.x - origin_for_down.get() + scroll_x).max(px(0.0));
+            let byte_ix = compute_byte_offset_for_click(
+                &text_for_down,
+                local_x,
+                &font_down,
+                font_size,
+                fg,
+                window,
+            );
+            let anchor = DiffTextAnchor {
+                path: pos_down.path().to_owned(),
+                side: pos_down.side(),
+                line: pos_down.line(),
+                byte_offset: byte_ix,
+            };
+            state_down.update(cx, |s, cx| {
+                s.begin_text_drag(anchor, cx);
+                s.set_cursor(Some(pos_down.clone()), cx);
+            });
+            let fh = state_down.read(cx).focus_handle().clone();
+            fh.focus(window, cx);
+            if let Some(cb) = on_text_hover.as_ref() {
+                cb(
+                    Some(&DiffTextPosition::new(pos_down.clone(), byte_ix)),
+                    window,
+                    cx,
+                );
+            }
+            if let Some(cb) = on_line_click.as_ref() {
+                cb(&pos_down, window, cx);
+            }
+        })
+        .on_mouse_move(move |event, window, cx| {
+            let local_x = (event.position.x - origin_for_move.get() + scroll_x).max(px(0.0));
+            let byte_ix = compute_byte_offset_for_click(
+                &text_for_move,
+                local_x,
+                &font_move,
+                font_size,
+                fg,
+                window,
+            );
+            if event.pressed_button == Some(MouseButton::Left) {
+                state_move.update(cx, |s, cx| {
+                    if !s.is_line_number_dragging() && !s.is_gutter_dragging() {
+                        s.update_text_drag(
+                            DiffTextAnchor {
+                                path: pos_move.path().to_owned(),
+                                side: pos_move.side(),
+                                line: pos_move.line(),
+                                byte_offset: byte_ix,
+                            },
+                            cx,
+                        );
+                    }
+                });
+            }
+            if let Some(cb) = on_line_hover.as_ref() {
+                cb(Some(&pos_move), window, cx);
+            }
+            if let Some(cb) = on_text_hover_move.as_ref() {
+                cb(
+                    Some(&DiffTextPosition::new(pos_move.clone(), byte_ix)),
+                    window,
+                    cx,
+                );
+            }
+        })
+        .child(
+            div()
+                .ml(-scroll_x)
+                .whitespace_nowrap()
+                .text_size(ctx.font_size)
+                .font_family(ctx.font_family.clone())
+                .text_color(ctx.colors.foreground)
+                .child(styled),
+        )
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_unified_line(
-    row_key: &str,
+    _row_key: &str,
+    seq_ix: usize,
     file: &DiffDocumentFile,
     kind: LineKind,
     old_line: Option<usize>,
@@ -519,8 +652,7 @@ pub(crate) fn render_unified_line(
     };
     let pos = DiffLinePosition::new(file.path.as_str(), primary_side, primary_line);
     let (base_bg, sign, sign_color) = line_bg_and_sign(kind, &ctx.colors);
-    let deco_bg = line_decoration_bg(&pos, &ctx.decorations);
-    let bg = deco_bg.or(base_bg);
+    let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file.path.clone(), primary_side, primary_line);
     let syntax_spans = ctx
         .syntax_by_file_line
@@ -549,20 +681,22 @@ pub(crate) fn render_unified_line(
     let gutter_controls = render_gutter_controls(&pos, ctx, window, cx);
     let state_hover = ctx.state.clone();
     let pos_hover = pos.clone();
-    let state_click = ctx.state.clone();
-    let pos_click = pos.clone();
-    let on_line_click = ctx.on_line_click.clone();
-    let state_drag = ctx.state.clone();
-    let pos_drag = pos.clone();
-    let text_owned = text.to_owned();
-    let font_family = ctx.font_family.clone();
-    let font_size = ctx.font_size;
-    let fg = ctx.colors.foreground;
+    let state_move = ctx.state.clone();
+    let pos_move = pos.clone();
+    let on_line_hover = ctx.on_line_hover.clone();
+    let state_ln_down = ctx.state.clone();
+    let pos_ln_down = pos.clone();
     let is_cursor = ctx.cursor.as_ref() == Some(&pos);
-    let horizontal_scroll_x = ctx.horizontal_scroll_x;
+
+    let row_id = if let Some(n) = new_line {
+        ("new", n.saturating_sub(1))
+    } else {
+        ("old", old_line.unwrap_or(1).saturating_sub(1))
+    };
 
     div()
-        .id(ElementId::Name(format!("nd-u:{row_key}").into()))
+        .id(row_id)
+        .test_support()
         .w_full()
         .h(ctx.row_height)
         .flex()
@@ -571,38 +705,74 @@ pub(crate) fn render_unified_line(
         .when(is_cursor, |d| {
             d.border_l_2().border_color(ctx.colors.primary)
         })
-        .on_hover(move |hovered, _, cx| {
+        .on_hover(move |hovered, window, cx| {
             if *hovered {
                 state_hover.update(cx, |s, cx| {
                     if s.is_gutter_dragging() {
                         s.update_gutter_drag(pos_hover.clone(), cx);
                     }
+                    if s.is_line_number_dragging() {
+                        s.update_line_number_drag(pos_hover.clone(), cx);
+                    }
                     s.set_hovered_line(Some(pos_hover.clone()), cx);
+                });
+                if let Some(cb) = on_line_hover.as_ref() {
+                    cb(Some(&pos_hover), window, cx);
+                }
+            }
+        })
+        .on_mouse_move(move |event, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                state_move.update(cx, |s, cx| {
+                    if s.is_gutter_dragging() {
+                        s.update_gutter_drag(pos_move.clone(), cx);
+                    }
+                    if s.is_line_number_dragging() {
+                        s.update_line_number_drag(pos_move.clone(), cx);
+                    }
                 });
             }
         })
         .child(gutter_controls)
         .child(
             div()
-                .w(rems(3.0))
+                .id(("line", seq_ix))
+                .test_support()
+                .w(rems(6.0))
+                .h_full()
                 .flex_shrink_0()
-                .pr_1p5()
-                .text_right()
-                .text_xs()
-                .font_family(ctx.font_family.clone())
-                .text_color(ctx.colors.muted_foreground)
-                .child(old_line.map_or_else(String::new, |n| n.to_string())),
-        )
-        .child(
-            div()
-                .w(rems(3.0))
-                .flex_shrink_0()
-                .pr_1p5()
-                .text_right()
-                .text_xs()
-                .font_family(ctx.font_family.clone())
-                .text_color(ctx.colors.muted_foreground)
-                .child(new_line.map_or_else(String::new, |n| n.to_string())),
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    state_ln_down.update(cx, |s, cx| {
+                        s.begin_line_number_drag(pos_ln_down.clone(), cx);
+                        s.set_cursor(Some(pos_ln_down.clone()), cx);
+                    });
+                    let fh = state_ln_down.read(cx).focus_handle().clone();
+                    fh.focus(window, cx);
+                })
+                .child(
+                    div()
+                        .w(rems(3.0))
+                        .pr_1p5()
+                        .text_right()
+                        .text_xs()
+                        .font_family(ctx.font_family.clone())
+                        .text_color(ctx.colors.muted_foreground)
+                        .child(old_line.map_or_else(String::new, |n| n.to_string())),
+                )
+                .child(
+                    div()
+                        .w(rems(3.0))
+                        .pr_1p5()
+                        .text_right()
+                        .text_xs()
+                        .font_family(ctx.font_family.clone())
+                        .text_color(ctx.colors.muted_foreground)
+                        .child(new_line.map_or_else(String::new, |n| n.to_string())),
+                ),
         )
         .child(
             div()
@@ -614,54 +784,13 @@ pub(crate) fn render_unified_line(
                 .text_color(sign_color)
                 .child(sign),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let local_x = horizontal_scroll_x;
-                    let byte_ix = compute_byte_offset_for_click(
-                        &text_owned,
-                        local_x.max(px(0.0)),
-                        &font_family,
-                        font_size,
-                        fg,
-                        window,
-                    );
-                    let _ = event;
-                    state_drag.update(cx, |s, cx| {
-                        s.begin_text_drag(
-                            DiffTextAnchor {
-                                path: pos_drag.path().to_owned(),
-                                side: pos_drag.side(),
-                                line: pos_drag.line(),
-                                byte_offset: byte_ix,
-                            },
-                            cx,
-                        );
-                    });
-                    state_click.update(cx, |s, cx| {
-                        s.set_cursor(Some(pos_click.clone()), cx);
-                    });
-                    if let Some(cb) = on_line_click.as_ref() {
-                        cb(&pos_click, window, cx);
-                    }
-                })
-                .child(
-                    div()
-                        .ml(-ctx.horizontal_scroll_x)
-                        .whitespace_nowrap()
-                        .text_size(ctx.font_size)
-                        .font_family(ctx.font_family.clone())
-                        .text_color(ctx.colors.foreground)
-                        .child(styled),
-                ),
-        )
+        .child(render_code_viewport(
+            text,
+            styled,
+            pos,
+            ctx.horizontal_scroll_x,
+            ctx,
+        ))
         .into_any_element()
 }
 
@@ -675,7 +804,6 @@ pub(crate) fn render_split_line(
     cx: &mut App,
 ) -> AnyElement {
     let left_el = render_split_cell(
-        row_key,
         file,
         DiffSide::Original,
         left,
@@ -685,7 +813,6 @@ pub(crate) fn render_split_line(
         cx,
     );
     let right_el = render_split_cell(
-        row_key,
         file,
         DiffSide::Modified,
         right,
@@ -706,9 +833,7 @@ pub(crate) fn render_split_line(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_split_cell(
-    row_key: &str,
     file: &DiffDocumentFile,
     side: DiffSide,
     cell: Option<&SplitCell>,
@@ -754,15 +879,24 @@ fn render_split_cell(
     let gutter_controls = render_gutter_controls(&pos, ctx, window, cx);
     let state_hover = ctx.state.clone();
     let pos_hover = pos.clone();
-    let state_click = ctx.state.clone();
-    let pos_click = pos.clone();
-    let on_line_click = ctx.on_line_click.clone();
+    let state_move = ctx.state.clone();
+    let pos_move = pos.clone();
+    let on_line_hover = ctx.on_line_hover.clone();
+    let state_ln_down = ctx.state.clone();
+    let pos_ln_down = pos.clone();
     let is_cursor = ctx.cursor.as_ref() == Some(&pos);
+    let cell_id = match side {
+        DiffSide::Original => ("old", cell.line_no.saturating_sub(1)),
+        DiffSide::Modified => ("new", cell.line_no.saturating_sub(1)),
+    };
+    let line_id = match side {
+        DiffSide::Original => ("old-line", cell.line_no.saturating_sub(1)),
+        DiffSide::Modified => ("line", cell.line_no.saturating_sub(1)),
+    };
 
     div()
-        .id(ElementId::Name(
-            format!("nd-sc:{row_key}:{}", side.as_str()).into(),
-        ))
+        .id(cell_id)
+        .test_support()
         .size_full()
         .flex()
         .items_center()
@@ -771,23 +905,56 @@ fn render_split_cell(
         .when(is_cursor, |d| {
             d.border_l_2().border_color(ctx.colors.primary)
         })
-        .on_hover(move |hovered, _, cx| {
+        .on_hover(move |hovered, window, cx| {
             if *hovered {
                 state_hover.update(cx, |s, cx| {
                     if s.is_gutter_dragging() {
                         s.update_gutter_drag(pos_hover.clone(), cx);
                     }
+                    if s.is_line_number_dragging() {
+                        s.update_line_number_drag(pos_hover.clone(), cx);
+                    }
                     s.set_hovered_line(Some(pos_hover.clone()), cx);
+                });
+                if let Some(cb) = on_line_hover.as_ref() {
+                    cb(Some(&pos_hover), window, cx);
+                }
+            }
+        })
+        .on_mouse_move(move |event, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                state_move.update(cx, |s, cx| {
+                    if s.is_gutter_dragging() {
+                        s.update_gutter_drag(pos_move.clone(), cx);
+                    }
+                    if s.is_line_number_dragging() {
+                        s.update_line_number_drag(pos_move.clone(), cx);
+                    }
                 });
             }
         })
         .child(gutter_controls)
         .child(
             div()
+                .id(line_id)
+                .test_support()
                 .w(rems(2.75))
+                .h_full()
                 .flex_shrink_0()
                 .pr_1()
-                .text_right()
+                .flex()
+                .items_center()
+                .justify_end()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    state_ln_down.update(cx, |s, cx| {
+                        s.begin_line_number_drag(pos_ln_down.clone(), cx);
+                        s.set_cursor(Some(pos_ln_down.clone()), cx);
+                    });
+                    let fh = state_ln_down.read(cx).focus_handle().clone();
+                    fh.focus(window, cx);
+                })
                 .text_xs()
                 .font_family(ctx.font_family.clone())
                 .text_color(ctx.colors.muted_foreground)
@@ -803,32 +970,12 @@ fn render_split_cell(
                 .text_color(sign_color)
                 .child(sign),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    state_click.update(cx, |s, cx| {
-                        s.set_cursor(Some(pos_click.clone()), cx);
-                    });
-                    if let Some(cb) = on_line_click.as_ref() {
-                        cb(&pos_click, window, cx);
-                    }
-                })
-                .child(
-                    div()
-                        .ml(-scroll_x)
-                        .whitespace_nowrap()
-                        .text_size(ctx.font_size)
-                        .font_family(ctx.font_family.clone())
-                        .text_color(ctx.colors.foreground)
-                        .child(styled),
-                ),
-        )
+        .child(render_code_viewport(
+            cell.text.as_ref(),
+            styled,
+            pos,
+            scroll_x,
+            ctx,
+        ))
         .into_any_element()
 }

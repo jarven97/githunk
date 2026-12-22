@@ -2,9 +2,9 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use githunk_core::DiffMode;
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::diff::DiffMode;
 
 use crate::state::repo_tab::CenterView;
 use crate::{BottomPanelTab, SettingsSection};

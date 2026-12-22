@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use gpui_kit::component::diff::DiffFile;
+use githunk_core::DiffDocumentFile as DiffFile;
 
 use super::*;
 

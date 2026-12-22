@@ -1,11 +1,7 @@
 use super::*;
 
 impl AppShell {
-    pub fn focused_diff_search_side(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<gpui_kit::component::diff::DiffSide> {
+    pub fn focused_diff_search_side(&self, window: &Window, cx: &App) -> Option<DiffSide> {
         if self
             .search_inputs
             .diff_search_left_input
@@ -13,7 +9,7 @@ impl AppShell {
             .focus_handle(cx)
             .is_focused(window)
         {
-            Some(gpui_kit::component::diff::DiffSide::Original)
+            Some(DiffSide::Original)
         } else if self
             .search_inputs
             .diff_search_right_input
@@ -21,7 +17,7 @@ impl AppShell {
             .focus_handle(cx)
             .is_focused(window)
         {
-            Some(gpui_kit::component::diff::DiffSide::Modified)
+            Some(DiffSide::Modified)
         } else {
             None
         }
@@ -78,12 +74,8 @@ impl AppShell {
                         .side_state_mut(target_side)
                         .query = seed.clone();
                     let input = match target_side {
-                        gpui_kit::component::diff::DiffSide::Original => {
-                            &self.search_inputs.diff_search_left_input
-                        }
-                        gpui_kit::component::diff::DiffSide::Modified => {
-                            &self.search_inputs.diff_search_right_input
-                        }
+                        DiffSide::Original => &self.search_inputs.diff_search_left_input,
+                        DiffSide::Modified => &self.search_inputs.diff_search_right_input,
                     };
                     input.update(cx, |input, cx| input.set_value(seed, window, cx));
                 }
@@ -102,12 +94,8 @@ impl AppShell {
                     self.scroll_conflict_side_to_line(pos.side(), pos.line());
                 }
                 let target_input = match target_side {
-                    gpui_kit::component::diff::DiffSide::Original => {
-                        self.search_inputs.diff_search_left_input.clone()
-                    }
-                    gpui_kit::component::diff::DiffSide::Modified => {
-                        self.search_inputs.diff_search_right_input.clone()
-                    }
+                    DiffSide::Original => self.search_inputs.diff_search_left_input.clone(),
+                    DiffSide::Modified => self.search_inputs.diff_search_right_input.clone(),
                 };
                 Self::focus_and_select_all_input(target_input, window, cx);
                 cx.notify();
@@ -155,7 +143,7 @@ impl AppShell {
                 .side_state_mut(target_side)
                 .open = true;
 
-            let selected = state.read(cx).selected_text(cx);
+            let selected = state.read(cx).selected_text();
             if let Some(term) = ui::normalize_selection_term(&selected) {
                 let term = term.to_owned();
                 self.search_inputs
@@ -163,12 +151,8 @@ impl AppShell {
                     .side_state_mut(target_side)
                     .query = term.clone();
                 let input = match target_side {
-                    gpui_kit::component::diff::DiffSide::Original => {
-                        &self.search_inputs.diff_search_left_input
-                    }
-                    gpui_kit::component::diff::DiffSide::Modified => {
-                        &self.search_inputs.diff_search_right_input
-                    }
+                    DiffSide::Original => &self.search_inputs.diff_search_left_input,
+                    DiffSide::Modified => &self.search_inputs.diff_search_right_input,
                 };
                 input.update(cx, |input, cx| {
                     input.set_value(term, window, cx);
@@ -199,16 +183,12 @@ impl AppShell {
             }
             target_side
         } else {
-            gpui_kit::component::diff::DiffSide::Modified
+            DiffSide::Modified
         };
 
         let target_input = match target_side {
-            gpui_kit::component::diff::DiffSide::Original => {
-                self.search_inputs.diff_search_left_input.clone()
-            }
-            gpui_kit::component::diff::DiffSide::Modified => {
-                self.search_inputs.diff_search_right_input.clone()
-            }
+            DiffSide::Original => self.search_inputs.diff_search_left_input.clone(),
+            DiffSide::Modified => self.search_inputs.diff_search_right_input.clone(),
         };
         Self::focus_and_select_all_input(target_input, window, cx);
         cx.notify();
@@ -228,7 +208,7 @@ impl AppShell {
 
     pub fn close_diff_search_side(
         &mut self,
-        side: gpui_kit::component::diff::DiffSide,
+        side: DiffSide,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -259,12 +239,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn set_diff_search_query(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        query: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_diff_search_query(&mut self, side: DiffSide, query: String, cx: &mut Context<Self>) {
         const DIFF_SEARCH_DEBOUNCE_MS: u64 = 200;
         if self.search_inputs.diff_search.side_state(side).query == query {
             return;
@@ -273,8 +248,8 @@ impl AppShell {
         state.query = query.clone();
         state.active_index = None;
         let side_ix = match side {
-            gpui_kit::component::diff::DiffSide::Original => 0,
-            gpui_kit::component::diff::DiffSide::Modified => 1,
+            DiffSide::Original => 0,
+            DiffSide::Modified => 1,
         };
         self.search_inputs.diff_search_debounce_gen[side_ix] =
             self.search_inputs.diff_search_debounce_gen[side_ix].wrapping_add(1);
@@ -299,31 +274,19 @@ impl AppShell {
         .detach();
     }
 
-    pub fn toggle_diff_search_case(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_diff_search_case(&mut self, side: DiffSide, cx: &mut Context<Self>) {
         let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
         opts.case_sensitive = !opts.case_sensitive;
         self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    pub fn toggle_diff_search_word(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_diff_search_word(&mut self, side: DiffSide, cx: &mut Context<Self>) {
         let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
         opts.whole_word = !opts.whole_word;
         self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    pub fn toggle_diff_search_regex(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_diff_search_regex(&mut self, side: DiffSide, cx: &mut Context<Self>) {
         let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
         opts.regex = !opts.regex;
         self.recompute_and_scroll_diff_search(side, cx);
@@ -331,12 +294,12 @@ impl AppShell {
 
     pub(crate) fn recompute_and_scroll_diff_search(
         &mut self,
-        side: gpui_kit::component::diff::DiffSide,
+        side: DiffSide,
         cx: &mut Context<Self>,
     ) {
         let side_ix = match side {
-            gpui_kit::component::diff::DiffSide::Original => 0,
-            gpui_kit::component::diff::DiffSide::Modified => 1,
+            DiffSide::Original => 0,
+            DiffSide::Modified => 1,
         };
         self.search_inputs.diff_search_pending[side_ix] = false;
         if self.is_showing_structured_conflict(cx)
@@ -404,15 +367,10 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn step_diff_search_side(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        forward: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn step_diff_search_side(&mut self, side: DiffSide, forward: bool, cx: &mut Context<Self>) {
         let side_ix = match side {
-            gpui_kit::component::diff::DiffSide::Original => 0,
-            gpui_kit::component::diff::DiffSide::Modified => 1,
+            DiffSide::Original => 0,
+            DiffSide::Modified => 1,
         };
         if self.search_inputs.diff_search_pending[side_ix] {
             self.search_inputs.diff_search_debounce_gen[side_ix] =
@@ -484,7 +442,7 @@ impl AppShell {
             return;
         };
         let mode = state.read(cx).mode();
-        let selected = state.read(cx).selected_text(cx);
+        let selected = state.read(cx).selected_text();
         let selected_side_hint = state.read(cx).selected_lines().map(|r| r.side());
         let fp = ui::files_fingerprint_fast(
             state.read(cx).files(),

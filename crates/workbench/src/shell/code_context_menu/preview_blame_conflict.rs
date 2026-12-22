@@ -77,17 +77,15 @@ impl AppShell {
             .file_tree_diff
             .hovered_code_line
             .clone()
-            .filter(|pos| pos.path().as_str() == path);
-        let cursor = self
-            .active_code_cursor(cx)
-            .filter(|pos| pos.path().as_str() == path);
+            .filter(|pos| pos.path() == path);
+        let cursor = self.active_code_cursor(cx).filter(|pos| pos.path() == path);
 
         let context_target = resolve_context_menu_target(active_selection, hovered, cursor);
         if let Some(target) = context_target.as_ref()
             && !target.preserve_selection
         {
             let pos = DiffLinePosition::new(
-                target.range.path().clone(),
+                target.range.path(),
                 DiffSide::Modified,
                 target.range.start(),
             );
@@ -509,7 +507,7 @@ impl AppShell {
 
     pub fn populate_conflict_context_menu(
         app_weak: gpui_kit::WeakEntity<Self>,
-        diff_state: gpui_kit::Entity<gpui_kit::component::diff::DiffState>,
+        diff_state: gpui_kit::Entity<githunk_ui::ui::native_diff::NativeDiffState>,
         mut menu: PopupMenu,
         snap: &ConflictContextMenuSnapshot,
         window: &mut Window,

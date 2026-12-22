@@ -30,14 +30,15 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
+use githunk_core::{
+    DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+};
+use githunk_plugin_api::DiffDecoration;
+use githunk_ui::ui::native_diff::{NativeDiffEvent as DiffEvent, NativeDiffState as DiffState};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
-use gpui_kit::component::diff::{
-    DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-    DiffState,
-};
 use gpui_kit::component::input::{
     EditorState, InputEvent, InputState, ShowCompletions, ShowHover, TextareaState,
 };
@@ -378,7 +379,7 @@ pub struct FileTreeDiffState {
     pub active_hunk_index: usize,
     pub diff_blame_enabled: bool,
     pub blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
-    pub blame_expanded_line: Option<gpui_kit::component::diff::DiffLinePosition>,
+    pub blame_expanded_line: Option<githunk_core::DiffLinePosition>,
     pub blame_rev_override: Option<(PathBuf, String)>,
     pub blame_rev_stack: Vec<(PathBuf, Option<String>)>,
     pub blame_scroll: gpui_kit::UniformListScrollHandle,

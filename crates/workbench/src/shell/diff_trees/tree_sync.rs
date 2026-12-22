@@ -548,13 +548,20 @@ impl AppShell {
         let highlight_theme = cx.theme().highlight_theme.clone();
         let replaced_files = files.is_some();
         state.update(cx, |state, cx| {
-            if let Some(files) = files {
+            if let Some(mut files) = files {
+                if !overview_patch.is_empty() {
+                    for file in &mut files {
+                        if file.full_new_lines.is_none() {
+                            file.populate_full_lines_from_patch(overview_patch);
+                        }
+                    }
+                }
                 state.set_files(files, cx);
             }
             let has_vue = state
                 .files()
                 .iter()
-                .any(|file| extra_language_for_path(file.path().as_str()) == Some("vue"));
+                .any(|file| extra_language_for_path(file.path()) == Some("vue"));
             if should_bypass_syntax_highlighting(state.files()) {
                 state.set_syntax_highlighter(|_, _| Vec::new(), cx);
             } else if has_vue {

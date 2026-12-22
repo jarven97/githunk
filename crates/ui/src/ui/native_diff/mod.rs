@@ -9,7 +9,7 @@ mod tests;
 pub use highlight::clear_native_diff_highlight_cache;
 pub use line_render::{
     ExpandContextCallback, FileViewedCallback, GutterAddCommentCallback, HunkActionRenderFn,
-    LineClickCallback,
+    LineClickCallback, LineHoverCallback, SplitRatioChangeCallback, TextHoverCallback,
 };
-pub use state::{NativeDiffEvent, NativeDiffState};
+pub use state::{CustomSyntaxHighlighterFn, NativeDiffEvent, NativeDiffState};
 pub use view::NativeDiff;

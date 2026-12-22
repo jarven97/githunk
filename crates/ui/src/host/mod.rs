@@ -7,9 +7,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::ui::native_diff::NativeDiffState as DiffState;
+use githunk_core::DiffMode;
 use githunk_core::{CommitInfo, SearchOptions, SubmoduleConflictResolution, VisibilityTarget};
 use githunk_file_tree::FileTreeView;
-use gpui_kit::component::diff::{DiffMode, DiffState};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, Pixels, Window};
 

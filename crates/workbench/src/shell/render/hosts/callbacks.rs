@@ -96,8 +96,8 @@ impl AppShell {
         colors: gpui_kit::component::ThemeColor,
         cx: &mut Context<Self>,
     ) -> (
-        Vec<gpui_kit::component::diff::DiffSpanHighlight>,
-        Vec<gpui_kit::component::diff::DiffDecoration>,
+        Vec<githunk_plugin_api::DiffSpanHighlight>,
+        Vec<githunk_plugin_api::DiffDecoration>,
         Vec<AnyElement>,
         bool,
     ) {
@@ -108,7 +108,7 @@ impl AppShell {
             } else {
                 state.mode()
             };
-            let selected_text = state.selected_text(cx);
+            let selected_text = state.selected_text();
             let selected_side_hint = state.selected_lines().map(|r| r.side());
             let fp = ui::files_fingerprint_fast(state.files(), active_patch);
             (diff_mode, selected_text, selected_side_hint, fp)
@@ -139,8 +139,8 @@ impl AppShell {
         colors: gpui_kit::component::ThemeColor,
         cx: &mut Context<Self>,
     ) -> (
-        Vec<gpui_kit::component::diff::DiffSpanHighlight>,
-        Vec<gpui_kit::component::diff::DiffDecoration>,
+        Vec<githunk_plugin_api::DiffSpanHighlight>,
+        Vec<githunk_plugin_api::DiffDecoration>,
         Vec<AnyElement>,
         bool,
     ) {

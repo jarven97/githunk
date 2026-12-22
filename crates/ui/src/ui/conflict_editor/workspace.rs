@@ -1,6 +1,7 @@
 use crate::settings::ConflictViewMode;
+use githunk_core::DiffSide;
+use githunk_plugin_api::DiffSpanHighlight;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Disableable, ThemeColor};

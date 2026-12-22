@@ -5,7 +5,6 @@ mod file_history;
 mod header;
 mod hunk_bar;
 mod interaction;
-pub mod kit_adapter;
 mod markdown;
 mod overview;
 mod submodule;
@@ -15,8 +14,8 @@ mod viewport;
 #[cfg(test)]
 mod tests;
 
+use githunk_core::DiffMode;
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, div};
 
@@ -27,9 +26,9 @@ use self::submodule::render_submodule_diff;
 #[cfg(test)]
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 #[cfg(test)]
-use githunk_core::{ImageDiff, SubmoduleDiff};
+use githunk_core::{DiffLinePosition, DiffSide};
 #[cfg(test)]
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+use githunk_core::{ImageDiff, SubmoduleDiff};
 #[cfg(test)]
 use gpui_kit::px;
 #[cfg(test)]
@@ -38,16 +37,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use self::blame::{
-    clear_blame_render_cache, render_blame_annotation, render_idea_blame_container,
-    render_idea_blame_view,
+    build_blame_gutter_lane, clear_blame_render_cache, render_blame_annotation,
+    render_idea_blame_container, render_idea_blame_view,
 };
 pub use self::file_history::render_file_history_panel;
 pub use self::interaction::{
     compute_horizontal_auto_scroll_delta, compute_vertical_auto_scroll_delta, selection_auto_scroll,
-};
-pub use self::kit_adapter::{
-    extract_code_excerpt_from_diff_files, from_kit_pos, from_kit_range, from_kit_side,
-    to_kit_decoration, to_kit_pos, to_kit_range, to_kit_side,
 };
 pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
@@ -144,6 +139,7 @@ pub fn clear_diff_viewer_caches() {
     clear_blame_render_cache();
     overview::clear_overview_caches();
     markdown::clear_markdown_caches();
+    crate::ui::native_diff::clear_native_diff_highlight_cache();
 }
 
 pub fn render_diff(

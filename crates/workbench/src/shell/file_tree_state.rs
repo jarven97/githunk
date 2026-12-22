@@ -528,11 +528,7 @@ impl SearchInputState {
             cx.subscribe(&diff_search_left_input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
-                    app.set_diff_search_query(
-                        gpui_kit::component::diff::DiffSide::Original,
-                        query,
-                        cx,
-                    );
+                    app.set_diff_search_query(DiffSide::Original, query, cx);
                 }
             });
         let diff_search_right_input = cx.new(|cx| {
@@ -542,11 +538,7 @@ impl SearchInputState {
             cx.subscribe(&diff_search_right_input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
-                    app.set_diff_search_query(
-                        gpui_kit::component::diff::DiffSide::Modified,
-                        query,
-                        cx,
-                    );
+                    app.set_diff_search_query(DiffSide::Modified, query, cx);
                 }
             });
         Self {

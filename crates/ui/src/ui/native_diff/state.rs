@@ -1,19 +1,31 @@
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_core::{
-    DiffDocument, DiffDocumentFile, DiffInlineSlotAnchor, DiffInlineUnit, DiffLinePosition,
-    DiffLineRange, DiffMode, DiffSelection, DiffSide, DiffSourceLine, DiffTextAnchor,
-    ExpandDirection, ProjectedDiff, ProjectionOptions, extract_selected_text, project_document,
+    DiffConflictResolution, DiffDocument, DiffDocumentFile, DiffInlineSlotAnchor, DiffInlineUnit,
+    DiffLinePosition, DiffLineRange, DiffMode, DiffSelection, DiffSide, DiffSourceLine,
+    DiffTextAnchor, ExpandDirection, ProjectedDiff, ProjectionOptions, extract_selected_text,
+    project_document, resolve_conflict_text,
 };
-use gpui_kit::{Context, EventEmitter, FocusHandle, ListAlignment, ListState, Pixels, px};
+use gpui_kit::{
+    Context, EventEmitter, FocusHandle, Focusable, HighlightStyle, ListAlignment, ListState,
+    Pixels, px,
+};
 
 use crate::settings::{DEFAULT_DIFF_SPLIT_RATIO, DIFF_SPLIT_RATIO_MAX, DIFF_SPLIT_RATIO_MIN};
+
+pub type CustomSyntaxHighlighterFn = Rc<dyn Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)>>;
 
 #[derive(Clone, Debug)]
 pub enum NativeDiffEvent {
     LineClicked(DiffLinePosition),
     LineHovered(Option<DiffLinePosition>),
+    SelectionStarted(DiffLinePosition),
     SelectionChanged(Option<DiffLineRange>),
+    SelectionEnded(DiffLineRange),
+    Scrolled,
     SplitRatioChanged(f32),
     ExpandContext {
         path: String,
@@ -44,7 +56,12 @@ pub struct NativeDiffState {
     cursor: Option<DiffLinePosition>,
     hovered_line: Option<DiffLinePosition>,
     gutter_drag: Option<(DiffLinePosition, DiffLinePosition)>,
+    line_number_drag: Option<(DiffLinePosition, DiffLinePosition)>,
     text_drag_anchor: Option<DiffTextAnchor>,
+    split_divider_dragging: bool,
+    conflict_resolutions: HashMap<(String, usize), DiffConflictResolution>,
+    custom_highlighter: Option<CustomSyntaxHighlighterFn>,
+    full_context: bool,
     projected: Arc<ProjectedDiff>,
     inline_anchors_key: Vec<DiffInlineSlotAnchor>,
     focus_handle: FocusHandle,
@@ -52,8 +69,15 @@ pub struct NativeDiffState {
 
 impl EventEmitter<NativeDiffEvent> for NativeDiffState {}
 
+impl Focusable for NativeDiffState {
+    fn focus_handle(&self, _cx: &gpui_kit::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
 impl NativeDiffState {
-    pub fn new(document: DiffDocument, cx: &mut Context<Self>) -> Self {
+    pub fn new(document: impl Into<DiffDocument>, cx: &mut Context<Self>) -> Self {
+        let document = document.into();
         let show_file_headers = document.files().len() > 1;
         let opts = ProjectionOptions {
             mode: DiffMode::Unified,
@@ -80,7 +104,12 @@ impl NativeDiffState {
             cursor: None,
             hovered_line: None,
             gutter_drag: None,
+            line_number_drag: None,
             text_drag_anchor: None,
+            split_divider_dragging: false,
+            conflict_resolutions: HashMap::new(),
+            custom_highlighter: None,
+            full_context: false,
             projected,
             inline_anchors_key: Vec::new(),
             focus_handle: cx.focus_handle(),
@@ -160,9 +189,111 @@ impl NativeDiffState {
         self.split_right_scroll_x = px(0.0);
         self.selection = None;
         self.gutter_drag = None;
+        self.line_number_drag = None;
         self.text_drag_anchor = None;
+        self.conflict_resolutions.clear();
         self.reproject_internal();
         cx.notify();
+    }
+
+    pub fn set_files(&mut self, files: Vec<DiffDocumentFile>, cx: &mut Context<Self>) {
+        self.set_document(DiffDocument::new(files), cx);
+    }
+
+    pub fn set_inline_unit(&mut self, unit: Option<DiffInlineUnit>, cx: &mut Context<Self>) {
+        if self.inline_unit == unit {
+            return;
+        }
+        self.inline_unit = unit;
+        for file in self.document.files_mut() {
+            file.recompute_inline_highlights(unit);
+        }
+        self.reproject_internal();
+        cx.notify();
+    }
+
+    pub fn set_context_lines(&mut self, lines: Option<usize>, cx: &mut Context<Self>) {
+        let want_full = lines.is_none();
+        if self.full_context == want_full && lines.is_some() {
+            return;
+        }
+        self.full_context = want_full;
+        for file in self.document.files_mut() {
+            if want_full {
+                let gap_count = file.hunks.len().saturating_add(1);
+                for gap_ix in 0..gap_count {
+                    file.expand_context_gap(gap_ix, ExpandDirection::All);
+                }
+            } else {
+                file.expanded_gaps.clear();
+            }
+        }
+        self.reproject_internal();
+        cx.notify();
+    }
+
+    pub fn expand_unchanged(&mut self, cx: &mut Context<Self>) {
+        self.set_context_lines(None, cx);
+    }
+
+    pub fn collapse_unchanged(&mut self, cx: &mut Context<Self>) {
+        self.set_context_lines(Some(3), cx);
+    }
+
+    pub fn set_syntax_highlighter<F>(&mut self, highlighter: F, cx: &mut Context<Self>)
+    where
+        F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
+    {
+        self.custom_highlighter = Some(Rc::new(highlighter));
+        cx.notify();
+    }
+
+    pub fn clear_syntax_highlighter(&mut self, cx: &mut Context<Self>) {
+        if self.custom_highlighter.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn conflict_resolution(&self, path: &str, ix: usize) -> Option<DiffConflictResolution> {
+        self.conflict_resolutions
+            .get(&(path.to_owned(), ix))
+            .copied()
+    }
+
+    pub fn resolve_conflict(
+        &mut self,
+        path: &str,
+        ix: usize,
+        resolution: Option<DiffConflictResolution>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (path.to_owned(), ix);
+        match resolution {
+            Some(res) => {
+                self.conflict_resolutions.insert(key, res);
+            }
+            None => {
+                self.conflict_resolutions.remove(&key);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn resolved_text(&self, path: &str) -> Option<String> {
+        let file = self.document.file(path)?;
+        let raw = file.raw_conflict_text.as_deref()?;
+        let resolutions: Vec<Option<DiffConflictResolution>> = (0..file.conflicts.len())
+            .map(|ix| self.conflict_resolution(path, ix))
+            .collect();
+        resolve_conflict_text(raw, &resolutions)
+    }
+
+    pub fn previous_change(&mut self, cx: &mut Context<Self>) {
+        self.scroll_to_hunk(false, cx);
+    }
+
+    pub fn next_change(&mut self, cx: &mut Context<Self>) {
+        self.scroll_to_hunk(true, cx);
     }
 
     pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
@@ -251,6 +382,42 @@ impl NativeDiffState {
         cx.emit(NativeDiffEvent::GutterAddCommentRange(range.clone()));
         cx.notify();
         Some(range)
+    }
+
+    pub fn begin_line_number_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
+        self.line_number_drag = Some((pos.clone(), pos.clone()));
+        let range = DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line());
+        self.selection = Some(DiffSelection::Lines(range.clone()));
+        cx.emit(NativeDiffEvent::SelectionStarted(pos));
+        cx.emit(NativeDiffEvent::SelectionChanged(Some(range)));
+        cx.notify();
+    }
+
+    pub fn update_line_number_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
+        let Some((start, end)) = self.line_number_drag.as_mut() else {
+            return;
+        };
+        if start.path() != pos.path() || start.side() != pos.side() || *end == pos {
+            return;
+        }
+        *end = pos.clone();
+        let range = DiffLineRange::new(start.path(), start.side(), start.line(), pos.line());
+        self.selection = Some(DiffSelection::Lines(range.clone()));
+        cx.emit(NativeDiffEvent::SelectionChanged(Some(range)));
+        cx.notify();
+    }
+
+    pub fn finish_line_number_drag(&mut self, cx: &mut Context<Self>) -> Option<DiffLineRange> {
+        let (start, end) = self.line_number_drag.take()?;
+        let range = DiffLineRange::new(start.path(), start.side(), start.line(), end.line());
+        self.selection = Some(DiffSelection::Lines(range.clone()));
+        cx.emit(NativeDiffEvent::SelectionEnded(range.clone()));
+        cx.notify();
+        Some(range)
+    }
+
+    pub fn is_line_number_dragging(&self) -> bool {
+        self.line_number_drag.is_some()
     }
 
     pub fn begin_text_drag(&mut self, anchor: DiffTextAnchor, cx: &mut Context<Self>) {
@@ -345,12 +512,13 @@ impl NativeDiffState {
         true
     }
 
-    pub fn scroll_to_line(&mut self, pos: &DiffLinePosition, cx: &mut Context<Self>) -> bool {
-        let Some(row_ix) = self.projected.row_for_line(pos) else {
+    pub fn scroll_to_line(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) -> bool {
+        let Some(row_ix) = self.projected.row_for_line(&pos) else {
             return false;
         };
-        self.cursor = Some(pos.clone());
+        self.cursor = Some(pos);
         self.list_state.scroll_to_reveal_item(row_ix);
+        cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
         true
     }
@@ -454,7 +622,11 @@ impl NativeDiffState {
     }
 
     pub fn selected_lines(&self) -> Option<DiffLineRange> {
-        self.selection.as_ref().map(DiffSelection::line_range)
+        match self.selection.as_ref()? {
+            DiffSelection::Lines(range) => Some(range.clone()),
+            DiffSelection::Text { anchor, focus } => (anchor != focus)
+                .then(|| DiffSelection::text(anchor.clone(), focus.clone()).line_range()),
+        }
     }
 
     pub fn selected_text(&self) -> String {
@@ -476,8 +648,51 @@ impl NativeDiffState {
         self.gutter_drag.is_some()
     }
 
+    pub fn set_split_divider_dragging(&mut self, dragging: bool) {
+        self.split_divider_dragging = dragging;
+    }
+
+    pub fn is_split_divider_dragging(&self) -> bool {
+        self.split_divider_dragging
+    }
+
     pub fn has_line(&self, pos: &DiffLinePosition) -> bool {
         self.document.has_line(pos)
+    }
+
+    pub fn top_visible_line(&self, side: DiffSide) -> Option<DiffLinePosition> {
+        let top = self.list_state.logical_scroll_top().item_ix;
+        for row in self.projected.rows.get(top..)? {
+            let file = self.document.files().get(row.file_ix)?;
+            match &row.kind {
+                githunk_core::DisplayRowKind::UnifiedLine {
+                    old_line, new_line, ..
+                } => {
+                    let line = match side {
+                        DiffSide::Original => *old_line,
+                        DiffSide::Modified => *new_line,
+                    };
+                    if let Some(n) = line {
+                        return Some(DiffLinePosition::new(file.path.as_str(), side, n));
+                    }
+                }
+                githunk_core::DisplayRowKind::SplitLine { left, right, .. } => {
+                    let cell = match side {
+                        DiffSide::Original => left.as_ref(),
+                        DiffSide::Modified => right.as_ref(),
+                    };
+                    if let Some(c) = cell {
+                        return Some(DiffLinePosition::new(file.path.as_str(), side, c.line_no));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub fn selected_text_for_compat(&self, _cx: &gpui_kit::App) -> String {
+        self.selected_text()
     }
 
     pub fn sticky_file(&self) -> Option<(usize, String)> {
@@ -491,6 +706,18 @@ impl NativeDiffState {
 
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
+    }
+
+    pub fn custom_highlighter(&self) -> Option<&CustomSyntaxHighlighterFn> {
+        self.custom_highlighter.as_ref()
+    }
+
+    pub fn full_context(&self) -> bool {
+        self.full_context
+    }
+
+    pub fn set_scroll_handler_notify(&self) {
+        // Placeholder hook for consumers observing `ListState`.
     }
 }
 

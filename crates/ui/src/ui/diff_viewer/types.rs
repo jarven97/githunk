@@ -2,11 +2,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::{ImageDiff, SubmoduleDiff};
-use gpui_kit::component::diff::{
-    DiffDecoration, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode,
-    DiffSpanHighlight, DiffState, DiffTextPosition,
+use crate::ui::native_diff::NativeDiffState as DiffState;
+use githunk_core::{
+    DiffDocumentFile as DiffFile, DiffFileStatus, DiffMode, ImageDiff, SubmoduleDiff,
 };
+use githunk_core::{DiffLinePosition, DiffLineRange, DiffTextPosition};
+use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Window};
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState};

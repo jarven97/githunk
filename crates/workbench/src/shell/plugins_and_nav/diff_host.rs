@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use githunk_backend::BackendRouter;
 use githunk_core::{CommitPair, FileBlame, oid_hex};
+use githunk_core::{DiffLinePosition, DiffLineRange};
 use githunk_platform::AppHost;
 use githunk_plugin_api::{
     ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, DiffSide, ResolvedRepoInfo,
     WorkbenchDiffHost, WorkbenchEvent,
 };
-use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffState};
+use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
 use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
 
 use crate::shell::diff_trees::normalize_diff_line_range;
@@ -19,9 +20,6 @@ use crate::shell::tabs::{
 };
 use crate::shell::{AppShell, BlameCacheEntry, RepoTab};
 use githunk_ui::state::repo_tab::{ActiveDiff, Comparison};
-use githunk_ui::ui::diff_viewer::{
-    extract_code_excerpt_from_diff_files, from_kit_side, to_kit_side,
-};
 
 /// Snapshot captured while `AppShell` is mutably leased by GPUI (e.g. during
 /// `AppShell::render` or `app.update(cx, ...)`). Reading from this snapshot
@@ -436,9 +434,8 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         let files = diff_state
             .map(|state| state.read(cx).files().to_vec())
             .unwrap_or_default();
-        let range = DiffLineRange::new(path.to_owned(), to_kit_side(side), start_line, end_line);
-        let (norm_side, lo, hi) = normalize_diff_line_range(&range, &files);
-        (from_kit_side(norm_side), lo, hi)
+        let range = DiffLineRange::new(path.to_owned(), side, start_line, end_line);
+        normalize_diff_line_range(&range, &files)
     }
 
     fn capture_active_diff_excerpt(
@@ -484,7 +481,18 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         }
         let state = diff_state?;
         let files = state.read(cx).files().to_vec();
-        extract_code_excerpt_from_diff_files(&files, path, side, start_line, end_line)
+        let file = files.iter().find(|f| f.path() == path)?;
+        let source_lines: Vec<(DiffSide, usize, &str)> = file
+            .source_lines()
+            .into_iter()
+            .map(|(pos, text)| (pos.side(), pos.line(), text))
+            .collect();
+        githunk_core::extract_code_excerpt_from_source_lines(
+            &source_lines,
+            side,
+            start_line,
+            end_line,
+        )
     }
 
     fn branch_ref_info(&self, branch_name: &str, cx: &App) -> Option<BranchRefInfo> {
@@ -537,7 +545,7 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         cx: &mut App,
     ) -> bool {
         let path_owned = path.to_owned();
-        let diff_side = to_kit_side(side);
+        let diff_side = side;
         if self.is_leased() {
             let app = self.app.clone();
             cx.defer(move |cx| {
@@ -568,11 +576,7 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
                     if line == 0 || line > file_blame.lines.len() {
                         return false;
                     }
-                    let pos = DiffLinePosition::new(
-                        path_owned,
-                        gpui_kit::component::diff::DiffSide::Modified,
-                        line,
-                    );
+                    let pos = DiffLinePosition::new(path_owned, DiffSide::Modified, line);
                     app.set_code_cursor(pos.clone(), cx);
                     app.file_tree_diff.blame_expanded_line = Some(pos);
                     app.file_tree_diff
@@ -597,7 +601,7 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     }
 
     fn set_code_cursor(&self, path: &str, side: DiffSide, line: usize, cx: &mut App) {
-        let pos = DiffLinePosition::new(path.to_owned(), to_kit_side(side), line);
+        let pos = DiffLinePosition::new(path.to_owned(), side, line);
         let app = self.app.clone();
         let run = move |cx: &mut App| {
             let _ = app.update(cx, |app, cx| app.set_code_cursor(pos, cx));

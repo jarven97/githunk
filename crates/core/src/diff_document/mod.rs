@@ -1,3 +1,5 @@
+pub mod conflicts;
+mod parser;
 pub mod projection;
 pub mod selection;
 pub mod style_merge;
@@ -12,8 +14,13 @@ use smallvec::SmallVec;
 use crate::diff::FileDiff;
 use crate::diff_engine::truncate_display_line;
 use crate::diff_row::{DiffRow, LineKind};
-use crate::diff_types::{DiffLinePosition, DiffSide};
+use crate::diff_types::{DiffInlineUnit, DiffLinePosition, DiffSide};
 
+pub use conflicts::{
+    DiffConflictBlock, DiffConflictResolution, parse_conflict_blocks, resolve_conflict_text,
+};
+use parser::{all_lines_added, all_lines_removed, compute_inline_pair_diff};
+pub use parser::{parse_hunk_header, parse_unified_patch};
 pub use projection::{
     DisplayRow, DisplayRowKind, ProjectedDiff, ProjectionOptions, SplitCell, project_document,
 };
@@ -87,9 +94,200 @@ pub struct DiffDocumentFile {
     pub full_old_lines: Option<Arc<Vec<Arc<str>>>>,
     pub full_new_lines: Option<Arc<Vec<Arc<str>>>>,
     pub expanded_gaps: HashMap<usize, ExpandedGap>,
+    pub conflicts: Vec<DiffConflictBlock>,
+    pub raw_conflict_text: Option<Arc<String>>,
+    pub language: Option<String>,
 }
 
 impl DiffDocumentFile {
+    pub fn parse(patch: &str) -> Result<Vec<Self>, String> {
+        Ok(parse_unified_patch(patch))
+    }
+
+    pub fn unchanged(path: impl Into<String>, text: &str) -> Self {
+        Self::from_source(path, text)
+    }
+
+    pub fn parse_conflicts(path: impl Into<String>, text: &str) -> Result<Self, String> {
+        let conflicts = parse_conflict_blocks(text);
+        if conflicts.is_empty() {
+            return Err("no conflict markers found".to_owned());
+        }
+        Ok(Self::from_source(path, text))
+    }
+
+    pub fn with_language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
+    pub fn from_source(path: impl Into<String>, text: &str) -> Self {
+        let conflicts = parse_conflict_blocks(text);
+        let status = if conflicts.is_empty() {
+            DiffFileStatus::Unchanged
+        } else {
+            DiffFileStatus::Conflicted
+        };
+        let lines: Vec<DiffSourceLine> = text
+            .lines()
+            .enumerate()
+            .map(|(ix, raw)| {
+                let clean = raw.trim_end_matches('\r');
+                DiffSourceLine {
+                    kind: LineKind::Context,
+                    old_line: Some(ix + 1),
+                    new_line: Some(ix + 1),
+                    text: Arc::from(truncate_display_line(clean).as_ref()),
+                    word_highlights: SmallVec::new(),
+                }
+            })
+            .collect();
+        let line_count = lines.len();
+        let hunks = if lines.is_empty() {
+            Vec::new()
+        } else {
+            vec![DiffHunk {
+                old_start: 1,
+                old_count: line_count,
+                new_start: 1,
+                new_count: line_count,
+                header: format!("@@ -1,{line_count} +1,{line_count} @@"),
+                lines,
+            }]
+        };
+        let full_lines: Arc<Vec<Arc<str>>> = Arc::new(
+            text.lines()
+                .map(|raw| Arc::from(truncate_display_line(raw.trim_end_matches('\r')).as_ref()))
+                .collect(),
+        );
+        Self {
+            path: path.into(),
+            old_path: None,
+            status,
+            added: 0,
+            removed: 0,
+            is_binary: false,
+            is_large: false,
+            size_bytes: text.len() as u64,
+            hunks,
+            viewed: false,
+            collapsed: false,
+            full_old_lines: Some(Arc::clone(&full_lines)),
+            full_new_lines: Some(full_lines),
+            expanded_gaps: HashMap::new(),
+            conflicts,
+            raw_conflict_text: Some(Arc::new(text.to_owned())),
+            language: None,
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn status(&self) -> DiffFileStatus {
+        self.status
+    }
+
+    pub fn additions(&self) -> usize {
+        self.added as usize
+    }
+
+    pub fn deletions(&self) -> usize {
+        self.removed as usize
+    }
+
+    pub fn conflicts(&self) -> &[DiffConflictBlock] {
+        &self.conflicts
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.added > 0 || self.removed > 0
+    }
+
+    pub fn is_binary(&self) -> bool {
+        self.is_binary
+    }
+
+    /// Populates `full_old_lines` / `full_new_lines` from a full-context patch
+    /// (`FileDiff::full_patch`) so collapsed context gaps expand synchronously.
+    pub fn populate_full_lines_from_patch(&mut self, full_patch: &str) {
+        if full_patch.is_empty() {
+            return;
+        }
+        let parsed = parse_unified_patch(full_patch);
+        let Some(matched) = parsed
+            .iter()
+            .find(|f| f.path == self.path)
+            .or_else(|| parsed.first())
+        else {
+            return;
+        };
+        let mut old_lines: Vec<Arc<str>> = Vec::new();
+        let mut new_lines: Vec<Arc<str>> = Vec::new();
+        for hunk in &matched.hunks {
+            for line in &hunk.lines {
+                if let Some(o) = line.old_line {
+                    if old_lines.len() < o {
+                        old_lines.resize_with(o, || Arc::from(""));
+                    }
+                    old_lines[o - 1] = Arc::clone(&line.text);
+                }
+                if let Some(n) = line.new_line {
+                    if new_lines.len() < n {
+                        new_lines.resize_with(n, || Arc::from(""));
+                    }
+                    new_lines[n - 1] = Arc::clone(&line.text);
+                }
+            }
+        }
+        if !old_lines.is_empty() {
+            self.full_old_lines = Some(Arc::new(old_lines));
+        }
+        if !new_lines.is_empty() {
+            self.full_new_lines = Some(Arc::new(new_lines));
+        }
+    }
+
+    /// Recomputes intra-line `word_highlights` on adjacent Removed/Added runs.
+    pub fn recompute_inline_highlights(&mut self, unit: Option<DiffInlineUnit>) {
+        for hunk in &mut self.hunks {
+            let lines = &mut hunk.lines;
+            for line in lines.iter_mut() {
+                line.word_highlights.clear();
+            }
+            let Some(unit) = unit else {
+                continue;
+            };
+            let mut ix = 0usize;
+            while ix < lines.len() {
+                let rem_start = ix;
+                while ix < lines.len() && lines[ix].kind == LineKind::Removed {
+                    ix += 1;
+                }
+                let rem_end = ix;
+                let add_start = ix;
+                while ix < lines.len() && lines[ix].kind == LineKind::Added {
+                    ix += 1;
+                }
+                let add_end = ix;
+                if rem_start == rem_end || add_start == add_end {
+                    if rem_start == ix {
+                        ix += 1;
+                    }
+                    continue;
+                }
+                let pairs = (rem_end - rem_start).min(add_end - add_start);
+                for offset in 0..pairs {
+                    let old_text = lines[rem_start + offset].text.clone();
+                    let new_text = lines[add_start + offset].text.clone();
+                    let (old_hi, new_hi) = compute_inline_pair_diff(&old_text, &new_text, unit);
+                    lines[rem_start + offset].word_highlights = old_hi;
+                    lines[add_start + offset].word_highlights = new_hi;
+                }
+            }
+        }
+    }
     pub fn from_file_diff(diff: &FileDiff) -> Self {
         let path = diff.path.to_string_lossy().into_owned();
         let old_path = diff
@@ -217,6 +415,9 @@ impl DiffDocumentFile {
             full_old_lines: None,
             full_new_lines: None,
             expanded_gaps: HashMap::new(),
+            conflicts: Vec::new(),
+            raw_conflict_text: None,
+            language: None,
         }
     }
 
@@ -425,6 +626,12 @@ pub struct DiffDocument {
     files: Vec<DiffDocumentFile>,
 }
 
+impl From<Vec<DiffDocumentFile>> for DiffDocument {
+    fn from(files: Vec<DiffDocumentFile>) -> Self {
+        Self::new(files)
+    }
+}
+
 impl DiffDocument {
     pub fn new(files: Vec<DiffDocumentFile>) -> Self {
         Self { files }
@@ -503,217 +710,6 @@ impl DiffDocument {
             .get_mut(file_ix)
             .is_some_and(|f| f.inject_expanded_gap(gap_ix, lines))
     }
-}
-
-fn all_lines_added(hunks: &[DiffHunk]) -> bool {
-    !hunks.is_empty()
-        && hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .all(|l| l.kind == LineKind::Added)
-}
-
-fn all_lines_removed(hunks: &[DiffHunk]) -> bool {
-    !hunks.is_empty()
-        && hunks
-            .iter()
-            .flat_map(|h| h.lines.iter())
-            .all(|l| l.kind == LineKind::Removed)
-}
-
-fn strip_prefix_path(raw: &str) -> String {
-    let trimmed = raw.trim().split('\t').next().unwrap_or("").trim();
-    if trimmed == "/dev/null" {
-        return String::new();
-    }
-    trimmed
-        .strip_prefix("a/")
-        .or_else(|| trimmed.strip_prefix("b/"))
-        .unwrap_or(trimmed)
-        .to_owned()
-}
-
-pub fn parse_hunk_header(header: &str) -> Option<(usize, usize, usize, usize)> {
-    let rest = header.strip_prefix("@@ ")?;
-    let mut parts = rest.split_whitespace();
-    let old_part = parts.next()?.strip_prefix('-')?;
-    let new_part = parts.next()?.strip_prefix('+')?;
-    let parse_pair = |spec: &str| -> Option<(usize, usize)> {
-        if let Some((s, c)) = spec.split_once(',') {
-            Some((s.parse().ok()?, c.parse().ok()?))
-        } else {
-            Some((spec.parse().ok()?, 1))
-        }
-    };
-    let (old_start, old_count) = parse_pair(old_part)?;
-    let (new_start, new_count) = parse_pair(new_part)?;
-    Some((old_start, old_count, new_start, new_count))
-}
-
-/// Parses a single-file or multi-file unified Git diff patch into [`DiffDocumentFile`]s.
-pub fn parse_unified_patch(patch: &str) -> Vec<DiffDocumentFile> {
-    let mut files: Vec<DiffDocumentFile> = Vec::new();
-    let mut current: Option<DiffDocumentFile> = None;
-    let mut in_hunk = false;
-    let mut old_line = 0usize;
-    let mut new_line = 0usize;
-
-    let finish_file = |current: &mut Option<DiffDocumentFile>, out: &mut Vec<DiffDocumentFile>| {
-        if let Some(file) = current.take()
-            && !file.path.is_empty()
-        {
-            out.push(file);
-        }
-    };
-
-    for raw in patch.lines() {
-        let line = raw.trim_end_matches('\r');
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            finish_file(&mut current, &mut files);
-            in_hunk = false;
-            let mut parts = rest.split_whitespace();
-            let a_path = parts.next().map(strip_prefix_path).unwrap_or_default();
-            let b_path = parts.next().map(strip_prefix_path).unwrap_or_default();
-            let path = if !b_path.is_empty() { b_path } else { a_path };
-            current = Some(DiffDocumentFile {
-                path,
-                old_path: None,
-                status: DiffFileStatus::Modified,
-                added: 0,
-                removed: 0,
-                is_binary: false,
-                is_large: false,
-                size_bytes: 0,
-                hunks: Vec::new(),
-                viewed: false,
-                collapsed: false,
-                full_old_lines: None,
-                full_new_lines: None,
-                expanded_gaps: HashMap::new(),
-            });
-            continue;
-        }
-        let file = current.get_or_insert_with(|| DiffDocumentFile {
-            path: String::new(),
-            old_path: None,
-            status: DiffFileStatus::Modified,
-            added: 0,
-            removed: 0,
-            is_binary: false,
-            is_large: false,
-            size_bytes: 0,
-            hunks: Vec::new(),
-            viewed: false,
-            collapsed: false,
-            full_old_lines: None,
-            full_new_lines: None,
-            expanded_gaps: HashMap::new(),
-        });
-
-        if !in_hunk {
-            if line.starts_with("new file mode") {
-                file.status = DiffFileStatus::Added;
-                continue;
-            }
-            if line.starts_with("deleted file mode") {
-                file.status = DiffFileStatus::Deleted;
-                continue;
-            }
-            if let Some(from) = line.strip_prefix("rename from ") {
-                file.status = DiffFileStatus::Renamed;
-                file.old_path = Some(from.trim().to_owned());
-                continue;
-            }
-            if let Some(to) = line.strip_prefix("rename to ") {
-                file.status = DiffFileStatus::Renamed;
-                file.path = to.trim().to_owned();
-                continue;
-            }
-            if line.starts_with("Binary files ") || line == "GIT binary patch" {
-                file.is_binary = true;
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("--- ") {
-                let p = strip_prefix_path(rest);
-                if p.is_empty() {
-                    file.status = DiffFileStatus::Added;
-                } else if file.path.is_empty() {
-                    file.path = p;
-                }
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("+++ ") {
-                let p = strip_prefix_path(rest);
-                if p.is_empty() {
-                    file.status = DiffFileStatus::Deleted;
-                } else {
-                    file.path = p;
-                }
-                continue;
-            }
-        }
-
-        if let Some((os, oc, ns, nc)) = parse_hunk_header(line) {
-            in_hunk = true;
-            old_line = os;
-            new_line = ns;
-            file.hunks.push(DiffHunk {
-                old_start: os,
-                old_count: oc,
-                new_start: ns,
-                new_count: nc,
-                header: line.to_owned(),
-                lines: Vec::new(),
-            });
-            continue;
-        }
-
-        if !in_hunk {
-            continue;
-        }
-        if line.starts_with('\\') {
-            continue;
-        }
-        let Some(hunk) = file.hunks.last_mut() else {
-            continue;
-        };
-        if let Some(text) = line.strip_prefix(' ') {
-            hunk.lines.push(DiffSourceLine {
-                kind: LineKind::Context,
-                old_line: Some(old_line),
-                new_line: Some(new_line),
-                text: Arc::from(truncate_display_line(text).as_ref()),
-                word_highlights: SmallVec::new(),
-            });
-            old_line += 1;
-            new_line += 1;
-        } else if let Some(text) = line.strip_prefix('-') {
-            hunk.lines.push(DiffSourceLine {
-                kind: LineKind::Removed,
-                old_line: Some(old_line),
-                new_line: None,
-                text: Arc::from(truncate_display_line(text).as_ref()),
-                word_highlights: SmallVec::new(),
-            });
-            old_line += 1;
-            file.removed += 1;
-        } else if let Some(text) = line.strip_prefix('+') {
-            hunk.lines.push(DiffSourceLine {
-                kind: LineKind::Added,
-                old_line: None,
-                new_line: Some(new_line),
-                text: Arc::from(truncate_display_line(text).as_ref()),
-                word_highlights: SmallVec::new(),
-            });
-            new_line += 1;
-            file.added += 1;
-        } else {
-            in_hunk = false;
-        }
-    }
-
-    finish_file(&mut current, &mut files);
-    files
 }
 
 #[cfg(test)]

@@ -259,7 +259,7 @@ impl AppShell {
             .filter(|pos| {
                 current_path
                     .as_deref()
-                    .is_some_and(|path| pos.path().as_str() == path)
+                    .is_some_and(|path| pos.path() == path)
             })
             .map(|pos| pos.line());
         let focus_handle = self.file_tree_diff.blame_focus_handle.clone();

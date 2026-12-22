@@ -259,8 +259,9 @@ fn unicode_case_insensitive_search_preserves_valid_byte_ranges() {
     assert_eq!(matches.len(), 1);
     let line = files[0]
         .source_lines()
+        .into_iter()
         .find(|(pos, _)| *pos == matches[0].position)
-        .map(|(_, text)| text.as_str())
+        .map(|(_, text)| text)
         .unwrap();
     assert_eq!(&line[matches[0].span.clone()], "中文测试");
 }
@@ -293,9 +294,9 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
         CodePointerCallbacks, DiffViewerCallbacks, DiffViewerProps, render_diff,
     };
     use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState};
+    use crate::ui::native_diff::NativeDiffState as DiffState;
     use gpui_kit::AppContext as _;
     use gpui_kit::component::ActiveTheme as _;
-    use gpui_kit::component::diff::DiffState;
     use gpui_kit::component::input::InputState;
     use gpui_kit::prelude::*;
     use gpui_kit::{
@@ -412,10 +413,8 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                             }),
                             on_mouse_up: Rc::new(move |_, window, cx| {
                                 if code_text_dragging_up.replace(false) {
-                                    diff_state_for_up
-                                        .read(cx)
-                                        .focus_handle(cx)
-                                        .focus(window, cx);
+                                    let handle = diff_state_for_up.read(cx).focus_handle().clone();
+                                    handle.focus(window, cx);
                                 }
                             }),
                             on_context_menu: None,

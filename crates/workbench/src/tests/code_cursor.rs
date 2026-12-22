@@ -1,4 +1,5 @@
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
+use githunk_core::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide};
+use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
 
 use super::*;
 use crate::app::next_diff_cursor_position;
@@ -117,7 +118,7 @@ fn diff_cursor_moves_on_line_click_and_arrow_keys() {
 
         let initial = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
             .expect("clicking diff line sets active code cursor");
-        assert_eq!(initial.path().as_str(), "notes.txt");
+        assert_eq!(initial.path(), "notes.txt");
         assert_eq!(initial.line(), 1);
 
         // Arrow down should advance cursor via CodeCursorDown (overriding Diff ScrollDown).
@@ -143,7 +144,8 @@ fn diff_cursor_moves_on_line_click_and_arrow_keys() {
             app.update(cx, |app, cx| {
                 let state = app.active_diff_state(cx).expect("active diff state");
                 app.set_diff_mode(&state, DiffMode::Split, cx);
-                state.read(cx).focus_handle(cx).focus(window, cx);
+                let handle = state.read(cx).focus_handle().clone();
+                handle.focus(window, cx);
             });
             window.render_frame(cx);
         });
@@ -208,7 +210,7 @@ fn file_preview_cursor_moves_on_click_and_arrow_keys() {
 
         let first = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
             .expect("clicking file preview sets cursor");
-        assert_eq!(first.path().as_str(), "clean.txt");
+        assert_eq!(first.path(), "clean.txt");
         assert_eq!(first.line(), 1);
 
         cx.simulate_keystrokes("down");
@@ -468,11 +470,11 @@ fn diff_cursor_moves_when_clicking_line_row_blank_space() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            // Click to the right of `source` text on the first row (blank space on `line-row`).
+            // Click blank space on the right side of the first row inside `source`.
             let source_bounds =
                 cx.update(|window, _| window.within(("new", 0usize)).find("source").bounds());
             let blank_point = gpui_kit::point(
-                source_bounds.right() + gpui_kit::px(40.0),
+                source_bounds.right() - gpui_kit::px(40.0),
                 source_bounds.center().y,
             );
             cx.simulate_mouse_move(blank_point, None, gpui_kit::Modifiers::default());
@@ -482,7 +484,7 @@ fn diff_cursor_moves_when_clicking_line_row_blank_space() {
 
             let initial = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
                 .expect("clicking blank space on diff line-row sets active code cursor");
-            assert_eq!(initial.path().as_str(), "notes.txt");
+            assert_eq!(initial.path(), "notes.txt");
             assert_eq!(initial.line(), 1);
 
             cx.simulate_keystrokes("down");
@@ -550,7 +552,7 @@ fn file_preview_cursor_moves_when_clicking_line_row_blank_space() {
 
             let second = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
                 .expect("moving to empty line in file preview sets active code cursor");
-            assert_eq!(second.path().as_str(), "short.txt");
+            assert_eq!(second.path(), "short.txt");
             assert_eq!(second.line(), 2);
 
             cx.simulate_keystrokes("down");

@@ -79,13 +79,17 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 "hover add-annotation button should be removed"
             );
 
-            // Record Y-position of line 5 before opening popover.
+            // Record Y-positions of line 3 (anchor) and line 5 before opening inline review card.
+            let line3_y_before = cx
+                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
+                .origin
+                .y;
             let line5_y_before = cx
                 .update(|window, _| window.within(("new", 4usize)).find("source").bounds())
                 .origin
                 .y;
 
-            // Click marker on line 3 to open the unified direct-edit Popover.
+            // Click marker on line 3 to open the unified direct-edit inline review card.
             let marker3 = cx
                 .debug_bounds("review-gutter-marker-mod-3")
                 .expect("marker on line 3");
@@ -93,18 +97,29 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            assert!(cx.debug_bounds("review-popover-content").is_some());
+            let card_bounds = cx
+                .debug_bounds("review-popover-content")
+                .expect("inline review card open");
             assert!(
                 cx.debug_bounds("review-popover-input").is_some(),
                 "opening an existing comment must immediately show the unified editable input"
             );
+            let line3_y_after = cx
+                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
+                .origin
+                .y;
             let line5_y_after = cx
                 .update(|window, _| window.within(("new", 4usize)).find("source").bounds())
                 .origin
                 .y;
             assert_eq!(
-                line5_y_before, line5_y_after,
-                "opening floating review popover must not shift code lines vertically"
+                line3_y_before, line3_y_after,
+                "opening inline review card must not shift lines at or above the anchor"
+            );
+            assert!(
+                line5_y_after > line5_y_before
+                    && line5_y_after >= card_bounds.bottom() - gpui_kit::px(2.0),
+                "inline review card ({card_bounds:?}) must flow between line 3 and line 5 (before={line5_y_before:?}, after={line5_y_after:?})"
             );
 
             let comment_id = with_app(cx, |cx| {

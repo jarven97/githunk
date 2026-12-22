@@ -244,7 +244,7 @@ impl AppShell {
             decorations.insert(
                 0,
                 DiffDecoration::new(DiffLineRange::new(
-                    cursor.path().clone(),
+                    cursor.path(),
                     cursor.side(),
                     cursor.line(),
                     cursor.line(),
@@ -575,7 +575,7 @@ impl AppShell {
             decorations.insert(
                 0,
                 DiffDecoration::new(DiffLineRange::new(
-                    cursor.path().clone(),
+                    cursor.path(),
                     cursor.side(),
                     cursor.line(),
                     cursor.line(),
@@ -597,7 +597,7 @@ impl AppShell {
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .as_deref()
-                == Some(pos.path().as_str()))
+                == Some(pos.path()))
             .then_some((conflict_side, pos.line()))
         });
         let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();

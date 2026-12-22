@@ -1,6 +1,6 @@
+use githunk_core::DiffMode;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::{Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, div};

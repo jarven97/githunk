@@ -42,8 +42,8 @@ pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
 };
 pub use diff_overlay::{
-    DiffDecoration, DiffGutterLane, DiffOverlayLayer, FileHeaderActionRenderFn, GutterLaneRenderFn,
-    GutterMarkerRenderFn, InlineWidgetRenderFn,
+    DiffDecoration, DiffGutterLane, DiffOverlayLayer, DiffSpanHighlight, FileHeaderActionRenderFn,
+    GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn,
 };
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
@@ -64,7 +64,7 @@ pub use extensions::{
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use githunk_core::{
     DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffLinePosition, DiffLineRange, DiffMode,
-    DiffSpanHighlight,
+    DiffTextPosition,
 };
 pub use handle::PluginHandle;
 pub use services::{

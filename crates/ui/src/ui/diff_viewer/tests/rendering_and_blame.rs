@@ -1,5 +1,6 @@
+use crate::ui::native_diff::NativeDiffState as DiffState;
+use githunk_core::{DiffDocumentFile as DiffFile, DiffMode};
 use gpui_kit::AppContext;
-use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
 use std::path::Path;
 
 #[test]

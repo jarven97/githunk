@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use githunk_core::{DiffDocumentFile as DiffFile, DiffFileStatus, DiffMode};
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffFileStatus, DiffMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Pixels, Window, div, point, px, size};
 
@@ -131,16 +131,8 @@ pub fn render_viewport_height_observer(
     .into_any_element()
 }
 
-pub fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
-    let last_file = files.last()?;
-    if let Some((pos, _)) = last_file.source_lines().last() {
-        Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
-    } else {
-        Some(DiffAnnotation::file(
-            DIFF_BOTTOM_SPACER_ID,
-            last_file.path().clone(),
-        ))
-    }
+pub fn bottom_spacer_annotation(_files: &[DiffFile]) -> Option<()> {
+    (!_files.is_empty()).then_some(())
 }
 
 pub type BottomSpacerBounds = Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
@@ -344,7 +336,7 @@ pub fn split_bottom_spacer_empty_opposite_side(
     if matches!(
         last_file.status(),
         DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
-    ) || last_file.source_lines().next().is_none()
+    ) || last_file.source_lines().is_empty()
     {
         return None;
     }

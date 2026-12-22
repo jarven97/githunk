@@ -1,5 +1,5 @@
 use crate::BottomPanelTab;
-use gpui_kit::component::diff::DiffMode;
+use githunk_core::DiffMode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(not(target_family = "wasm"))]
 use std::fs;
@@ -129,10 +129,10 @@ impl DiffInlineMode {
         }
     }
 
-    pub fn to_inline_unit(self) -> Option<gpui_kit::component::diff::DiffInlineUnit> {
+    pub fn to_inline_unit(self) -> Option<githunk_core::DiffInlineUnit> {
         match self {
-            Self::Words => Some(gpui_kit::component::diff::DiffInlineUnit::Word),
-            Self::Characters => Some(gpui_kit::component::diff::DiffInlineUnit::Character),
+            Self::Words => Some(githunk_core::DiffInlineUnit::Word),
+            Self::Characters => Some(githunk_core::DiffInlineUnit::Character),
             Self::WholeLines => None,
         }
     }

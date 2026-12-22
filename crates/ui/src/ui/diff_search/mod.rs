@@ -6,11 +6,11 @@ mod tests;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::{
-    DiffDecoration, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-    DiffSpanHighlight,
+use githunk_core::{
+    DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
 };
+use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
+use gpui_kit::component::ThemeColor;
 
 /// Rough half-window of visible lines used to avoid scrolling when the target
 /// match is already near the user's current view (matching VS Code's Cmd/Ctrl+D
@@ -110,7 +110,7 @@ impl SideLinesCache {
             let Some(file) = files.get(file_ix) else {
                 break;
             };
-            let path = file.path().clone();
+            let path = file.path();
             let mut old_line = 0usize;
             let mut new_line = 0usize;
             let mut in_hunk = false;
@@ -129,14 +129,14 @@ impl SideLinesCache {
                 if let Some(content) = line.strip_prefix(' ') {
                     if old_line > 0 {
                         cache.original.push((
-                            DiffLinePosition::new(path.clone(), DiffSide::Original, old_line),
+                            DiffLinePosition::new(path, DiffSide::Original, old_line),
                             content.to_owned(),
                         ));
                         old_line += 1;
                     }
                     if new_line > 0 {
                         cache.modified.push((
-                            DiffLinePosition::new(path.clone(), DiffSide::Modified, new_line),
+                            DiffLinePosition::new(path, DiffSide::Modified, new_line),
                             content.to_owned(),
                         ));
                         new_line += 1;
@@ -144,7 +144,7 @@ impl SideLinesCache {
                 } else if let Some(content) = line.strip_prefix('-') {
                     if old_line > 0 {
                         cache.original.push((
-                            DiffLinePosition::new(path.clone(), DiffSide::Original, old_line),
+                            DiffLinePosition::new(path, DiffSide::Original, old_line),
                             content.to_owned(),
                         ));
                         old_line += 1;
@@ -152,7 +152,7 @@ impl SideLinesCache {
                 } else if let Some(content) = line.strip_prefix('+') {
                     if new_line > 0 {
                         cache.modified.push((
-                            DiffLinePosition::new(path.clone(), DiffSide::Modified, new_line),
+                            DiffLinePosition::new(path, DiffSide::Modified, new_line),
                             content.to_owned(),
                         ));
                         new_line += 1;
@@ -822,7 +822,7 @@ impl DiffSearchState {
                 if is_cursor {
                     decorations.push(
                         DiffDecoration::new(DiffLineRange::new(
-                            m.position.path().clone(),
+                            m.position.path(),
                             m.position.side(),
                             m.position.line(),
                             m.position.line(),
@@ -855,7 +855,7 @@ impl DiffSearchState {
                     if is_active {
                         decorations.push(
                             DiffDecoration::new(DiffLineRange::new(
-                                m.position.path().clone(),
+                                m.position.path(),
                                 m.position.side(),
                                 m.position.line(),
                                 m.position.line(),

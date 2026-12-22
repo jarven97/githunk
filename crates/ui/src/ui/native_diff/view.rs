@@ -1,22 +1,25 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
-use githunk_core::{DiffLinePosition, DiffMode, DiffSpanHighlight, DisplayRowKind};
-use githunk_plugin_api::{DiffDecoration, DiffOverlayLayer};
+use githunk_core::{DiffMode, DisplayRowKind};
+use githunk_plugin_api::{DiffDecoration, DiffOverlayLayer, DiffSpanHighlight};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ElementId, Entity, MouseButton, ScrollDelta, Window, div, list, px, relative, rems,
+    App, Bounds, ElementId, Entity, MouseButton, Pixels, ScrollDelta, Window, canvas, div, list,
+    px, relative, rems,
 };
 
 use super::highlight::file_line_syntax_spans;
 use super::line_render::{
     ExpandContextCallback, FileViewedCallback, GutterAddCommentCallback, HunkActionRenderFn,
-    LineClickCallback, NativeDiffRowContext, SearchByLineMap, SyntaxByLineMap,
-    render_collapsed_context, render_file_header, render_hunk_header, render_inline_widget_row,
-    render_notice_row, render_split_line, render_unified_line,
+    LineClickCallback, LineHoverCallback, NativeDiffRowContext, SearchByLineMap,
+    SplitRatioChangeCallback, SyntaxByLineMap, TextHoverCallback, render_collapsed_context,
+    render_file_header, render_hunk_header, render_inline_widget_row, render_notice_row,
+    render_split_line, render_unified_line,
 };
 use super::state::NativeDiffState;
 
@@ -34,6 +37,9 @@ pub struct NativeDiff {
     show_add_comment_gutter: bool,
     render_hunk_actions: Option<HunkActionRenderFn>,
     on_line_click: Option<LineClickCallback>,
+    on_line_hover: Option<LineHoverCallback>,
+    on_text_hover: Option<TextHoverCallback>,
+    on_split_ratio_change: Option<SplitRatioChangeCallback>,
     on_expand_context: Option<ExpandContextCallback>,
     on_gutter_add_comment: Option<GutterAddCommentCallback>,
     on_file_viewed_toggle: Option<FileViewedCallback>,
@@ -49,6 +55,9 @@ impl NativeDiff {
             show_add_comment_gutter: false,
             render_hunk_actions: None,
             on_line_click: None,
+            on_line_hover: None,
+            on_text_hover: None,
+            on_split_ratio_change: None,
             on_expand_context: None,
             on_gutter_add_comment: None,
             on_file_viewed_toggle: None,
@@ -85,6 +94,21 @@ impl NativeDiff {
         self
     }
 
+    pub fn on_line_hover(mut self, callback: LineHoverCallback) -> Self {
+        self.on_line_hover = Some(callback);
+        self
+    }
+
+    pub fn on_text_hover(mut self, callback: TextHoverCallback) -> Self {
+        self.on_text_hover = Some(callback);
+        self
+    }
+
+    pub fn on_split_ratio_change(mut self, callback: SplitRatioChangeCallback) -> Self {
+        self.on_split_ratio_change = Some(callback);
+        self
+    }
+
     pub fn on_expand_context(mut self, callback: ExpandContextCallback) -> Self {
         self.on_expand_context = Some(callback);
         self
@@ -108,7 +132,6 @@ impl RenderOnce for NativeDiff {
             .as_ref()
             .map(|o| o.inline_anchors.as_slice())
             .unwrap_or(&[]);
-        // Sync inline anchors only when changed (no unconditional notify/reset).
         self.state.update(cx, |s, _| {
             s.sync_inline_anchors(anchors);
         });
@@ -130,6 +153,8 @@ impl RenderOnce for NativeDiff {
             hovered_line,
             selection,
             cursor,
+            focus_handle,
+            custom_highlighter,
             sticky_info,
             files_snapshot,
         ) = {
@@ -157,6 +182,8 @@ impl RenderOnce for NativeDiff {
                 s.hovered_line().cloned(),
                 s.selection().cloned(),
                 s.cursor().cloned(),
+                s.focus_handle().clone(),
+                s.custom_highlighter().cloned(),
                 sticky_info,
                 s.files().to_vec(),
             )
@@ -179,10 +206,11 @@ impl RenderOnce for NativeDiff {
 
         let mut search_by_line: SearchByLineMap = HashMap::new();
         for h in &self.span_highlights {
+            let pos = h.position();
             search_by_line
-                .entry((h.path().to_owned(), h.side(), h.line()))
+                .entry((pos.path().to_owned(), pos.side(), pos.line()))
                 .or_default()
-                .push((h.byte_range().clone(), h.is_active()));
+                .push((h.span().clone(), h.background(), h.is_active()));
         }
 
         let mut syntax_by_file_line: SyntaxByLineMap = HashMap::new();
@@ -195,8 +223,37 @@ impl RenderOnce for NativeDiff {
                 continue;
             }
             let texts: Vec<&str> = src.iter().map(|(_, t)| *t).collect();
-            let spans =
-                file_line_syntax_spans(&file.path, Path::new(&file.path), &texts, &hl_theme_arc);
+            let spans = if let Some(custom) = custom_highlighter.as_ref() {
+                let lang =
+                    crate::ui::language::detect_language(Path::new(&file.path)).unwrap_or_default();
+                let mut full = String::new();
+                let mut ranges = Vec::with_capacity(texts.len());
+                for t in &texts {
+                    let s = full.len();
+                    full.push_str(t);
+                    ranges.push(s..full.len());
+                    full.push('\n');
+                }
+                let raw = custom(&lang, &full);
+                ranges
+                    .into_iter()
+                    .zip(texts.iter())
+                    .map(|(r, t)| {
+                        let start = r.start;
+                        let len = t.len();
+                        raw.iter()
+                            .filter_map(|(sr, st)| {
+                                let lo = sr.start.saturating_sub(start);
+                                let hi = sr.end.saturating_sub(start);
+                                (sr.start < r.end && sr.end > start && lo < hi && hi <= len)
+                                    .then_some((lo..hi, *st))
+                            })
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                file_line_syntax_spans(&file.path, Path::new(&file.path), &texts, &hl_theme_arc)
+            };
             for ((pos, _), line_spans) in src.into_iter().zip(spans) {
                 if !line_spans.is_empty() {
                     syntax_by_file_line
@@ -204,6 +261,20 @@ impl RenderOnce for NativeDiff {
                 }
             }
         }
+
+        // Precompute sequential 0-based line indices for unified `("line", seq_ix)` selectors.
+        let mut seq_indices: Vec<usize> = vec![0; projected.rows.len()];
+        let mut next_seq = 0usize;
+        for (ix, row) in projected.rows.iter().enumerate() {
+            if matches!(
+                row.kind,
+                DisplayRowKind::UnifiedLine { .. } | DisplayRowKind::SplitLine { .. }
+            ) {
+                seq_indices[ix] = next_seq;
+                next_seq += 1;
+            }
+        }
+        let seq_indices = Rc::new(seq_indices);
 
         let row_ctx = Rc::new(NativeDiffRowContext {
             state: self.state.clone(),
@@ -227,6 +298,8 @@ impl RenderOnce for NativeDiff {
             on_expand_context: self.on_expand_context,
             on_file_viewed_toggle: self.on_file_viewed_toggle,
             on_line_click: self.on_line_click,
+            on_line_hover: self.on_line_hover.clone(),
+            on_text_hover: self.on_text_hover,
             decorations: Rc::new(decorations),
             search_by_line: Rc::new(search_by_line),
             syntax_by_file_line: Rc::new(syntax_by_file_line),
@@ -269,6 +342,7 @@ impl RenderOnce for NativeDiff {
             let Some(file) = files_for_list.get(row.file_ix) else {
                 return div().into_any_element();
             };
+            let seq_ix = seq_indices[ix];
             match &row.kind {
                 DisplayRowKind::FileHeader {
                     path,
@@ -326,6 +400,7 @@ impl RenderOnce for NativeDiff {
                     ..
                 } => render_unified_line(
                     &row.key,
+                    seq_ix,
                     file,
                     *kind,
                     *old_line,
@@ -362,14 +437,36 @@ impl RenderOnce for NativeDiff {
         })
         .size_full();
 
+        let split_bounds = Rc::new(Cell::new(Bounds::default()));
+        let split_bounds_canvas = Rc::clone(&split_bounds);
+        let split_bounds_move = Rc::clone(&split_bounds);
+        let split_bounds_up = Rc::clone(&split_bounds);
+        let ratio_from_bounds = |x: Pixels, bounds: Bounds<Pixels>| {
+            let width = f32::from(bounds.size.width);
+            if width <= 1.0 {
+                None
+            } else {
+                Some(super::state::sanitize_split_ratio(
+                    f32::from(x - bounds.left()) / width,
+                ))
+            }
+        };
+
         let state_wheel = self.state.clone();
         let state_up = self.state.clone();
+        let state_root_move = self.state.clone();
         let on_gutter_add = self.on_gutter_add_comment;
         let state_divider = self.state.clone();
-        let state_divider_flag = self.state.clone();
+        let on_split_change = self.on_split_ratio_change.clone();
+        let on_split_move = self.on_split_ratio_change.clone();
+        let on_split_up = self.on_split_ratio_change;
+        let on_hover_exit = self.on_line_hover;
+        let state_hover_exit = self.state.clone();
 
         div()
             .id("native-diff-root")
+            .key_context("Diff")
+            .track_focus(&focus_handle)
             .relative()
             .flex()
             .flex_col()
@@ -378,6 +475,14 @@ impl RenderOnce for NativeDiff {
             .min_w_0()
             .bg(colors.background)
             .text_color(colors.foreground)
+            .on_hover(move |hovered, window, cx| {
+                if !*hovered {
+                    state_hover_exit.update(cx, |s, cx| s.set_hovered_line(None, cx));
+                    if let Some(cb) = on_hover_exit.as_ref() {
+                        cb(None, window, cx);
+                    }
+                }
+            })
             .on_scroll(move |event, _, cx| {
                 let delta = match event.delta {
                     ScrollDelta::Pixels(p) => p,
@@ -400,12 +505,44 @@ impl RenderOnce for NativeDiff {
                     });
                 }
             })
-            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                let finished = state_up.update(cx, |s, cx| {
+            .on_mouse_move(move |event, window, cx| {
+                if mode == DiffMode::Split
+                    && event.pressed_button == Some(MouseButton::Left)
+                    && state_root_move.read(cx).is_split_divider_dragging()
+                    && let Some(next) = ratio_from_bounds(event.position.x, split_bounds_move.get())
+                {
+                    state_root_move.update(cx, |s, cx| {
+                        s.set_split_ratio(next, cx);
+                    });
+                    if let Some(cb) = on_split_move.as_ref() {
+                        cb(next, false, window, cx);
+                    }
+                }
+            })
+            .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                let (finished, was_splitting, ratio) = state_up.update(cx, |s, cx| {
+                    let was_splitting = s.is_split_divider_dragging();
+                    s.set_split_divider_dragging(false);
+                    let ratio = if was_splitting {
+                        if let Some(next) =
+                            ratio_from_bounds(event.position.x, split_bounds_up.get())
+                        {
+                            s.set_split_ratio(next, cx);
+                            next
+                        } else {
+                            s.split_ratio()
+                        }
+                    } else {
+                        s.split_ratio()
+                    };
                     let gutter = s.finish_gutter_drag(cx);
+                    s.finish_line_number_drag(cx);
                     s.finish_text_drag(cx);
-                    gutter
+                    (gutter, was_splitting, ratio)
                 });
+                if was_splitting && let Some(cb) = on_split_up.as_ref() {
+                    cb(ratio, true, window, cx);
+                }
                 if let (Some(range), Some(cb)) = (finished, on_gutter_add.as_ref()) {
                     cb(range, window, cx);
                 }
@@ -417,12 +554,23 @@ impl RenderOnce for NativeDiff {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                split_bounds_canvas.set(bounds);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(list_el)
                     .child(Scrollbar::vertical(&list_state))
                     .when(mode == DiffMode::Split, |container| {
                         container.child(
                             div()
                                 .id("native-diff-split-divider")
+                                .debug_selector(|| "diff-split-divider".into())
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
@@ -430,16 +578,21 @@ impl RenderOnce for NativeDiff {
                                 .ml(px(-4.0))
                                 .w(px(8.0))
                                 .cursor_col_resize()
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                                     cx.stop_propagation();
-                                    let _ = state_divider_flag;
-                                })
-                                .on_mouse_move(move |event, window, cx| {
-                                    if event.pressed_button == Some(MouseButton::Left) {
-                                        let width = f32::from(window.bounds().size.width).max(1.0);
-                                        let next = f32::from(event.position.x) / width;
+                                    if event.click_count >= 2 {
+                                        let default_ratio =
+                                            crate::settings::DEFAULT_DIFF_SPLIT_RATIO;
                                         state_divider.update(cx, |s, cx| {
-                                            s.set_split_ratio(next, cx);
+                                            s.set_split_divider_dragging(false);
+                                            s.set_split_ratio(default_ratio, cx);
+                                        });
+                                        if let Some(cb) = on_split_change.as_ref() {
+                                            cb(default_ratio, true, window, cx);
+                                        }
+                                    } else {
+                                        state_divider.update(cx, |s, _| {
+                                            s.set_split_divider_dragging(true);
                                         });
                                     }
                                 }),
@@ -448,6 +601,3 @@ impl RenderOnce for NativeDiff {
             )
     }
 }
-
-#[allow(dead_code)]
-fn _unused_pos_check(_: &DiffLinePosition) {}

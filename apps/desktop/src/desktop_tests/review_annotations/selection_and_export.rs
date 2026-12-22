@@ -33,17 +33,13 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            let expected_range = gpui_kit::component::diff::DiffLineRange::new(
-                "src/app.rs",
-                DiffSide::Modified,
-                2,
-                4,
-            );
+            let expected_range =
+                githunk_core::DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 4);
             with_app(cx, |cx| {
                 let app = app.read(cx);
                 let state_text = app
                     .peek_active_diff_state(cx)
-                    .map(|s| s.read(cx).selected_text(cx));
+                    .map(|s| s.read(cx).selected_text());
                 assert_eq!(
                     app.active_code_selection_range(cx),
                     Some(expected_range.clone()),
@@ -95,11 +91,7 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             assert!(cx.debug_bounds("review-popover-compose-target").is_some());
             assert!(cx.debug_bounds("review-popover-input").is_some());
             with_app(cx, |cx| {
-                let pos = githunk_plugin_api::DiffLinePosition::new(
-                    "src/app.rs",
-                    githunk_plugin_api::DiffSide::Modified,
-                    3,
-                );
+                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
                 let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 let ann: Vec<_> = comments
                     .iter()

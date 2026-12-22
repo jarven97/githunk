@@ -1,28 +1,19 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::diff::{
-    Diff, DiffFileStatus, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffMode, DiffSide,
-};
-use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Disableable, Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, MouseButton, div, point, px, relative, size};
+use gpui_kit::{AnyElement, App, ElementId, MouseButton, div};
 
 use crate::ui::image_viewer::render_image_diff_view;
+use crate::ui::native_diff::{HunkActionRenderFn, NativeDiff};
 
 use super::DiffViewFlags;
 use super::blame::render_idea_blame_container;
-use super::interaction::{
-    SplitDividerDrag, selection_auto_scroll, split_divider_overlay, split_divider_pill_appearance,
-};
-use super::markdown::render_markdown_preview;
-
-use super::overview::render_diff_overview_strip;
+use super::overview::{cached_parsed_single_file_patch, render_diff_overview_strip};
 use super::submodule::render_submodule_diff;
-use super::types::{DiffViewerCallbacks, DiffViewerProps, SplitEmptySide, split_empty_side};
-use super::viewport::{
-    DIFF_BOTTOM_SPACER_ID, bottom_spacer_annotation, new_bottom_spacer_bounds,
-    render_bottom_spacer, render_bottom_spacer_border_mask,
-    split_bottom_spacer_empty_opposite_side,
-};
+use super::types::{DiffViewerCallbacks, DiffViewerProps};
 
 pub(super) fn render_diff_content(
     props: DiffViewerProps,
@@ -35,6 +26,9 @@ pub(super) fn render_diff_content(
         selected_path,
         has_diff,
         error,
+        is_worktree,
+        has_change,
+        change_is_staged,
         diff_state,
         busy,
         submodule,
@@ -44,9 +38,8 @@ pub(super) fn render_diff_content(
         markdown_before,
         patch,
         overview_patch,
-        split_ratio,
         span_highlights,
-        mut decorations,
+        decorations,
         search_overlays,
         image_view,
         annotations: annotation_layer,
@@ -54,8 +47,8 @@ pub(super) fn render_diff_content(
         conflict,
         ..
     } = props;
-    let mode = flags.mode;
     let is_submodule_conflict = flags.is_submodule_conflict;
+    let is_conflict_view = flags.is_conflict_view;
     let showing_structured_conflict = flags.showing_structured_conflict;
     let showing_markdown_preview = flags.showing_markdown_preview;
     let showing_image_visual = flags.showing_image_visual;
@@ -77,7 +70,7 @@ pub(super) fn render_diff_content(
             div().into_any_element()
         }
     } else if showing_markdown_preview {
-        render_markdown_preview(
+        render_markdown_preview_wrap(
             markdown_before.as_ref(),
             markdown_preview.as_ref(),
             callbacks.on_request_redraw.clone(),
@@ -129,9 +122,9 @@ pub(super) fn render_diff_content(
             cx,
         )
     } else if has_diff {
-        let show_file_headers = diff_state.read(cx).files().len() > 1;
         let on_text_hover = callbacks.on_text_hover.clone();
         let on_line_click = callbacks.on_line_click.clone();
+        let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
         let pointer = callbacks.pointer.clone();
         let active_patch = overview_patch
             .as_deref()
@@ -139,106 +132,103 @@ pub(super) fn render_diff_content(
             .map(String::as_str);
         let overview_strip = active_patch
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
-        let split_has_center_divider = mode == DiffMode::Split
-            && diff_state.read(cx).files().last().is_some_and(|file| {
-                !matches!(
-                    file.status(),
-                    DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
-                )
-            });
-        let empty_side = (!show_file_headers)
-            .then(|| split_empty_side(mode, diff_state.read(cx).files()))
-            .flatten();
-        let bottom_spacer_opposite_empty_side = empty_side
-            .is_none()
-            .then(|| {
-                split_bottom_spacer_empty_opposite_side(
-                    mode,
-                    diff_state.read(cx).files(),
-                    active_patch,
-                )
-            })
-            .flatten();
-        let mut diff_element = Diff::new(&diff_state)
-            .size_full()
-            .border_0()
-            .horizontal_scrollbar_mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
-            .text_cursor(gpui_kit::CursorStyle::IBeam)
-            .split_ratio(split_ratio)
-            .header_visible(show_file_headers)
-            .hunk_separator(DiffHunkSeparator::LineInfo)
-            .span_highlights(span_highlights);
 
-        if let Some(layer) = annotation_layer {
-            decorations.extend(
-                layer
-                    .decorations
-                    .iter()
-                    .map(super::kit_adapter::to_kit_decoration),
-            );
-            let mut markers: Vec<DiffGutterMarker> = layer
-                .marker_positions
-                .iter()
-                .map(|pos| {
-                    let side_tag = match pos.side() {
-                        githunk_core::DiffSide::Original => "orig",
-                        githunk_core::DiffSide::Modified => "mod",
-                    };
-                    let id = ElementId::Name(
-                        format!(
-                            "diff-gutter-marker:{}:{side_tag}:{}",
-                            pos.path(),
-                            pos.line()
-                        )
-                        .into(),
-                    );
-                    DiffGutterMarker::new(id, super::kit_adapter::to_kit_pos(pos))
-                })
-                .collect();
-            // Reserve a constant marker lane width throughout annotation mode so
-            // opening the first comment composer never shifts code horizontally.
-            markers.push(DiffGutterMarker::new(
-                "__annotation-lane-reserve",
-                DiffLinePosition::new("", DiffSide::Modified, 1),
-            ));
-            let render_marker = layer.render_gutter_marker;
-            diff_element = diff_element.gutter_markers(markers).render_gutter_marker(
-                move |marker, window, cx| {
-                    let row_height =
-                        window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
-                    let domain_pos = super::kit_adapter::from_kit_pos(marker.position());
-                    (render_marker)(&domain_pos, row_height, cx)
-                        .unwrap_or_else(|| div().into_any_element())
-                },
-            );
-        }
-
-        let mut annotations = Vec::new();
-        if let Some(spacer) = bottom_spacer_annotation(diff_state.read(cx).files()) {
-            annotations.push(spacer);
-        }
-        diff_element = diff_element.decorations(decorations);
-
-        let spacer_bounds = new_bottom_spacer_bounds();
-        if !annotations.is_empty() {
-            let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
-            let spacer_bounds_for_ann = spacer_bounds.clone();
-            diff_element = diff_element.annotations(annotations).render_annotation(
-                move |annotation, window, cx| {
-                    if annotation.id() == &spacer_id {
-                        return render_bottom_spacer(
-                            "diff",
-                            cx.theme().colors.background,
-                            spacer_bounds_for_ann.clone(),
-                            window,
-                            cx,
-                        );
+        let mut diff_element = NativeDiff::new(&diff_state)
+            .overlay(annotation_layer)
+            .span_highlights(span_highlights)
+            .decorations(decorations)
+            .show_add_comment_gutter(false)
+            .on_text_hover(Rc::new(move |pos, window, cx| {
+                if let Some(pos) = pos {
+                    on_text_hover(pos, window, cx);
+                }
+            }))
+            .on_line_hover({
+                let on_line_hover = pointer.on_line_hover.clone();
+                let on_hover_exit = pointer.on_hover_exit.clone();
+                Rc::new(move |pos, window, cx| {
+                    if pos.is_some() {
+                        on_line_hover(pos, window, cx);
+                    } else {
+                        on_hover_exit(window, cx);
                     }
-                    div().into_any_element()
-                },
-            );
+                })
+            })
+            .on_line_click(Rc::new(move |pos, window, cx| {
+                on_line_click(pos, window, cx);
+            }))
+            .on_split_ratio_change(Rc::new(move |ratio, committed, window, cx| {
+                on_set_split_ratio(ratio, committed, window, cx);
+            }));
+
+        if is_worktree
+            && has_change
+            && !is_conflict_view
+            && let Some(patch_str) = patch.as_deref()
+            && let Some(parsed) = cached_parsed_single_file_patch(patch_str)
+        {
+            let on_stage = callbacks.on_stage_patch.clone();
+            let on_unstage = callbacks.on_unstage_patch.clone();
+            let on_discard = callbacks.on_discard_patch.clone();
+            let renderer: HunkActionRenderFn = Rc::new(move |_file_ix, hunk_ix, _window, _cx| {
+                if hunk_ix >= parsed.hunks.len() {
+                    return None;
+                }
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                if change_is_staged {
+                    let hunk_patch = githunk_core::build_hunk_patch(&parsed, hunk_ix)?;
+                    let cb = on_unstage.clone();
+                    Some(
+                        row.child(
+                            Button::new(ElementId::Name(format!("nd-unstage-h-{hunk_ix}").into()))
+                                .label(crate::t!("diff.unstage_hunk").to_string())
+                                .ghost()
+                                .xsmall()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    cb(hunk_patch.clone(), window, cx);
+                                }),
+                        )
+                        .into_any_element(),
+                    )
+                } else {
+                    let stage_patch = githunk_core::build_hunk_patch(&parsed, hunk_ix)?;
+                    let discard_patch = stage_patch.clone();
+                    let cb_stage = on_stage.clone();
+                    let cb_discard = on_discard.clone();
+                    Some(
+                        row.child(
+                            Button::new(ElementId::Name(format!("nd-discard-h-{hunk_ix}").into()))
+                                .label(crate::t!("diff.discard_hunk").to_string())
+                                .ghost()
+                                .xsmall()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    cb_discard(discard_patch.clone(), window, cx);
+                                }),
+                        )
+                        .child(
+                            Button::new(ElementId::Name(format!("nd-stage-h-{hunk_ix}").into()))
+                                .label(crate::t!("diff.stage_hunk").to_string())
+                                .ghost()
+                                .xsmall()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    cb_stage(stage_patch.clone(), window, cx);
+                                }),
+                        )
+                        .into_any_element(),
+                    )
+                }
+            });
+            diff_element = diff_element.render_hunk_actions(renderer);
         }
-        let on_line_hover = pointer.on_line_hover.clone();
+
         let on_hover_exit = pointer.on_hover_exit.clone();
         let on_mouse_down = pointer.on_mouse_down.clone();
         let on_mouse_up = pointer.on_mouse_up.clone();
@@ -267,110 +257,8 @@ pub(super) fn render_diff_content(
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
                 on_mouse_up_out(false, window, cx);
             })
-            .child(
-                diff_element
-                    .on_text_hover(move |pos, _, window, cx| {
-                        if let Some(pos) = pos {
-                            on_text_hover(pos, window, cx);
-                        }
-                    })
-                    .on_line_hover(move |pos, window, cx| {
-                        on_line_hover(pos, window, cx);
-                    })
-                    .on_line_click(move |pos, _, window, cx| {
-                        on_line_click(pos, window, cx);
-                    }),
-            )
-            .when_some(empty_side, |container, side| {
-                let bg = colors.background;
-                let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
-                container.child(
-                    gpui_kit::canvas(
-                        |_, _, _| {},
-                        move |clip_bounds, _, window, _| {
-                            if clip_bounds.size.width <= px(1.0)
-                                || clip_bounds.size.height <= px(0.0)
-                            {
-                                return;
-                            }
-                            let divider_x =
-                                clip_bounds.left() + clip_bounds.size.width * split_ratio;
-                            let (left, right) = match side {
-                                SplitEmptySide::Left => (
-                                    clip_bounds.left(),
-                                    (divider_x - px(1.0)).max(clip_bounds.left()),
-                                ),
-                                SplitEmptySide::Right => (
-                                    divider_x,
-                                    (clip_bounds.right() - scrollbar_width).max(divider_x),
-                                ),
-                            };
-                            if right > left {
-                                window.paint_quad(gpui_kit::fill(
-                                    Bounds::new(
-                                        point(left, clip_bounds.top()),
-                                        size(right - left, clip_bounds.size.height),
-                                    ),
-                                    bg,
-                                ));
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
-            .child(render_bottom_spacer_border_mask(
-                "diff",
-                spacer_bounds,
-                colors.background,
-                split_has_center_divider.then_some((split_ratio, colors.border)),
-                !show_file_headers && split_has_center_divider,
-                bottom_spacer_opposite_empty_side,
-                callbacks.on_request_redraw.clone(),
-            ))
+            .child(diff_element)
             .children(overview_strip)
-            .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
-            .when(mode == DiffMode::Split, |container| {
-                let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
-                container
-                    .child(
-                        // Span the borderless Diff viewport so the interactive handle
-                        // straddles Diff's built-in split border without painting
-                        // a second resting hairline.
-                        div().absolute().inset_0().child(
-                            div()
-                                .id("diff-split-divider")
-                                .debug_selector(|| "diff-split-divider".into())
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(relative(split_ratio))
-                                .ml(px(-4.5))
-                                .w(px(8.0))
-                                .flex()
-                                .justify_center()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .child(
-                                    gpui_kit::base::resize_handle(
-                                        "diff-split-divider-handle",
-                                        gpui_kit::Axis::Horizontal,
-                                    )
-                                    .with_appearance(split_divider_pill_appearance())
-                                    .on_drag(
-                                        SplitDividerDrag,
-                                        |value, _, _, cx| {
-                                            cx.stop_propagation();
-                                            cx.new(|_| value.clone())
-                                        },
-                                    ),
-                                ),
-                        ),
-                    )
-                    .child(split_divider_overlay(split_ratio, on_set_split_ratio))
-            })
             .children(search_overlays);
         if let Some(build_menu) = on_context_menu {
             use gpui_kit::component::menu::ContextMenuExt as _;
@@ -423,4 +311,13 @@ pub(super) fn render_diff_content(
     };
 
     content
+}
+
+fn render_markdown_preview_wrap(
+    before: Option<&std::sync::Arc<String>>,
+    after: Option<&std::sync::Arc<String>>,
+    on_request_redraw: Option<super::super::RedrawCallback>,
+    colors: ThemeColor,
+) -> AnyElement {
+    super::markdown::render_markdown_preview(before, after, on_request_redraw, colors)
 }

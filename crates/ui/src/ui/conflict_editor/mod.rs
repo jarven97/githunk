@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_core::ConflictStages;
-use gpui_kit::component::diff::DiffSpanHighlight;
+use githunk_plugin_api::DiffSpanHighlight;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AnyElement, ClickEvent, Entity, ScrollHandle, UniformListScrollHandle, Window};
 

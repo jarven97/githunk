@@ -85,10 +85,11 @@ pub use workspace::{
 };
 
 pub use diff_document::{
-    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffHunk, DiffSelection, DiffSourceLine,
-    DiffTextAnchor, DisplayRow, DisplayRowKind, ExpandDirection, ExpandedGap, ProjectedDiff,
-    ProjectionOptions, SplitCell, StyleLayer, extract_selected_text, merge_line_intervals,
-    parse_hunk_header, parse_unified_patch, project_document,
+    DiffConflictBlock, DiffConflictResolution, DiffDocument, DiffDocumentFile, DiffFileStatus,
+    DiffHunk, DiffSelection, DiffSourceLine, DiffTextAnchor, DisplayRow, DisplayRowKind,
+    ExpandDirection, ExpandedGap, ProjectedDiff, ProjectionOptions, SplitCell, StyleLayer,
+    extract_selected_text, merge_line_intervals, parse_conflict_blocks, parse_hunk_header,
+    parse_unified_patch, project_document, resolve_conflict_text,
 };
 pub use diff_engine::{
     BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
@@ -96,7 +97,7 @@ pub use diff_engine::{
 pub use diff_row::{DiffRow, LineKind};
 pub use diff_types::{
     DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffInlineUnit, DiffLinePosition, DiffLineRange,
-    DiffMode, DiffSide, DiffSpanHighlight, extract_code_excerpt_from_full_patch,
+    DiffMode, DiffSide, DiffSpanHighlight, DiffTextPosition, extract_code_excerpt_from_full_patch,
     extract_code_excerpt_from_source_lines,
 };
 pub use graph_layout::{

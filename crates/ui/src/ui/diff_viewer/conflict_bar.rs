@@ -1,6 +1,6 @@
+use githunk_core::{DiffConflictResolution, DiffFileStatus};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffConflictResolution, DiffFileStatus};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
@@ -32,7 +32,7 @@ pub(super) fn render_conflict_bar(
             .first()
             .filter(|file| file.status() == DiffFileStatus::Conflicted);
         let conflict_path_str = conflict_file
-            .map(|file| file.path().clone())
+            .map(|file| file.path().to_owned())
             .unwrap_or_default();
 
         let (total_conflicts, resolved_conflicts, all_resolved, resolved_text) =

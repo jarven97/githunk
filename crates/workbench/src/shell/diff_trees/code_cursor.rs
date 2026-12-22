@@ -93,7 +93,7 @@ impl AppShell {
         }
     }
 
-    pub fn record_diff_text_hover(&mut self, pos: &gpui_kit::component::diff::DiffTextPosition) {
+    pub fn record_diff_text_hover(&mut self, pos: &githunk_core::DiffTextPosition) {
         self.file_tree_diff.hovered_code_line = Some(pos.position().clone());
         if self.file_tree_diff.code_text_dragging {
             self.file_tree_diff.code_text_drag_focus = Some(pos.position().clone());
@@ -151,17 +151,17 @@ impl AppShell {
     ) {
         if std::mem::take(&mut self.file_tree_diff.code_text_dragging) {
             if let Some(range) = self.active_code_selection_range(cx) {
-                let pos =
-                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                let pos = DiffLinePosition::new(range.path(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
                 if let Some(state) = self.active_diff_state(cx) {
-                    state.read(cx).focus_handle(cx).focus(window, cx);
+                    let handle = state.read(cx).focus_handle().clone();
+                    handle.focus(window, cx);
                 }
             } else if released_inside
                 && !self.file_tree_diff.diff_blame_enabled
                 && !self.is_showing_structured_conflict(cx)
                 && let Some(pos) = self.file_tree_diff.hovered_code_line.clone()
-                && Some(pos.path().as_str()) == self.active_code_file_path(cx).as_deref()
+                && Some(pos.path()) == self.active_code_file_path(cx).as_deref()
             {
                 self.record_diff_line_click(&pos, window, cx);
             }
@@ -177,14 +177,14 @@ impl AppShell {
         let diff_state = self.peek_active_diff_state(cx)?;
         let state = diff_state.read(cx);
         let selected_lines = state.selected_lines();
-        let selected_text = state.selected_text(cx);
+        let selected_text = state.selected_text();
         let files = state.files();
         let drag_endpoints = self
             .file_tree_diff
             .code_text_drag_anchor
             .as_ref()
             .zip(self.file_tree_diff.code_text_drag_focus.as_ref())
-            .filter(|(a, b)| a.path().as_str() == active_path && b.path().as_str() == active_path);
+            .filter(|(a, b)| a.path() == active_path && b.path() == active_path);
         type DiffSideLinesSlice<'a> = (
             &'a [(DiffLinePosition, String)],
             &'a [(DiffLinePosition, String)],
@@ -211,12 +211,12 @@ impl AppShell {
             .diff_search
             .last_pointer_pos
             .as_ref()
-            .filter(|(pos, _)| pos.path().as_str() == active_path)
+            .filter(|(pos, _)| pos.path() == active_path)
             .map(|(pos, _)| pos.side())
             .unwrap_or(self.search_inputs.diff_search.active_side);
         let cursor_hint = self
             .active_code_cursor(cx)
-            .filter(|c| c.path().as_str() == active_path);
+            .filter(|c| c.path() == active_path);
         resolve_code_selection_range(
             &active_path,
             selected_lines,
@@ -286,13 +286,11 @@ impl AppShell {
                 self.file_tree_diff.code_text_drag_focus = None;
             }
             DiffEvent::SelectionChanged(Some(range)) => {
-                let pos =
-                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                let pos = DiffLinePosition::new(range.path(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
             }
             DiffEvent::SelectionEnded(range) => {
-                let pos =
-                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                let pos = DiffLinePosition::new(range.path(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
                 self.file_tree_diff.diff_line_drag_active = false;
             }
@@ -349,7 +347,7 @@ impl AppShell {
             };
             let current_line = self
                 .active_code_cursor(cx)
-                .filter(|pos| pos.path().as_str() == path)
+                .filter(|pos| pos.path() == path)
                 .or_else(|| self.file_tree_diff.blame_expanded_line.clone())
                 .map(|pos| pos.line());
             let next_line = match current_line {
@@ -384,9 +382,7 @@ impl AppShell {
             let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
                 return false;
             };
-            let current = self
-                .active_code_cursor(cx)
-                .filter(|pos| pos.path().as_str() == path);
+            let current = self.active_code_cursor(cx).filter(|pos| pos.path() == path);
             let side = match current.as_ref().map(DiffLinePosition::side) {
                 Some(DiffSide::Original) | None => ui::ConflictSide::Current,
                 Some(DiffSide::Modified) => ui::ConflictSide::Incoming,
@@ -430,7 +426,7 @@ impl AppShell {
         let Some(diff_state) = self.active_diff_state(cx) else {
             return false;
         };
-        if !diff_state.read(cx).focus_handle(cx).is_focused(window) {
+        if !diff_state.read(cx).focus_handle().is_focused(window) {
             return false;
         }
         let current = self.active_code_cursor(cx);
@@ -468,7 +464,8 @@ impl AppShell {
             .map(|s| {
                 if !self.file_tree_diff.diff_blame_enabled {
                     s.update(cx, |state, cx| state.set_selected_lines(None, cx));
-                    s.read(cx).focus_handle(cx).focus(window, cx);
+                    let handle = s.read(cx).focus_handle().clone();
+                    handle.focus(window, cx);
                 }
                 s.read(cx).mode()
             })

@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use crate::ui::native_diff::NativeDiffState as DiffState;
+use githunk_core::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide};
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, div, px, relative};
 
-use super::viewport::{bottom_spacer_annotation, bottom_spacer_fractional_rows_for};
+use super::viewport::bottom_spacer_fractional_rows_for;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DiffOverviewKind {
@@ -76,7 +77,7 @@ fn extract_diff_overview_markers(
         let Some(file) = files.get(file_ix) else {
             break;
         };
-        let path = file.path().clone();
+        let path = file.path().to_owned();
         let mut old_line = 0usize;
         let mut new_line = 0usize;
         let mut in_hunk = false;
@@ -290,7 +291,7 @@ pub(super) fn render_diff_overview_strip(
     if total_rows == 0 || markers.is_empty() {
         return None;
     }
-    let bottom_spacer_rows = if bottom_spacer_annotation(files).is_some() {
+    let bottom_spacer_rows = if !files.is_empty() {
         bottom_spacer_fractional_rows_for("diff", cx)
     } else {
         0.0

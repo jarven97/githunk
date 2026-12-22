@@ -5,11 +5,11 @@ mod tests;
 
 use std::path::PathBuf;
 
+use githunk_core::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use githunk_core::{
     ParsedPatch, PartialPatchMode, PatchLineKind, PatchSelectionSide, build_hunk_patch,
     build_line_selection_patch, has_line_selection_changes,
 };
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Focusable as _, Window};
 
@@ -45,19 +45,19 @@ pub fn resolve_context_menu_target(
         });
         if !outside {
             return Some(CodeContextTarget {
-                range: DiffLineRange::new(sel.path().clone(), sel.side(), lo.max(1), hi.max(1)),
+                range: DiffLineRange::new(sel.path(), sel.side(), lo.max(1), hi.max(1)),
                 preserve_selection: true,
             });
         }
         let pos = hovered?;
         return Some(CodeContextTarget {
-            range: DiffLineRange::new(pos.path().clone(), pos.side(), pos.line(), pos.line()),
+            range: DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line()),
             preserve_selection: false,
         });
     }
     let pos = hovered.or(cursor)?;
     Some(CodeContextTarget {
-        range: DiffLineRange::new(pos.path().clone(), pos.side(), pos.line(), pos.line()),
+        range: DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line()),
         preserve_selection: false,
     })
 }
@@ -94,8 +94,8 @@ fn diff_line_text_at(
     side: DiffSide,
     line: usize,
 ) -> Option<String> {
-    let file = files.iter().find(|f| f.path().as_str() == path)?;
-    file.source_lines().find_map(|(pos, text)| {
+    let file = files.iter().find(|f| f.path() == path)?;
+    file.source_lines().into_iter().find_map(|(pos, text)| {
         (pos.side() == side && pos.line() == line).then(|| text.to_string())
     })
 }
@@ -200,10 +200,8 @@ impl AppShell {
             .file_tree_diff
             .hovered_code_line
             .clone()
-            .filter(|pos| pos.path().as_str() == path);
-        let cursor = self
-            .active_code_cursor(cx)
-            .filter(|pos| pos.path().as_str() == path);
+            .filter(|pos| pos.path() == path);
+        let cursor = self.active_code_cursor(cx).filter(|pos| pos.path() == path);
 
         let context_target = resolve_context_menu_target(active_selection, hovered, cursor);
         if let Some(target) = context_target.as_ref()
@@ -213,21 +211,22 @@ impl AppShell {
                 state.update(cx, |state, cx| state.set_selected_lines(None, cx));
             }
             let pos = DiffLinePosition::new(
-                target.range.path().clone(),
+                target.range.path(),
                 target.range.side(),
                 target.range.start(),
             );
             self.set_code_cursor(pos, cx);
         }
         if let Some(state) = active_diff_state.as_ref() {
-            state.read(cx).focus_handle(cx).focus(window, cx);
+            let handle = state.read(cx).focus_handle().clone();
+            handle.focus(window, cx);
         }
 
         let (selected_text, files) = active_diff_state
             .as_ref()
             .map(|state| {
                 let s = state.read(cx);
-                (s.selected_text(cx), s.files().to_vec())
+                (s.selected_text(), s.files().to_vec())
             })
             .unwrap_or_default();
 
@@ -385,7 +384,7 @@ impl AppShell {
         if !snap.plugin_items.is_empty() {
             let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
                 file_path: range.path().to_string(),
-                side: githunk_ui::ui::diff_viewer::from_kit_side(range.side()),
+                side: range.side(),
                 start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
                 end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
             });

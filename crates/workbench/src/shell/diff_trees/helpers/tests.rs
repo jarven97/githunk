@@ -83,14 +83,14 @@ mod extra_language_tests {
     #[test]
     fn display_helpers_suppress_no_newline_marker_without_altering_line_counts() {
         use super::{ensure_display_trailing_newline, strip_no_newline_markers_for_display};
-        use gpui_kit::component::diff::DiffFile;
+        use githunk_core::DiffDocumentFile as DiffFile;
 
         assert_eq!(ensure_display_trailing_newline("").as_ref(), "");
         assert_eq!(ensure_display_trailing_newline("a\n").as_ref(), "a\n");
         let normalized = ensure_display_trailing_newline("line1\nline2");
         assert_eq!(normalized.as_ref(), "line1\nline2\n");
         let preview = DiffFile::unchanged("Jenkinsfile", normalized.as_ref());
-        assert_eq!(preview.path().as_str(), "Jenkinsfile");
+        assert_eq!(preview.path(), "Jenkinsfile");
         assert!(!preview.has_changes());
 
         let patch = concat!(
@@ -119,7 +119,7 @@ mod extra_language_tests {
             MAX_SYNTAX_HIGHLIGHT_LINE_BYTES, exceeds_syntax_highlight_limits,
             prepare_display_patch, should_bypass_syntax_highlighting,
         };
-        use gpui_kit::component::diff::DiffFile;
+        use githunk_core::DiffDocumentFile as DiffFile;
 
         let mut minified = "a".repeat(githunk_core::MAX_DISPLAY_LINE_BYTES - 1);
         minified.push('中');
@@ -160,7 +160,7 @@ mod extra_language_tests {
         use super::{
             collect_side_lines_for_path, prepare_display_patch, resolve_code_selection_range,
         };
-        use gpui_kit::component::diff::{DiffFile, DiffSide};
+        use githunk_core::{DiffDocumentFile as DiffFile, DiffSide};
 
         let crlf_patch = concat!(
             "diff --git a/win.txt b/win.txt\n",
@@ -177,7 +177,7 @@ mod extra_language_tests {
         assert!(!display_patch.contains('\r'));
         let files = DiffFile::parse(display_patch.as_ref()).expect("parse normalized CRLF patch");
         for (_, text) in files[0].source_lines() {
-            assert!(!text.as_ref().contains('\r'));
+            assert!(!text.contains('\r'));
         }
         let side_lines = collect_side_lines_for_path("win.txt", Some(crlf_patch), &files);
         let resolved = resolve_code_selection_range(
@@ -200,7 +200,7 @@ mod extra_language_tests {
     #[test]
     fn pure_rename_identical_blobs_parse_as_two_sided_unchanged_diff() {
         use super::{is_unchanged_two_sided_diff, prepare_display_patch};
-        use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
+        use githunk_core::{DiffDocumentFile as DiffFile, DiffFileStatus};
 
         let content = b"fn main() {\n    println!(\"hi\");\n}\n";
         let blob = githunk_core::diff_blobs(std::path::Path::new("new_name.rs"), content, content)
@@ -212,6 +212,6 @@ mod extra_language_tests {
         assert_eq!(files[0].additions(), 0);
         assert_eq!(files[0].deletions(), 0);
         assert!(is_unchanged_two_sided_diff(&files));
-        assert_eq!(files[0].source_lines().count(), 3);
+        assert_eq!(files[0].source_lines().len(), 3);
     }
 }

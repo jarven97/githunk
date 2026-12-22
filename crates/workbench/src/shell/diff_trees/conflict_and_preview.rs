@@ -498,20 +498,16 @@ impl AppShell {
         })
     }
 
-    pub fn scroll_conflict_side_to_line(
-        &self,
-        side: gpui_kit::component::diff::DiffSide,
-        line: usize,
-    ) {
+    pub fn scroll_conflict_side_to_line(&self, side: DiffSide, line: usize) {
         let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
             return;
         };
         let (conflict_side, scroll) = match side {
-            gpui_kit::component::diff::DiffSide::Original => (
+            DiffSide::Original => (
                 ui::ConflictSide::Current,
                 &self.file_tree_diff.conflict_current_scroll.vertical,
             ),
-            gpui_kit::component::diff::DiffSide::Modified => (
+            DiffSide::Modified => (
                 ui::ConflictSide::Incoming,
                 &self.file_tree_diff.conflict_incoming_scroll.vertical,
             ),
@@ -565,8 +561,8 @@ impl AppShell {
                 .sync_for_conflict_model(&path, model);
         }
         let diff_side = match side {
-            ui::ConflictSide::Current => gpui_kit::component::diff::DiffSide::Original,
-            ui::ConflictSide::Incoming => gpui_kit::component::diff::DiffSide::Modified,
+            ui::ConflictSide::Current => DiffSide::Original,
+            ui::ConflictSide::Incoming => DiffSide::Modified,
         };
         if self.search_inputs.diff_search.select_word_in_conflict(
             &path,
@@ -916,7 +912,7 @@ pub fn hunk_scroll_position(path: &str, hunk: &githunk_core::PatchHunk) -> DiffL
 #[cfg(test)]
 mod diff_hunk_navigation_tests {
     use super::{hunk_scroll_position, step_hunk_index};
-    use gpui_kit::component::diff::DiffSide;
+    use githunk_core::DiffSide;
 
     #[test]
     pub(crate) fn step_hunk_index_wraps_and_clamps() {

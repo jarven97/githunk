@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use githunk_plugin_api::{DiffLineRange, DiffSide};
+use githunk_plugin_api::{DiffInlineSlotAnchor, DiffLineRange, DiffSide};
 use githunk_plugin_review_api::{
-    DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, ReviewAnnotationData,
-    ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer, ReviewOverlayContext,
-    ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
+    DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, InlineWidgetRenderFn,
+    ReviewAnnotationData, ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer,
+    ReviewOverlayContext, ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AnyElement, Context, Window};
@@ -317,6 +317,9 @@ impl ReviewController {
         );
         let groups_rc = Rc::new(groups);
         let active_popover = self.active_popover.clone();
+        let active_popover_for_inline = self.active_popover.clone();
+        let overlay_ctx_for_inline = Rc::clone(&overlay_ctx);
+        let groups_for_inline = Rc::clone(&groups_rc);
         let render_gutter_marker: GutterMarkerRenderFn = Rc::new(move |pos, row_height, cx| {
             let comments = groups_rc.get(pos)?;
             Some(crate::diff_overlay::render_review_gutter_popover(
@@ -329,11 +332,34 @@ impl ReviewController {
             ))
         });
 
-        Some(DiffOverlayLayer::new_markers(
-            marker_positions,
-            decorations,
-            render_gutter_marker,
-        ))
+        let mut layer =
+            DiffOverlayLayer::new_markers(marker_positions, decorations, render_gutter_marker);
+        if let Some(active) = active_popover_for_inline {
+            let side_tag = active.anchor.side().as_str();
+            let anchor_id = format!(
+                "review-card:{}:{side_tag}:{}",
+                active.anchor.path(),
+                active.anchor.line()
+            );
+            let slot_anchor = DiffInlineSlotAnchor::line(anchor_id, active.anchor.clone());
+            let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, _window, cx| {
+                let pos = anchor.position()?;
+                if pos != &active.anchor {
+                    return None;
+                }
+                let comments = groups_for_inline.get(pos).map(Vec::as_slice).unwrap_or(&[]);
+                Some(crate::diff_overlay::render_review_inline_card(
+                    pos,
+                    comments,
+                    active.mode,
+                    &overlay_ctx_for_inline,
+                    cx,
+                ))
+            });
+            layer = layer.with_inline_widgets(vec![slot_anchor], renderer);
+        }
+
+        Some(layer)
     }
 
     pub fn render_inspector_pane_parts(

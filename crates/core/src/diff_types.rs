@@ -101,6 +101,27 @@ impl PartialOrd for DiffLinePosition {
     }
 }
 
+/// 1-based line coordinate paired with a byte offset within that line.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DiffTextPosition {
+    position: DiffLinePosition,
+    offset: usize,
+}
+
+impl DiffTextPosition {
+    pub fn new(position: DiffLinePosition, offset: usize) -> Self {
+        Self { position, offset }
+    }
+
+    pub fn position(&self) -> &DiffLinePosition {
+        &self.position
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+}
+
 /// Inclusive 1-based line range within a diff file.
 ///
 /// Single-side ranges normalize `start_line <= end_line`; multi-side ranges
@@ -169,6 +190,18 @@ impl DiffLineRange {
 
     pub fn end_line(&self) -> usize {
         self.end_line
+    }
+
+    pub fn start(&self) -> usize {
+        self.start_line
+    }
+
+    pub fn end(&self) -> usize {
+        self.end_line
+    }
+
+    pub fn end_side(&self) -> DiffSide {
+        self.side
     }
 
     pub fn contains(&self, pos: &DiffLinePosition) -> bool {

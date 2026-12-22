@@ -1,7 +1,9 @@
+mod inline_card;
 mod popover;
 #[cfg(test)]
 mod tests;
 
+pub use inline_card::render_review_inline_card;
 pub use popover::render_review_gutter_popover;
 
 use std::collections::HashMap;

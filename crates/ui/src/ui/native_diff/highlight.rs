@@ -133,7 +133,7 @@ pub(crate) fn build_line_styled_text(
     text: &str,
     syntax_spans: &[(Range<usize>, HighlightStyle)],
     word_highlights: &[Range<usize>],
-    search_spans: &[(Range<usize>, bool)],
+    search_spans: &[(Range<usize>, Option<Hsla>, bool)],
     selection_range: Option<Range<usize>>,
     word_bg: Option<Hsla>,
     colors: &ThemeColor,
@@ -147,11 +147,15 @@ pub(crate) fn build_line_styled_text(
         return StyledText::new(shared);
     }
     let syntax_ranges: Vec<Range<usize>> = syntax_spans.iter().map(|(r, _)| r.clone()).collect();
+    let search_for_merge: Vec<(Range<usize>, bool)> = search_spans
+        .iter()
+        .map(|(r, _, active)| (r.clone(), *active))
+        .collect();
     let merged = merge_line_intervals(
         text,
         &syntax_ranges,
         word_highlights,
-        search_spans,
+        &search_for_merge,
         selection_range,
     );
     if merged.is_empty() {
@@ -171,11 +175,17 @@ pub(crate) fn build_line_styled_text(
                 style.background_color = Some(bg);
             }
             if let Some(is_active) = layer.search {
-                style.background_color = Some(if is_active {
-                    colors.warning.opacity(0.6)
-                } else {
-                    colors.warning.opacity(0.28)
-                });
+                let custom_bg = search_spans
+                    .iter()
+                    .find(|(r, _, _)| r.start <= layer.range.start && layer.range.end <= r.end)
+                    .and_then(|(_, bg, _)| *bg);
+                style.background_color = Some(custom_bg.unwrap_or_else(|| {
+                    if is_active {
+                        colors.warning.opacity(0.6)
+                    } else {
+                        colors.warning.opacity(0.28)
+                    }
+                }));
             }
             if layer.selected {
                 style.background_color = Some(colors.selection);

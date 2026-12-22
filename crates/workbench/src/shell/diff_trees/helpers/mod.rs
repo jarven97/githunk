@@ -20,11 +20,7 @@ pub(crate) fn scroll_diff_to_first_change(
 ) {
     if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
         let lead_line = pos.line().saturating_sub(3).max(1);
-        let lead_pos = gpui_kit::component::diff::DiffLinePosition::new(
-            pos.path().clone(),
-            pos.side(),
-            lead_line,
-        );
+        let lead_pos = githunk_core::DiffLinePosition::new(pos.path(), pos.side(), lead_line);
         if state.has_line(&lead_pos) {
             state.scroll_to_line(lead_pos, cx);
         } else {
@@ -302,7 +298,7 @@ pub fn exceeds_syntax_highlight_limits(text: &str) -> bool {
 pub fn is_unchanged_two_sided_diff(files: &[DiffFile]) -> bool {
     !files.is_empty()
         && files.iter().all(|file| {
-            file.additions() == 0 && file.deletions() == 0 && file.source_lines().next().is_some()
+            file.additions() == 0 && file.deletions() == 0 && !file.source_lines().is_empty()
         })
 }
 
@@ -310,7 +306,7 @@ pub fn should_bypass_syntax_highlighting(files: &[DiffFile]) -> bool {
     let mut total_bytes = 0usize;
     for file in files {
         for (_, text) in file.source_lines() {
-            let line = text.as_ref();
+            let line = text;
             if line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES || line.contains("… [truncated ") {
                 return true;
             }
@@ -420,7 +416,7 @@ pub fn extra_language_for_path(path: &str) -> Option<&'static str> {
 }
 
 pub fn apply_extra_language_override(file: DiffFile) -> DiffFile {
-    match extra_language_for_path(file.path().as_str()) {
+    match extra_language_for_path(file.path()) {
         Some(language) => {
             register_extra_languages();
             file.with_language(language)
@@ -517,19 +513,19 @@ pub fn next_diff_cursor_position(
     let file = current
         .and_then(|pos| files.iter().find(|f| f.path() == pos.path()))
         .unwrap_or(&files[0]);
-    let path = file.path().clone();
+    let path = file.path();
     let parsed_lines = patch
-        .map(|raw| parse_patch_lines_for_file(raw, path.as_str()))
+        .map(|raw| parse_patch_lines_for_file(raw, path))
         .unwrap_or_default();
 
     let single_column = matches!(
         file.status(),
-        gpui_kit::component::diff::DiffFileStatus::Unchanged
-            | gpui_kit::component::diff::DiffFileStatus::Conflicted
+        githunk_core::DiffFileStatus::Unchanged | githunk_core::DiffFileStatus::Conflicted
     );
     let ordered: Vec<DiffLinePosition> = if state.mode() == DiffMode::Split && !single_column {
         let modified_lines: Vec<DiffLinePosition> = file
             .source_lines()
+            .into_iter()
             .filter(|(pos, _)| pos.side() == DiffSide::Modified)
             .map(|(pos, _)| pos)
             .collect();
@@ -549,7 +545,7 @@ pub fn next_diff_cursor_position(
                     if !seen.insert(old_no) {
                         return None;
                     }
-                    let pos = DiffLinePosition::new(path.clone(), DiffSide::Original, old_no);
+                    let pos = DiffLinePosition::new(path, DiffSide::Original, old_no);
                     state.has_line(&pos).then_some(pos)
                 })
                 .collect()
@@ -566,20 +562,23 @@ pub fn next_diff_cursor_position(
                 .saturating_add(64);
             (1..=max_line)
                 .filter_map(|line| {
-                    let pos = DiffLinePosition::new(path.clone(), DiffSide::Original, line);
+                    let pos = DiffLinePosition::new(path, DiffSide::Original, line);
                     state.has_line(&pos).then_some(pos)
                 })
                 .collect()
         }
     } else {
-        file.source_lines().map(|(pos, _)| pos).collect()
+        file.source_lines()
+            .into_iter()
+            .map(|(pos, _)| pos)
+            .collect()
     };
 
     if ordered.is_empty() {
         return None;
     }
 
-    let current_ix = current.filter(|pos| pos.path() == &path).and_then(|pos| {
+    let current_ix = current.filter(|pos| pos.path() == path).and_then(|pos| {
         ordered
             .iter()
             .position(|candidate| candidate == pos)

@@ -42,7 +42,7 @@ pub(crate) fn side_lines_match_path(side_lines: &ui::SideLinesCache, active_path
         .modified
         .first()
         .or_else(|| side_lines.original.first());
-    any_entry.is_some_and(|(pos, _)| pos.path().as_str() == active_path)
+    any_entry.is_some_and(|(pos, _)| pos.path() == active_path)
 }
 
 pub(crate) fn collect_side_lines_for_path(
@@ -59,7 +59,7 @@ pub(crate) fn collect_side_lines_for_path(
         }
     }
     let mut cache = ui::SideLinesCache::default();
-    if let Some(file) = files.iter().find(|f| f.path().as_str() == active_path) {
+    if let Some(file) = files.iter().find(|f| f.path() == active_path) {
         for (pos, text) in file.source_lines() {
             let entry = (pos.clone(), text.to_string());
             match pos.side() {
@@ -118,7 +118,7 @@ pub fn resolve_code_selection_range(
     files: &[DiffFile],
 ) -> Option<DiffLineRange> {
     if let Some(range) = selected_lines
-        && range.path().as_str() == active_path
+        && range.path() == active_path
     {
         let (side, lo, hi) = normalize_diff_line_range(&range, files);
         return Some(DiffLineRange::new(active_path.to_string(), side, lo, hi));
@@ -128,8 +128,8 @@ pub fn resolve_code_selection_range(
         return None;
     }
 
-    let scoped_drag = drag_endpoints
-        .filter(|(a, b)| a.path().as_str() == active_path && b.path().as_str() == active_path);
+    let scoped_drag =
+        drag_endpoints.filter(|(a, b)| a.path() == active_path && b.path() == active_path);
     let (parts, trailing_newline) = split_selected_text_lines(selected_text);
     if parts.is_empty() {
         return None;
@@ -152,8 +152,7 @@ pub fn resolve_code_selection_range(
             continue;
         }
         let side_drag = scoped_drag.filter(|(a, _)| a.side() == side);
-        let side_cursor =
-            cursor_hint.filter(|c| c.side() == side && c.path().as_str() == active_path);
+        let side_cursor = cursor_hint.filter(|c| c.side() == side && c.path() == active_path);
 
         if parts.len() == 1 {
             let needle = parts[0];

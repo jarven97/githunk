@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use githunk_core::DiffMode;
 use githunk_core::DiffRow;
 use gpui_kit::component::Theme;
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 

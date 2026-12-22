@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use githunk_core::DiffLineRange;
 use githunk_core::{RepoFilePreview, RepoFilePreviewContent};
 use githunk_file_tree::file_icon_for_path;
+use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::diff::{DiffDecoration, DiffLineRange, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
@@ -619,7 +620,7 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
+    use githunk_core::{DiffDocumentFile as DiffFile, DiffFileStatus};
 
     #[test]
     fn unchanged_diff_file_handles_large_markdown_and_minified_single_line_js() {
@@ -629,13 +630,13 @@ mod tests {
                 "## Heading {i}\nSome paragraph text for line {i}.\n\n"
             ));
         }
-        let md_file = DiffFile::unchanged("docs/README.md", &large_md);
+        let md_file = DiffFile::from_source("docs/README.md", &large_md);
         assert_eq!(md_file.status(), DiffFileStatus::Unchanged);
-        assert_eq!(md_file.source_lines().count(), 2400);
+        assert_eq!(md_file.source_lines().len(), 2400);
 
         let minified_js = "var a=1;".repeat(20_000);
-        let js_file = DiffFile::unchanged("dist/bundle.min.js", &minified_js);
+        let js_file = DiffFile::from_source("dist/bundle.min.js", &minified_js);
         assert_eq!(js_file.status(), DiffFileStatus::Unchanged);
-        assert_eq!(js_file.source_lines().count(), 1);
+        assert_eq!(js_file.source_lines().len(), 1);
     }
 }

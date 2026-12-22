@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use githunk_core::{DiffInlineSlotAnchor, DiffLinePosition, DiffLineRange, DiffSide};
@@ -6,6 +7,63 @@ use gpui_kit::{
     AnyElement, App, Hsla, IntoElement as _, ParentElement as _, Pixels, SharedString, Styled as _,
     Window, div,
 };
+
+/// Single-line byte-range highlight (e.g. search matches) with optional fill color.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiffSpanHighlight {
+    position: DiffLinePosition,
+    span: Range<usize>,
+    background: Option<Hsla>,
+    underline: bool,
+    is_active: bool,
+}
+
+impl DiffSpanHighlight {
+    pub fn new(position: DiffLinePosition, span: Range<usize>) -> Self {
+        Self {
+            position,
+            span,
+            background: None,
+            underline: false,
+            is_active: false,
+        }
+    }
+
+    pub fn with_background(mut self, color: Hsla) -> Self {
+        self.background = Some(color);
+        self
+    }
+
+    pub fn with_underline(mut self) -> Self {
+        self.underline = true;
+        self
+    }
+
+    pub fn active(mut self, active: bool) -> Self {
+        self.is_active = active;
+        self
+    }
+
+    pub fn position(&self) -> &DiffLinePosition {
+        &self.position
+    }
+
+    pub fn span(&self) -> &Range<usize> {
+        &self.span
+    }
+
+    pub fn background(&self) -> Option<Hsla> {
+        self.background
+    }
+
+    pub fn has_underline(&self) -> bool {
+        self.underline
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
+}
 
 /// Line-range decoration painted in a diff or blame view.
 #[derive(Clone, Debug, PartialEq)]

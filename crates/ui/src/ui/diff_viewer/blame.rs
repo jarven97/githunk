@@ -4,10 +4,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use githunk_core::{DiffLinePosition, DiffSide};
+use githunk_plugin_api::{DiffDecoration, DiffGutterLane, DiffSpanHighlight};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffSide, DiffSpanHighlight};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
@@ -510,6 +511,38 @@ pub fn render_idea_blame_view(
     let overlay_render_for_rows = overlay_render_fn;
     let overlay_lines_for_rows = overlay_marker_lines;
 
+    let inline_slot_el: Option<AnyElement> = annotation_layer.and_then(|layer| {
+        let renderer = layer.render_inline_widget.clone()?;
+        let anchor = layer
+            .inline_anchors
+            .iter()
+            .find(|a| a.path() == path_str.as_ref())?
+            .clone();
+        #[derive(IntoElement)]
+        struct BlameInlineSlot {
+            anchor: githunk_core::DiffInlineSlotAnchor,
+            renderer: githunk_plugin_api::InlineWidgetRenderFn,
+        }
+        impl RenderOnce for BlameInlineSlot {
+            fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+                (self.renderer)(&self.anchor, window, cx)
+                    .unwrap_or_else(|| div().into_any_element())
+            }
+        }
+        Some(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(colors.border)
+                .bg(colors.background)
+                .child(BlameInlineSlot { anchor, renderer })
+                .into_any_element(),
+        )
+    });
+
     div()
         .debug_selector(|| "idea-blame-view".into())
         .relative()
@@ -525,6 +558,7 @@ pub fn render_idea_blame_view(
             el.track_focus(handle).key_context("CodeCursorView")
         })
         .child(top_bar)
+        .children(inline_slot_el)
         .child(
             div()
                 .debug_selector(|| "idea-blame-list-container".into())
@@ -780,12 +814,8 @@ pub fn render_idea_blame_view(
                                                                     },
                                                                 )
                                                                 .when(has_marker, |slot| {
-                                                                    let domain_pos =
-                                                                        super::kit_adapter::from_kit_pos(
-                                                                            &pos_for_marker,
-                                                                        );
                                                                     slot.children((render_marker)(
-                                                                        &domain_pos,
+                                                                        &pos_for_marker,
                                                                         row_height,
                                                                         cx,
                                                                     ))
@@ -849,6 +879,68 @@ pub fn render_idea_blame_view(
         )
         .children(search_overlays)
         .into_any_element()
+}
+
+/// Builds a reusable leading [`DiffGutterLane`] displaying Git blame author,
+/// date, and short commit SHA alongside any line in `NativeDiff`.
+pub fn build_blame_gutter_lane(
+    file_blame: Arc<githunk_core::FileBlame>,
+    blame: BlameViewLayer,
+    colors: ThemeColor,
+) -> DiffGutterLane {
+    let on_toggle_line = blame.on_toggle_line.clone();
+    DiffGutterLane {
+        id: SharedString::from("blame"),
+        width: px(164.0),
+        render_cell: Rc::new(move |pos, row_height, _window, _cx| {
+            let entry = file_blame.line(pos.line())?;
+            let short = if entry.oid.is_some() {
+                entry.short_oid.as_str()
+            } else {
+                "local"
+            };
+            let date = if entry.oid.is_some() {
+                format_blame_date(entry.author_time)
+            } else {
+                "—".to_owned()
+            };
+            let on_click = on_toggle_line.clone();
+            let pos_click = pos.clone();
+            Some(
+                div()
+                    .h(row_height)
+                    .w_full()
+                    .px_1p5()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                    .text_color(colors.muted_foreground)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_click(pos_click.clone(), window, cx);
+                    })
+                    .child(
+                        div()
+                            .w(px(52.0))
+                            .flex_shrink_0()
+                            .truncate()
+                            .child(short.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(entry.author.clone()),
+                    )
+                    .child(div().flex_shrink_0().child(date))
+                    .into_any_element(),
+            )
+        }),
+    }
 }
 
 pub(super) fn format_blame_date(unix_secs: i64) -> String {

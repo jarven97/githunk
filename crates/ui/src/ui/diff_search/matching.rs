@@ -1,6 +1,6 @@
+use githunk_core::{DiffDocumentFile as DiffFile, DiffSide};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffFile, DiffSide};
 use gpui_kit::component::input::{
     Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
 };
@@ -111,9 +111,7 @@ pub fn find_matches(
             {
                 continue;
             }
-            for span in
-                find_line_matches(line_text.as_str(), query, options, compiled_regex.as_ref())
-            {
+            for span in find_line_matches(line_text, query, options, compiled_regex.as_ref()) {
                 results.push(DiffSearchMatch {
                     position: pos.clone(),
                     span,

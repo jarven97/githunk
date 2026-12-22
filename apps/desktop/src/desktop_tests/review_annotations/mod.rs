@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use githunk_core::layout_graph;
+use githunk_core::{DiffLinePosition, DiffSide};
 use githunk_git_core::{
     CommitHistory, FileChange, GitCli, RepoSnapshot, load_commit_files, load_history, load_snapshot,
 };
@@ -19,7 +20,6 @@ use githunk_plugin_review_api::{
 };
 use githunk_ui::state::repo_tab::RepoTab;
 use gpui_kit::component::Theme;
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Entity};
 
@@ -218,7 +218,7 @@ fn make_annotation(
     ReviewAnnotationData {
         id: id.to_string(),
         path: "src/app.rs".to_string(),
-        side: githunk_plugin_api::DiffSide::Modified,
+        side: DiffSide::Modified,
         line,
         end_line,
         severity,
