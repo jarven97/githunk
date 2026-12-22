@@ -152,7 +152,7 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     let findings = app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
                     assert_eq!(findings.running_commands, vec!["cargo test".to_owned()]);
-                    assert_eq!(findings.unsaved_review_comments, 0);
+                    assert!(findings.plugin_blockers.is_empty());
 
                     app.request_close_tab(tab_index, window, cx);
                     assert_eq!(
@@ -205,8 +205,11 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     app.inspect_close_guard_for_tabs(&[tab_index], false, cx)
                 });
-                assert_eq!(pending_findings.unsaved_review_comments, 1);
-                assert_eq!(pending_findings.unsaved_review_drafts, 1);
+                assert_eq!(pending_findings.plugin_blockers.len(), 1);
+                assert_eq!(
+                    pending_findings.plugin_blockers[0].source_id,
+                    githunk_plugin_review_api::REVIEW_PLUGIN_ID
+                );
 
                 // Save into draft (still not submitted to ledger) and also set a running terminal to test combined detection.
                 svc.save_active_comment(window, cx);
@@ -221,8 +224,11 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     let both = app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
                     assert_eq!(both.running_commands, vec!["npm run dev".to_owned()]);
-                    assert_eq!(both.unsaved_review_comments, 1);
-                    assert_eq!(both.unsaved_review_drafts, 1);
+                    assert_eq!(both.plugin_blockers.len(), 1);
+                    assert_eq!(
+                        both.plugin_blockers[0].source_id,
+                        githunk_plugin_review_api::REVIEW_PLUGIN_ID
+                    );
 
                     app.request_close_tab(tab_index, window, cx);
                     assert_eq!(

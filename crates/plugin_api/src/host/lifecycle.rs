@@ -363,6 +363,9 @@ impl PluginHost {
     fn reclaim_runtime_resources(&mut self, plugin_id: &'static str) {
         self.command_bus.remove_runtime_by_owner(plugin_id);
         self.services.remove_by_owner(plugin_id);
+        if let Some(close_guards) = self.services.get::<CloseGuardServiceKey>() {
+            close_guards.unregister_by_owner(plugin_id);
+        }
         self.file_icons.unregister_by_owner(plugin_id);
 
         let rt_views = &mut self.runtime_view_ids;

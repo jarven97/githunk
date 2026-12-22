@@ -43,7 +43,8 @@ pub use events::{
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use services::{
-    ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, ServiceKey,
+    ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
+    CloseGuard, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, ServiceKey,
     ServiceRegistry,
 };
 pub use settings::{
@@ -151,21 +152,6 @@ pub struct PluginMenuContext {
     pub active_diff_target: Option<ActiveDiffTarget>,
 }
 
-/// Scope describing which repository tabs are about to be closed when querying
-/// plugins for unsaved draft guards.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PluginCloseGuardScope {
-    pub closing_all: bool,
-    pub closing_repo_ids: Vec<String>,
-    pub closing_active_tab: bool,
-}
-
-/// Unsaved-work counts reported by a plugin during close-guard inspection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PluginCloseGuardReport {
-    pub unsaved_draft_count: usize,
-    pub unsaved_item_count: usize,
-}
 
 /// Read-only context supplied to plugins during render/snapshot collection.
 ///
@@ -601,17 +587,4 @@ pub trait WorkbenchPlugin: 'static {
         false
     }
 
-    /// Reports unsaved draft/item counts owned by this plugin for the given
-    /// tab-close scope so the workbench can prompt before closing.
-    fn check_close_guard(
-        &self,
-        _scope: &PluginCloseGuardScope,
-        _cx: &App,
-    ) -> PluginCloseGuardReport {
-        PluginCloseGuardReport::default()
-    }
-
-    /// Discards unsaved drafts/items owned by this plugin after the user
-    /// confirms closing the tabs in `scope`.
-    fn on_close_guard_discarded(&self, _scope: &PluginCloseGuardScope, _cx: &mut App) {}
 }

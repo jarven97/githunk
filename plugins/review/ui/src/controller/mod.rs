@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use githunk_core::{CommitPair, oid_hex};
 use githunk_plugin_api::{
-    ActiveDiffContext, ActiveDiffTarget, PluginCloseGuardReport, PluginCloseGuardScope,
-    PluginSettingsScope, ShellNavigator, WorkbenchDiffHost,
+    ActiveDiffContext, ActiveDiffTarget, CloseBlocker, CloseGuardScope, PluginSettingsScope,
+    ShellNavigator, WorkbenchDiffHost,
 };
 use githunk_plugin_review_api::{
     ActiveDiffPopover, AsyncReviewStore, ReviewCategory, ReviewCodeSnippet, ReviewComment,
@@ -372,11 +372,7 @@ impl ReviewController {
                 .is_some_and(|d| !d.comments.is_empty())
     }
 
-    pub fn check_close_guard(
-        &self,
-        scope: &PluginCloseGuardScope,
-        cx: &App,
-    ) -> PluginCloseGuardReport {
+    pub fn check_close_guard(&self, scope: &CloseGuardScope, cx: &App) -> Vec<CloseBlocker> {
         let active_key = self.review_context(cx).map(|c| c.key);
         let mut unsaved_draft_count = 0usize;
         let mut unsaved_item_count = 0usize;
@@ -414,17 +410,21 @@ impl ReviewController {
             }
         }
 
-        PluginCloseGuardReport {
-            unsaved_draft_count,
-            unsaved_item_count,
+        if unsaved_draft_count == 0 && unsaved_item_count == 0 {
+            return Vec::new();
         }
+        vec![CloseBlocker {
+            source_id: githunk_plugin_review_api::REVIEW_PLUGIN_ID.to_owned(),
+            message: rust_i18n::t!(
+                "runtime.close_guard_drafts_summary",
+                count = unsaved_draft_count,
+                comments = unsaved_item_count
+            )
+            .into_owned(),
+        }]
     }
 
-    pub fn on_close_guard_discarded(
-        &mut self,
-        scope: &PluginCloseGuardScope,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn on_close_guard_discarded(&mut self, scope: &CloseGuardScope, cx: &mut Context<Self>) {
         if scope.closing_all {
             self.drafts.clear();
             self.active_summary_key = None;

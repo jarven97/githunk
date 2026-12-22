@@ -40,6 +40,8 @@ impl Default for PluginHost {
 
 impl PluginHost {
     pub fn new() -> Self {
+        let services = Rc::new(ServiceRegistry::new());
+        services.provide::<CloseGuardServiceKey>(Rc::new(CloseGuardRegistry::new()));
         Self {
             entries: Vec::new(),
             disabled_plugins: HashSet::new(),
@@ -52,7 +54,7 @@ impl PluginHost {
             file_icons: FileIconRegistry::new(),
             settings_sections: Vec::new(),
             settings_store: Rc::new(PluginSettingsStore::default()),
-            services: Rc::new(ServiceRegistry::new()),
+            services,
             event_bus: EventBus::new(128),
             current_locale: "en".to_owned(),
         }

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::{App, Window};
 
 use crate::{
-    CommandSpec, DiffOverlayLayer, PluginCloseGuardReport, PluginCloseGuardScope, PluginHost,
-    PluginReadContext, PluginStatus, ViewContribution, ViewSlot, WorkbenchPlugin,
+    CommandSpec, DiffOverlayLayer, PluginHost, PluginReadContext, PluginStatus, ViewContribution,
+    ViewSlot, WorkbenchPlugin,
 };
 
 impl PluginHost {
@@ -91,38 +91,6 @@ impl PluginHost {
         false
     }
 
-    /// Aggregates unsaved draft/item counts across all active plugins for the
-    /// given tab-close scope.
-    pub fn check_close_guard(
-        &self,
-        scope: &PluginCloseGuardScope,
-        cx: &App,
-    ) -> PluginCloseGuardReport {
-        let mut total = PluginCloseGuardReport::default();
-        for entry in &self.entries {
-            if entry.status != PluginStatus::Active {
-                continue;
-            }
-            let report = entry.plugin.check_close_guard(scope, cx);
-            total.unsaved_draft_count += report.unsaved_draft_count;
-            total.unsaved_item_count += report.unsaved_item_count;
-        }
-        total
-    }
-
-    /// Notifies all active plugins that the user confirmed discarding unsaved
-    /// drafts for the closed tabs in `scope`.
-    pub fn notify_close_guard_discarded(&self, scope: &PluginCloseGuardScope, cx: &mut App) {
-        let active: Vec<Rc<dyn WorkbenchPlugin>> = self
-            .entries
-            .iter()
-            .filter(|e| e.status == PluginStatus::Active)
-            .map(|e| Rc::clone(&e.plugin))
-            .collect();
-        for plugin in active {
-            plugin.on_close_guard_discarded(scope, cx);
-        }
-    }
 
     /// Collects and merges [`DiffOverlayLayer`] contributions from all active
     /// plugins for the currently active Diff or Blame view.

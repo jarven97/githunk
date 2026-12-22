@@ -11,15 +11,12 @@ use crate::shell::{AppShell, AppTabId, RepoTab, TerminalSessionGroup};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloseGuardFindings {
     pub running_commands: Vec<String>,
-    pub unsaved_review_comments: usize,
-    pub unsaved_review_drafts: usize,
+    pub plugin_blockers: Vec<crate::plugin::CloseBlocker>,
 }
 
 impl CloseGuardFindings {
     pub fn has_blockers(&self) -> bool {
-        !self.running_commands.is_empty()
-            || self.unsaved_review_comments > 0
-            || self.unsaved_review_drafts > 0
+        !self.running_commands.is_empty() || !self.plugin_blockers.is_empty()
     }
 }
 
@@ -117,7 +114,7 @@ impl AppShell {
         closing_indices: &[usize],
         closing_all: bool,
         cx: &App,
-    ) -> crate::plugin::PluginCloseGuardScope {
+    ) -> crate::plugin::CloseGuardScope {
         let (_, closing_repo_ids, remaining_repo_ids) =
             self.collect_tab_ids_and_repo_ids(closing_indices, cx);
         let exclusive_closing: Vec<String> = closing_repo_ids
@@ -129,23 +126,26 @@ impl AppShell {
                 .tab_state
                 .active_tab
                 .is_some_and(|active| closing_indices.contains(&active));
-        crate::plugin::PluginCloseGuardScope {
+        crate::plugin::CloseGuardScope {
             closing_all,
             closing_repo_ids: exclusive_closing,
             closing_active_tab,
         }
     }
 
-    pub fn unsaved_review_counts_for_tabs(
+    pub fn plugin_close_blockers_for_tabs(
         &self,
         closing_indices: &[usize],
-        check_all_drafts: bool,
+        closing_all: bool,
         cx: &App,
-    ) -> (usize, usize) {
+    ) -> Vec<crate::plugin::CloseBlocker> {
         let _diff_host_lease = self.lease_diff_host(cx);
-        let scope = self.close_guard_scope_for_tabs(closing_indices, check_all_drafts, cx);
-        let report = self.plugins.check_close_guard(&scope, cx);
-        (report.unsaved_item_count, report.unsaved_draft_count)
+        let scope = self.close_guard_scope_for_tabs(closing_indices, closing_all, cx);
+        self.plugins
+            .services()
+            .get::<crate::plugin::CloseGuardServiceKey>()
+            .map(|guards| guards.check(&scope, cx))
+            .unwrap_or_default()
     }
 
     pub fn running_terminal_commands_for_tabs(
@@ -213,12 +213,11 @@ impl AppShell {
     ) -> CloseGuardFindings {
         let running_commands =
             self.running_terminal_commands_for_tabs(closing_indices, include_fallback, cx);
-        let (unsaved_review_comments, unsaved_review_drafts) =
-            self.unsaved_review_counts_for_tabs(closing_indices, include_fallback, cx);
+        let plugin_blockers =
+            self.plugin_close_blockers_for_tabs(closing_indices, include_fallback, cx);
         CloseGuardFindings {
             running_commands,
-            unsaved_review_comments,
-            unsaved_review_drafts,
+            plugin_blockers,
         }
     }
 
@@ -304,14 +303,12 @@ impl AppShell {
 
         let all_indices: Vec<usize> = (0..self.tab_state.tabs.len()).collect();
         let shell_pids = self.terminal_shell_pids_for_tabs(&all_indices, true, cx);
-        let (unsaved_review_comments, unsaved_review_drafts) =
-            self.unsaved_review_counts_for_tabs(&all_indices, true, cx);
+        let plugin_blockers = self.plugin_close_blockers_for_tabs(&all_indices, true, cx);
 
         if shell_pids.is_empty() {
             let findings = CloseGuardFindings {
                 running_commands: Vec::new(),
-                unsaved_review_comments,
-                unsaved_review_drafts,
+                plugin_blockers,
             };
             if !findings.has_blockers() {
                 return true;
@@ -330,8 +327,7 @@ impl AppShell {
         self.spawn_async_close_guard_check(
             CloseTarget::CloseWindow,
             shell_pids,
-            unsaved_review_comments,
-            unsaved_review_drafts,
+            plugin_blockers,
             window,
             cx,
         );
@@ -369,14 +365,12 @@ impl AppShell {
         }
 
         let shell_pids = self.terminal_shell_pids_for_tabs(&closing_indices, is_app_wide, cx);
-        let (unsaved_review_comments, unsaved_review_drafts) =
-            self.unsaved_review_counts_for_tabs(&closing_indices, is_app_wide, cx);
+        let plugin_blockers = self.plugin_close_blockers_for_tabs(&closing_indices, is_app_wide, cx);
 
         if shell_pids.is_empty() {
             let findings = CloseGuardFindings {
                 running_commands: Vec::new(),
-                unsaved_review_comments,
-                unsaved_review_drafts,
+                plugin_blockers,
             };
             if !findings.has_blockers() {
                 self.execute_close_target(target, window, cx);
@@ -390,8 +384,7 @@ impl AppShell {
         self.spawn_async_close_guard_check(
             target,
             shell_pids,
-            unsaved_review_comments,
-            unsaved_review_drafts,
+            plugin_blockers,
             window,
             cx,
         );
@@ -401,8 +394,7 @@ impl AppShell {
         &mut self,
         target: CloseTarget,
         shell_pids: Vec<u32>,
-        unsaved_review_comments: usize,
-        unsaved_review_drafts: usize,
+        plugin_blockers: Vec<crate::plugin::CloseBlocker>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -423,8 +415,7 @@ impl AppShell {
                 .await;
             let findings = CloseGuardFindings {
                 running_commands,
-                unsaved_review_comments,
-                unsaved_review_drafts,
+                plugin_blockers,
             };
             let _ = window_handle.update(cx, |_, window, cx| {
                 if !findings.has_blockers() {
@@ -440,7 +431,7 @@ impl AppShell {
         .detach();
     }
 
-    fn discard_unsaved_reviews_for_closed_tabs(
+    fn notify_close_guards_discarded(
         &mut self,
         closing_indices: &[usize],
         discard_all: bool,
@@ -448,7 +439,13 @@ impl AppShell {
     ) {
         let _diff_host_lease = self.lease_diff_host(cx);
         let scope = self.close_guard_scope_for_tabs(closing_indices, discard_all, cx);
-        self.plugins.notify_close_guard_discarded(&scope, cx);
+        if let Some(guards) = self
+            .plugins
+            .services()
+            .get::<crate::plugin::CloseGuardServiceKey>()
+        {
+            guards.notify_discarded(&scope, cx);
+        }
     }
 
     fn execute_close_target(
@@ -461,23 +458,23 @@ impl AppShell {
         let closing_indices = self.closing_indices_for_target(target);
         match target {
             CloseTarget::SingleTab(index) => {
-                self.discard_unsaved_reviews_for_closed_tabs(&closing_indices, false, cx);
+                self.notify_close_guards_discarded(&closing_indices, false, cx);
                 self.close_tab(index, cx);
             }
             CloseTarget::OtherTabs(keep) => {
-                self.discard_unsaved_reviews_for_closed_tabs(&closing_indices, false, cx);
+                self.notify_close_guards_discarded(&closing_indices, false, cx);
                 self.close_other_tabs(keep, cx);
             }
             CloseTarget::TabsToRight(anchor) => {
-                self.discard_unsaved_reviews_for_closed_tabs(&closing_indices, false, cx);
+                self.notify_close_guards_discarded(&closing_indices, false, cx);
                 self.close_tabs_to_right(anchor, cx);
             }
             CloseTarget::TabsToLeft(anchor) => {
-                self.discard_unsaved_reviews_for_closed_tabs(&closing_indices, false, cx);
+                self.notify_close_guards_discarded(&closing_indices, false, cx);
                 self.close_tabs_to_left(anchor, cx);
             }
             CloseTarget::AllTabs => {
-                self.discard_unsaved_reviews_for_closed_tabs(&closing_indices, true, cx);
+                self.notify_close_guards_discarded(&closing_indices, true, cx);
                 self.close_all_tabs(cx);
             }
             CloseTarget::CloseWindow => {
@@ -532,31 +529,14 @@ impl AppShell {
                 ));
             }
         }
-        if findings.unsaved_review_comments > 0 || findings.unsaved_review_drafts > 0 {
-            let comments = findings.unsaved_review_comments;
-            let drafts = findings.unsaved_review_drafts;
-            if is_zh {
-                if comments > 0 {
-                    lines.push(format!(
-                        "• 有 {comments} 条未保存的代码批注（共 {drafts} 份草稿）"
-                    ));
-                } else {
-                    lines.push(format!("• 有 {drafts} 份未保存的代码评审草稿"));
-                }
-            } else if comments > 0 {
-                lines.push(format!(
-                    "• {comments} unsaved review comment(s) across {drafts} draft(s)"
-                ));
-            } else {
-                lines.push(format!("• {drafts} unsaved review draft(s)"));
-            }
+        for blocker in &findings.plugin_blockers {
+            lines.push(format!("• {}", blocker.message));
         }
         if is_zh {
-            lines.push("继续操作将中断运行中的终端任务或丢失未保存的批注内容。".to_owned());
+            lines.push("继续操作将中断运行中的任务或丢失未保存的内容。".to_owned());
         } else {
             lines.push(
-                "Continuing may interrupt running terminal tasks or discard unsaved review drafts."
-                    .to_owned(),
+                "Continuing may interrupt running tasks or discard unsaved changes.".to_owned(),
             );
         }
         let description = lines.join("\n");

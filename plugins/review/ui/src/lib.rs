@@ -24,12 +24,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, DiffAnchor,
-    DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginCloseGuardReport,
-    PluginCloseGuardScope, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    PluginRegistrar, PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec,
-    SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution,
-    UiSlot, ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardScope,
+    CloseGuardServiceKey, CommandMarker, CommandSpec, DiffAnchor, DiffOverlayLayer,
+    KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec, SettingFieldKind,
+    SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey,
+    UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
@@ -102,6 +103,19 @@ impl ReviewPlugin {
     }
 }
 
+struct ReviewCloseGuard(Entity<ReviewController>);
+
+impl CloseGuard for ReviewCloseGuard {
+    fn check(&self, scope: &CloseGuardScope, cx: &App) -> Vec<CloseBlocker> {
+        self.0.read(cx).check_close_guard(scope, cx)
+    }
+
+    fn on_discard(&self, scope: &CloseGuardScope, cx: &mut App) {
+        self.0
+            .update(cx, |ctrl, cx| ctrl.on_close_guard_discarded(scope, cx));
+    }
+}
+
 impl WorkbenchPlugin for ReviewPlugin {
     fn id(&self) -> &'static str {
         REVIEW_PLUGIN_ID
@@ -142,6 +156,9 @@ impl WorkbenchPlugin for ReviewPlugin {
         let can_append_flag = Rc::clone(&self.can_append_flag);
         let ctrl = cx.new(|_| ReviewController::new(store, diff_host, settings, nav, can_append_flag));
         *self.controller.borrow_mut() = Some(ctrl.clone());
+        if let Some(close_guards) = registrar.services().get::<CloseGuardServiceKey>() {
+            close_guards.register(REVIEW_PLUGIN_ID, Rc::new(ReviewCloseGuard(ctrl.clone())));
+        }
 
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
         registrar.provide_service::<ReviewRuntimeServiceKey>(Rc::new(
@@ -333,27 +350,6 @@ impl WorkbenchPlugin for ReviewPlugin {
         }
     }
 
-    fn check_close_guard(
-        &self,
-        scope: &PluginCloseGuardScope,
-        cx: &App,
-    ) -> PluginCloseGuardReport {
-        if !self.active.get() {
-            return PluginCloseGuardReport::default();
-        }
-        self.controller()
-            .map(|ctrl| ctrl.read(cx).check_close_guard(scope, cx))
-            .unwrap_or_default()
-    }
-
-    fn on_close_guard_discarded(&self, scope: &PluginCloseGuardScope, cx: &mut App) {
-        if !self.active.get() {
-            return;
-        }
-        if let Some(ctrl) = self.controller() {
-            ctrl.update(cx, |ctrl, cx| ctrl.on_close_guard_discarded(scope, cx));
-        }
-    }
 
     fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if !self.active.get() {
@@ -658,6 +654,12 @@ mod tests {
         assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert_eq!(
+            host.services()
+                .get::<CloseGuardServiceKey>()
+                .map(|g| g.len()),
+            Some(1)
+        );
         assert!(
             host.views_for_slot(ViewSlot::InspectorSection)
                 .iter()
@@ -727,6 +729,12 @@ mod tests {
         assert!(!host.services().has::<ReviewFacadeServiceKey>());
         assert!(!host.services().has::<ReviewInspectorRendererKey>());
         assert!(!host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert_eq!(
+            host.services()
+                .get::<CloseGuardServiceKey>()
+                .map(|g| g.len()),
+            Some(0)
+        );
         assert!(host.views_for_slot(ViewSlot::InspectorSection).is_empty());
         assert!(host.views_for_slot(ViewSlot::NavigationPage).is_empty());
         assert!(
@@ -746,6 +754,12 @@ mod tests {
         assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert_eq!(
+            host.services()
+                .get::<CloseGuardServiceKey>()
+                .map(|g| g.len()),
+            Some(1)
+        );
         assert!(
             host.views_for_slot(ViewSlot::InspectorSection)
                 .iter()
