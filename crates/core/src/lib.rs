@@ -4,6 +4,7 @@ pub mod commit;
 pub mod compact;
 pub mod context;
 pub mod diff;
+pub mod diff_document;
 pub mod diff_engine;
 pub mod diff_row;
 pub mod diff_types;
@@ -83,6 +84,12 @@ pub use workspace::{
     WorkspaceColor, WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
 };
 
+pub use diff_document::{
+    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffHunk, DiffSelection, DiffSourceLine,
+    DiffTextAnchor, DisplayRow, DisplayRowKind, ExpandDirection, ExpandedGap, ProjectedDiff,
+    ProjectionOptions, SplitCell, StyleLayer, extract_selected_text, merge_line_intervals,
+    parse_hunk_header, parse_unified_patch, project_document,
+};
 pub use diff_engine::{
     BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
 };

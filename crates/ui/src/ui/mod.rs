@@ -13,6 +13,7 @@ pub mod hub;
 pub mod image_viewer;
 pub mod language;
 pub mod log_panel;
+pub mod native_diff;
 pub mod pane_stack;
 pub mod rebase_dialog;
 pub mod remote_dialog;

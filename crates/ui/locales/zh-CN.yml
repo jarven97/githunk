@@ -197,6 +197,13 @@ diff.visual: 预览
 diff.patch: 补丁
 diff.expand_context: 展开上下文
 diff.collapse_context: 收起上下文
+diff.expand_up: "向上展开 %{count} 行"
+diff.expand_down: "向下展开 %{count} 行"
+diff.expand_all: "展开全部（%{count} 行）"
+diff.viewed: 已审阅
+diff.add_comment: 添加评论
+diff.binary_file: 二进制文件，不显示差异
+diff.large_file: 文件过大，不显示差异
 diff.inline_char: 按字符对比
 diff.inline_word: 按词对比
 diff.inline_lines: 整行对比
