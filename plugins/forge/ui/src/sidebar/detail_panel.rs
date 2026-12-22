@@ -1,21 +1,17 @@
-use crate::accounts::ci_badge_label;
 use crate::review_dialog::{decision_label, open_push_review_dialog};
 use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRepoRef, branch_name_for_issue};
-use gpui_kit::base::{Disableable as _, SelectableText, TestSupportExt as _};
+use gpui_kit::base::{Disableable as _, SelectableText};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::list::List;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, ClipboardItem, Context, FontWeight, InteractiveText, SharedString, StyledText, Window, div,
-    px,
-};
-use std::cell::Cell;
+use gpui_kit::{App, ClipboardItem, Context, FontWeight, SharedString, Window, div, px};
 use std::rc::Rc;
 
-use super::actions::{render_mergeable_badge, render_state_badge, render_state_icon};
+use super::actions::{render_mergeable_badge, render_state_badge};
 use super::search_query::{ParsedForgeQuery, matches_issue_query, matches_pr_query};
 use super::*;
 
@@ -183,244 +179,50 @@ impl ForgeSidebarPanelView {
                 )
                 .into_any_element()
         } else {
-            let host_api = self.host.clone();
-            let list_hover = colors.list_hover;
-            let mut list = div()
-                .id(SharedString::from(format!("{prefix}-list-scroll")))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.list_scroll)
-                .on_scroll(cx.listener(|view, _, _, cx| {
-                    view.maybe_load_more_on_scroll(cx);
-                }))
-                .p_2()
-                .flex()
-                .flex_col()
-                .gap_1p5();
-
-            match self.mode {
-                ForgeSidebarMode::PullRequests => {
-                    for pr in self
-                        .prs
-                        .iter()
-                        .filter(|pr| matches_pr_query(pr, parsed_query))
-                    {
-                        let number = pr.number;
-                        let url = pr.url.clone();
-                        let ci_label = ci_badge_label(pr.ci_state);
-                        let host_open = host_api.clone();
-                        let title_text = format!("#{} {}", pr.number, pr.title);
-                        let title_len = title_text.len();
-                        let clicked_title = Rc::new(Cell::new(false));
-                        let clicked_title_card = Rc::clone(&clicked_title);
-                        let state_icon = render_state_icon(
-                            format!("{prefix}-pr-{number}-state"),
-                            true,
-                            pr.state,
-                            pr.is_draft,
-                            colors,
-                        );
-                        let author_chip = self.render_user_chip(
-                            format!("{prefix}-pr-{number}-author"),
-                            repo,
-                            &pr.author,
-                            px(16.0),
-                            false,
-                            colors,
-                            cx,
-                        );
-
-                        list = list.child(
-                            div()
-                                .id(SharedString::from(format!("{prefix}-pr-card-{number}")))
-                                .test_support()
-                                .px_2()
-                                .py_1p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(colors.border)
-                                .bg(colors.background.opacity(0.4))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(list_hover))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    if clicked_title_card.replace(false) {
-                                        return;
-                                    }
-                                    view.open_pr_detail(number, cx);
-                                }))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_start()
-                                        .gap_1p5()
-                                        .child(div().mt(px(2.5)).flex_shrink_0().child(state_icon))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .whitespace_normal()
-                                                .child(
-                                                    InteractiveText::new(
-                                                        SharedString::from(format!(
-                                                            "{prefix}-pr-{number}-title"
-                                                        )),
-                                                        StyledText::new(title_text),
-                                                    )
-                                                    .on_click(std::iter::once(0..title_len).collect(), move |_, _, _| {
-                                                        clicked_title.set(true);
-                                                        if let Some(host) = host_open.as_ref() {
-                                                            let _ = host.open_url(&url);
-                                                        }
-                                                    }),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .pl(px(20.0))
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(author_chip)
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(format!(
-                                                    "{} → {}",
-                                                    pr.source_branch, pr.target_branch
-                                                )),
-                                        )
-                                        .when_some(ci_label, |el, ci| {
-                                            el.child(div().text_xs().child(ci))
-                                        }),
-                                ),
-                        );
-                    }
-                }
-                ForgeSidebarMode::Issues => {
-                    for issue in self
-                        .issues
-                        .iter()
-                        .filter(|issue| matches_issue_query(issue, parsed_query))
-                    {
-                        let number = issue.number;
-                        let url = issue.url.clone();
-                        let host_open = host_api.clone();
-                        let title_text = format!("#{} {}", issue.number, issue.title);
-                        let title_len = title_text.len();
-                        let clicked_title = Rc::new(Cell::new(false));
-                        let clicked_title_card = Rc::clone(&clicked_title);
-                        let state_icon = render_state_icon(
-                            format!("{prefix}-issue-{number}-state"),
-                            false,
-                            issue.state,
-                            false,
-                            colors,
-                        );
-                        let author_chip = self.render_user_chip(
-                            format!("{prefix}-issue-{number}-author"),
-                            repo,
-                            &issue.author,
-                            px(16.0),
-                            false,
-                            colors,
-                            cx,
-                        );
-
-                        list = list.child(
-                            div()
-                                .id(SharedString::from(format!("{prefix}-issue-card-{number}")))
-                                .test_support()
-                                .px_2()
-                                .py_1p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(colors.border)
-                                .bg(colors.background.opacity(0.4))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(list_hover))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    if clicked_title_card.replace(false) {
-                                        return;
-                                    }
-                                    view.open_issue_detail(number, cx);
-                                }))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_start()
-                                        .gap_1p5()
-                                        .child(div().mt(px(2.5)).flex_shrink_0().child(state_icon))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .whitespace_normal()
-                                                .child(
-                                                    InteractiveText::new(
-                                                        SharedString::from(format!(
-                                                            "{prefix}-issue-{number}-title"
-                                                        )),
-                                                        StyledText::new(title_text),
-                                                    )
-                                                    .on_click(std::iter::once(0..title_len).collect(), move |_, _, _| {
-                                                        clicked_title.set(true);
-                                                        if let Some(host) = host_open.as_ref() {
-                                                            let _ = host.open_url(&url);
-                                                        }
-                                                    }),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .pl(px(20.0))
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(author_chip),
-                                ),
-                        );
-                    }
-                }
-            }
-
-            if self.loading_more {
-                list = list.child(
-                    div()
-                        .py_2()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(tr("正在加载更多...", "Loading more...")),
+            let entries: Vec<items_list::ForgeListEntry> = match self.mode {
+                ForgeSidebarMode::PullRequests => self
+                    .prs
+                    .iter()
+                    .filter(|pr| matches_pr_query(pr, parsed_query))
+                    .cloned()
+                    .map(items_list::ForgeListEntry::Pr)
+                    .collect(),
+                ForgeSidebarMode::Issues => self
+                    .issues
+                    .iter()
+                    .filter(|issue| matches_issue_query(issue, parsed_query))
+                    .cloned()
+                    .map(items_list::ForgeListEntry::Issue)
+                    .collect(),
+            };
+            self.items_list.update(cx, |list, _| {
+                list.delegate_mut().update_state(
+                    entries,
+                    Some(repo.clone()),
+                    self.has_more,
+                    self.loading_more,
+                    self.error.is_some(),
                 );
+            });
+
+            let footer = if self.loading_more {
+                div()
+                    .flex_none()
+                    .py_1p5()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(tr("正在加载更多...", "Loading more..."))
             } else if self.has_more {
-                list = list.child(
-                    div().py_1().flex().items_center().justify_center().child(
+                div()
+                    .flex_none()
+                    .py_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
                         Button::new(SharedString::from(format!("{prefix}-load-more")))
                             .ghost()
                             .xsmall()
@@ -428,24 +230,22 @@ impl ForgeSidebarPanelView {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.load_more(cx);
                             })),
-                    ),
-                );
+                    )
             } else {
-                list = list.child(
-                    div()
-                        .py_1p5()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(if is_zh_locale() {
-                            format!("已加载全部 ({item_count})")
-                        } else {
-                            format!("All loaded ({item_count})")
-                        }),
-                );
-            }
+                div()
+                    .flex_none()
+                    .py_1p5()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(if is_zh_locale() {
+                        format!("已加载全部 ({item_count})")
+                    } else {
+                        format!("All loaded ({item_count})")
+                    })
+            };
 
             div()
                 .relative()
@@ -453,8 +253,15 @@ impl ForgeSidebarPanelView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(list)
-                .vertical_scrollbar(&self.list_scroll)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(List::new(&self.items_list).size_full()),
+                )
+                .child(footer)
                 .into_any_element()
         }
     }

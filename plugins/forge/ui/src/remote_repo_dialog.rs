@@ -17,9 +17,10 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, FontWeight, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px};
 use rust_i18n::t;
 
 use crate::accounts::{
@@ -41,6 +42,183 @@ struct RemoteRepoDialogState {
     busy: bool,
     status: Option<String>,
     error: Option<String>,
+}
+
+struct RemoteRepoListDelegate {
+    items: Vec<ForgeRepositorySummary>,
+    query_trimmed: String,
+    selected_index: Option<IndexPath>,
+    on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+}
+
+impl RemoteRepoListDelegate {
+    fn new(on_select: Rc<dyn Fn(String, &mut Window, &mut App)>) -> Self {
+        Self {
+            items: Vec::new(),
+            query_trimmed: String::new(),
+            selected_index: None,
+            on_select,
+        }
+    }
+
+    fn update_items(&mut self, items: Vec<ForgeRepositorySummary>, query_trimmed: String) {
+        self.items = items;
+        self.query_trimmed = query_trimmed;
+        if let Some(ix) = self.selected_index
+            && ix.row >= self.items.len()
+        {
+            self.selected_index = (!self.items.is_empty()).then_some(IndexPath::new(0));
+        }
+    }
+}
+
+impl ListDelegate for RemoteRepoListDelegate {
+    type Item = ListItem;
+
+    fn items_count(&self, _section: usize, _cx: &App) -> usize {
+        self.items.len()
+    }
+
+    fn item_accessibility_label(&self, ix: IndexPath, _cx: &App) -> Option<SharedString> {
+        let item = self.items.get(ix.row)?;
+        let full_name = item.repo.full_name();
+        let badge_label = if item.private {
+            t!("forge.remote_repo.badge_private").to_string()
+        } else {
+            t!("forge.remote_repo.badge_public").to_string()
+        };
+        Some(SharedString::from(format!("{full_name} ({badge_label})")))
+    }
+
+    fn render_item(
+        &mut self,
+        ix: IndexPath,
+        _window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<Self::Item> {
+        let item = self.items.get(ix.row)?;
+        let colors = cx.theme().colors;
+        let full_name = item.repo.full_name();
+        let target_url = if item.web_url.trim().is_empty() {
+            full_name.clone()
+        } else {
+            item.web_url.clone()
+        };
+        let is_selected_row = !self.query_trimmed.is_empty()
+            && (self.query_trimmed == target_url.to_ascii_lowercase()
+                || self.query_trimmed == full_name.to_ascii_lowercase());
+        let is_private = item.private;
+        let badge_label = if is_private {
+            t!("forge.remote_repo.badge_private").to_string()
+        } else {
+            t!("forge.remote_repo.badge_public").to_string()
+        };
+        let desc = item
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let row_aria_label = format!("{full_name} ({badge_label})");
+
+        Some(
+            ListItem::new(ix.row)
+                .w_full()
+                .h(px(46.0))
+                .px_2()
+                .py_1()
+                .accessibility_label(row_aria_label)
+                .selected(is_selected_row)
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(full_name),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .when(is_private, |el| {
+                                            el.bg(colors.warning.opacity(0.16))
+                                                .text_color(colors.warning)
+                                        })
+                                        .when(!is_private, |el| {
+                                            el.bg(colors.secondary)
+                                                .text_color(colors.muted_foreground)
+                                        })
+                                        .child(badge_label),
+                                ),
+                        )
+                        .when_some(desc, |el, text| {
+                            el.child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(text),
+                            )
+                        }),
+                ),
+        )
+    }
+
+    fn render_empty(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        div()
+    }
+
+    fn set_selected_index(
+        &mut self,
+        ix: Option<IndexPath>,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) {
+        self.selected_index = ix;
+    }
+
+    fn confirm(
+        &mut self,
+        _secondary: bool,
+        window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) {
+        let Some(ix) = self.selected_index else {
+            return;
+        };
+        let Some(item) = self.items.get(ix.row) else {
+            return;
+        };
+        let target_url = if item.web_url.trim().is_empty() {
+            item.repo.full_name()
+        } else {
+            item.web_url.clone()
+        };
+        (self.on_select)(target_url, window, cx);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -280,6 +458,21 @@ fn open_forge_remote_repo_dialog_with_initial(
         error: initial_error,
         ..RemoteRepoDialogState::default()
     });
+    let repo_input_for_list = repo_input.clone();
+    let state_for_list = state.clone();
+    let repo_list_state = cx.new(|cx| {
+        let on_select: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |val, window, cx| {
+            repo_input_for_list.update(cx, |input, cx| {
+                input.set_value(val, window, cx);
+            });
+            state_for_list.update(cx, |s, cx| {
+                s.error = None;
+                cx.notify();
+            });
+            window.refresh();
+        });
+        ListState::new(RemoteRepoListDelegate::new(on_select), window, cx).searchable(false)
+    });
 
     let _input_sub: Rc<Subscription> =
         Rc::new(
@@ -483,154 +676,70 @@ fn open_forge_remote_repo_dialog_with_initial(
                         ),
                 );
 
-                let list_content: gpui_kit::AnyElement = if st.repos_loading && st.repos.is_empty()
-                {
-                    div()
-                        .py_4()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(t!("forge.remote_repo.repo_list_loading").to_string())
-                        .into_any_element()
-                } else if let Some(err) = st.repos_error.clone() {
-                    div()
-                        .p_2p5()
-                        .text_xs()
-                        .text_color(colors.danger)
-                        .child(err)
-                        .into_any_element()
-                } else if filtered.is_empty() {
-                    div()
-                        .py_4()
-                        .px_2()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_center()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(t!("forge.remote_repo.repo_list_empty").to_string())
-                        .into_any_element()
-                } else {
-                    let mut rows = div().flex().flex_col().gap_0p5().p_1();
-                    let query_trimmed = current_query.trim().to_ascii_lowercase();
-                    for (idx, item) in filtered.iter().enumerate() {
-                        let full_name = item.repo.full_name();
-                        let target_url = if item.web_url.trim().is_empty() {
-                            full_name.clone()
-                        } else {
-                            item.web_url.clone()
-                        };
-                        let is_selected_row = !query_trimmed.is_empty()
-                            && (query_trimmed == target_url.to_ascii_lowercase()
-                                || query_trimmed == full_name.to_ascii_lowercase());
-                        let is_private = item.private;
-                        let badge_label = if is_private {
-                            t!("forge.remote_repo.badge_private").to_string()
-                        } else {
-                            t!("forge.remote_repo.badge_public").to_string()
-                        };
-                        let repo_input_click = repo_input.clone();
-                        let state_click = state.clone();
-                        let target_url_click = target_url.clone();
-                        let desc = item
-                            .description
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned);
-
-                        let row_aria_label = format!("{full_name} ({badge_label})");
-                        rows = rows.child(
+                let (list_content, use_fixed_height): (gpui_kit::AnyElement, bool) =
+                    if st.repos_loading && st.repos.is_empty() {
+                        (
                             div()
-                                .id(SharedString::from(format!("forge-remote-repo-row-{idx}")))
-                                .aria_label(row_aria_label)
-                                .aria_selected(is_selected_row)
-                                .px_2()
-                                .py_1p5()
-                                .rounded_sm()
-                                .border_1()
-                                .border_color(gpui_kit::transparent_black())
-                                .cursor_pointer()
-                                .when(is_selected_row, |el| el.bg(colors.accent.opacity(0.25)))
-                                .hover(|s| s.bg(colors.list_hover))
-                                .focus_visible(|s| s.border_color(colors.ring))
+                                .py_4()
+                                .w_full()
                                 .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .on_click(move |_, window, cx| {
-                                    let val = target_url_click.clone();
-                                    repo_input_click.update(cx, |input, cx| {
-                                        input.set_value(val, window, cx);
-                                    });
-                                    state_click.update(cx, |s, cx| {
-                                        s.error = None;
-                                        cx.notify();
-                                    });
-                                    window.refresh();
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .truncate()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(full_name),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px_1p5()
-                                                .py(px(1.0))
-                                                .rounded_sm()
-                                                .text_xs()
-                                                .when(is_private, |el| {
-                                                    el.bg(colors.warning.opacity(0.16))
-                                                        .text_color(colors.warning)
-                                                })
-                                                .when(!is_private, |el| {
-                                                    el.bg(colors.secondary)
-                                                        .text_color(colors.muted_foreground)
-                                                })
-                                                .child(badge_label),
-                                        ),
-                                )
-                                .when_some(desc, |el, text| {
-                                    el.child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(text),
-                                    )
-                                }),
-                        );
-                    }
-                    rows.into_any_element()
-                };
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("forge.remote_repo.repo_list_loading").to_string())
+                                .into_any_element(),
+                            false,
+                        )
+                    } else if let Some(err) = st.repos_error.clone() {
+                        (
+                            div()
+                                .p_2p5()
+                                .text_xs()
+                                .text_color(colors.danger)
+                                .child(err)
+                                .into_any_element(),
+                            false,
+                        )
+                    } else if filtered.is_empty() {
+                        (
+                            div()
+                                .py_4()
+                                .px_2()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_center()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("forge.remote_repo.repo_list_empty").to_string())
+                                .into_any_element(),
+                            false,
+                        )
+                    } else {
+                        let query_trimmed = current_query.trim().to_ascii_lowercase();
+                        let items: Vec<ForgeRepositorySummary> =
+                            filtered.iter().map(|&item| item.clone()).collect();
+                        repo_list_state.update(cx, |list, _| {
+                            list.delegate_mut().update_items(items, query_trimmed);
+                        });
+                        (
+                            List::new(&repo_list_state).size_full().into_any_element(),
+                            true,
+                        )
+                    };
 
                 picker_box = picker_box.child(
                     div()
                         .w_full()
-                        .max_h(px(220.0))
-                        .min_h(px(56.0))
+                        .when(use_fixed_height, |el| el.h(px(220.0)))
+                        .when(!use_fixed_height, |el| el.max_h(px(220.0)).min_h(px(56.0)))
                         .rounded_md()
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background.opacity(0.5))
-                        .overflow_y_scrollbar()
+                        .overflow_hidden()
                         .child(list_content),
                 );
                 body = body.child(picker_box);

@@ -1,6 +1,7 @@
 mod actions;
 mod avatar;
 mod detail_panel;
+mod items_list;
 mod render;
 mod search_query;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::list::ListState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollHandle, Subscription, Window, point, px};
+use gpui_kit::{App, Context, Entity, ScrollStrategy, Subscription, Window};
 
 use crate::accounts::{
     load_forge_config, repo_binding_key, restore_account_token_from_host, save_forge_config,
@@ -206,7 +207,7 @@ pub(crate) struct ForgeSidebarPanelView {
     pr_cache: BoundedSidebarCache<PullRequestSummary>,
     issue_cache: BoundedSidebarCache<IssueSummary>,
     avatar_cache: RefCell<avatar::AvatarCache>,
-    list_scroll: ScrollHandle,
+    items_list: Entity<ListState<items_list::ForgeItemsListDelegate>>,
     search_input: Entity<InputState>,
     search_catalog: Rc<RefCell<search_query::SearchSuggestionCatalog>>,
     search_suggestions: Entity<ListState<search_query::ForgeSearchSuggestionDelegate>>,
@@ -282,6 +283,15 @@ impl ForgeSidebarPanelView {
             let mut input = InputState::new(window, cx).placeholder(search_placeholder);
             input.set_value(search_query::initial_search_content(), window, cx);
             input
+        });
+        let sidebar_weak = cx.weak_entity();
+        let items_list = cx.new(|cx| {
+            ListState::new(
+                items_list::ForgeItemsListDelegate::new(mode.id_prefix(), sidebar_weak),
+                window,
+                cx,
+            )
+            .searchable(false)
         });
         let search_catalog = Rc::new(RefCell::new(search_query::SearchSuggestionCatalog::default()));
         let search_suggestions = cx.new(|cx| {
@@ -370,7 +380,7 @@ impl ForgeSidebarPanelView {
             pr_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             issue_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             avatar_cache: RefCell::new(avatar::AvatarCache::new(avatar::MAX_AVATAR_CACHE_ENTRIES)),
-            list_scroll: ScrollHandle::new(),
+            items_list,
             search_input,
             search_catalog,
             search_suggestions,
@@ -733,7 +743,7 @@ impl ForgeSidebarPanelView {
                         self.error = None;
                         self.error_needs_auth = false;
                         self.error_is_access_denied = false;
-                        self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+                        self.reset_list_scroll(cx);
                         cx.notify();
                         return;
                     }
@@ -750,7 +760,7 @@ impl ForgeSidebarPanelView {
                         self.error = None;
                         self.error_needs_auth = false;
                         self.error_is_access_denied = false;
-                        self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+                        self.reset_list_scroll(cx);
                         cx.notify();
                         return;
                     }
@@ -767,29 +777,25 @@ impl ForgeSidebarPanelView {
             }
             self.page = 0;
             self.has_more = false;
-            self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.reset_list_scroll(cx);
         }
 
         self.fetch_page(1, false, cx);
     }
 
-    fn load_more(&mut self, cx: &mut Context<Self>) {
+    fn reset_list_scroll(&self, cx: &mut Context<Self>) {
+        self.items_list.update(cx, |list, _| {
+            list.scroll_handle()
+                .scroll_to_item(0, ScrollStrategy::Top);
+        });
+    }
+
+    pub(super) fn load_more(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.loading_more || !self.has_more {
             return;
         }
         let next_page = self.page.saturating_add(1).max(1);
         self.fetch_page(next_page, true, cx);
-    }
-
-    fn maybe_load_more_on_scroll(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.loading_more || !self.has_more || self.error.is_some() {
-            return;
-        }
-        let max_y = self.list_scroll.max_offset().y;
-        let off_y = self.list_scroll.offset().y;
-        if max_y > px(0.0) && (max_y + off_y) <= px(140.0) {
-            self.load_more(cx);
-        }
     }
 }
 
