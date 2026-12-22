@@ -5,6 +5,7 @@ mod file_history;
 mod header;
 mod hunk_bar;
 mod interaction;
+pub mod kit_adapter;
 mod markdown;
 mod overview;
 mod submodule;
@@ -43,6 +44,10 @@ pub use self::blame::{
 pub use self::file_history::render_file_history_panel;
 pub use self::interaction::{
     compute_horizontal_auto_scroll_delta, compute_vertical_auto_scroll_delta, selection_auto_scroll,
+};
+pub use self::kit_adapter::{
+    extract_code_excerpt_from_diff_files, from_kit_pos, from_kit_range, from_kit_side,
+    to_kit_decoration, to_kit_pos, to_kit_range, to_kit_side,
 };
 pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{

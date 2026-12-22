@@ -150,19 +150,15 @@ struct DiffHookExtension {
 
 impl CodeViewExtension for DiffHookExtension {
     fn diff_overlay(&self, _window: &mut Window, _cx: &mut App) -> Option<DiffOverlayLayer> {
-        let pos = gpui_kit::component::diff::DiffLinePosition::new(
-            "src/lib.rs",
-            gpui_kit::component::diff::DiffSide::Modified,
-            10,
-        );
+        let pos = crate::DiffLinePosition::new("src/lib.rs", crate::DiffSide::Modified, 10);
         let expected = pos.clone();
-        Some(DiffOverlayLayer {
-            marker_positions: vec![pos],
-            decorations: Vec::new(),
-            render_gutter_marker: Rc::new(move |query, _, _| {
+        Some(DiffOverlayLayer::new_markers(
+            vec![pos],
+            Vec::new(),
+            Rc::new(move |query, _, _| {
                 (query == &expected).then(|| gpui_kit::div().into_any_element())
             }),
-        })
+        ))
     }
 
     fn on_diff_selection_action(
@@ -226,7 +222,7 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
         .update(|window, cx| host.collect_diff_overlay(window, cx))
         .expect("plugin diff overlay");
     assert_eq!(overlay.marker_positions.len(), 1);
-    assert_eq!(overlay.marker_positions[0].path().as_str(), "src/lib.rs");
+    assert_eq!(overlay.marker_positions[0].path(), "src/lib.rs");
     assert_eq!(overlay.marker_positions[0].line(), 10);
 
     let rendered = window.update(|_, cx| {
@@ -234,11 +230,7 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
             (overlay.render_gutter_marker)(&overlay.marker_positions[0], gpui_kit::px(20.0), cx)
                 .is_some();
         let miss = (overlay.render_gutter_marker)(
-            &gpui_kit::component::diff::DiffLinePosition::new(
-                "other.rs",
-                gpui_kit::component::diff::DiffSide::Modified,
-                1,
-            ),
+            &crate::DiffLinePosition::new("other.rs", crate::DiffSide::Modified, 1),
             gpui_kit::px(20.0),
             cx,
         )

@@ -399,7 +399,10 @@ pub fn render_idea_blame_view(
             layer
                 .marker_positions
                 .iter()
-                .filter(|pos| pos.path() == &path_str && pos.side() == DiffSide::Modified)
+                .filter(|pos| {
+                    pos.path() == path_str.as_ref()
+                        && pos.side() == githunk_core::DiffSide::Modified
+                })
                 .map(|pos| pos.line())
                 .collect(),
         )
@@ -777,8 +780,12 @@ pub fn render_idea_blame_view(
                                                                     },
                                                                 )
                                                                 .when(has_marker, |slot| {
+                                                                    let domain_pos =
+                                                                        super::kit_adapter::from_kit_pos(
+                                                                            &pos_for_marker,
+                                                                        );
                                                                     slot.children((render_marker)(
-                                                                        &pos_for_marker,
+                                                                        &domain_pos,
                                                                         row_height,
                                                                         cx,
                                                                     ))

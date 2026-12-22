@@ -6,6 +6,7 @@ pub mod context;
 pub mod diff;
 pub mod diff_engine;
 pub mod diff_row;
+pub mod diff_types;
 pub mod fuzzy;
 pub mod graph_layout;
 pub mod hunk_patch;
@@ -86,6 +87,11 @@ pub use diff_engine::{
     BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
 };
 pub use diff_row::{DiffRow, LineKind};
+pub use diff_types::{
+    DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffInlineUnit, DiffLinePosition, DiffLineRange,
+    DiffMode, DiffSide, DiffSpanHighlight, extract_code_excerpt_from_full_patch,
+    extract_code_excerpt_from_source_lines,
+};
 pub use graph_layout::{
     GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
     layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,

@@ -385,7 +385,7 @@ impl AppShell {
         if !snap.plugin_items.is_empty() {
             let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
                 file_path: range.path().to_string(),
-                side: range.side(),
+                side: githunk_ui::ui::diff_viewer::from_kit_side(range.side()),
                 start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
                 end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
             });

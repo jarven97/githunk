@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
+use githunk_plugin_api::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, Entity, Hsla, Window};
 
-pub use githunk_plugin_api::{DiffOverlayLayer, GutterMarkerRenderFn};
+pub use githunk_plugin_api::{DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn};
 
 use crate::{ReviewCategory, ReviewSeverity};
 

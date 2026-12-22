@@ -175,8 +175,8 @@ fn decorations_are_empty_at_rest_and_highlight_only_open_popover() {
     };
     let decos = build_diff_decorations(&data, Some(&active_view), None, None, None, colors);
     assert_eq!(decos.len(), 1);
-    assert_eq!(decos[0].range().start(), 2);
-    assert_eq!(decos[0].range().end(), 4);
+    assert_eq!(decos[0].range().start_line(), 2);
+    assert_eq!(decos[0].range().end_line(), 4);
 }
 
 #[test]

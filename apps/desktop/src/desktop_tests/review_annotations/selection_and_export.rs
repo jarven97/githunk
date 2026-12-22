@@ -95,7 +95,11 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             assert!(cx.debug_bounds("review-popover-compose-target").is_some());
             assert!(cx.debug_bounds("review-popover-input").is_some());
             with_app(cx, |cx| {
-                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+                let pos = githunk_plugin_api::DiffLinePosition::new(
+                    "src/app.rs",
+                    githunk_plugin_api::DiffSide::Modified,
+                    3,
+                );
                 let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 let ann: Vec<_> = comments
                     .iter()
@@ -421,7 +425,7 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             // 2. Append a second code block L4..=L5 to the saved comment via the plugin action.
             let anchor2 = githunk_workbench::plugin::DiffAnchor {
                 file_path: "src/app.rs".to_owned(),
-                side: DiffSide::Modified,
+                side: githunk_plugin_api::DiffSide::Modified,
                 start_line: 4,
                 end_line: 5,
             };

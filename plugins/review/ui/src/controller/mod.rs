@@ -10,8 +10,9 @@ mod tests;
 pub(crate) use builder::*;
 pub use builder::{
     BranchReviewMode, export_file_bytes_with_host, export_markdown_bytes_to_downloads,
-    extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows, extract_excerpts_async,
-    open_markdown_preview_dialog, smart_default_verdict,
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_source_lines, extract_excerpts_async, open_markdown_preview_dialog,
+    smart_default_verdict,
 };
 pub(crate) use runtime_service::PluginReviewRuntimeService;
 

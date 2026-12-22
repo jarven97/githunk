@@ -170,14 +170,19 @@ pub(super) fn render_diff_content(
             .span_highlights(span_highlights);
 
         if let Some(layer) = annotation_layer {
-            decorations.extend(layer.decorations);
+            decorations.extend(
+                layer
+                    .decorations
+                    .iter()
+                    .map(super::kit_adapter::to_kit_decoration),
+            );
             let mut markers: Vec<DiffGutterMarker> = layer
                 .marker_positions
-                .into_iter()
+                .iter()
                 .map(|pos| {
                     let side_tag = match pos.side() {
-                        DiffSide::Original => "orig",
-                        DiffSide::Modified => "mod",
+                        githunk_core::DiffSide::Original => "orig",
+                        githunk_core::DiffSide::Modified => "mod",
                     };
                     let id = ElementId::Name(
                         format!(
@@ -187,7 +192,7 @@ pub(super) fn render_diff_content(
                         )
                         .into(),
                     );
-                    DiffGutterMarker::new(id, pos)
+                    DiffGutterMarker::new(id, super::kit_adapter::to_kit_pos(pos))
                 })
                 .collect();
             // Reserve a constant marker lane width throughout annotation mode so
@@ -201,7 +206,8 @@ pub(super) fn render_diff_content(
                 move |marker, window, cx| {
                     let row_height =
                         window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
-                    (render_marker)(marker.position(), row_height, cx)
+                    let domain_pos = super::kit_adapter::from_kit_pos(marker.position());
+                    (render_marker)(&domain_pos, row_height, cx)
                         .unwrap_or_else(|| div().into_any_element())
                 },
             );

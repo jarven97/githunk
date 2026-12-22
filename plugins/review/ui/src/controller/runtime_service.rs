@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
+use githunk_plugin_api::DiffLinePosition;
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffOverlayLayer, DiffPopoverMode, ReviewCategory, ReviewComment,
     ReviewRecord, ReviewRuntimeService, ReviewSeverity, ReviewVerdict,
 };
-use gpui_kit::component::diff::DiffLinePosition;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
 

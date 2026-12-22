@@ -8,7 +8,7 @@ use githunk_plugin_review_api::{
 };
 
 use super::{
-    MultiRepoReviewCandidate, branch_ref_for, extract_code_excerpt_from_diff_files,
+    MultiRepoReviewCandidate, branch_ref_for, extract_code_excerpt_from_full_patch,
     extract_code_excerpt_from_rows, extract_excerpts_async, finalize_multi_repo_review_candidates,
     format_review_repo_breadcrumb, smart_default_verdict, submodule_relative_path,
 };
@@ -65,9 +65,7 @@ fn extracts_diff_excerpt_with_context_and_prefixes() {
 }
 
 #[test]
-fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
-    use gpui_kit::component::diff::DiffFile;
-
+fn extracts_excerpt_from_full_patch_outside_three_line_hunk() {
     let before: String = (1..=30).map(|i| format!("let line_{i} = {i};\n")).collect();
     let after: String = (1..=30)
         .map(|i| {
@@ -84,27 +82,26 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
         after.as_bytes(),
     )
     .expect("diff blobs");
-    let files = DiffFile::parse(&diff.full_patch).expect("parse full patch");
 
     assert_eq!(
         extract_code_excerpt_from_rows(&diff.rows, Some("modified"), Some(5), Some(8)),
         None
     );
-    let excerpt = extract_code_excerpt_from_diff_files(
-        &files,
+    let excerpt = extract_code_excerpt_from_full_patch(
+        &diff.full_patch,
         "src/demo.rs",
         Some("modified"),
         Some(5),
         Some(8),
     )
-    .expect("excerpt from diff viewer source_lines");
+    .expect("excerpt from full patch");
     assert!(excerpt.contains("let line_3 = 3;"));
     assert!(excerpt.contains("let line_5 = 5;"));
     assert!(excerpt.contains("let line_8 = 8;"));
     assert!(excerpt.contains("let line_10 = 10;"));
 
-    let removed = extract_code_excerpt_from_diff_files(
-        &files,
+    let removed = extract_code_excerpt_from_full_patch(
+        &diff.full_patch,
         "src/demo.rs",
         Some("original"),
         Some(25),
@@ -113,8 +110,8 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
     .expect("removed line excerpt");
     assert!(removed.contains("let line_25 = 25;"));
 
-    let unchanged_orig = extract_code_excerpt_from_diff_files(
-        &files,
+    let unchanged_orig = extract_code_excerpt_from_full_patch(
+        &diff.full_patch,
         "src/demo.rs",
         Some("original"),
         Some(6),
@@ -125,8 +122,8 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
     assert!(unchanged_orig.contains("let line_7 = 7;"));
 
     assert_eq!(
-        extract_code_excerpt_from_diff_files(
-            &files,
+        extract_code_excerpt_from_full_patch(
+            &diff.full_patch,
             "src/other.rs",
             Some("modified"),
             Some(5),
@@ -135,8 +132,8 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
         None
     );
 
-    let capped = extract_code_excerpt_from_diff_files(
-        &files,
+    let capped = extract_code_excerpt_from_full_patch(
+        &diff.full_patch,
         "src/demo.rs",
         Some("modified"),
         Some(1),

@@ -156,7 +156,7 @@ pub trait ReviewRuntimeService {
     /// Opens a review popover directly at `anchor` in `mode`.
     fn open_popover(
         &self,
-        anchor: gpui_kit::component::diff::DiffLinePosition,
+        anchor: githunk_plugin_api::DiffLinePosition,
         mode: DiffPopoverMode,
         window: &mut Window,
         cx: &mut App,

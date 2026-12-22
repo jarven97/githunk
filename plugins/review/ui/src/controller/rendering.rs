@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use githunk_plugin_api::{DiffLineRange, DiffSide};
 use githunk_plugin_review_api::{
     DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, ReviewAnnotationData,
     ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer, ReviewOverlayContext,
     ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
 };
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::diff::{DiffLineRange, DiffSide};
 use gpui_kit::{AnyElement, Context, Window};
 
 use super::{CommentSelection, ReviewController};
@@ -161,7 +161,7 @@ impl ReviewController {
                     .iter()
                     .filter(|ann| {
                         !ann.id.starts_with("plugin:")
-                            && ann.path == anchor.path().as_str()
+                            && ann.path == anchor.path()
                             && ann.side == anchor.side()
                             && anchor.line() >= ann.line.min(ann.end_line).max(1)
                             && anchor.line() <= ann.line.max(ann.end_line).max(1)
@@ -329,11 +329,11 @@ impl ReviewController {
             ))
         });
 
-        Some(DiffOverlayLayer {
+        Some(DiffOverlayLayer::new_markers(
             marker_positions,
             decorations,
             render_gutter_marker,
-        })
+        ))
     }
 
     pub fn render_inspector_pane_parts(

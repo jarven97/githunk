@@ -287,7 +287,8 @@ pub fn smart_default_verdict(comments: &[ReviewComment]) -> ReviewVerdict {
 pub use githunk_plugin_review_api::extract_review_excerpts_async as extract_excerpts_async;
 
 pub use githunk_plugin_api::{
-    extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_source_lines,
 };
 
 pub fn export_file_bytes_with_host(

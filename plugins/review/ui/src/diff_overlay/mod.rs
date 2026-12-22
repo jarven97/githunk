@@ -6,13 +6,13 @@ pub use popover::render_review_gutter_popover;
 
 use std::collections::HashMap;
 
+use githunk_plugin_api::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewCategory, ReviewSeverity,
     review_severity_color,
 };
 use gpui_kit::Hsla;
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
 
 pub(super) const REVIEW_SEVERITIES: [ReviewSeverity; 4] = [
     ReviewSeverity::Blocker,
@@ -103,7 +103,7 @@ pub fn build_diff_decorations(
         .filter(|item| {
             let start = item.line.min(item.end_line).max(1);
             let end = item.line.max(item.end_line).max(start);
-            item.path == anchor.path().as_str()
+            item.path == anchor.path()
                 && item.side == anchor.side()
                 && anchor.line() >= start
                 && anchor.line() <= end
@@ -152,8 +152,7 @@ pub fn build_diff_gutter_markers(
             DiffSide::Modified => 1u8,
         };
         a.path()
-            .as_str()
-            .cmp(b.path().as_str())
+            .cmp(b.path())
             .then_with(|| side_rank(a.side()).cmp(&side_rank(b.side())))
             .then_with(|| a.line().cmp(&b.line()))
     });

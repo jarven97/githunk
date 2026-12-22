@@ -218,7 +218,7 @@ fn make_annotation(
     ReviewAnnotationData {
         id: id.to_string(),
         path: "src/app.rs".to_string(),
-        side: DiffSide::Modified,
+        side: githunk_plugin_api::DiffSide::Modified,
         line,
         end_line,
         severity,

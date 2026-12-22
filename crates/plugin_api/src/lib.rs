@@ -41,7 +41,10 @@ pub use commands::{
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
 };
-pub use diff_overlay::{DiffOverlayLayer, GutterMarkerRenderFn};
+pub use diff_overlay::{
+    DiffDecoration, DiffGutterLane, DiffOverlayLayer, FileHeaderActionRenderFn, GutterLaneRenderFn,
+    GutterMarkerRenderFn, InlineWidgetRenderFn,
+};
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
     DiffSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
@@ -49,8 +52,9 @@ pub use events::{
 };
 pub use export_preview::{
     ExportResultCallback, MarkdownPreviewLabels, export_file_bytes_with_host,
-    export_file_bytes_with_host_cb, extract_code_excerpt_from_diff_files,
-    extract_code_excerpt_from_rows, open_markdown_preview_dialog,
+    export_file_bytes_with_host_cb, extract_code_excerpt_from_full_patch,
+    extract_code_excerpt_from_rows, extract_code_excerpt_from_source_lines,
+    open_markdown_preview_dialog,
 };
 pub use extensions::{
     CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,
@@ -58,6 +62,10 @@ pub use extensions::{
     TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
+pub use githunk_core::{
+    DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffLinePosition, DiffLineRange, DiffMode,
+    DiffSpanHighlight,
+};
 pub use handle::PluginHandle;
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,

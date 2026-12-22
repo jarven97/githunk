@@ -10,7 +10,6 @@ use githunk_core::DiffRow;
 use githunk_platform::AppHost;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffFile, DiffSide};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _};
@@ -196,76 +195,9 @@ pub fn open_markdown_preview_dialog(
     dialog_id.set(Some(opened_id));
 }
 
-/// Extracts a bounded code excerpt around `[start_line, end_line]` from rendered
-/// [`DiffFile`] entries matching `path`.
-pub fn extract_code_excerpt_from_diff_files(
-    files: &[DiffFile],
-    path: &str,
-    side: Option<&str>,
-    start_line: Option<u32>,
-    end_line: Option<u32>,
-) -> Option<String> {
-    const CONTEXT_PADDING: usize = 2;
-    const MAX_EXCERPT_LINES: usize = 24;
-
-    let start = start_line? as usize;
-    let end = end_line.unwrap_or(start as u32).max(start as u32) as usize;
-
-    let file = files.iter().find(|f| f.path().as_str() == path)?;
-    let source_lines: Vec<(DiffSide, usize, String)> = file
-        .source_lines()
-        .map(|(pos, text)| {
-            (
-                pos.side(),
-                pos.line(),
-                text.trim_end_matches(['\r', '\n']).to_owned(),
-            )
-        })
-        .collect();
-    if source_lines.is_empty() {
-        return None;
-    }
-
-    let target_side = match side {
-        Some("original") => Some(DiffSide::Original),
-        Some("modified") => Some(DiffSide::Modified),
-        _ => None,
-    };
-
-    let find_bounds = |filter_side: Option<DiffSide>| -> Option<(usize, usize)> {
-        let mut first = None;
-        let mut last = None;
-        for (idx, (line_side, line_no, _)) in source_lines.iter().enumerate() {
-            if filter_side.is_some_and(|expected| *line_side != expected) {
-                continue;
-            }
-            if *line_no >= start && *line_no <= end {
-                first.get_or_insert(idx);
-                last = Some(idx);
-            }
-        }
-        Some((first?, last?))
-    };
-
-    let (first, last) = find_bounds(target_side).or_else(|| {
-        (target_side == Some(DiffSide::Original))
-            .then(|| find_bounds(None))
-            .flatten()
-    })?;
-
-    let window_start = first.saturating_sub(CONTEXT_PADDING);
-    let mut window_end = (last + CONTEXT_PADDING + 1).min(source_lines.len());
-    if window_end.saturating_sub(window_start) > MAX_EXCERPT_LINES {
-        window_end = (window_start + MAX_EXCERPT_LINES).min(source_lines.len());
-    }
-
-    let lines: Vec<&str> = source_lines[window_start..window_end]
-        .iter()
-        .map(|(_, _, content)| content.as_str())
-        .collect();
-
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
+pub use githunk_core::{
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_source_lines,
+};
 
 /// Extracts a bounded code excerpt around `[start_line, end_line]` from unified
 /// [`DiffRow`] slices.

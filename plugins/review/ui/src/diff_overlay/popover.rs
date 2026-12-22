@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
+use githunk_plugin_api::{DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext,
     ReviewPopoverComposerData, review_severity_color, review_severity_rank,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tag::Tag;

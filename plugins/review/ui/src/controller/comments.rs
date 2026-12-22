@@ -1,14 +1,13 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_plugin_api::DiffAnchor;
+use githunk_plugin_api::{DiffAnchor, DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewCategory,
     ReviewCodeSnippet, ReviewComment, ReviewSeverity, format_review_markdown_with_options,
     format_single_comment_markdown_with_options, markdown_export_options_from_settings,
     new_ledger_id, suggested_review_markdown_filename,
 };
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::{App, Context, Focusable, Window};
 
 use super::{
@@ -40,9 +39,9 @@ impl ReviewController {
 
         if let Some(jump) = self.pending_jump_popover.clone()
             && let Some(host) = self.diff_host.as_ref()
-            && host.active_code_file_path(cx).as_deref() == Some(jump.anchor.path().as_str())
+            && host.active_code_file_path(cx).as_deref() == Some(jump.anchor.path())
             && host.scroll_and_focus_code_line(
-                jump.anchor.path().as_str(),
+                jump.anchor.path(),
                 jump.anchor.side(),
                 jump.anchor.line(),
                 cx,
@@ -92,7 +91,7 @@ impl ReviewController {
     ) {
         if open {
             if let Some(host) = self.diff_host.as_ref() {
-                host.set_code_cursor(pos.path().as_str(), pos.side(), pos.line(), cx);
+                host.set_code_cursor(pos.path(), pos.side(), pos.line(), cx);
             }
             if let Some(comment_id) = self.first_comment_covering(&pos, cx) {
                 self.begin_edit_comment_at(comment_id, Some(pos), window, cx);
@@ -116,7 +115,7 @@ impl ReviewController {
             DiffSide::Modified => "modified",
         };
         let line = pos.line() as u32;
-        let path = pos.path().as_str();
+        let path = pos.path();
         let exact = draft.comments.iter().find(|c| {
             c.all_snippets().iter().any(|s| {
                 let side = match s.side.as_deref() {
@@ -229,12 +228,7 @@ impl ReviewController {
         if let Some(pop) = popover
             && let Some(host) = self.diff_host.as_ref()
         {
-            host.set_code_cursor(
-                pop.anchor.path().as_str(),
-                pop.anchor.side(),
-                pop.anchor.line(),
-                cx,
-            );
+            host.set_code_cursor(pop.anchor.path(), pop.anchor.side(), pop.anchor.line(), cx);
         }
         if let Some(input) = self.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -563,7 +557,7 @@ impl ReviewController {
             self.active_popover = Some(popover.clone());
             if let Some(host) = self.diff_host.as_ref() {
                 host.scroll_and_focus_code_line(
-                    popover.anchor.path().as_str(),
+                    popover.anchor.path(),
                     popover.anchor.side(),
                     popover.anchor.line(),
                     cx,
@@ -608,7 +602,7 @@ impl ReviewController {
                 };
                 let anchor_line = active.anchor.line() as u32;
                 let still_covered = draft.comments.iter().any(|c| {
-                    if c.path != active.anchor.path().as_str() {
+                    if c.path != active.anchor.path() {
                         return false;
                     }
                     let c_side = match c.side.as_deref() {

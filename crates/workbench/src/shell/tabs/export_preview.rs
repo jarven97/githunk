@@ -104,7 +104,8 @@ pub fn open_markdown_preview_dialog(
 }
 
 pub use githunk_plugin_api::{
-    extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_source_lines,
 };
 
 pub async fn extract_review_excerpts_async(

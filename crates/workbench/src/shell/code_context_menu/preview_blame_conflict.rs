@@ -346,7 +346,7 @@ impl AppShell {
                 let command_id = item.id.clone();
                 let anchor = crate::plugin::DiffAnchor {
                     file_path: snap.path.clone(),
-                    side: DiffSide::Modified,
+                    side: crate::plugin::DiffSide::Modified,
                     start_line: u32::try_from(snap.line_no).unwrap_or(u32::MAX),
                     end_line: u32::try_from(snap.line_no).unwrap_or(u32::MAX),
                 };

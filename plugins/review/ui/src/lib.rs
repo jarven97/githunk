@@ -9,9 +9,10 @@ mod template_editor;
 pub use controller::{
     BranchReviewMode, CommentSelection, ReviewContext, ReviewController,
     export_file_bytes_with_host, export_markdown_bytes_to_downloads,
-    extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows, extract_excerpts_async,
-    format_review_repo_breadcrumb, join_safe_submodule_dir, open_markdown_preview_dialog,
-    smart_default_verdict, submodule_relative_path,
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_source_lines, extract_excerpts_async, format_review_repo_breadcrumb,
+    join_safe_submodule_dir, open_markdown_preview_dialog, smart_default_verdict,
+    submodule_relative_path,
 };
 pub use diff_overlay::{diff_popover_header_label, render_review_gutter_popover};
 pub use inspector::render_review_bar_pane_parts;
