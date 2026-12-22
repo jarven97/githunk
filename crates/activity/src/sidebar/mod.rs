@@ -1,4 +1,9 @@
 mod lists;
+pub use lists::{
+    AuthorCheckableListState, CheckableListDelegate, CheckableRenderFn, CheckableToggleFn,
+    FilteredAuthorRow, FilteredRepoRow, RepoCheckableListState, new_author_list_state,
+    new_repo_list_state,
+};
 use lists::*;
 #[cfg(test)]
 mod tests;
@@ -21,8 +26,8 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
-    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style,
-    UniformListScrollHandle, Window, div, px, rems,
+    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style, Window, div,
+    px, rems,
 };
 
 use crate::model::{ActivityDimension, CanonicalAuthorInfo};
@@ -57,8 +62,8 @@ pub struct SidebarProps<'a> {
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub drag: Rc<RefCell<ActivitySidebarDragState>>,
-    pub repo_list_scroll: &'a UniformListScrollHandle,
-    pub author_list_scroll: &'a UniformListScrollHandle,
+    pub repo_list_state: &'a Entity<RepoCheckableListState>,
+    pub author_list_state: &'a Entity<AuthorCheckableListState>,
     pub loading: bool,
     pub repos: &'a [ActivityRepoEntry],
     pub repo_commit_counts: &'a HashMap<PathBuf, u64>,
@@ -101,7 +106,7 @@ pub fn render_sidebar(
     props: SidebarProps<'_>,
     callbacks: SidebarCallbacks,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let rem_size = window.rem_size();

@@ -3,13 +3,18 @@ use githunk_core::{ActivityRepoEntry, ActivityRepoStatus, CompiledSearchQuery, S
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, h_flex, v_flex,
+};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, div, px, rems};
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use super::*;
 
@@ -17,21 +22,331 @@ pub(super) const REPO_ROW_HEIGHT_REMS: f32 = 2.0;
 pub(super) const AUTHOR_ROW_HEIGHT_REMS: f32 = 2.875;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FilteredRepoRow {
-    pub(super) common_dir: PathBuf,
-    pub(super) name: String,
-    pub(super) checked: bool,
-    pub(super) commit_count: u64,
+pub struct FilteredRepoRow {
+    pub common_dir: PathBuf,
+    pub name: String,
+    pub checked: bool,
+    pub commit_count: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct FilteredAuthorRow {
-    pub(super) canonical_id: String,
-    pub(super) display_name: String,
-    pub(super) subtitle: String,
-    pub(super) is_me: bool,
-    pub(super) checked: bool,
-    pub(super) commit_count: u64,
+pub struct FilteredAuthorRow {
+    pub canonical_id: String,
+    pub display_name: String,
+    pub subtitle: String,
+    pub is_me: bool,
+    pub checked: bool,
+    pub commit_count: u64,
+}
+
+pub type CheckableToggleFn<T> = Rc<dyn Fn(&T, bool, &mut Window, &mut App)>;
+pub type CheckableRenderFn<T> =
+    Rc<dyn Fn(&T, &CheckableToggleFn<T>, &mut Window, &App) -> AnyElement>;
+
+/// Shared `ListDelegate` powering Activity sidebar multi-select checkbox lists
+/// (repositories and authors) with uniform row height and keyboard navigation.
+pub struct CheckableListDelegate<T: Clone + 'static> {
+    items: Vec<T>,
+    row_height: f32,
+    selected_index: Option<IndexPath>,
+    is_checked: Rc<dyn Fn(&T) -> bool>,
+    accessibility_label: Rc<dyn Fn(&T) -> SharedString>,
+    on_toggle: CheckableToggleFn<T>,
+    render_row: CheckableRenderFn<T>,
+}
+
+impl<T: Clone + 'static> CheckableListDelegate<T> {
+    pub fn new(
+        row_height: f32,
+        is_checked: impl Fn(&T) -> bool + 'static,
+        accessibility_label: impl Fn(&T) -> SharedString + 'static,
+        on_toggle: CheckableToggleFn<T>,
+        render_row: CheckableRenderFn<T>,
+    ) -> Self {
+        Self {
+            items: Vec::new(),
+            row_height,
+            selected_index: None,
+            is_checked: Rc::new(is_checked),
+            accessibility_label: Rc::new(accessibility_label),
+            on_toggle,
+            render_row,
+        }
+    }
+
+    pub fn update_data(
+        &mut self,
+        items: Vec<T>,
+        on_toggle: CheckableToggleFn<T>,
+        render_row: CheckableRenderFn<T>,
+    ) {
+        self.items = items;
+        self.on_toggle = on_toggle;
+        self.render_row = render_row;
+        if let Some(ix) = self.selected_index
+            && ix.row >= self.items.len()
+        {
+            self.selected_index = (!self.items.is_empty()).then_some(IndexPath::new(0));
+        }
+    }
+}
+
+impl<T: Clone + 'static> ListDelegate for CheckableListDelegate<T> {
+    type Item = ListItem;
+
+    fn items_count(&self, _section: usize, _cx: &App) -> usize {
+        self.items.len()
+    }
+
+    fn item_accessibility_label(&self, ix: IndexPath, _cx: &App) -> Option<SharedString> {
+        self.items.get(ix.row).map(|item| (self.accessibility_label)(item))
+    }
+
+    fn render_item(
+        &mut self,
+        ix: IndexPath,
+        window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Option<Self::Item> {
+        let item = self.items.get(ix.row)?;
+        let content = (self.render_row)(item, &self.on_toggle, window, cx);
+        Some(
+            ListItem::new(ix.row)
+                .w_full()
+                .h(rems(self.row_height))
+                .p_0()
+                .child(content),
+        )
+    }
+
+    fn render_empty(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) -> impl IntoElement {
+        div()
+    }
+
+    fn set_selected_index(
+        &mut self,
+        ix: Option<IndexPath>,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) {
+        self.selected_index = ix;
+    }
+
+    fn confirm(
+        &mut self,
+        _secondary: bool,
+        window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) {
+        let Some(ix) = self.selected_index else {
+            return;
+        };
+        let Some(item) = self.items.get(ix.row).cloned() else {
+            return;
+        };
+        let next = !(self.is_checked)(&item);
+        (self.on_toggle)(&item, next, window, cx);
+    }
+}
+
+pub type RepoCheckableListState = ListState<CheckableListDelegate<FilteredRepoRow>>;
+pub type AuthorCheckableListState = ListState<CheckableListDelegate<FilteredAuthorRow>>;
+
+pub fn new_repo_list_state(window: &mut Window, cx: &mut App) -> Entity<RepoCheckableListState> {
+    let noop: CheckableToggleFn<FilteredRepoRow> = Rc::new(|_, _, _, _| {});
+    let noop_render: CheckableRenderFn<FilteredRepoRow> =
+        Rc::new(|_, _, _, _| div().into_any_element());
+    let delegate = CheckableListDelegate::new(
+        REPO_ROW_HEIGHT_REMS,
+        |item| item.checked,
+        |item| SharedString::from(item.name.clone()),
+        noop,
+        noop_render,
+    );
+    cx.new(|cx| ListState::new(delegate, window, cx).searchable(false))
+}
+
+pub fn new_author_list_state(window: &mut Window, cx: &mut App) -> Entity<AuthorCheckableListState> {
+    let noop: CheckableToggleFn<FilteredAuthorRow> = Rc::new(|_, _, _, _| {});
+    let noop_render: CheckableRenderFn<FilteredAuthorRow> =
+        Rc::new(|_, _, _, _| div().into_any_element());
+    let delegate = CheckableListDelegate::new(
+        AUTHOR_ROW_HEIGHT_REMS,
+        |item| item.checked,
+        |item| SharedString::from(item.display_name.clone()),
+        noop,
+        noop_render,
+    );
+    cx.new(|cx| ListState::new(delegate, window, cx).searchable(false))
+}
+
+fn render_repo_row(
+    item: &FilteredRepoRow,
+    on_toggle: &CheckableToggleFn<FilteredRepoRow>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let common_dir = item.common_dir.clone();
+    let name = item.name.clone();
+    let checked = item.checked;
+    let count = item.commit_count;
+    let cb_id = ElementId::Name(format!("activity-repo-cb:{}", common_dir.display()).into());
+    let row_id = ElementId::Name(format!("activity-repo-check:{}", common_dir.display()).into());
+    let item_cb = item.clone();
+    let on_toggle_cb = on_toggle.clone();
+
+    div()
+        .w_full()
+        .h_full()
+        .pl_2p5()
+        .pr_3p5()
+        .py(px(1.0))
+        .child(
+            h_flex()
+                .id(row_id)
+                .size_full()
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .gap_1p5()
+                .px_1p5()
+                .rounded_sm()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Checkbox::new(cb_id)
+                                .flex_shrink_0()
+                                .checked(checked)
+                                .accessibility_label(name.clone())
+                                .on_click(move |next, window, cx| {
+                                    cx.stop_propagation();
+                                    on_toggle_cb(&item_cb, *next, window, cx);
+                                }),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(name)),
+                )
+                .when(count > 0, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(colors.muted_foreground)
+                            .child(count.to_string()),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+fn render_author_row(
+    item: &FilteredAuthorRow,
+    on_toggle: &CheckableToggleFn<FilteredAuthorRow>,
+    me_chip_label: &SharedString,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let id = item.canonical_id.clone();
+    let display_name = item.display_name.clone();
+    let subtitle = item.subtitle.clone();
+    let is_me = item.is_me;
+    let checked = item.checked;
+    let commit_count = item.commit_count;
+    let me_chip = me_chip_label.clone();
+    let item_cb = item.clone();
+    let on_toggle_cb = on_toggle.clone();
+
+    div()
+        .w_full()
+        .h_full()
+        .pl_2p5()
+        .pr_3p5()
+        .py(px(1.0))
+        .child(
+            h_flex()
+                .id(ElementId::Name(format!("activity-author-row:{id}").into()))
+                .size_full()
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .gap_1p5()
+                .px_1p5()
+                .rounded_sm()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Checkbox::new(ElementId::Name(
+                                format!("activity-author-cb:{id}").into(),
+                            ))
+                            .flex_shrink_0()
+                            .checked(checked)
+                            .accessibility_label(display_name.clone())
+                            .on_click(move |next, window, cx| {
+                                cx.stop_propagation();
+                                on_toggle_cb(&item_cb, *next, window, cx);
+                            }),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .justify_center()
+                                .child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .truncate()
+                                                .child(display_name),
+                                        )
+                                        .when(is_me, |row| {
+                                            row.child(
+                                                Tag::primary()
+                                                    .small()
+                                                    .flex_shrink_0()
+                                                    .child(me_chip),
+                                            )
+                                        }),
+                                )
+                                .when(!subtitle.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .truncate()
+                                            .child(subtitle),
+                                    )
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(colors.muted_foreground)
+                        .child(commit_count.to_string()),
+                ),
+        )
+        .into_any_element()
 }
 
 pub(super) fn filter_repo_rows(
@@ -132,9 +447,8 @@ pub(super) fn render_repo_multi_list(
     props: &SidebarProps<'_>,
     callbacks: &SidebarCallbacks,
     query: &str,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
-    let colors = cx.theme().colors;
     let on_toggle_all = callbacks.on_select_all_repos.clone();
     let ready_count = props
         .repos
@@ -162,9 +476,17 @@ pub(super) fn render_repo_multi_list(
         query,
         props.search_options,
     );
-    let row_count = filtered_rows.len();
     let on_toggle_repo = callbacks.on_toggle_repo.clone();
-    let repo_scroll = props.repo_list_scroll;
+    let toggle_fn: CheckableToggleFn<FilteredRepoRow> = Rc::new(move |item, next, window, cx| {
+        on_toggle_repo(item.common_dir.clone(), next, window, cx);
+    });
+    let render_fn: CheckableRenderFn<FilteredRepoRow> =
+        Rc::new(|item, on_toggle, _window, cx| render_repo_row(item, on_toggle, cx));
+    props.repo_list_state.update(cx, |state, _| {
+        state
+            .delegate_mut()
+            .update_data(filtered_rows, toggle_fn, render_fn);
+    });
 
     v_flex()
         .flex_1()
@@ -198,111 +520,7 @@ pub(super) fn render_repo_multi_list(
                 .w_full()
                 .relative()
                 .overflow_hidden()
-                .child(
-                    gpui_kit::uniform_list(
-                        "activity-repo-multi-list",
-                        row_count,
-                        move |range, _, _| {
-                            range
-                                .map(|ix| {
-                                    let item = &filtered_rows[ix];
-                                    let common_dir = item.common_dir.clone();
-                                    let name = item.name.clone();
-                                    let checked = item.checked;
-                                    let count = item.commit_count;
-                                    let on_toggle = on_toggle_repo.clone();
-                                    let row_id = ElementId::Name(
-                                        format!("activity-repo-check:{}", common_dir.display())
-                                            .into(),
-                                    );
-                                    let cb_id = ElementId::Name(
-                                        format!("activity-repo-cb:{}", common_dir.display()).into(),
-                                    );
-                                    let label_id = ElementId::Name(
-                                        format!("activity-repo-label:{}", common_dir.display())
-                                            .into(),
-                                    );
-                                    let toggle_dir_cb = common_dir.clone();
-                                    let on_toggle_cb = on_toggle.clone();
-                                    let toggle_dir_label = common_dir;
-                                    let on_toggle_label = on_toggle;
-
-                                    div()
-                                        .w_full()
-                                        .h(rems(REPO_ROW_HEIGHT_REMS))
-                                        .pl_2p5()
-                                        .pr_3p5()
-                                        .py(px(1.0))
-                                        .child(
-                                            h_flex()
-                                                .id(row_id)
-                                                .size_full()
-                                                .min_w_0()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1p5()
-                                                .px_1p5()
-                                                .rounded_sm()
-                                                .hover(|s| s.bg(colors.list_hover))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .overflow_hidden()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            Checkbox::new(cb_id)
-                                                                .flex_shrink_0()
-                                                                .checked(checked)
-                                                                .accessibility_label(name.clone())
-                                                                .on_click(
-                                                                    move |next, window, cx| {
-                                                                        on_toggle_cb(
-                                                                            toggle_dir_cb.clone(),
-                                                                            *next,
-                                                                            window,
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id(label_id)
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .truncate()
-                                                                .cursor_pointer()
-                                                                .on_click(move |_, window, cx| {
-                                                                    on_toggle_label(
-                                                                        toggle_dir_label.clone(),
-                                                                        !checked,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                })
-                                                                .child(name),
-                                                        ),
-                                                )
-                                                .when(count > 0, |row| {
-                                                    row.child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .text_color(colors.muted_foreground)
-                                                            .child(count.to_string()),
-                                                    )
-                                                }),
-                                        )
-                                        .into_any_element()
-                                })
-                                .collect()
-                        },
-                    )
-                    .size_full()
-                    .track_scroll(repo_scroll),
-                )
-                .vertical_scrollbar(repo_scroll),
+                .child(List::new(props.repo_list_state).size_full()),
         )
         .into_any_element()
 }
@@ -311,7 +529,7 @@ pub(super) fn render_author_multi_list(
     props: &SidebarProps<'_>,
     callbacks: &SidebarCallbacks,
     query: &str,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let me_available = !props.me_canonical_ids.is_empty();
@@ -329,10 +547,20 @@ pub(super) fn render_author_multi_list(
         query,
         props.search_options,
     );
-    let row_count = filtered_rows.len();
     let on_toggle_author = callbacks.on_toggle_author.clone();
+    let toggle_fn: CheckableToggleFn<FilteredAuthorRow> =
+        Rc::new(move |item, next, window, cx| {
+            on_toggle_author(item.canonical_id.clone(), next, window, cx);
+        });
     let me_chip_label = props.labels.me_chip.clone();
-    let author_scroll = props.author_list_scroll;
+    let render_fn: CheckableRenderFn<FilteredAuthorRow> = Rc::new(move |item, on_toggle, _window, cx| {
+        render_author_row(item, on_toggle, &me_chip_label, cx)
+    });
+    props.author_list_state.update(cx, |state, _| {
+        state
+            .delegate_mut()
+            .update_data(filtered_rows, toggle_fn, render_fn);
+    });
 
     let total_authors = props.all_authors.len();
     let selected_author_count = props
@@ -393,130 +621,7 @@ pub(super) fn render_author_multi_list(
                 .w_full()
                 .relative()
                 .overflow_hidden()
-                .child(
-                    gpui_kit::uniform_list(
-                        "activity-author-multi-list",
-                        row_count,
-                        move |range, _, _| {
-                            range
-                                .map(|ix| {
-                                    let author = &filtered_rows[ix];
-                                    let id = author.canonical_id.clone();
-                                    let toggle_id = id.clone();
-                                    let on_toggle = on_toggle_author.clone();
-                                    let display_name = author.display_name.clone();
-                                    let subtitle = author.subtitle.clone();
-                                    let is_me = author.is_me;
-                                    let checked = author.checked;
-                                    let commit_count = author.commit_count;
-                                    let me_chip = me_chip_label.clone();
-
-                                    div()
-                                        .w_full()
-                                        .h(rems(AUTHOR_ROW_HEIGHT_REMS))
-                                        .pl_2p5()
-                                        .pr_3p5()
-                                        .py(px(1.0))
-                                        .child(
-                                            h_flex()
-                                                .id(ElementId::Name(
-                                                    format!("activity-author-row:{id}").into(),
-                                                ))
-                                                .size_full()
-                                                .min_w_0()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_1p5()
-                                                .px_1p5()
-                                                .rounded_sm()
-                                                .hover(|s| s.bg(colors.list_hover))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .overflow_hidden()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            Checkbox::new(ElementId::Name(
-                                                                format!("activity-author-cb:{id}")
-                                                                    .into(),
-                                                            ))
-                                                            .flex_shrink_0()
-                                                            .checked(checked)
-                                                            .accessibility_label(
-                                                                display_name.clone(),
-                                                            )
-                                                            .on_click(move |next, window, cx| {
-                                                                on_toggle(
-                                                                    toggle_id.clone(),
-                                                                    *next,
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            }),
-                                                        )
-                                                        .child(
-                                                            v_flex()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .overflow_hidden()
-                                                                .justify_center()
-                                                                .child(
-                                                                    h_flex()
-                                                                        .min_w_0()
-                                                                        .overflow_hidden()
-                                                                        .items_center()
-                                                                        .gap_1()
-                                                                        .child(
-                                                                            div()
-                                                                                .flex_1()
-                                                                                .min_w_0()
-                                                                                .font_weight(
-                                                                                    gpui_kit::FontWeight::MEDIUM,
-                                                                                )
-                                                                                .truncate()
-                                                                                .child(display_name),
-                                                                        )
-                                                                        .when(is_me, |row| {
-                                                                            row.child(
-                                                                                Tag::primary()
-                                                                                    .small()
-                                                                                    .flex_shrink_0()
-                                                                                    .child(me_chip),
-                                                                            )
-                                                                        }),
-                                                                )
-                                                                .when(!subtitle.is_empty(), |col| {
-                                                                    col.child(
-                                                                        div()
-                                                                            .min_w_0()
-                                                                            .text_xs()
-                                                                            .text_color(
-                                                                                colors.muted_foreground,
-                                                                            )
-                                                                            .truncate()
-                                                                            .child(subtitle),
-                                                                    )
-                                                                }),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(commit_count.to_string()),
-                                                ),
-                                        )
-                                        .into_any_element()
-                                })
-                                .collect()
-                        },
-                    )
-                    .size_full()
-                    .track_scroll(author_scroll),
-                )
-                .vertical_scrollbar(author_scroll),
+                .child(List::new(props.author_list_state).size_full()),
         )
         .when(has_selection, |col| {
             col.child(

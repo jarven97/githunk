@@ -22,8 +22,8 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels, Subscription,
-    UniformListScrollHandle, Window, px, rems,
+    App, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels, Subscription, Window, px,
+    rems,
 };
 
 use crate::cache::ActivityMemoryCache;
@@ -38,7 +38,8 @@ use crate::model::{
 use crate::scanner::{LoadedDayCommitDetail, ScanPhase, ScanProgress};
 use crate::sidebar::{
     ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD, ACTIVITY_SIDEBAR_DEFAULT_WIDTH,
-    ACTIVITY_SIDEBAR_MAX_WIDTH, ActivitySidebarDragState,
+    ACTIVITY_SIDEBAR_MAX_WIDTH, ActivitySidebarDragState, AuthorCheckableListState,
+    RepoCheckableListState, new_author_list_state, new_repo_list_state,
 };
 use crate::types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
@@ -101,8 +102,8 @@ pub struct ActivityView {
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
     sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
-    repo_list_scroll: UniformListScrollHandle,
-    author_list_scroll: UniformListScrollHandle,
+    repo_list_state: Entity<RepoCheckableListState>,
+    author_list_state: Entity<AuthorCheckableListState>,
 
     aggregation: Option<Arc<AggregatedActivity>>,
     aggregation_generation: u64,
@@ -247,8 +248,8 @@ impl ActivityView {
             sidebar_collapsed,
             sidebar_expanded_width,
             sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
-            repo_list_scroll: UniformListScrollHandle::new(),
-            author_list_scroll: UniformListScrollHandle::new(),
+            repo_list_state: new_repo_list_state(window, cx),
+            author_list_state: new_author_list_state(window, cx),
             aggregation: None,
             aggregation_generation: 0,
             aggregation_loading: false,
