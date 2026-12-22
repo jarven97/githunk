@@ -44,15 +44,17 @@ struct RemoteRepoDialogState {
     error: Option<String>,
 }
 
+type OnRepoSelectFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 struct RemoteRepoListDelegate {
     items: Vec<ForgeRepositorySummary>,
     query_trimmed: String,
     selected_index: Option<IndexPath>,
-    on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    on_select: OnRepoSelectFn,
 }
 
 impl RemoteRepoListDelegate {
-    fn new(on_select: Rc<dyn Fn(String, &mut Window, &mut App)>) -> Self {
+    fn new(on_select: OnRepoSelectFn) -> Self {
         Self {
             items: Vec::new(),
             query_trimmed: String::new(),
@@ -461,7 +463,7 @@ fn open_forge_remote_repo_dialog_with_initial(
     let repo_input_for_list = repo_input.clone();
     let state_for_list = state.clone();
     let repo_list_state = cx.new(|cx| {
-        let on_select: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |val, window, cx| {
+        let on_select: OnRepoSelectFn = Rc::new(move |val, window, cx| {
             repo_input_for_list.update(cx, |input, cx| {
                 input.set_value(val, window, cx);
             });
