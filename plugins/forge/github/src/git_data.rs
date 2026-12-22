@@ -5,7 +5,8 @@ use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, 
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeAllCommitsPage, ForgeBranch,
     ForgeCommit, ForgeCompareFile, ForgeError, ForgeProvider, ForgeRepoRef, ForgeRepositorySummary,
-    ForgeTag, ForgeTreeEntry, ForgeTreeEntryKind, percent_encode_query,
+    ForgeTag, ForgeTreeEntry, ForgeTreeEntryKind, clamp_page_params, paginate_numbered_pages,
+    percent_encode_query,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +23,7 @@ impl GitHubForgeProvider {
         page: u32,
         per_page: u32,
     ) -> ForgeFuture<Vec<ForgeRepositorySummary>> {
-        let page = page.max(1);
-        let per_page = if per_page == 0 { 30 } else { per_page.min(100) };
+        let (page, per_page) = clamp_page_params(page, per_page);
         let http_req = ForgeHttpRequest {
             method: HttpMethod::Get,
             url: format!(
@@ -82,27 +82,21 @@ impl GitHubForgeProvider {
         let host = repo.host.clone();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
-            let mut all = Vec::new();
-            for page in 1..=MAX_PAGES {
-                let http_req = ForgeHttpRequest {
-                    method: HttpMethod::Get,
-                    url: format!("{base_url}?per_page={PER_PAGE}&page={page}"),
-                    headers: headers.clone(),
-                    body: None,
-                };
-                let response = transport.send(http_req).await?;
-                let items: Vec<GhBranch> = Self::parse_json(&host, &response)?;
-                let count = items.len();
-                all.extend(items.into_iter().map(|b| ForgeBranch {
+            paginate_numbered_pages(
+                &transport,
+                "GitHub",
+                &host,
+                &base_url,
+                &headers,
+                PER_PAGE,
+                MAX_PAGES,
+                |b: GhBranch| ForgeBranch {
                     name: b.name,
                     commit_sha: b.commit.sha,
                     is_protected: b.protected,
-                }));
-                if count < PER_PAGE {
-                    break;
-                }
-            }
-            Ok(all)
+                },
+            )
+            .await
         })
     }
 
@@ -119,26 +113,20 @@ impl GitHubForgeProvider {
         let host = repo.host.clone();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
-            let mut all = Vec::new();
-            for page in 1..=MAX_PAGES {
-                let http_req = ForgeHttpRequest {
-                    method: HttpMethod::Get,
-                    url: format!("{base_url}?per_page={PER_PAGE}&page={page}"),
-                    headers: headers.clone(),
-                    body: None,
-                };
-                let response = transport.send(http_req).await?;
-                let items: Vec<GhTag> = Self::parse_json(&host, &response)?;
-                let count = items.len();
-                all.extend(items.into_iter().map(|t| ForgeTag {
+            paginate_numbered_pages(
+                &transport,
+                "GitHub",
+                &host,
+                &base_url,
+                &headers,
+                PER_PAGE,
+                MAX_PAGES,
+                |t: GhTag| ForgeTag {
                     name: t.name,
                     commit_sha: t.commit.sha,
-                }));
-                if count < PER_PAGE {
-                    break;
-                }
-            }
-            Ok(all)
+                },
+            )
+            .await
         })
     }
 
@@ -149,8 +137,7 @@ impl GitHubForgeProvider {
         page: u32,
         per_page: u32,
     ) -> ForgeFuture<Vec<ForgeCommit>> {
-        let page = page.max(1);
-        let per_page = if per_page == 0 { 30 } else { per_page.min(100) };
+        let (page, per_page) = clamp_page_params(page, per_page);
         let http_req = ForgeHttpRequest {
             method: HttpMethod::Get,
             url: format!(
@@ -267,10 +254,14 @@ query($owner: String!, $name: String!, $branchLimit: Int!, $perBranch: Int!) {
                         })
                     });
                 }
-                let mut var_defs = String::from("$owner: String!, $name: String!, $perBranch: Int!");
+                let mut var_defs =
+                    String::from("$owner: String!, $name: String!, $perBranch: Int!");
                 let mut fields = String::new();
                 let mut vars_map = serde_json::Map::new();
-                vars_map.insert("owner".into(), serde_json::Value::String(repo.namespace.clone()));
+                vars_map.insert(
+                    "owner".into(),
+                    serde_json::Value::String(repo.namespace.clone()),
+                );
                 vars_map.insert("name".into(), serde_json::Value::String(repo.name.clone()));
                 vars_map.insert("perBranch".into(), serde_json::Value::from(per_branch));
 

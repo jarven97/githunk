@@ -1,8 +1,8 @@
-mod remotes_and_worktree;
-mod pull_push_and_submodule_conflicts;
-mod submodule_merge_and_refs;
 mod batch_ops_conflicts_and_lfs;
 mod parallel_submodule_fetch_and_merge;
+mod pull_push_and_submodule_conflicts;
+mod remotes_and_worktree;
+mod submodule_merge_and_refs;
 
 use super::*;
 use crate::context::RepoContextExt;

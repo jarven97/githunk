@@ -883,7 +883,8 @@ fn background_auto_fetch_ref_update_preserves_active_diff_and_file_tree() {
                     let tab_ref = tab.read(cx);
                     assert_eq!(tab_ref.center_view(), CenterView::Diff);
                     assert_eq!(tab_ref.selected_path(), Some(Path::new("notes.txt")));
-                    let patch_ptr = std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch);
+                    let patch_ptr =
+                        std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch);
                     let head = tab_ref.snapshot.as_ref().and_then(|s| s.head).unwrap();
                     (
                         patch_ptr,

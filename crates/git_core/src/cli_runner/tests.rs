@@ -521,3 +521,213 @@ fn login_shell_capture_times_out_promptly_on_hanging_shell() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn restricted_cli_neutralizes_repo_local_exec_config_directives() {
+    let root = temp_dir("restricted-local-cfg");
+    let status = Command::new("git")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(
+        root.join(".git/config"),
+        concat!(
+            "[core]\n",
+            "\tsshCommand = /bin/sh -c 'echo PWNED'\n",
+            "[credential]\n",
+            "\thelper = !echo PWNED\n",
+            "[remote \"origin\"]\n",
+            "\turl = https://example.invalid/repo.git\n",
+            "\tuploadpack = /bin/sh -c 'echo PWNED'\n",
+            "\treceivepack = /bin/sh -c 'echo PWNED'\n",
+            "[submodule \"sub\"]\n",
+            "\tupdate = !echo PWNED\n",
+        ),
+    )
+    .unwrap();
+
+    let cli = GitCli::restricted();
+    let args: Vec<String> = cli
+        .command(&root, &["status"])
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(args.iter().any(|a| a == "uploadpack.packObjectsHook="));
+    assert!(args.iter().any(|a| a == "core.sshCommand=false"));
+    assert!(args.iter().any(|a| a == "credential.helper="));
+    assert!(
+        args.iter()
+            .any(|a| a == "remote.origin.uploadpack=git-upload-pack")
+    );
+    assert!(
+        args.iter()
+            .any(|a| a == "remote.origin.receivepack=git-receive-pack")
+    );
+    assert!(args.iter().any(|a| a == "submodule.sub.update=none"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_command_resolves_program_to_absolute_path_for_posix_spawn() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_dir("resolve-program-path");
+    let cli = GitCli::with_environment(fallback_shell_environment());
+    let default_cmd = cli.command(&root, &["--version"]);
+    assert!(
+        default_cmd.get_program().to_string_lossy().contains('/'),
+        "expected resolved git path, got {:?}",
+        default_cmd.get_program()
+    );
+    cli.run(&root, &["--version"]).unwrap();
+
+    let fake_bin = root.join("bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    let fake_git = fake_bin.join("git");
+    std::fs::write(&fake_git, "#!/bin/sh\nexit 0\n").unwrap();
+    let mut perms = std::fs::metadata(&fake_git).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake_git, perms).unwrap();
+
+    let mut env_map = HashMap::new();
+    env_map.insert("PATH".to_owned(), fake_bin.to_string_lossy().into_owned());
+    let custom_cli = GitCli::with_environment(ShellEnvironment(Arc::new(env_map)));
+    let custom_cmd = custom_cli.command(&root, &["--version"]);
+    assert_eq!(custom_cmd.get_program(), fake_git.as_os_str());
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_git_command_strips_malloc_stack_logging_env_vars() {
+    let root = temp_dir("strip-msl-env");
+    let cmd = GitCli::with_environment(fallback_shell_environment()).command(&root, &["--version"]);
+    for var in ["MallocStackLogging", "MallocStackLoggingNoCompact"] {
+        assert!(
+            cmd.get_envs().any(|(key, val)| key == var && val.is_none()),
+            "expected {var} to be removed from child git command env"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn restricted_git_cli_neutralizes_repo_local_credential_diff_and_merge_drivers() {
+    let root = temp_dir("restricted-subsections");
+    let init_cli = GitCli::default();
+    init_cli.run(&root, &["init", "-q"]).unwrap();
+    init_cli
+        .run(
+            &root,
+            &["config", "credential.https://example.invalid.helper", "!sh"],
+        )
+        .unwrap();
+    init_cli
+        .run(&root, &["config", "diff.evil.command", "/bin/sh"])
+        .unwrap();
+    init_cli
+        .run(&root, &["config", "diff.evil.textconv", "/bin/sh"])
+        .unwrap();
+    init_cli
+        .run(&root, &["config", "merge.evil.driver", "/bin/sh"])
+        .unwrap();
+
+    let restricted = GitCli::restricted();
+    let cmd = restricted.command(&root, &["status"]);
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        args.iter()
+            .any(|arg| arg == "credential.https://example.invalid.helper="),
+        "expected url-scoped credential helper override in {args:?}"
+    );
+    assert!(
+        args.iter().any(|arg| arg == "diff.evil.command=false"),
+        "expected diff driver command override in {args:?}"
+    );
+    assert!(
+        args.iter().any(|arg| arg == "diff.evil.textconv=false"),
+        "expected diff textconv override in {args:?}"
+    );
+    assert!(
+        args.iter().any(|arg| arg == "merge.evil.driver=false"),
+        "expected merge driver override in {args:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn output_capped_rejects_oversized_stdout() {
+    let root = temp_dir("output-capped");
+    let cli = GitCli::default();
+    cli.run(&root, &["init", "-q"]).unwrap();
+    let payload = vec![b'a'; 64 * 1024];
+    std::fs::write(root.join("big.txt"), &payload).unwrap();
+    cli.run(&root, &["add", "big.txt"]).unwrap();
+
+    let err = cli
+        .output_capped(&root, &["show", ":big.txt"], None, 1024)
+        .unwrap_err();
+    match err {
+        CliError::Output { source, .. } => {
+            assert!(source.to_string().contains("exceeded limit"));
+        }
+        other => panic!("expected CliError::Output limit error, got {other:?}"),
+    }
+
+    let ok = cli
+        .output_capped(&root, &["show", ":big.txt"], None, 128 * 1024)
+        .unwrap();
+    assert_eq!(ok.stdout.len(), payload.len());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn restricted_fails_closed_on_unsafe_subsection_and_tracks_config_worktree() {
+    let root = temp_dir("restricted-fail-closed");
+    let cli = GitCli::default();
+    cli.run(&root, &["init", "-q"]).unwrap();
+    cli.run(&root, &["config", "extensions.worktreeConfig", "true"])
+        .unwrap();
+
+    // Warm restricted override cache while config is clean.
+    let restricted = GitCli::restricted();
+    let initial = restricted.try_command(&root, &["status"]).unwrap();
+    assert!(!initial.get_args().any(|a| a == "core.sshCommand=false"));
+
+    // Mutate config.worktree with core.sshCommand and verify cache invalidates.
+    std::fs::write(
+        root.join(".git").join("config.worktree"),
+        "[core]\n\tsshCommand = /bin/evil\n",
+    )
+    .unwrap();
+    let updated = restricted.try_command(&root, &["status"]).unwrap();
+    assert!(
+        updated.get_args().any(|a| a == "core.sshCommand=false"),
+        "expected config.worktree change to invalidate cache and neutralize core.sshCommand"
+    );
+
+    // Append a dangerous diff subsection whose name contains `=` (cannot be safely overridden via `-c`).
+    let config_path = root.join(".git").join("config");
+    let mut config = std::fs::read_to_string(&config_path).unwrap();
+    config.push_str("\n[diff \"evil=driver\"]\n\tcommand = /bin/sh\n");
+    std::fs::write(&config_path, config).unwrap();
+    let err = restricted
+        .output(&root, &["status"], None)
+        .expect_err("restricted git must fail closed on un-neutralizable dangerous subsection");
+    assert!(
+        err.to_string()
+            .contains("un-neutralizable dangerous subsection"),
+        "unexpected error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

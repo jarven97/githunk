@@ -45,7 +45,7 @@ impl AppShell {
         }
         let started = Instant::now();
         let cancel = self.reset_tab_cancel_token(id);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let fast_path = path.clone();
             let fast = if cancel.is_cancelled() {
@@ -55,11 +55,11 @@ impl AppShell {
                     Some(bundle) => Ok(bundle),
                     None => {
                         let connect_fut = router.connect(origin.clone());
-                        app.update(cx, |app, cx| {
+                        let _ = app.update(cx, |app, cx| {
                             app.sync_remote_connection_badge(cx);
                         });
                         let connected = connect_fut.await;
-                        app.update(cx, |app, cx| {
+                        let _ = app.update(cx, |app, cx| {
                             app.sync_remote_connection_badge(cx);
                         });
                         connected
@@ -104,12 +104,12 @@ impl AppShell {
                 }
             };
             let Some(fast) = fast else {
-                app.update(cx, |app, _| {
+                let _ = app.update(cx, |app, _| {
                     app.tab_state.pending_repositories.remove(&pending_key);
                 });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let stale = cancel.is_cancelled()
                     || app
                         .repository_tab(id, cx)
@@ -387,11 +387,11 @@ impl AppShell {
         // Single-worktree repos incur zero extra work because the current worktree is skipped.
         let scan_other_worktrees = true;
         let cancel = self.tab_cancel_token(id);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let full_path = path.clone();
             if cancel.is_cancelled() {
-                app.update(cx, |app, _| {
+                let _ = app.update(cx, |app, _| {
                     app.tab_state.pending_repositories.remove(&pending_key);
                 });
                 return;
@@ -401,7 +401,7 @@ impl AppShell {
                 .load_working_tree_snapshot(snapshot, scan_other_worktrees)
                 .await;
             if cancel.is_cancelled() {
-                app.update(cx, |app, _| {
+                let _ = app.update(cx, |app, _| {
                     app.tab_state.pending_repositories.remove(&pending_key);
                 });
                 return;
@@ -411,7 +411,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 app.tab_state.pending_repositories.remove(&pending_key);
                 let stale = cancel.is_cancelled()
                     || app
@@ -519,7 +519,7 @@ impl AppShell {
         let started = Instant::now();
         let work_dir = context.work_dir.clone();
         let cancel = self.tab_cancel_token(id);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             if cancel.is_cancelled() {
                 return;
@@ -533,7 +533,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if cancel.is_cancelled() {
                     return;
                 }
@@ -597,7 +597,7 @@ impl AppShell {
         let started = Instant::now();
         let work_dir = context.work_dir.clone();
         let cancel = self.tab_cancel_token(id);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             if cancel.is_cancelled() {
                 return;
@@ -611,7 +611,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if cancel.is_cancelled() {
                     return;
                 }

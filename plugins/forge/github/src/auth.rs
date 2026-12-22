@@ -89,19 +89,10 @@ impl GitHubForgeProvider {
             percent_encode_query(&client_id),
             percent_encode_query(&scope)
         );
-        let request = ForgeHttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{}/login/device/code", Self::web_base_url(host)),
-            headers: vec![
-                ("Accept".into(), "application/json".into()),
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("User-Agent".into(), "GitHunk".into()),
-            ],
-            body: Some(body),
-        };
+        let request = githunk_plugin_forge_api::http::build_form_post_request(
+            format!("{}/login/device/code", Self::web_base_url(host)),
+            body,
+        );
         let host = host.to_owned();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
@@ -132,19 +123,10 @@ impl GitHubForgeProvider {
             percent_encode_query(device_code),
             percent_encode_query("urn:ietf:params:oauth:grant-type:device_code")
         );
-        let request = ForgeHttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{}/login/oauth/access_token", Self::web_base_url(host)),
-            headers: vec![
-                ("Accept".into(), "application/json".into()),
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("User-Agent".into(), "GitHunk".into()),
-            ],
-            body: Some(body),
-        };
+        let request = githunk_plugin_forge_api::http::build_form_post_request(
+            format!("{}/login/oauth/access_token", Self::web_base_url(host)),
+            body,
+        );
         let host = host.to_owned();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {

@@ -6,6 +6,9 @@ use githunk_plugin_remote_proto::{
 
 use super::*;
 
+mod daemon_tests;
+mod security_and_ws;
+
 fn temp_dir(prefix: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "{prefix}-{}-{}",
@@ -20,44 +23,40 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 fn init_git_repo(path: &PathBuf) {
+    let git_cmd = || {
+        let mut cmd = StdCommand::new("git");
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(path);
+        cmd
+    };
     std::fs::create_dir_all(path).unwrap();
+    assert!(git_cmd().args(["init"]).status().unwrap().success());
     assert!(
-        StdCommand::new("git")
-            .args(["init"])
-            .current_dir(path)
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(
-        StdCommand::new("git")
+        git_cmd()
             .args(["config", "user.email", "test@example.com"])
-            .current_dir(path)
             .status()
             .unwrap()
             .success()
     );
     assert!(
-        StdCommand::new("git")
+        git_cmd()
             .args(["config", "user.name", "Test User"])
-            .current_dir(path)
             .status()
             .unwrap()
             .success()
     );
     std::fs::write(path.join("hello.txt"), "hello\n").unwrap();
     assert!(
-        StdCommand::new("git")
+        git_cmd()
             .args(["add", "hello.txt"])
-            .current_dir(path)
             .status()
             .unwrap()
             .success()
     );
     assert!(
-        StdCommand::new("git")
+        git_cmd()
             .args(["commit", "-m", "initial"])
-            .current_dir(path)
             .status()
             .unwrap()
             .success()
@@ -364,17 +363,19 @@ async fn web_http_handler_sets_security_headers_cookie_auth_and_rate_limit() {
         .unwrap()
         .to_str()
         .unwrap();
-    assert!(set_cookie.contains("githunk_session=tok"));
+    assert!(set_cookie.starts_with("githunk_session="));
+    assert!(!set_cookie.contains("githunk_session=tok;"));
     assert!(set_cookie.contains("HttpOnly"));
     assert!(set_cookie.contains("SameSite=Strict"));
+    let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
 
-    // Subsequent /api/health with cookie reports authenticated=true.
+    // Subsequent /api/health with issued session cookie reports authenticated=true.
     let health_authed = app
         .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/health")
-                .header("cookie", "githunk_session=tok")
+                .header("cookie", &cookie_pair)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -388,6 +389,30 @@ async fn web_http_handler_sets_security_headers_cookie_auth_and_rate_limit() {
         .to_bytes();
     let authed_json = String::from_utf8(authed_bytes.to_vec()).unwrap();
     assert!(authed_json.contains("\"authenticated\":true"));
+
+    // Raw static token must NOT be accepted as a session cookie.
+    let health_static = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/health")
+                .header("cookie", "githunk_session=tok")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let static_bytes = health_static
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(
+        String::from_utf8(static_bytes.to_vec())
+            .unwrap()
+            .contains("\"authenticated\":false")
+    );
 
     // Brute-force wrong tokens trigger 429 Too Many Requests after 10 failures.
     for _ in 0..10 {
@@ -925,61 +950,4 @@ async fn web_static_handler_serves_embedded_assets() {
     {
         assert_eq!(root_resp.status(), StatusCode::NOT_FOUND);
     }
-}
-
-#[test]
-fn disable_terminal_overrides_loopback_and_allow_terminal() {
-    let loopback: SocketAddr = "127.0.0.1:4173".parse().unwrap();
-    let all_ifaces: SocketAddr = "0.0.0.0:4173".parse().unwrap();
-
-    // Loopback enables terminal by default unless --disable-terminal or --read-only is set.
-    assert!(resolve_effective_allow_terminal(
-        false,
-        false,
-        false,
-        Some(loopback)
-    ));
-    assert!(!resolve_effective_allow_terminal(
-        false,
-        false,
-        true,
-        Some(loopback)
-    ));
-    assert!(!resolve_effective_allow_terminal(
-        false,
-        true,
-        true,
-        Some(loopback)
-    ));
-    assert!(!resolve_effective_allow_terminal(
-        true,
-        true,
-        false,
-        Some(loopback)
-    ));
-
-    // Non-loopback requires explicit --allow-terminal and still respects --disable-terminal.
-    assert!(!resolve_effective_allow_terminal(
-        false,
-        false,
-        false,
-        Some(all_ifaces)
-    ));
-    assert!(resolve_effective_allow_terminal(
-        false,
-        true,
-        false,
-        Some(all_ifaces)
-    ));
-    assert!(!resolve_effective_allow_terminal(
-        false,
-        true,
-        true,
-        Some(all_ifaces)
-    ));
-
-    // Daemon mode (listen = None) requires explicit --allow-terminal and respects --disable-terminal.
-    assert!(!resolve_effective_allow_terminal(false, false, false, None));
-    assert!(resolve_effective_allow_terminal(false, true, false, None));
-    assert!(!resolve_effective_allow_terminal(false, true, true, None));
 }

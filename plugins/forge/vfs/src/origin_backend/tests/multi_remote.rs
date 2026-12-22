@@ -5,6 +5,7 @@ fn multi_remote_add_edit_remove_fetch_history_and_cross_remote_compare() {
     let sha_base = "1111111111111111111111111111111111111111";
     let sha_origin = "2222222222222222222222222222222222222222";
     let sha_upstream = "3333333333333333333333333333333333333333";
+    let sha_upstream_v2 = "4444444444444444444444444444444444444444";
     let gh_host = ["github", "com"].join(".");
     let scheme = "https";
 
@@ -55,12 +56,27 @@ fn multi_remote_add_edit_remove_fetch_history_and_cross_remote_compare() {
             body: r#"{"files":[{"filename":"src/lib.rs","status":"modified","additions":5,"deletions":2,"patch":"@@ -1,2 +1,5 @@\n-old\n+new"}]}"#
                 .into(),
         },
-        // 5. fetch_remote("upstream"): list_branches
+        // 5. fetch_remote("upstream"): list_branches returns updated tip to verify cache invalidation
         ForgeHttpResponse {
             status: 200,
             headers: Vec::new(),
             body: format!(
-                r#"[{{"name":"main","commit":{{"sha":"{sha_upstream}"}},"protected":true}}]"#
+                r#"[{{"name":"main","commit":{{"sha":"{sha_upstream_v2}"}},"protected":true}}]"#
+            ),
+        },
+        // 5b. post-fetch_remote history reload: origin/main and updated upstream/main
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: format!(
+                r#"[{{"sha":"{sha_origin}","commit":{{"message":"origin commit","author":{{"name":"Jarven","email":"j@x","date":"2026-12-20T10:00:00Z"}}}},"parents":[{{"sha":"{sha_base}"}}]}},{{"sha":"{sha_base}","commit":{{"message":"shared base","author":{{"name":"Jarven","email":"j@x","date":"2026-12-19T10:00:00Z"}}}},"parents":[]}}]"#
+            ),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: format!(
+                r#"[{{"sha":"{sha_upstream_v2}","commit":{{"message":"upstream v2 commit","author":{{"name":"Upstream","email":"u@x","date":"2026-12-22T10:00:00Z"}}}},"parents":[{{"sha":"{sha_upstream}"}}]}},{{"sha":"{sha_upstream}","commit":{{"message":"upstream commit","author":{{"name":"Upstream","email":"u@x","date":"2026-12-21T10:00:00Z"}}}},"parents":[{{"sha":"{sha_base}"}}]}},{{"sha":"{sha_base}","commit":{{"message":"shared base","author":{{"name":"Jarven","email":"j@x","date":"2026-12-19T10:00:00Z"}}}},"parents":[]}}]"#
             ),
         },
         // 6. fetch_all: origin list_branches, origin list_tags, upstream list_branches
@@ -198,12 +214,7 @@ fn multi_remote_add_edit_remove_fetch_history_and_cross_remote_compare() {
             vec!["upstream commit", "origin commit", "shared base"]
         );
         let upstream_commit = &merged.commits[0];
-        assert!(
-            upstream_commit
-                .refs
-                .iter()
-                .any(|r| r == "upstream/main")
-        );
+        assert!(upstream_commit.refs.iter().any(|r| r == "upstream/main"));
 
         // Solo(Remote("upstream")) shows only upstream commits; Hide(Remote("upstream")) hides them.
         let solo_upstream = bundle
@@ -250,12 +261,26 @@ fn multi_remote_add_edit_remove_fetch_history_and_cross_remote_compare() {
         assert_eq!(pair_files.len(), 1);
         assert_eq!(pair_files[0].path, PathBuf::from("src/lib.rs"));
 
-        // Fetch single remote & fetch all.
+        // Fetch single remote invalidates cached history so updated tip appears.
         bundle
             .write
             .fetch_remote(snap2.context.clone(), "upstream".into())
             .await
             .expect("fetch_remote");
+        let refreshed_history = bundle
+            .read
+            .load_history_page_with_visibility(
+                snap2.context.clone(),
+                50,
+                HistoryVisibility::default(),
+            )
+            .await
+            .expect("history after fetch_remote");
+        assert_eq!(
+            refreshed_history.commits[0].subject.as_ref(),
+            "upstream v2 commit"
+        );
+        // Fetch all.
         bundle
             .write
             .fetch_all(snap2.context.clone())

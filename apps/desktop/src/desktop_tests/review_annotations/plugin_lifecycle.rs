@@ -60,7 +60,9 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 assert!(branch_ids.contains(&ReviewClearBookmarkCommand::ID));
             });
             assert!(
-                cx.update(|window, cx| app.update(cx, |app, cx| app.diff_annotation_layer(window, cx).is_some())),
+                cx.update(|window, cx| app.update(cx, |app, cx| app
+                    .diff_annotation_layer(window, cx)
+                    .is_some())),
                 "review diff gutter layer should be present while active"
             );
 
@@ -83,7 +85,8 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             );
 
             // Toggle annotations command works while active.
-            let before_visible = with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
+            let before_visible =
+                with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
@@ -145,7 +148,9 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 );
             });
             assert!(
-                cx.update(|window, cx| app.update(cx, |app, cx| app.diff_annotation_layer(window, cx).is_none())),
+                cx.update(|window, cx| app.update(cx, |app, cx| app
+                    .diff_annotation_layer(window, cx)
+                    .is_none())),
                 "review diff gutter layer should be None when disabled"
             );
 
@@ -217,7 +222,9 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 cx.debug_bounds("review-bar-header").is_some(),
                 "re-enabling review plugin should restore the right-side review pane"
             );
-            assert!(cx.update(|window, cx| app.update(cx, |app, cx| app.diff_annotation_layer(window, cx).is_some())));
+            assert!(cx.update(|window, cx| app.update(cx, |app, cx| {
+                app.diff_annotation_layer(window, cx).is_some()
+            })));
             let restored_diff_snap = cx
                 .update(|window, cx| {
                     app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
@@ -251,7 +258,8 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .any(|i| i.id == ReviewStartBranchIncrementalCommand::ID)
                 );
             });
-            let restored_visible = with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
+            let restored_visible =
+                with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
@@ -382,15 +390,11 @@ fn settings_hides_plugins_page_and_manages_feature_toggles_per_page() {
             cx.update(|window, cx| window.render_frame(cx));
 
             assert!(
-                cx.update(|window, _| window
-                    .try_find("settings-feature-toggle-review")
-                    .is_some()),
+                cx.update(|window, _| window.try_find("settings-feature-toggle-review").is_some()),
                 "toggleable feature page should render its own enable/disable switch"
             );
             assert!(
-                cx.update(|window, _| window
-                    .try_find("settings-plugin-toggle-review")
-                    .is_none()),
+                cx.update(|window, _| window.try_find("settings-plugin-toggle-review").is_none()),
                 "legacy plugins manager toggle should no longer exist"
             );
         },

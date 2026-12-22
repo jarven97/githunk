@@ -12,7 +12,7 @@ githunk-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-web-time = "1.1"
+web-time.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }
@@ -20,6 +20,7 @@ chrono = { workspace = true, features = ["wasmbind"] }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures.workspace = true
 githunk-executor.workspace = true
+githunk-platform.workspace = true
 log.workspace = true
 
 [dev-dependencies]

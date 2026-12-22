@@ -28,10 +28,10 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.write.stash_file(context, path.clone()).await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -67,7 +67,10 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
+                    app.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::StashSaved,
+                        cx,
+                    );
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);
@@ -141,13 +144,13 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .write
                 .stash_directory(context, dir.clone(), Some(stash_message), true)
                 .await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -183,7 +186,10 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
+                    app.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::StashSaved,
+                        cx,
+                    );
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);

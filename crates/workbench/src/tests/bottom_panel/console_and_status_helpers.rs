@@ -88,6 +88,7 @@ pub(super) fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_pane
 pub(super) fn run_dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let repo = test_repo();
     let (_, cx) = mount_repo(cx, &repo);
@@ -166,6 +167,7 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     use crate::{BottomPanelTab, app_log};
     use std::time::Instant;
 
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
         cx.run_until_parked();
@@ -554,6 +556,7 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
     use crate::BottomPanelTab;
     use gpui_kit::component::WindowExt as _;
 
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
         cx.run_until_parked();

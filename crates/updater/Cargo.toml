@@ -10,6 +10,7 @@ test-support = []
 
 [dependencies]
 anyhow.workspace = true
+githunk-platform.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 serde.workspace = true

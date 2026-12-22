@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandMarker, CommandSpec, PluginError, PluginManifest, PluginReadContext,
-    PluginRegistrar, WorkbenchPlugin,
+    ActivationPolicy, CommandMarker, CommandProvider, CommandSpec, PluginContext, PluginError,
+    PluginManifest, PluginReadContext, PluginRegistrar, WorkbenchPlugin,
 };
-use gpui_kit::App;
 use gpui_kit::assets::IconName;
+use gpui_kit::{App, Window};
 
 pub struct LogOpenAppCommand;
 impl CommandMarker for LogOpenAppCommand {
@@ -23,6 +23,31 @@ impl CommandMarker for LogOpenRepoCommand {
 pub struct LogOpenReflogCommand;
 impl CommandMarker for LogOpenReflogCommand {
     const ID: &'static str = "log_panel.open_reflog";
+}
+
+struct LogPanelCommandProvider;
+
+impl CommandProvider for LogPanelCommandProvider {
+    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        LogPanelPlugin::build_commands(ctx)
+    }
+
+    fn execute(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let tab = match command_id {
+            LogOpenAppCommand::ID => "app_log",
+            LogOpenRepoCommand::ID => "repo_log",
+            LogOpenReflogCommand::ID => "reflog",
+            _ => return false,
+        };
+        ctx.nav.open_bottom_panel_tab(tab, cx);
+        true
+    }
 }
 
 /// Built-in [`WorkbenchPlugin`] unifying AppLog, RepoLog, and Reflog bottom
@@ -107,25 +132,7 @@ impl WorkbenchPlugin for LogPanelPlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        registrar.register_dynamic_commands(Rc::new(Self::build_commands));
-        registrar.register_command_handler(
-            LogOpenAppCommand::ID,
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.open_bottom_panel_tab("app_log", cx);
-            }),
-        );
-        registrar.register_command_handler(
-            LogOpenRepoCommand::ID,
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.open_bottom_panel_tab("repo_log", cx);
-            }),
-        );
-        registrar.register_command_handler(
-            LogOpenReflogCommand::ID,
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.open_bottom_panel_tab("reflog", cx);
-            }),
-        );
+        registrar.register_command_provider(Rc::new(LogPanelCommandProvider));
         Ok(())
     }
 }
@@ -153,6 +160,7 @@ mod tests {
 
     #[test]
     fn log_panel_plugin_commands_respect_locale() {
+        let _locale_guard = crate::lock_locale_for_test();
         githunk_ui::i18n::apply_locale("zh-CN");
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(DummyHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
@@ -164,7 +172,7 @@ mod tests {
             active_repo: None,
             host: &host,
             router: &router,
-            services: &services,
+            services: services.read_view(),
             settings: settings.read_view(LogPanelPlugin::ID),
             menu_context: Default::default(),
         };

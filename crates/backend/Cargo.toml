@@ -6,11 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 futures.workspace = true
 githunk-executor.workspace = true
 githunk-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+githunk-platform.workspace = true
 
 [lints]
 workspace = true

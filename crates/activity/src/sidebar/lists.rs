@@ -9,9 +9,7 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, h_flex, v_flex,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems,
-};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -99,7 +97,9 @@ impl<T: Clone + 'static> ListDelegate for CheckableListDelegate<T> {
     }
 
     fn item_accessibility_label(&self, ix: IndexPath, _cx: &App) -> Option<SharedString> {
-        self.items.get(ix.row).map(|item| (self.accessibility_label)(item))
+        self.items
+            .get(ix.row)
+            .map(|item| (self.accessibility_label)(item))
     }
 
     fn render_item(
@@ -170,7 +170,10 @@ pub fn new_repo_list_state(window: &mut Window, cx: &mut App) -> Entity<RepoChec
     cx.new(|cx| ListState::new(delegate, window, cx).searchable(false))
 }
 
-pub fn new_author_list_state(window: &mut Window, cx: &mut App) -> Entity<AuthorCheckableListState> {
+pub fn new_author_list_state(
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<AuthorCheckableListState> {
     let noop: CheckableToggleFn<FilteredAuthorRow> = Rc::new(|_, _, _, _| {});
     let noop_render: CheckableRenderFn<FilteredAuthorRow> =
         Rc::new(|_, _, _, _| div().into_any_element());
@@ -548,14 +551,14 @@ pub(super) fn render_author_multi_list(
         props.search_options,
     );
     let on_toggle_author = callbacks.on_toggle_author.clone();
-    let toggle_fn: CheckableToggleFn<FilteredAuthorRow> =
-        Rc::new(move |item, next, window, cx| {
-            on_toggle_author(item.canonical_id.clone(), next, window, cx);
-        });
-    let me_chip_label = props.labels.me_chip.clone();
-    let render_fn: CheckableRenderFn<FilteredAuthorRow> = Rc::new(move |item, on_toggle, _window, cx| {
-        render_author_row(item, on_toggle, &me_chip_label, cx)
+    let toggle_fn: CheckableToggleFn<FilteredAuthorRow> = Rc::new(move |item, next, window, cx| {
+        on_toggle_author(item.canonical_id.clone(), next, window, cx);
     });
+    let me_chip_label = props.labels.me_chip.clone();
+    let render_fn: CheckableRenderFn<FilteredAuthorRow> =
+        Rc::new(move |item, on_toggle, _window, cx| {
+            render_author_row(item, on_toggle, &me_chip_label, cx)
+        });
     props.author_list_state.update(cx, |state, _| {
         state
             .delegate_mut()

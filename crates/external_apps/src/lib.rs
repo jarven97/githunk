@@ -17,6 +17,21 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+fn reap_child(mut child: std::process::Child) {
+    #[cfg(unix)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("githunk-extapp-reaper".to_owned())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = &mut child;
+    }
+}
+
 static NEXT_ICON_TMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn unique_icon_tmp_path(dest_png: &Path) -> PathBuf {
@@ -184,25 +199,9 @@ pub fn resolve_selected_app_nonblocking(preferred_id: Option<&str>) -> DetectedE
 
 /// Returns the platform-specific directory used to cache extracted PNG icons.
 pub fn icon_cache_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("cache").join("app-icons")
+    githunk_platform::default_app_data_dir()
+        .join("cache")
+        .join("app-icons")
 }
 
 /// Extracts and caches 64×64 PNG icons for any detected apps that don't yet have
@@ -248,12 +247,14 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
                 cmd.arg("-a").arg(app.default_label);
             }
         }
-        cmd.arg("--")
+        let child = cmd
+            .arg("--")
             .arg(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        reap_child(child);
         Ok(())
     }
 
@@ -310,23 +311,26 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
             c
         };
 
-        cmd.stdin(Stdio::null())
+        let child = cmd
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        reap_child(child);
         Ok(())
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if app.id == "finder" {
-            Command::new("xdg-open")
+            let child = Command::new("xdg-open")
                 .arg("--")
                 .arg(dir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
+            reap_child(child);
             return Ok(());
         }
         let program = app
@@ -339,10 +343,12 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
         } else {
             cmd.arg("--").arg(dir);
         }
-        cmd.stdin(Stdio::null())
+        let child = cmd
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
+        reap_child(child);
         Ok(())
     }
 }
@@ -381,7 +387,7 @@ pub fn open_path_in_app(app: &DetectedExternalApp, target: &Path) -> std::io::Re
     if app.kind == ExternalAppKind::FileManager {
         #[cfg(target_os = "macos")]
         {
-            Command::new("open")
+            let child = Command::new("open")
                 .arg("-R")
                 .arg("--")
                 .arg(target)
@@ -389,6 +395,7 @@ pub fn open_path_in_app(app: &DetectedExternalApp, target: &Path) -> std::io::Re
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
+            reap_child(child);
             return Ok(());
         }
         #[cfg(target_os = "windows")]

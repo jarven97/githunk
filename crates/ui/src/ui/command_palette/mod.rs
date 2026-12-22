@@ -206,7 +206,6 @@ pub struct CommandPaletteRepoSnapshot {
     pub workspace_files: Arc<[PathBuf]>,
 }
 
-
 #[derive(Clone, Debug)]
 pub struct PluginCommandItem {
     pub id: String,

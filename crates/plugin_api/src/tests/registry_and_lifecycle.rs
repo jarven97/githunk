@@ -31,27 +31,12 @@ impl WorkbenchPlugin for DepPlugin {
 
     fn on_mount(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        _registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         if self.fail_mount {
             return Err(PluginError::MountFailed("boom".into()));
         }
-        registrar.register_command(CommandSpec {
-            id: format!("{}.run", self.id),
-            category: "Test".into(),
-            label: format!("Run {}", self.id),
-            detail: None,
-            icon: IconName::Globe,
-            icon_path: None,
-            keywords: vec![self.id.into()],
-            disabled: false,
-            default_keybinding: Some(
-                KeybindingSpec::new("cmd-shift-k", KeybindingContext::ActiveRepo)
-                    .with_non_macos("ctrl-shift-k"),
-            ),
-            async_keep_open: false,
-        });
         Ok(())
     }
 
@@ -264,16 +249,30 @@ fn event_bus_records_bounded_history_and_typed_command_markers() {
     impl CommandMarker for DemoCmd {
         const ID: &'static str = "demo.action";
     }
+    struct DemoProvider;
+    impl CommandProvider for DemoProvider {
+        fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+            vec![
+                CommandSpec::for_marker::<DemoCmd>(
+                    "Demo",
+                    "Run Demo",
+                    gpui_kit::assets::IconName::Globe,
+                )
+                .with_default_keybinding(KeybindingSpec::new("cmd-k", KeybindingContext::Global)),
+            ]
+        }
+    }
 
-    let spec =
-        CommandSpec::for_marker::<DemoCmd>("Demo", "Run Demo", gpui_kit::assets::IconName::Globe)
-            .with_default_keybinding(KeybindingSpec::new("cmd-k", KeybindingContext::Global));
-
+    let host = PluginHost::new();
     let bus = CommandBus::new();
-    bus.register(spec);
-    assert_eq!(bus.get(DemoCmd::ID).unwrap().label, "Run Demo");
-    assert_eq!(bus.keybindings().len(), 1);
-    assert_eq!(bus.keybindings()[0].0, DemoCmd::ID);
+    bus.register_static_provider("demo", Rc::new(DemoProvider));
+    let ctx = dummy_plugin_context(&host);
+    let read_ctx = ctx.read();
+    let collected = bus.collect_commands(&read_ctx, host.settings_store(), |_, _| true);
+    assert_eq!(collected.len(), 1);
+    assert_eq!(collected[0].id, DemoCmd::ID);
+    assert_eq!(collected[0].label, "Run Demo");
+    assert_eq!(bus.cached_owner(DemoCmd::ID), Some("demo"));
 
     let mut event_bus = EventBus::new(16);
     event_bus.record(WorkbenchEvent::Committed {
@@ -318,23 +317,40 @@ impl WorkbenchPlugin for LifecycleSpyPlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        struct SharedCmd;
-        impl CommandMarker for SharedCmd {
-            const ID: &'static str = "shared.cmd";
-        }
-        if let Some(label) = self.dynamic_label {
-            registrar.register_command(CommandSpec::for_marker::<SharedCmd>(
-                "Test",
-                "Static Label",
-                gpui_kit::assets::IconName::Globe,
-            ));
-            registrar.register_dynamic_commands(Rc::new(move |_| {
-                vec![CommandSpec::for_marker::<SharedCmd>(
+        struct StaticSharedProvider;
+        impl CommandProvider for StaticSharedProvider {
+            fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+                vec![CommandSpec::dynamic(
+                    "shared.cmd",
                     "Test",
-                    label,
+                    "Static Label",
                     gpui_kit::assets::IconName::Globe,
                 )]
-            }));
+            }
+        }
+        if self.dynamic_label.is_some() {
+            registrar.register_command_provider(Rc::new(StaticSharedProvider));
+        }
+        Ok(())
+    }
+    fn on_activate(
+        &self,
+        registrar: &mut ActivePluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        struct RuntimeSharedProvider(&'static str);
+        impl CommandProvider for RuntimeSharedProvider {
+            fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+                vec![CommandSpec::dynamic(
+                    "shared.cmd",
+                    "Test",
+                    self.0,
+                    gpui_kit::assets::IconName::Globe,
+                )]
+            }
+        }
+        if let Some(label) = self.dynamic_label {
+            registrar.register_command_provider(Rc::new(RuntimeSharedProvider(label)));
         }
         Ok(())
     }
@@ -354,7 +370,7 @@ pub(super) fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
         active_repo: None,
         host: std::sync::Arc::new(githunk_platform::NoopAppHost),
         router,
-        services: Rc::clone(host.services()),
+        services: host.services().read_view(),
         settings: host.settings_store().scoped("test"),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),
@@ -412,7 +428,9 @@ fn plugin_lifecycle_enforces_active_events_lazy_activation_and_reverse_unmount(
     assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
 
     // Opening the "terminal" view activates p.view.
-    host.notify_view_opened("terminal");
+    cx.update(|cx| {
+        host.notify_view_opened_with_cx("terminal", cx);
+    });
     assert_eq!(host.status("p.view"), Some(&PluginStatus::Active));
     assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
 
@@ -446,4 +464,3 @@ fn plugin_lifecycle_enforces_active_events_lazy_activation_and_reverse_unmount(
     assert_eq!(host.status("p.view"), Some(&PluginStatus::Unmounted));
     assert_eq!(host.status("p.origin"), Some(&PluginStatus::Unmounted));
 }
-

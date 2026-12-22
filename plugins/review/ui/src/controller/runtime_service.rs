@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffOverlayLayer, DiffPopoverMode, ReviewCategory, ReviewComment,
-    ReviewFacade, ReviewRecord, ReviewRuntimeService, ReviewSeverity, ReviewVerdict,
+    ReviewRecord, ReviewRuntimeService, ReviewSeverity, ReviewVerdict,
 };
 use gpui_kit::component::diff::DiffLinePosition;
 use gpui_kit::component::input::TextareaState;
@@ -113,7 +113,8 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
     }
 
     fn close_popover(&self, cx: &mut App) {
-        self.controller.update(cx, |ctrl, cx| ctrl.close_popover(cx));
+        self.controller
+            .update(cx, |ctrl, cx| ctrl.close_popover(cx));
     }
 
     fn save_active_comment(&self, window: &mut Window, cx: &mut App) {
@@ -193,22 +194,5 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
 
     fn active_popover(&self, cx: &App) -> Option<ActiveDiffPopover> {
         self.controller.read(cx).active_popover.clone()
-    }
-}
-
-/// Lightweight cross-plugin facade backed by the plugin's controller.
-pub(crate) struct PluginReviewFacade;
-
-impl ReviewFacade for PluginReviewFacade {
-    fn active_comments(&self) -> Vec<ReviewComment> {
-        Vec::new()
-    }
-
-    fn has_active_draft(&self) -> bool {
-        false
-    }
-
-    fn active_draft_summary(&self) -> Option<String> {
-        None
     }
 }

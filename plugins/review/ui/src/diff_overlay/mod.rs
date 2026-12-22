@@ -10,9 +10,9 @@ use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewCategory, ReviewSeverity,
     review_severity_color,
 };
+use gpui_kit::Hsla;
 use gpui_kit::component::ThemeColor;
 use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
-use gpui_kit::Hsla;
 
 pub(super) const REVIEW_SEVERITIES: [ReviewSeverity; 4] = [
     ReviewSeverity::Blocker,
@@ -45,13 +45,7 @@ pub enum DiffGutterMarkerKind {
 
 /// Formats a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
 pub fn format_diff_line_range_label(start: usize, end: usize) -> String {
-    let lo = start.min(end).max(1);
-    let hi = start.max(end).max(lo);
-    if hi > lo {
-        format!("L{lo}–L{hi}")
-    } else {
-        format!("L{lo}")
-    }
+    githunk_core::format_line_range_label(start, end)
 }
 
 /// Builds line-range background decorations for the currently open popover only.
@@ -79,7 +73,8 @@ pub fn build_diff_decorations(
                     let accent = if item.resolved {
                         colors.muted_foreground
                     } else {
-                        pending_accent.unwrap_or_else(|| review_severity_color(item.severity, colors))
+                        pending_accent
+                            .unwrap_or_else(|| review_severity_color(item.severity, colors))
                     };
                     DiffDecoration::new(DiffLineRange::new(
                         item.path.clone(),
@@ -172,7 +167,9 @@ pub fn classify_diff_gutter_marker(
     active_popover: Option<&ActiveDiffPopover>,
 ) -> DiffGutterMarkerKind {
     let line = pos.line();
-    let continues_above = comments.iter().any(|c| c.line.min(c.end_line).max(1) < line);
+    let continues_above = comments
+        .iter()
+        .any(|c| c.line.min(c.end_line).max(1) < line);
     let continues_below = comments.iter().any(|c| {
         let start = c.line.min(c.end_line).max(1);
         let end = c.line.max(c.end_line).max(start);
@@ -238,4 +235,3 @@ pub(super) fn category_label(category: ReviewCategory) -> String {
         ReviewCategory::General => rust_i18n::t!("popover.category_general").into_owned(),
     }
 }
-

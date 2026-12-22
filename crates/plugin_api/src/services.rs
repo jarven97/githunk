@@ -1,22 +1,7 @@
-use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Strongly-typed service key binding a unique marker type `Self` to its exact
-/// service trait or concrete type [`Self::Service`].
-///
-/// For statically wired Rust plugins in `apps/desktop` or `apps/web`, prefer
-/// defining a pure contract trait in a lightweight `*_api` crate and passing
-/// `Rc<dyn MyService>` directly through constructors at the Composition Root
-/// for 100% compile-time dependency verification.
-///
-/// Use [`ServiceRegistry`] with a [`ServiceKey`] when an optional, loosely
-/// coupled capability needs runtime discovery without risking mismatched
-/// concrete vs trait-object `TypeId` lookups.
-pub trait ServiceKey: 'static {
-    type Service: ?Sized + 'static;
-}
+pub use githunk_plugin_core::{ServiceKey, ServiceRegistry, ServiceRegistryView};
 
 /// Scope of repositories included in an asynchronous commit activity summary scan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,7 +65,7 @@ impl CloseGuardRegistry {
     }
 
     /// Registers or replaces the [`CloseGuard`] owned by `owner`.
-    pub fn register(&self, owner: &'static str, guard: Rc<dyn CloseGuard>) {
+    pub(crate) fn register(&self, owner: &'static str, guard: Rc<dyn CloseGuard>) {
         let mut guards = self.guards.borrow_mut();
         if let Some((_, existing)) = guards.iter_mut().find(|(id, _)| *id == owner) {
             *existing = guard;
@@ -90,7 +75,7 @@ impl CloseGuardRegistry {
     }
 
     /// Removes all guards owned by `owner`, returning how many were dropped.
-    pub fn unregister_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_by_owner(&self, owner: &str) -> usize {
         let mut guards = self.guards.borrow_mut();
         let before = guards.len();
         guards.retain(|(id, _)| *id != owner);
@@ -99,15 +84,19 @@ impl CloseGuardRegistry {
 
     /// Collects all [`CloseBlocker`]s across registered guards for `scope`.
     pub fn check(&self, scope: &CloseGuardScope, cx: &gpui_kit::App) -> Vec<CloseBlocker> {
-        let guards: Vec<Rc<dyn CloseGuard>> = self
+        let guards: Vec<(&'static str, Rc<dyn CloseGuard>)> = self
             .guards
             .borrow()
             .iter()
-            .map(|(_, guard)| Rc::clone(guard))
+            .map(|(owner, guard)| (*owner, Rc::clone(guard)))
             .collect();
         let mut blockers = Vec::new();
-        for guard in guards {
-            blockers.extend(guard.check(scope, cx));
+        for (owner, guard) in guards {
+            if let Ok(items) =
+                crate::host::run_isolated(owner, "close_guard.check", || guard.check(scope, cx))
+            {
+                blockers.extend(items);
+            }
         }
         blockers
     }
@@ -115,14 +104,16 @@ impl CloseGuardRegistry {
     /// Notifies all registered guards that the user confirmed discarding
     /// unsaved state for `scope`.
     pub fn notify_discarded(&self, scope: &CloseGuardScope, cx: &mut gpui_kit::App) {
-        let guards: Vec<Rc<dyn CloseGuard>> = self
+        let guards: Vec<(&'static str, Rc<dyn CloseGuard>)> = self
             .guards
             .borrow()
             .iter()
-            .map(|(_, guard)| Rc::clone(guard))
+            .map(|(owner, guard)| (*owner, Rc::clone(guard)))
             .collect();
-        for guard in guards {
-            guard.on_discard(scope, cx);
+        for (owner, guard) in guards {
+            let _ = crate::host::run_isolated(owner, "close_guard.on_discard", || {
+                guard.on_discard(scope, cx)
+            });
         }
     }
 
@@ -139,81 +130,6 @@ impl CloseGuardRegistry {
 pub struct CloseGuardServiceKey;
 impl ServiceKey for CloseGuardServiceKey {
     type Service = CloseGuardRegistry;
-}
-
-/// Strongly-typed optional service container keyed by [`ServiceKey`].
-///
-/// Internally stores a boxed `Rc<K::Service>` so even unsized trait objects
-/// (`type Service = dyn ForgeContextProvider`) are stored and retrieved with
-/// guaranteed compile-time type agreement.
-#[derive(Default)]
-pub struct ServiceRegistry {
-    services: RefCell<HashMap<TypeId, Box<dyn Any>>>,
-    owners: RefCell<HashMap<TypeId, &'static str>>,
-}
-
-impl ServiceRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Registers or replaces the service bound to [`ServiceKey`] `K`.
-    pub fn provide<K: ServiceKey>(&self, service: Rc<K::Service>) {
-        let type_id = TypeId::of::<K>();
-        self.services
-            .borrow_mut()
-            .insert(type_id, Box::new(service));
-        self.owners.borrow_mut().remove(&type_id);
-    }
-
-    /// Registers or replaces the service bound to [`ServiceKey`] `K` and
-    /// attributes ownership to `owner` so it can be reclaimed on deactivation.
-    pub fn provide_owned<K: ServiceKey>(&self, owner: &'static str, service: Rc<K::Service>) {
-        let type_id = TypeId::of::<K>();
-        self.services
-            .borrow_mut()
-            .insert(type_id, Box::new(service));
-        self.owners.borrow_mut().insert(type_id, owner);
-    }
-
-    /// Looks up the service bound to [`ServiceKey`] `K`.
-    pub fn get<K: ServiceKey>(&self) -> Option<Rc<K::Service>> {
-        self.services
-            .borrow()
-            .get(&TypeId::of::<K>())
-            .and_then(|boxed| boxed.downcast_ref::<Rc<K::Service>>())
-            .map(Rc::clone)
-    }
-
-    pub fn has<K: ServiceKey>(&self) -> bool {
-        self.services.borrow().contains_key(&TypeId::of::<K>())
-    }
-
-    pub fn remove<K: ServiceKey>(&self) -> bool {
-        let type_id = TypeId::of::<K>();
-        self.owners.borrow_mut().remove(&type_id);
-        self.services.borrow_mut().remove(&type_id).is_some()
-    }
-
-    /// Removes all services owned by `owner`, returning how many were dropped.
-    pub fn remove_by_owner(&self, owner: &str) -> usize {
-        let ids: Vec<TypeId> = self
-            .owners
-            .borrow()
-            .iter()
-            .filter_map(|(id, o)| (*o == owner).then_some(*id))
-            .collect();
-        let mut services = self.services.borrow_mut();
-        let mut owners = self.owners.borrow_mut();
-        let mut removed = 0;
-        for id in ids {
-            owners.remove(&id);
-            if services.remove(&id).is_some() {
-                removed += 1;
-            }
-        }
-        removed
-    }
 }
 
 #[cfg(test)]

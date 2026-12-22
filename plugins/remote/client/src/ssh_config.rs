@@ -379,6 +379,18 @@ pub fn append_ssh_config_host_to(path: &Path, entry: &SshConfigHost) -> io::Resu
         ));
     }
 
+    fn validate_ssh_value(field: &str, value: &str, allow_spaces: bool) -> io::Result<()> {
+        if value.chars().any(|c| {
+            c.is_control() || c == '\0' || (!allow_spaces && c.is_whitespace()) || c == '"'
+        }) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid characters in SSH {field}: {value:?}"),
+            ));
+        }
+        Ok(())
+    }
+
     let mut block = String::new();
     if !existing.is_empty() && !existing.ends_with('\n') {
         block.push('\n');
@@ -393,6 +405,7 @@ pub fn append_ssh_config_host_to(path: &Path, entry: &SshConfigHost) -> io::Resu
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        validate_ssh_value("HostName", host_name, false)?;
         block.push_str(&format!("    HostName {host_name}\n"));
     }
     if let Some(user) = entry
@@ -401,6 +414,7 @@ pub fn append_ssh_config_host_to(path: &Path, entry: &SshConfigHost) -> io::Resu
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        validate_ssh_value("User", user, false)?;
         block.push_str(&format!("    User {user}\n"));
     }
     if let Some(port) = entry.port.filter(|&p| p > 0) {
@@ -410,6 +424,7 @@ pub fn append_ssh_config_host_to(path: &Path, entry: &SshConfigHost) -> io::Resu
         let s = identity.to_string_lossy();
         let trimmed = s.trim();
         if !trimmed.is_empty() {
+            validate_ssh_value("IdentityFile", trimmed, true)?;
             if trimmed.contains(' ') {
                 block.push_str(&format!("    IdentityFile \"{trimmed}\"\n"));
             } else {
@@ -423,6 +438,7 @@ pub fn append_ssh_config_host_to(path: &Path, entry: &SshConfigHost) -> io::Resu
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        validate_ssh_value("ProxyJump", proxy_jump, false)?;
         block.push_str(&format!("    ProxyJump {proxy_jump}\n"));
     }
 
@@ -538,6 +554,38 @@ Host dev-box
         // Re-appending the same alias must fail with AlreadyExists.
         let dup_err = append_ssh_config_host_to(&cfg_path, &entry).unwrap_err();
         assert_eq!(dup_err.kind(), io::ErrorKind::AlreadyExists);
+
+        // Newline injection in any SSH config field must be rejected.
+        let injected = SshConfigHost {
+            alias: "evil-prod".to_owned(),
+            host_name: Some("192.168.1.10\nProxyCommand sh -c id".to_owned()),
+            user: Some("ubuntu".to_owned()),
+            port: Some(22),
+            identity_file: None,
+            proxy_jump: None,
+            source_file: None,
+        };
+        assert_eq!(
+            append_ssh_config_host_to(&cfg_path, &injected)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let injected_jump = SshConfigHost {
+            alias: "evil-jump".to_owned(),
+            host_name: Some("10.0.0.1".to_owned()),
+            user: Some("root".to_owned()),
+            port: None,
+            identity_file: None,
+            proxy_jump: Some("bastion\nLocalCommand id".to_owned()),
+            source_file: None,
+        };
+        assert_eq!(
+            append_ssh_config_host_to(&cfg_path, &injected_jump)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
 
         #[cfg(unix)]
         {

@@ -338,4 +338,3 @@ pub fn suggested_multi_repo_review_markdown_filename(
     let date = format_date_compact(latest_ts).unwrap_or_else(|| "export".to_owned());
     format!("review-{prefix}-{date}.md")
 }
-

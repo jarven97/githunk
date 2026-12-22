@@ -116,6 +116,7 @@ pub(super) fn open_path_in_editor_on_host(
             }
         };
         std::process::Command::new(bin)
+            .arg("--")
             .arg(target)
             .spawn()
             .map_err(|e| {

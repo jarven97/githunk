@@ -7,6 +7,7 @@ pub(crate) struct SidebarEntryRenderCtx<'a> {
     pub(crate) compact: bool,
     pub(crate) search_query: &'a str,
     pub(crate) search_options: githunk_core::SearchOptions,
+    pub(crate) compiled_search: Option<&'a githunk_core::CompiledSearchQuery>,
     pub(crate) visibility: &'a HistoryVisibility,
     pub(crate) tab: Entity<RepoTab>,
     pub(crate) host: SidebarHost,
@@ -27,6 +28,7 @@ pub(crate) fn render_entry<V: Render>(
         compact,
         search_query,
         search_options,
+        compiled_search,
         visibility,
         tab,
         host,
@@ -258,6 +260,7 @@ pub(crate) fn render_entry<V: Render>(
                 folder.is_some(),
                 search_query,
                 search_options,
+                compiled_search,
                 selected_or_active,
                 colors,
             );
@@ -329,6 +332,7 @@ pub(crate) fn render_entry<V: Render>(
                         false,
                         search_query,
                         search_options,
+                        compiled_search,
                         selected_or_active,
                         colors,
                     );
@@ -672,6 +676,7 @@ pub fn render_collapsed(
                             visible_sizes,
                             flyout_count,
                             scroll_handle,
+                            flyout_compiled_search,
                             selected_id,
                             context_menu_entry,
                         ) = {
@@ -690,6 +695,7 @@ pub fn render_collapsed(
                                 cached.visible_sizes.clone(),
                                 flyout_count,
                                 cached.scroll_handle.clone(),
+                                cached.compiled_search.clone(),
                                 view.cache.selected_id.clone(),
                                 view.context_menu_entry.clone(),
                             )
@@ -752,6 +758,7 @@ pub fn render_collapsed(
                                     actions: flyout_actions,
                                     owner: flyout_view.clone(),
                                     context_menu_entry,
+                                    compiled_search: flyout_compiled_search,
                                     scope: SidebarScope::Rail,
                                 },
                                 cx,

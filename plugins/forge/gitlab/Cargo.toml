@@ -7,12 +7,12 @@ license.workspace = true
 
 [dependencies]
 githunk-plugin-forge-api.workspace = true
-parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 futures.workspace = true
+parking_lot.workspace = true
 
 [lints]
 workspace = true

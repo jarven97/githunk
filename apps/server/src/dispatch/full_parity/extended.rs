@@ -525,6 +525,12 @@ impl ServerState {
                 if let Some(b) = opts.branch.as_deref() {
                     validate_ref_arg(b, "branch")?;
                 }
+                if !opts.custom_flags.is_empty() {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        "custom clone flags are not allowed on remote server",
+                    ));
+                }
                 let dest = self.validate_new_target_path(&destination)?;
                 githunk_git_core::clone_repository_with_options(&self.cli, &url, &dest, &opts)
                     .map_err(git_err)?;

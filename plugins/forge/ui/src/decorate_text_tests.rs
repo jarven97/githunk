@@ -1,14 +1,12 @@
 use super::*;
 use githunk_backend::BackendRouter;
 use githunk_core::RepoOrigin;
-use githunk_plugin_api::{
-    ActiveRepoInfo, PluginReadContext, PluginSettingsStore, ServiceRegistry,
-};
+use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsStore, ServiceRegistry};
 use githunk_plugin_forge_api::{
     AutolinkRule, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeAuthMethod,
     ForgeCapabilities, ForgeError, ForgeFuture, ForgePluginConfig, ForgeProvider, ForgeRepoRef,
-    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail,
-    PullRequestSummary, SubmitReviewRequest, parse_git_remote_url,
+    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary,
+    SubmitReviewRequest, parse_git_remote_url,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -165,7 +163,7 @@ fn decorate_text_supports_custom_gitlab_host_and_custom_autolink_rules() {
         active_repo: Some(active_repo),
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: store.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -210,7 +208,7 @@ fn decorate_text_applies_custom_rules_without_active_forge_repo() {
         active_repo: None,
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: store.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };

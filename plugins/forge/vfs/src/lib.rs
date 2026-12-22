@@ -101,7 +101,7 @@ impl ForgeVirtualWorkspace {
     pub async fn load_tree(&self) -> Result<Vec<ForgeTreeEntry>, ForgeError> {
         let sha = &self.overlay.base_commit_sha;
         if let Some(cached) = self.cache.get_tree(sha) {
-            return Ok(cached);
+            return Ok((*cached).clone());
         }
         let entries = self.provider.get_tree(&self.repo, sha).await?;
         self.cache.put_tree(sha.clone(), entries.clone());
@@ -124,7 +124,7 @@ impl ForgeVirtualWorkspace {
     pub async fn read_base_file(&self, path: &str) -> Result<String, ForgeError> {
         let sha = &self.overlay.base_commit_sha;
         if let Some(cached) = self.cache.get_blob(sha, path) {
-            return Ok(cached);
+            return Ok((*cached).clone());
         }
         let content = self.provider.get_blob(&self.repo, path, sha).await?;
         self.cache
@@ -139,7 +139,7 @@ impl ForgeVirtualWorkspace {
         head_sha: &str,
     ) -> Result<Vec<ForgeCompareFile>, ForgeError> {
         if let Some(cached) = self.cache.get_compare(base_sha, head_sha) {
-            return Ok(cached);
+            return Ok((*cached).clone());
         }
         let files = self
             .provider

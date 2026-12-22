@@ -1,6 +1,7 @@
 use super::*;
 use githunk_plugin_forge_api::AtomicFileAction;
 use githunk_plugin_forge_api::http::ForgeHttpRequest;
+use parking_lot::RwLock;
 use std::collections::VecDeque;
 
 struct MockTransport {
@@ -499,7 +500,8 @@ fn list_all_commits_returns_unsupported_anonymously_and_paginates_via_graphql_wh
             }"#.into(),
         },
     ]));
-    let provider = GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let provider =
+        GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
     let repo = provider
         .match_remote("git@github.com:jarven97/githunk.git")
         .unwrap();
@@ -513,8 +515,8 @@ fn list_all_commits_returns_unsupported_anonymously_and_paginates_via_graphql_wh
 
     // With token: uses GraphQL v4 endpoint and alias pagination.
     provider.set_token("github.com", Some("ghp_test_token".into()));
-    let page1 = futures::executor::block_on(provider.list_all_commits(&repo, None, 100))
-        .expect("page 1");
+    let page1 =
+        futures::executor::block_on(provider.list_all_commits(&repo, None, 100)).expect("page 1");
     assert_eq!(page1.commits.len(), 2);
     assert!(page1.next_cursor.is_some());
 

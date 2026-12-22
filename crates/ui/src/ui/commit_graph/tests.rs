@@ -145,7 +145,8 @@ fn subject_autolinks_split_runs_and_measure_clickable_spans(cx: &mut gpui_kit::T
             &[],
             None,
             &decorations,
-            colors.primary,
+            None,
+            colors.link,
             window,
         );
         assert!(!fitted.truncated);
@@ -154,6 +155,31 @@ fn subject_autolinks_split_runs_and_measure_clickable_spans(cx: &mut gpui_kit::T
         assert!(spans[1].url.ends_with("/merge_requests/9"));
         assert!(spans[0].x_end > spans[0].x_start);
         assert!(spans[1].x_start > spans[0].x_end);
+        assert_eq!(spans[0].range, issue_start..issue_start + 4);
+        assert_eq!(spans[1].range, mr_start..mr_start + 2);
+
+        let base_run = gpui_kit::TextRun {
+            len: text.len(),
+            font: window.text_style().font(),
+            color: colors.foreground,
+            ..Default::default()
+        };
+        let rest_runs =
+            text_cache::build_styled_runs(text, &base_run, &[], None, None, colors.link);
+        assert!(rest_runs.iter().all(|run| run.underline.is_none()));
+        assert!(rest_runs.iter().all(|run| run.color == colors.foreground));
+
+        let hover_runs = text_cache::build_styled_runs(
+            text,
+            &base_run,
+            &[],
+            None,
+            Some(&spans[0].range),
+            colors.link,
+        );
+        assert!(hover_runs.iter().any(|run| {
+            run.len == spans[0].range.len() && run.underline.is_some() && run.color == colors.link
+        }));
     });
 }
 

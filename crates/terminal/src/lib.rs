@@ -196,6 +196,13 @@ impl gpui_kit::EventEmitter<TerminalViewEvent> for TerminalView {}
 /// menus are implemented once here; the underlying execution engine is supplied
 /// by a host-provided [`TerminalBackend`] (e.g. native PTY in `apps/desktop` or
 /// command executor in `apps/web`).
+pub(crate) struct CachedShapedRow {
+    pub(crate) cells: Vec<RenderedCell>,
+    pub(crate) font_family: SharedString,
+    pub(crate) font_size: Pixels,
+    pub(crate) chunks: Vec<(usize, gpui_kit::ShapedLine)>,
+}
+
 pub struct TerminalView {
     backend: Box<dyn TerminalBackend>,
     focus_handle: FocusHandle,
@@ -204,6 +211,7 @@ pub struct TerminalView {
     last_cell_size: Option<Size<Pixels>>,
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
+    row_shape_cache: Vec<CachedShapedRow>,
     selecting: bool,
     last_drag_position: Option<Point<Pixels>>,
     drag_scroll_task: Option<Task<()>>,
@@ -226,6 +234,7 @@ impl TerminalView {
             last_cell_size: None,
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
+            row_shape_cache: Vec::new(),
             selecting: false,
             last_drag_position: None,
             drag_scroll_task: None,

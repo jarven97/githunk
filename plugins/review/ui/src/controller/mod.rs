@@ -13,7 +13,7 @@ pub use builder::{
     extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows, extract_excerpts_async,
     open_markdown_preview_dialog, smart_default_verdict,
 };
-pub(crate) use runtime_service::{PluginReviewFacade, PluginReviewRuntimeService};
+pub(crate) use runtime_service::PluginReviewRuntimeService;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -167,7 +167,6 @@ pub fn join_safe_submodule_dir(root: &Path, submodule_path: Option<&str>) -> Opt
     }
 }
 
-
 impl ReviewController {
     pub fn new(
         store: Rc<dyn AsyncReviewStore>,
@@ -246,7 +245,10 @@ impl ReviewController {
         self.review_context_from_diff(diff)
     }
 
-    pub(crate) fn review_context_from_diff(&self, diff: ActiveDiffContext) -> Option<ReviewContext> {
+    pub(crate) fn review_context_from_diff(
+        &self,
+        diff: ActiveDiffContext,
+    ) -> Option<ReviewContext> {
         let branch = self.branch_context.as_ref();
         match &diff.target {
             ActiveDiffTarget::CommitRange {

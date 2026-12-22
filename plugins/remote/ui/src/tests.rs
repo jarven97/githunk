@@ -9,8 +9,22 @@ impl githunk_platform::AppHost for TestHost {
     }
 }
 
+struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        rust_i18n::set_locale("en");
+    }
+}
+
+fn lock_locale_for_test() -> LocaleTestGuard {
+    static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 #[gpui_kit::test]
 fn ssh_plugin_exposes_metadata_commands_and_hub_action(cx: &mut gpui_kit::TestAppContext) {
+    let _locale_guard = lock_locale_for_test();
     rust_i18n::set_locale("en");
     let plugin = Rc::new(SshRemotePlugin::new(None));
     assert_eq!(plugin.id(), SshRemotePlugin::ID);
@@ -34,7 +48,7 @@ fn ssh_plugin_exposes_metadata_commands_and_hub_action(cx: &mut gpui_kit::TestAp
         active_repo: None,
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings.read_view(SshRemotePlugin::ID),
         menu_context: Default::default(),
     };
@@ -84,7 +98,7 @@ fn empty_remote_plugin_has_no_backend_and_ignores_other_slots(cx: &mut gpui_kit:
         active_repo: None,
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings.read_view(SshRemotePlugin::ID),
         menu_context: Default::default(),
     };

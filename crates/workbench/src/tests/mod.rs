@@ -27,11 +27,11 @@ use githunk_git_core::{
 mod bottom_panel;
 mod code_context_menu;
 mod code_cursor;
+mod code_selection;
 mod command_palette;
 mod commit_graph;
 mod diff_and_commit;
 pub(crate) mod platform_host;
-mod code_selection;
 mod sidebar;
 mod tabs_and_worktree;
 

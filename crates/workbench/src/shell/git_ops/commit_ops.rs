@@ -61,10 +61,18 @@ impl AppShell {
         let log_oid = oid_hex.clone();
         let is_create_tag = matches!(&action, CommitHistoryAction::CreateTag { .. });
         let git_success_event = match &action {
-            CommitHistoryAction::CreateTag { .. } => Some(githunk_plugin_api::GitOperationKind::TagCreated),
-            CommitHistoryAction::RebaseOnto(_) => Some(githunk_plugin_api::GitOperationKind::RebaseSuccess),
-            CommitHistoryAction::CherryPick => Some(githunk_plugin_api::GitOperationKind::CherryPickSuccess),
-            CommitHistoryAction::Revert => Some(githunk_plugin_api::GitOperationKind::RevertSuccess),
+            CommitHistoryAction::CreateTag { .. } => {
+                Some(githunk_plugin_api::GitOperationKind::TagCreated)
+            }
+            CommitHistoryAction::RebaseOnto(_) => {
+                Some(githunk_plugin_api::GitOperationKind::RebaseSuccess)
+            }
+            CommitHistoryAction::CherryPick => {
+                Some(githunk_plugin_api::GitOperationKind::CherryPickSuccess)
+            }
+            CommitHistoryAction::Revert => {
+                Some(githunk_plugin_api::GitOperationKind::RevertSuccess)
+            }
             CommitHistoryAction::Reset(githunk_core::ResetMode::Hard) => {
                 Some(githunk_plugin_api::GitOperationKind::HardResetCompleted)
             }
@@ -94,8 +102,8 @@ impl AppShell {
         let success_message = action.success_message();
         let operation_worktree = worktree.clone();
         let operation_oid = oid_hex;
-        let app = cx.entity();
-        spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
+        let app = cx.weak_entity();
+        spawn_log_refresh_while_busy(id, operation_generation, cx.weak_entity(), cx);
         cx.spawn(async move |_, cx| {
             let oid = operation_oid;
             let prev_head = resolve_head_hex(&bundle, &context).await;
@@ -429,7 +437,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -481,7 +489,10 @@ impl AppShell {
                     if let Some(git_event) = git_success_event {
                         app.emit_git_operation_event(git_event, cx);
                     } else if is_create_tag {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::TagCreated, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::TagCreated,
+                            cx,
+                        );
                     }
                     if is_remote_history_op {
                         app.refresh_tab_inner(current, cx, true, false, true);

@@ -189,11 +189,8 @@ impl ReviewController {
                                     error.to_string(),
                                 );
                                 ctrl.notify_toast(
-                                    rust_i18n::t!(
-                                        "runtime.save_failed",
-                                        error = error.to_string()
-                                    )
-                                    .into_owned(),
+                                    rust_i18n::t!("runtime.save_failed", error = error.to_string())
+                                        .into_owned(),
                                     cx,
                                 );
                             }

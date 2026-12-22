@@ -2,6 +2,8 @@ pub mod accounts;
 pub mod auth;
 pub mod autolink;
 pub mod http;
+pub mod http_log;
+pub mod provider_helpers;
 pub mod remote_url;
 pub mod types;
 
@@ -23,6 +25,7 @@ pub use autolink::{
     parse_autolinks,
 };
 pub use http::{ForgeFuture, ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod};
+pub use provider_helpers::{ForgeProviderState, paginate_numbered_pages, parse_forge_json};
 pub use remote_url::{ParsedGitRemote, parse_git_remote_url};
 pub use types::*;
 
@@ -483,8 +486,8 @@ pub trait ForgeContextProvider: 'static {
     fn provider_names(&self) -> Vec<String>;
 }
 
-/// Strongly-typed [`githunk_plugin_api::ServiceKey`] binding
-/// [`ForgeContextProvider`] in [`githunk_plugin_api::ServiceRegistry`].
+/// Strongly-typed [`githunk_plugin_core::ServiceKey`] binding
+/// [`ForgeContextProvider`] in [`githunk_plugin_core::ServiceRegistry`].
 ///
 /// Downstream plugins (e.g. an AI Review or Issue Tracker plugin) only need to
 /// depend on `githunk-plugin-forge-api` and look up `ctx.service::<ForgeContextKey>()`
@@ -492,7 +495,7 @@ pub trait ForgeContextProvider: 'static {
 /// or `apps/web`.
 pub struct ForgeContextKey;
 
-impl githunk_plugin_api::ServiceKey for ForgeContextKey {
+impl githunk_plugin_core::ServiceKey for ForgeContextKey {
     type Service = dyn ForgeContextProvider;
 }
 
@@ -515,7 +518,7 @@ mod service_key_tests {
 
     #[test]
     fn forge_context_key_roundtrips_via_service_registry_without_forge_ui() {
-        let registry = githunk_plugin_api::ServiceRegistry::new();
+        let registry = githunk_plugin_core::ServiceRegistry::new();
         assert!(registry.get::<ForgeContextKey>().is_none());
 
         registry.provide::<ForgeContextKey>(Rc::new(StubForgeContext));

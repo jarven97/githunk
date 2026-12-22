@@ -169,8 +169,8 @@ fn command_palette_executes_builtin_log_plugin_reflog_command() {
 #[test]
 fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
     use crate::plugin::{
-        PluginError, PluginReadContext, PluginRegistrar, UiItemContribution, UiSlot,
-        ViewContribution, ViewSlot, WorkbenchPlugin,
+        CommandProvider, PluginContext, PluginError, PluginReadContext, PluginRegistrar,
+        UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
     };
     use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
     use std::rc::Rc;
@@ -199,6 +199,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
                 plugin_id: self.id(),
                 slot: ViewSlot::SidebarSection,
                 title: "Pull Requests".into(),
+                localized_title: None,
                 icon: gpui_kit::assets::IconName::GitMerge,
                 order: 100,
                 is_visible: None,
@@ -217,6 +218,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
                 plugin_id: self.id(),
                 slot: ViewSlot::SidebarSection,
                 title: "Issues".into(),
+                localized_title: None,
                 icon: gpui_kit::assets::IconName::MessageSquare,
                 order: 110,
                 is_visible: None,
@@ -230,13 +232,25 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
                     )
                 }),
             });
-            let clicks = Arc::clone(&self.toolbar_clicks);
-            registrar.register_command_handler(
-                "test.toolbar.auth",
-                Rc::new(move |_ctx, _window, _cx| {
-                    clicks.fetch_add(1, Ordering::SeqCst);
-                }),
-            );
+            struct ToolbarAuthProvider(Arc<AtomicUsize>);
+            impl CommandProvider for ToolbarAuthProvider {
+                fn execute(
+                    &self,
+                    command_id: &str,
+                    _ctx: PluginContext,
+                    _window: &mut gpui_kit::Window,
+                    _cx: &mut gpui_kit::App,
+                ) -> bool {
+                    if command_id == "test.toolbar.auth" {
+                        self.0.fetch_add(1, Ordering::SeqCst);
+                        return true;
+                    }
+                    false
+                }
+            }
+            registrar.register_command_provider(Rc::new(ToolbarAuthProvider(Arc::clone(
+                &self.toolbar_clicks,
+            ))));
             Ok(())
         }
 
@@ -438,7 +452,9 @@ fn command_palette_dynamic_remote_url_ranks_first_in_command_and_file_modes() {
 
 #[test]
 fn focus_branch_search_leaves_plugin_sidebar_view_and_focuses_branch_search() {
-    use crate::plugin::{PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin};
+    use crate::plugin::{
+        PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin,
+    };
     use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
     use std::rc::Rc;
 
@@ -463,6 +479,7 @@ fn focus_branch_search_leaves_plugin_sidebar_view_and_focuses_branch_search() {
                 plugin_id: self.id(),
                 slot: ViewSlot::SidebarSection,
                 title: "Issues".into(),
+                localized_title: None,
                 icon: gpui_kit::assets::IconName::MessageSquare,
                 order: 110,
                 is_visible: None,
@@ -506,24 +523,25 @@ fn focus_branch_search_leaves_plugin_sidebar_view_and_focuses_branch_search() {
             window.draw(cx).clear(cx);
         });
 
-        let (active_plugin_view, active_panel, collapsed, search_focused) = cx.update(|window, cx| {
-            let app_ref = app.read(cx);
-            (
-                app_ref.active_plugin_sidebar_view.clone(),
-                app_ref.active_sidebar_panel,
-                app_ref
-                    .active_tab()
-                    .unwrap()
-                    .read(cx)
-                    .is_sidebar_collapsed(),
-                app_ref
-                    .search_inputs
-                    .sidebar_search_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window),
-            )
-        });
+        let (active_plugin_view, active_panel, collapsed, search_focused) =
+            cx.update(|window, cx| {
+                let app_ref = app.read(cx);
+                (
+                    app_ref.active_plugin_sidebar_view.clone(),
+                    app_ref.active_sidebar_panel,
+                    app_ref
+                        .active_tab()
+                        .unwrap()
+                        .read(cx)
+                        .is_sidebar_collapsed(),
+                    app_ref
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                )
+            });
         assert_eq!(active_plugin_view, None);
         assert_eq!(active_panel, crate::settings::SidebarPanel::Local);
         assert!(!collapsed);
@@ -564,12 +582,16 @@ fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility
                     plugin_id: self.id(),
                     slot: ViewSlot::SidebarSection,
                     title: "Issues".into(),
+                    localized_title: None,
                     icon: gpui_kit::assets::IconName::MessageSquare,
                     order: 110,
                     is_visible: None,
                     render: Rc::new(|_ctx, _window, _cx| {
                         gpui_kit::IntoElement::into_any_element(
-                            div().id("conditional-forge-issues").size_full().child("Issues"),
+                            div()
+                                .id("conditional-forge-issues")
+                                .size_full()
+                                .child("Issues"),
                         )
                     }),
                 }
@@ -592,7 +614,12 @@ fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility
         let gh_host = ["github", "com"].join(".");
         let status = std::process::Command::new("git")
             .current_dir(&forge_repo.path)
-            .args(["remote", "add", "origin", &format!("https://{gh_host}/acme/demo.git")])
+            .args([
+                "remote",
+                "add",
+                "origin",
+                &format!("https://{gh_host}/acme/demo.git"),
+            ])
             .status()
             .expect("add git remote");
         assert!(status.success());
@@ -866,7 +893,8 @@ fn command_palette_close_restores_app_focus_for_subsequent_shortcuts() {
 #[test]
 fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
     use crate::plugin::{
-        PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin,
+        CommandProvider, PluginContext, PluginError, PluginRegistrar, ViewContribution, ViewSlot,
+        WorkbenchPlugin,
     };
     use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
     use std::rc::Rc;
@@ -892,6 +920,7 @@ fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
                 plugin_id: self.id(),
                 slot: ViewSlot::SidebarSection,
                 title: "Reentrant View".into(),
+                localized_title: None,
                 icon: gpui_kit::assets::IconName::Globe,
                 order: 120,
                 is_visible: None,
@@ -901,13 +930,24 @@ fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
                     )
                 }),
             });
-            registrar.register_command_handler(
-                "test.reentrant.trigger",
-                Rc::new(|ctx, window, cx| {
-                    (ctx.open_sidebar_view)("test.reentrant.view", window, cx);
-                    (ctx.notify)(cx);
-                }),
-            );
+            struct ReentrantProvider;
+            impl CommandProvider for ReentrantProvider {
+                fn execute(
+                    &self,
+                    command_id: &str,
+                    ctx: PluginContext,
+                    window: &mut gpui_kit::Window,
+                    cx: &mut gpui_kit::App,
+                ) -> bool {
+                    if command_id == "test.reentrant.trigger" {
+                        (ctx.open_sidebar_view)("test.reentrant.view", window, cx);
+                        (ctx.notify)(cx);
+                        return true;
+                    }
+                    false
+                }
+            }
+            registrar.register_command_provider(Rc::new(ReentrantProvider));
             Ok(())
         }
     }

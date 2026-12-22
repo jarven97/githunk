@@ -314,7 +314,7 @@ impl AppShell {
             probe: auto_refresh_probe,
             cancel: cancel.clone(),
         };
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
             let outcome = bundle.read.refresh_snapshot_smart(request).await;
@@ -323,7 +323,7 @@ impl AppShell {
             }
             let result = match outcome {
                 Ok(RefreshSnapshotSmartOutcome::Skipped) | Err(BackendError::Cancelled) => {
-                    app.update(cx, |app, cx| {
+                    let _ = app.update(cx, |app, cx| {
                         if let Some(current) = app.repository_tab(id, cx) {
                             current.update(cx, |tab, cx| {
                                 if tab.generation == generation {
@@ -343,7 +343,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if cancel.is_cancelled() {
                     return;
                 }
@@ -615,7 +615,7 @@ impl AppShell {
             });
             if let Some(delay) = remaining_spin {
                 cx.background_executor().timer(delay).await;
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, cx| {
                             if tab.generation == generation && tab.refreshing {

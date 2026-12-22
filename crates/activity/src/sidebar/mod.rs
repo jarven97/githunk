@@ -1,10 +1,10 @@
 mod lists;
+use lists::*;
 pub use lists::{
     AuthorCheckableListState, CheckableListDelegate, CheckableRenderFn, CheckableToggleFn,
     FilteredAuthorRow, FilteredRepoRow, RepoCheckableListState, new_author_list_state,
     new_repo_list_state,
 };
-use lists::*;
 #[cfg(test)]
 mod tests;
 
@@ -150,141 +150,136 @@ pub fn render_sidebar(
     let drag_prepaint = props.drag.clone();
     let drag_handle = props.drag.clone();
 
-    let sidebar_slot =
-        if sidebar_rail {
-            div()
-                .id("activity-sidebar-rail-slot")
-                .relative()
-                .flex_none()
-                .h_full()
-                .w_0()
-                .on_prepaint(move |bounds, _, _| {
-                    drag_prepaint.borrow_mut().origin_x = bounds.left();
-                })
-                .child(activity_sidebar_resize_handle(
-                    "activity-sidebar-rail-handle",
-                    drag_handle,
-                ))
-        } else {
-            let query = props.search_query.trim().to_lowercase();
-            let (panel_icon, panel_title) = match props.dimension {
-                ActivityDimension::AllRepositories | ActivityDimension::Repository => (
-                    AssetIconName::FolderGit2,
-                    props.labels.nav_all_repos.clone(),
-                ),
-                ActivityDimension::Author => (
-                    AssetIconName::Users,
-                    props.labels.nav_author.clone(),
-                ),
-                ActivityDimension::MonthlyReport => (
-                    AssetIconName::FileText,
-                    props.labels.nav_monthly.clone(),
-                ),
-            };
-            let search_placeholder = match props.dimension {
-                ActivityDimension::Author => props.labels.search_authors.clone(),
-                _ => props.labels.search_repos.clone(),
-            };
+    let sidebar_slot = if sidebar_rail {
+        div()
+            .id("activity-sidebar-rail-slot")
+            .relative()
+            .flex_none()
+            .h_full()
+            .w_0()
+            .on_prepaint(move |bounds, _, _| {
+                drag_prepaint.borrow_mut().origin_x = bounds.left();
+            })
+            .child(activity_sidebar_resize_handle(
+                "activity-sidebar-rail-handle",
+                drag_handle,
+            ))
+    } else {
+        let query = props.search_query.trim().to_lowercase();
+        let (panel_icon, panel_title) = match props.dimension {
+            ActivityDimension::AllRepositories | ActivityDimension::Repository => (
+                AssetIconName::FolderGit2,
+                props.labels.nav_all_repos.clone(),
+            ),
+            ActivityDimension::Author => (AssetIconName::Users, props.labels.nav_author.clone()),
+            ActivityDimension::MonthlyReport => {
+                (AssetIconName::FileText, props.labels.nav_monthly.clone())
+            }
+        };
+        let search_placeholder = match props.dimension {
+            ActivityDimension::Author => props.labels.search_authors.clone(),
+            _ => props.labels.search_repos.clone(),
+        };
 
-            let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
-                v_flex()
-                    .id("activity-sidebar-skeleton")
-                    .flex_1()
-                    .min_h_0()
-                    .px_2p5()
-                    .gap_2()
-                    .pt_1()
-                    .children((0..6).map(|_| {
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .px_1p5()
-                            .py_1()
-                            .child(
-                                Skeleton::new()
-                                    .w(rems(9.5))
-                                    .h_3p5()
-                                    .rounded_sm()
-                                    .secondary(),
-                            )
-                            .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
-                    }))
-                    .into_any_element()
-            } else {
-                match props.dimension {
-                    ActivityDimension::AllRepositories
-                    | ActivityDimension::Repository
-                    | ActivityDimension::MonthlyReport => {
-                        render_repo_multi_list(&props, &callbacks, &query, cx)
-                    }
-                    ActivityDimension::Author => {
-                        render_author_multi_list(&props, &callbacks, &query, cx)
-                    }
-                }
-            };
-
-            div()
-                .id("activity-sidebar-slot")
-                .relative()
-                .flex_none()
-                .h_full()
-                .w(sidebar_width)
-                .overflow_hidden()
-                .on_prepaint(move |bounds, _, _| {
-                    drag_prepaint.borrow_mut().origin_x = bounds.left();
-                })
-                .child(
-                    v_flex()
-                        .id("activity-sidebar")
-                        .size_full()
-                        .min_h_0()
-                        .bg(colors.sidebar)
-                        .border_r_1()
-                        .border_color(colors.border)
+        let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
+            v_flex()
+                .id("activity-sidebar-skeleton")
+                .flex_1()
+                .min_h_0()
+                .px_2p5()
+                .gap_2()
+                .pt_1()
+                .children((0..6).map(|_| {
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_1p5()
+                        .py_1()
                         .child(
-                            div()
-                                .h_9()
-                                .flex_shrink_0()
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .border_b_1()
-                                .border_color(colors.sidebar_border)
-                                .child(
-                                    Icon::new(panel_icon)
-                                        .size_3p5()
-                                        .flex_none()
-                                        .text_color(colors.muted_foreground),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .text_color(colors.foreground)
-                                        .child(panel_title),
-                                ),
+                            Skeleton::new()
+                                .w(rems(9.5))
+                                .h_3p5()
+                                .rounded_sm()
+                                .secondary(),
                         )
-                        .child({
-                            let options = props.search_options;
-                            let regex_error =
-                                CompiledSearchQuery::compile(props.search_query, options).err();
-                            let has_error = regex_error.is_some();
-                            let on_toggle_case = callbacks.on_set_search_options.clone();
-                            let on_toggle_word = callbacks.on_set_search_options.clone();
-                            let on_toggle_regex = callbacks.on_set_search_options.clone();
-                            div()
-                                .flex_shrink_0()
-                                .w_full()
-                                .min_w_0()
-                                .px_2()
-                                .py_1p5()
-                                .border_b_1()
-                                .border_color(colors.sidebar_border)
-                                .child(
+                        .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
+                }))
+                .into_any_element()
+        } else {
+            match props.dimension {
+                ActivityDimension::AllRepositories
+                | ActivityDimension::Repository
+                | ActivityDimension::MonthlyReport => {
+                    render_repo_multi_list(&props, &callbacks, &query, cx)
+                }
+                ActivityDimension::Author => {
+                    render_author_multi_list(&props, &callbacks, &query, cx)
+                }
+            }
+        };
+
+        div()
+            .id("activity-sidebar-slot")
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(sidebar_width)
+            .overflow_hidden()
+            .on_prepaint(move |bounds, _, _| {
+                drag_prepaint.borrow_mut().origin_x = bounds.left();
+            })
+            .child(
+                v_flex()
+                    .id("activity-sidebar")
+                    .size_full()
+                    .min_h_0()
+                    .bg(colors.sidebar)
+                    .border_r_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .h_9()
+                            .flex_shrink_0()
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .border_b_1()
+                            .border_color(colors.sidebar_border)
+                            .child(
+                                Icon::new(panel_icon)
+                                    .size_3p5()
+                                    .flex_none()
+                                    .text_color(colors.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(colors.foreground)
+                                    .child(panel_title),
+                            ),
+                    )
+                    .child({
+                        let options = props.search_options;
+                        let regex_error =
+                            CompiledSearchQuery::compile(props.search_query, options).err();
+                        let has_error = regex_error.is_some();
+                        let on_toggle_case = callbacks.on_set_search_options.clone();
+                        let on_toggle_word = callbacks.on_set_search_options.clone();
+                        let on_toggle_regex = callbacks.on_set_search_options.clone();
+                        div()
+                            .flex_shrink_0()
+                            .w_full()
+                            .min_w_0()
+                            .px_2()
+                            .py_1p5()
+                            .border_b_1()
+                            .border_color(colors.sidebar_border)
+                            .child(
                                 InputGroup::new("activity-sidebar-search-group")
                                     .invalid(has_error)
                                     .addon(
@@ -358,14 +353,14 @@ pub fn render_sidebar(
                                             ),
                                     ),
                             )
-                        })
-                        .child(filter_section),
-                )
-                .child(activity_sidebar_resize_handle(
-                    "activity-sidebar-resize-handle",
-                    drag_handle,
-                ))
-        };
+                    })
+                    .child(filter_section),
+            )
+            .child(activity_sidebar_resize_handle(
+                "activity-sidebar-resize-handle",
+                drag_handle,
+            ))
+    };
 
     h_flex()
         .id("activity-sidebar-shell")

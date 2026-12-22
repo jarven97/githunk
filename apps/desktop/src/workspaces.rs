@@ -61,25 +61,7 @@ pub(crate) fn load(path: &Path) -> WorkspaceStore {
 }
 
 pub(crate) fn default_path() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join(FILE_NAME)
+    githunk_platform::default_app_data_dir().join(FILE_NAME)
 }
 
 #[cfg(test)]
@@ -130,7 +112,14 @@ mod tests {
 
     #[test]
     fn custom_repository_display_name_round_trips_and_resets_to_default() {
-        let dir = std::env::temp_dir().join(format!("githunk-ws-alias-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-ws-alias-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let _ = fs::create_dir_all(&dir);
         let file = dir.join("workspaces.json");
         let repo = PathBuf::from("/tmp/githunk-alias-repo");
@@ -157,6 +146,6 @@ mod tests {
         assert_eq!(loaded.display_name_for_path(&repo), None);
         assert!(loaded.display_names_map().is_empty());
 
-        let _ = fs::remove_file(file);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

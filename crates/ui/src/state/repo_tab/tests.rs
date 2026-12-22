@@ -128,3 +128,48 @@ fn remote_history_pagination_grows_linearly_and_never_shrinks_back() {
     assert_eq!(tab.history_target_limit(), Some(300));
     assert!(!tab.is_history_window_shrinkable(0));
 }
+
+#[test]
+fn diff_and_operation_generations_reject_stale_completions() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-gen");
+    let mut tab = RepoTab::new(1, path.clone());
+    tab.apply_snapshot(sample_snapshot(&path));
+
+    let target_a = ActiveDiff::Worktree {
+        path: PathBuf::from("a.rs"),
+    };
+    let target_b = ActiveDiff::Worktree {
+        path: PathBuf::from("b.rs"),
+    };
+
+    tab.set_active_diff(target_a.clone());
+    let g1 = tab.begin_diff_load(target_a.clone()).expect("g1");
+    assert!(tab.accepts_diff_result(target_a.clone(), g1));
+
+    tab.set_active_diff(target_b.clone());
+    let g2 = tab.begin_diff_load(target_b.clone()).expect("g2");
+    assert!(!tab.accepts_diff_result(target_a, g1));
+    assert!(tab.accepts_diff_result(target_b, g2));
+
+    let op1 = tab.begin_operation();
+    assert!(tab.accepts_operation(op1));
+    let op2 = tab.begin_operation();
+    assert!(!tab.accepts_operation(op1));
+    assert!(tab.accepts_operation(op2));
+}
+
+#[test]
+fn commit_drafts_remain_isolated_across_worktree_switches() {
+    let wt_main = PathBuf::from("/tmp/githunk-wt-main");
+    let wt_feat = PathBuf::from("/tmp/githunk-wt-feat");
+    let mut tab = RepoTab::new(1, wt_main.clone());
+    tab.apply_snapshot(sample_snapshot(&wt_main));
+    tab.set_commit_message("main draft".to_owned());
+
+    assert!(tab.begin_context_switch(wt_feat.clone(), Vec::new()));
+    assert_eq!(tab.commit_message(), "");
+    tab.set_commit_message("feature draft".to_owned());
+
+    assert!(tab.begin_context_switch(wt_main.clone(), Vec::new()));
+    assert_eq!(tab.commit_message(), "main draft");
+}

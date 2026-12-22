@@ -108,7 +108,9 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             );
 
             let comment_id = with_app(cx, |cx| {
-                review_runtime(&app, cx).active_draft_comments(cx)[0].id.clone()
+                review_runtime(&app, cx).active_draft_comments(cx)[0]
+                    .id
+                    .clone()
             });
 
             // Toggle resolved directly from inside the unified Popover.
@@ -350,7 +352,11 @@ fn review_bar_omits_add_button_and_displays_comments_created_from_code_menu() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             with_app(cx, |cx| {
-                assert!(review_runtime(&app, cx).active_draft_comments(cx).is_empty());
+                assert!(
+                    review_runtime(&app, cx)
+                        .active_draft_comments(cx)
+                        .is_empty()
+                );
             });
         },
     );

@@ -89,17 +89,20 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (snapshot, marked_text, focused, scrollbar_active) = self.view.update(cx, |view, _| {
-            view.last_bounds = Some(bounds);
-            view.last_cell_size = Some(cell_size);
-            let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
-            (
-                snapshot,
-                view.marked_text.clone(),
-                view.focus_handle.is_focused(window),
-                view.scrollbar_drag.is_some() || view.scrollbar_hovered,
-            )
-        });
+        let (snapshot, marked_text, focused, scrollbar_active, mut row_cache) =
+            self.view.update(cx, |view, _| {
+                view.last_bounds = Some(bounds);
+                view.last_cell_size = Some(cell_size);
+                let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
+                let cache = std::mem::take(&mut view.row_shape_cache);
+                (
+                    snapshot,
+                    view.marked_text.clone(),
+                    view.focus_handle.is_focused(window),
+                    view.scrollbar_drag.is_some() || view.scrollbar_hovered,
+                    cache,
+                )
+            });
 
         let Some(TerminalRenderSnapshot {
             screen_lines,
@@ -110,6 +113,9 @@ impl Element for TerminalElement {
             display_offset,
         }) = snapshot
         else {
+            self.view.update(cx, |view, _| {
+                view.row_shape_cache = row_cache;
+            });
             return TerminalPrepaint {
                 bg_color: colors.background,
                 bg_quads: Vec::new(),
@@ -125,6 +131,7 @@ impl Element for TerminalElement {
         let origin_y = bounds.top() + px(TERMINAL_PADDING_Y);
         let mut bg_quads = Vec::new();
         let mut text_chunks = Vec::new();
+        row_cache.truncate(grid_rows.len());
 
         for (row_idx, row) in grid_rows.iter().enumerate() {
             let y = origin_y + cell_size.height * row_idx as f32;
@@ -148,6 +155,22 @@ impl Element for TerminalElement {
                 }
             }
 
+            let cache_hit = row_cache.get(row_idx).is_some_and(|cached| {
+                cached.font_family == font_family
+                    && cached.font_size == font_size
+                    && cached.cells.as_slice() == row.as_slice()
+            });
+            if cache_hit {
+                for (start_col, shaped) in &row_cache[row_idx].chunks {
+                    text_chunks.push(TextChunkPaint {
+                        origin: point(origin_x + cell_size.width * *start_col as f32, y),
+                        shaped: shaped.clone(),
+                    });
+                }
+                continue;
+            }
+
+            let mut shaped_row_chunks = Vec::new();
             let mut col = 0;
             while col < screen_cols {
                 let cell = row[col];
@@ -207,11 +230,31 @@ impl Element for TerminalElement {
                             .shape_line(text.into(), font_size, &runs, None);
                     text_chunks.push(TextChunkPaint {
                         origin: point(origin_x + cell_size.width * start_col as f32, y),
-                        shaped,
+                        shaped: shaped.clone(),
                     });
+                    shaped_row_chunks.push((start_col, shaped));
                 }
             }
+            if row_idx < row_cache.len() {
+                let cached = &mut row_cache[row_idx];
+                cached.cells.clear();
+                cached.cells.extend_from_slice(row);
+                cached.font_family = font_family.clone();
+                cached.font_size = font_size;
+                cached.chunks = shaped_row_chunks;
+            } else {
+                row_cache.push(CachedShapedRow {
+                    cells: row.clone(),
+                    font_family: font_family.clone(),
+                    font_size,
+                    chunks: shaped_row_chunks,
+                });
+            }
         }
+        self.view.update(cx, |view, _| {
+            view.row_shape_cache = row_cache;
+            view.backend_mut().recycle_grid_rows(grid_rows);
+        });
 
         let cursor = cursor_info.and_then(|info| {
             if info.shape == TerminalCursorShape::Hidden

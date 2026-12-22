@@ -70,16 +70,27 @@ impl WorkerPool {
         let (tx, rx) = mpsc::channel::<Task>();
         let rx = Arc::new(Mutex::new(rx));
         let mut handles = Vec::with_capacity(threads);
-        for ix in 0..threads {
+        for ix in 0..threads.max(1) {
             let rx = Arc::clone(&rx);
             let counters = Arc::clone(&counters);
-            handles.push(
-                thread::Builder::new()
-                    .name(format!("{name}-{ix}"))
-                    .spawn(move || worker_loop(rx, counters))
-                    .expect("spawn git executor worker thread"),
-            );
+            match thread::Builder::new()
+                .name(format!("{name}-{ix}"))
+                .spawn(move || worker_loop(rx, counters))
+            {
+                Ok(handle) => handles.push(handle),
+                Err(err) => {
+                    githunk_logger::app_log::warn(
+                        "executor",
+                        "spawn-worker-failed",
+                        format!("pool={name} index={ix} err={err}"),
+                    );
+                }
+            }
         }
+        assert!(
+            !handles.is_empty(),
+            "failed to spawn any worker thread for pool '{name}'"
+        );
         Self {
             tx: Mutex::new(tx),
             name,

@@ -1,3 +1,4 @@
+#[cfg(not(target_family = "wasm"))]
 use githunk_logger::app_log;
 use githunk_plugin_api::PluginContext;
 use gpui_kit::component::button::Button;
@@ -108,6 +109,7 @@ pub(super) fn open_connect_dialog(
         use gpui_kit::component::{ActiveTheme as _, Disableable, Sizable, h_flex, v_flex};
 
         let colors = cx.theme().colors;
+        #[cfg(not(target_family = "wasm"))]
         let mode = *mode_state.read(cx);
         let dest_input = destination_input.clone();
         #[cfg(not(target_family = "wasm"))]

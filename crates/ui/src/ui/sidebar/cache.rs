@@ -9,6 +9,8 @@ pub(super) struct GroupCache {
     pub(super) visible_indices: Rc<Vec<usize>>,
     pub(super) visible_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     pub(super) scroll_handle: VirtualListScrollHandle,
+    pub(super) compiled_search: Option<Rc<githunk_core::CompiledSearchQuery>>,
+    pub(super) search_error: Option<String>,
 }
 
 impl GroupCache {
@@ -25,6 +27,8 @@ impl GroupCache {
             visible_indices: Rc::new(Vec::new()),
             visible_sizes: Rc::new(Vec::new()),
             scroll_handle: VirtualListScrollHandle::new(),
+            compiled_search: None,
+            search_error: None,
         }
     }
 
@@ -40,6 +44,8 @@ impl GroupCache {
             visible_indices: Rc::new(Vec::new()),
             visible_sizes: Rc::new(Vec::new()),
             scroll_handle,
+            compiled_search: None,
+            search_error: None,
         }
     }
 
@@ -54,9 +60,19 @@ impl GroupCache {
             self.filtered_leaf_count = self.leaf_count;
             self.visible_indices = Rc::new(Vec::new());
             self.visible_sizes = Rc::new(Vec::new());
+            self.compiled_search = None;
+            self.search_error = None;
             return;
         }
         let trimmed = search_query.trim();
+        let (compiled_search, search_error) = if trimmed.is_empty() || search_options.is_default() {
+            (None, None)
+        } else {
+            match githunk_core::CompiledSearchQuery::compile(trimmed, search_options) {
+                Ok(compiled) => (compiled.map(Rc::new), None),
+                Err(err) => (None, Some(err)),
+            }
+        };
         let (visible, filtered_count) = if trimmed.is_empty() {
             let visible = sidebar_branches::visible_row_indices(
                 &self.entries,
@@ -65,9 +81,17 @@ impl GroupCache {
                 |entry| entry.depth,
             );
             (visible, self.leaf_count)
+        } else if search_error.is_some() {
+            (Vec::new(), 0)
         } else {
-            filter_matching_entry_indices_with_options(&self.entries, trimmed, search_options)
+            filter_matching_entry_indices_with_compiled(
+                &self.entries,
+                trimmed,
+                compiled_search.as_deref(),
+            )
         };
+        self.compiled_search = compiled_search;
+        self.search_error = search_error;
         let row_size = gpui_kit::size(px(0.), rems(ROW_HEIGHT).to_pixels(rem_size));
         self.filtered_leaf_count = filtered_count;
         self.visible_sizes = Rc::new(vec![row_size; visible.len()]);
@@ -90,6 +114,8 @@ impl Default for GroupCache {
             visible_indices: Rc::new(Vec::new()),
             visible_sizes: Rc::new(Vec::new()),
             scroll_handle: VirtualListScrollHandle::new(),
+            compiled_search: None,
+            search_error: None,
         }
     }
 }
@@ -118,6 +144,7 @@ fn entry_matches_compiled_query(
             .is_some_and(|suffix| compiled.matches(suffix))
 }
 
+#[cfg(test)]
 pub(super) fn filter_matching_entry_indices_with_options(
     entries: &[SidebarEntry],
     query: &str,
@@ -131,6 +158,14 @@ pub(super) fn filter_matching_entry_indices_with_options(
             Ok(None) | Err(_) => return (Vec::new(), 0),
         }
     };
+    filter_matching_entry_indices_with_compiled(entries, query, compiled.as_ref())
+}
+
+fn filter_matching_entry_indices_with_compiled(
+    entries: &[SidebarEntry],
+    query: &str,
+    compiled: Option<&githunk_core::CompiledSearchQuery>,
+) -> (Vec<usize>, usize) {
     let parsed = if compiled.is_none() {
         match githunk_core::ParsedFuzzyQuery::new(query) {
             Some(p) => Some(p),

@@ -1,5 +1,5 @@
-mod staging_and_diff_navigation;
 mod conflicts_and_commit_box;
+mod staging_and_diff_navigation;
 
 use super::*;
 

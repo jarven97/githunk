@@ -10,11 +10,14 @@ pub mod commands;
 pub mod diff_host;
 pub mod diff_overlay;
 pub mod events;
+pub mod export_preview;
 pub mod extensions;
 pub mod file_icon;
+pub mod handle;
 pub mod services;
 pub mod settings;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,10 +34,9 @@ pub use cli::{
     WorkspaceSummary,
 };
 pub use commands::{
-    CommandBus, CommandHandler, CommandMarker, CommandRegistry, CommandServiceKey, CommandSpec,
-    DynamicCommandsFn, KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec,
-    QueryCommandProvider, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
-    ViewVisibilityFn,
+    CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
+    KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec, UiItemContribution, UiSlot,
+    ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn,
 };
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
@@ -45,16 +47,22 @@ pub use events::{
     DiffSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
     WorkbenchEvent, WorkspaceAlertState,
 };
+pub use export_preview::{
+    ExportResultCallback, MarkdownPreviewLabels, export_file_bytes_with_host,
+    export_file_bytes_with_host_cb, extract_code_excerpt_from_diff_files,
+    extract_code_excerpt_from_rows, open_markdown_preview_dialog,
+};
 pub use extensions::{
     CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,
     OriginExtension, OriginExtensionRegistry, OriginExtensionServiceKey, TextDecorationRegistry,
     TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
+pub use handle::PluginHandle;
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, ServiceKey,
-    ServiceRegistry,
+    ServiceRegistry, ServiceRegistryView,
 };
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
@@ -110,7 +118,7 @@ impl PluginManifest {
 
 /// Error returned by plugin mount/activation hooks; isolated by [`PluginHost`]
 /// so a failing plugin never brings down the microkernel.
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum PluginError {
     #[error("missing required plugin dependency: {0}")]
     MissingDependency(&'static str),
@@ -143,13 +151,12 @@ pub struct ActiveRepoInfo {
 }
 
 /// Context-menu metadata supplied to [`WorkbenchPlugin::ui_items`] and
-/// [`CommandHandler`] callbacks without requiring plugin-specific host bridges.
+/// [`CommandProvider::execute`] without requiring plugin-specific host bridges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginMenuContext {
     /// Target branch name when invoking a `MenuTarget::BranchItem` command.
     pub target_branch: Option<String>,
 }
-
 
 /// Read-only context supplied to plugins during render/snapshot collection.
 ///
@@ -159,7 +166,7 @@ pub struct PluginReadContext<'a> {
     pub active_repo: Option<ActiveRepoInfo>,
     pub host: &'a Arc<dyn AppHost>,
     pub router: &'a Rc<dyn BackendRouter>,
-    pub services: &'a Rc<ServiceRegistry>,
+    pub services: ServiceRegistryView,
     pub settings: PluginSettingsView,
     pub menu_context: PluginMenuContext,
 }
@@ -170,7 +177,7 @@ impl<'a> PluginReadContext<'a> {
             active_repo: self.active_repo.clone(),
             host: self.host,
             router: self.router,
-            services: self.services,
+            services: self.services.clone(),
             settings,
             menu_context: self.menu_context.clone(),
         }
@@ -185,7 +192,7 @@ impl<'a> PluginReadContext<'a> {
     }
 }
 
-/// Controlled execution context supplied to [`CommandHandler`],
+/// Controlled execution context supplied to [`CommandProvider::execute`],
 /// [`CliCommandHandler`], and [`WorkbenchPlugin::on_event`].
 #[allow(clippy::type_complexity)]
 #[derive(Clone)]
@@ -193,7 +200,7 @@ pub struct PluginContext {
     pub active_repo: Option<ActiveRepoInfo>,
     pub host: Arc<dyn AppHost>,
     pub router: Rc<dyn BackendRouter>,
-    pub services: Rc<ServiceRegistry>,
+    pub services: ServiceRegistryView,
     pub settings: PluginSettingsScope,
     pub open_repository: Rc<dyn Fn(RepoOrigin, PathBuf, &mut App)>,
     pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
@@ -220,7 +227,7 @@ impl PluginContext {
             active_repo: self.active_repo.clone(),
             host: &self.host,
             router: &self.router,
-            services: &self.services,
+            services: self.services.clone(),
             settings: self.settings.read_only(),
             menu_context: self.menu_context.clone(),
         }
@@ -266,10 +273,7 @@ impl PluginContext {
             .set_secret(&plugin_secret_key(self.settings.plugin_id(), key), value)
     }
 
-    pub fn delete_plugin_secret(
-        &self,
-        key: &str,
-    ) -> Result<(), githunk_platform::PlatformError> {
+    pub fn delete_plugin_secret(&self, key: &str) -> Result<(), githunk_platform::PlatformError> {
         self.host
             .delete_secret(&plugin_secret_key(self.settings.plugin_id(), key))
     }
@@ -294,56 +298,43 @@ impl<'a> PluginRegistrar<'a> {
         self.plugin_id
     }
 
+    /// Returns a cycle-safe, mount-scoped [`PluginHandle`] locked to this plugin.
+    pub fn handle(&self) -> PluginHandle {
+        PluginHandle::new_mount(self.plugin_id, self.services, self.settings())
+    }
+
     pub fn settings(&self) -> PluginSettingsScope {
         self.settings_store.scoped(self.plugin_id)
     }
 
-    pub fn services(&self) -> &Rc<ServiceRegistry> {
-        self.services
+    pub fn services(&self) -> ServiceRegistryView {
+        self.services.read_view()
     }
 
-    /// Registers a static command spec (survives disable; useful for
-    /// `ActivationPolicy::OnCommand` wake-up entries or host-handled commands).
-    pub fn register_command(&mut self, spec: CommandSpec) {
+    /// Registers a static [`CommandProvider`] (survives disable; useful for
+    /// wake-up commands such as `pet.wake` and `ActivationPolicy::OnCommand`).
+    pub fn register_command_provider(&mut self, provider: Rc<dyn CommandProvider>) {
         if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_owned(self.plugin_id, spec);
+            reg.register_static_provider(self.plugin_id, provider);
         }
     }
 
-    /// Registers a static command spec together with its O(1) handler
-    /// (survives disable, e.g. `pet.wake`).
-    pub fn register_command_with_handler(&mut self, spec: CommandSpec, handler: CommandHandler) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            let id = spec.id.clone();
-            reg.register_owned(self.plugin_id, spec);
-            reg.register_handler(self.plugin_id, id, handler);
-        }
-    }
-
-    /// Registers a static O(1) handler for `command_id` (survives disable).
-    pub fn register_command_handler(
-        &mut self,
-        command_id: impl Into<String>,
-        handler: CommandHandler,
-    ) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_handler(self.plugin_id, command_id, handler);
-        }
-    }
-
-    /// Registers a static dynamic-commands provider (survives disable).
-    pub fn register_dynamic_commands(&mut self, provider: DynamicCommandsFn) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_dynamic_provider(self.plugin_id, provider);
-        }
-    }
-
-    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+    pub fn register_shortcut(&mut self, mut spec: PluginShortcutSpec) {
+        spec.plugin_id = self.plugin_id;
         if let Some(existing) = self
             .shortcuts
             .iter_mut()
             .find(|s| s.command_id == spec.command_id)
         {
+            if existing.plugin_id != self.plugin_id {
+                log::warn!(
+                    "plugin '{}' attempted to overwrite shortcut '{}' owned by '{}'",
+                    self.plugin_id,
+                    spec.command_id,
+                    existing.plugin_id
+                );
+                return;
+            }
             *existing = spec;
         } else {
             self.shortcuts.push(spec);
@@ -358,8 +349,31 @@ impl<'a> PluginRegistrar<'a> {
         }
     }
 
-    pub fn register_view(&mut self, view: ViewContribution) {
+    pub fn register_view(&mut self, mut view: ViewContribution) {
+        view.plugin_id = self.plugin_id;
+        if let ViewSlot::SettingsPageHeader { page_id } = view.slot
+            && page_id != self.plugin_id
+        {
+            log::warn!(
+                "plugin '{}' registered SettingsPageHeader for foreign page_id '{}'; normalizing to '{}'",
+                self.plugin_id,
+                page_id,
+                self.plugin_id
+            );
+            view.slot = ViewSlot::SettingsPageHeader {
+                page_id: self.plugin_id,
+            };
+        }
         if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
+            if existing.plugin_id != self.plugin_id {
+                log::warn!(
+                    "plugin '{}' attempted to overwrite view '{}' owned by '{}'",
+                    self.plugin_id,
+                    view.id,
+                    existing.plugin_id
+                );
+                return;
+            }
             *existing = view;
         } else {
             self.views.push(view);
@@ -376,22 +390,49 @@ impl<'a> PluginRegistrar<'a> {
     }
 
     pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
-        self.file_icons.register_owned(self.plugin_id, provider);
+        self.file_icons
+            .register_static_owned(self.plugin_id, provider);
     }
 
-    pub fn register_settings_section(&mut self, section: SettingsSectionSpec) {
-        self.settings_sections.push(section);
+    pub fn register_settings_section(&mut self, mut section: SettingsSectionSpec) {
+        section.plugin_id = self.plugin_id;
+        if let SettingsPlacement::Page { ref mut id, .. } = section.placement
+            && id != self.plugin_id
+        {
+            log::warn!(
+                "plugin '{}' registered SettingsPlacement::Page with foreign id '{}'; normalizing to '{}'",
+                self.plugin_id,
+                id,
+                self.plugin_id
+            );
+            *id = self.plugin_id.to_owned();
+        }
+        if let Some(existing) = self.settings_sections.iter_mut().find(|s| {
+            s.plugin_id == section.plugin_id
+                && s.placement == section.placement
+                && s.title == section.title
+        }) {
+            *existing = section;
+        } else {
+            self.settings_sections.push(section);
+        }
+    }
+
+    pub fn register_close_guard(&mut self, guard: Rc<dyn CloseGuard>) {
+        if let Some(reg) = self.services.get::<CloseGuardServiceKey>() {
+            reg.register(self.plugin_id, guard);
+        }
     }
 
     pub fn provide_service<K: ServiceKey>(&mut self, service: Rc<K::Service>) {
-        self.services.provide::<K>(service);
+        self.services.provide_owned::<K>(self.plugin_id, service);
     }
 }
 
-/// Registrar passed to [`WorkbenchPlugin::on_activate`]. Every command,
-/// shortcut, view, file icon provider, extension, and service registered here
-/// is tagged with `plugin_id` and automatically reclaimed when the plugin
-/// deactivates.
+/// Registrar passed to [`WorkbenchPlugin::on_activate`]. Every command
+/// provider, shortcut, view, file icon provider, extension, and service
+/// registered here is tagged with `plugin_id` and automatically reclaimed when
+/// the plugin deactivates.
 pub struct ActivePluginRegistrar<'a> {
     plugin_id: &'static str,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
@@ -399,6 +440,7 @@ pub struct ActivePluginRegistrar<'a> {
     file_icons: &'a mut FileIconRegistry,
     settings_store: &'a Rc<PluginSettingsStore>,
     services: &'a Rc<ServiceRegistry>,
+    active_token: Rc<Cell<bool>>,
 }
 
 impl<'a> ActivePluginRegistrar<'a> {
@@ -406,53 +448,29 @@ impl<'a> ActivePluginRegistrar<'a> {
         self.plugin_id
     }
 
+    /// Returns a cycle-safe, activation-scoped [`PluginHandle`] whose token is
+    /// automatically invalidated when this plugin deactivates (or fails to activate).
+    pub fn handle(&self) -> PluginHandle {
+        PluginHandle::new_active(
+            self.plugin_id,
+            self.services,
+            self.settings(),
+            Rc::clone(&self.active_token),
+        )
+    }
+
     pub fn settings(&self) -> PluginSettingsScope {
         self.settings_store.scoped(self.plugin_id)
     }
 
-    pub fn services(&self) -> &Rc<ServiceRegistry> {
-        self.services
+    pub fn services(&self) -> ServiceRegistryView {
+        self.services.read_view()
     }
 
-    /// Registers a runtime command spec (reclaimed on deactivate).
-    pub fn register_command(&mut self, spec: CommandSpec) {
+    /// Registers a runtime [`CommandProvider`] (automatically reclaimed on deactivate).
+    pub fn register_command_provider(&mut self, provider: Rc<dyn CommandProvider>) {
         if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_runtime(self.plugin_id, spec);
-        }
-    }
-
-    /// Registers a runtime command spec together with its O(1) handler
-    /// (reclaimed on deactivate).
-    pub fn register_command_with_handler(&mut self, spec: CommandSpec, handler: CommandHandler) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            let id = spec.id.clone();
-            reg.register_runtime(self.plugin_id, spec);
-            reg.register_runtime_handler(self.plugin_id, id, handler);
-        }
-    }
-
-    /// Registers a runtime O(1) handler for `command_id` (reclaimed on deactivate).
-    pub fn register_command_handler(
-        &mut self,
-        command_id: impl Into<String>,
-        handler: CommandHandler,
-    ) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_runtime_handler(self.plugin_id, command_id, handler);
-        }
-    }
-
-    /// Registers a runtime dynamic-commands provider (reclaimed on deactivate).
-    pub fn register_dynamic_commands(&mut self, provider: DynamicCommandsFn) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_runtime_dynamic_provider(self.plugin_id, provider);
-        }
-    }
-
-    /// Registers a runtime [`QueryCommandProvider`] inside [`CommandRegistry`].
-    pub fn register_query_command_provider(&mut self, provider: Rc<dyn QueryCommandProvider>) {
-        if let Some(reg) = self.services.get::<CommandServiceKey>() {
-            reg.register_query_provider(self.plugin_id, provider);
+            reg.register_runtime_provider(self.plugin_id, provider);
         }
     }
 
@@ -463,20 +481,53 @@ impl<'a> ActivePluginRegistrar<'a> {
         }
     }
 
-    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+    pub fn register_shortcut(&mut self, mut spec: PluginShortcutSpec) {
+        spec.plugin_id = self.plugin_id;
         if let Some(existing) = self
             .shortcuts
             .iter_mut()
             .find(|s| s.command_id == spec.command_id)
         {
+            if existing.plugin_id != self.plugin_id {
+                log::warn!(
+                    "plugin '{}' attempted to overwrite shortcut '{}' owned by '{}'",
+                    self.plugin_id,
+                    spec.command_id,
+                    existing.plugin_id
+                );
+                return;
+            }
             *existing = spec;
         } else {
             self.shortcuts.push(spec);
         }
     }
 
-    pub fn register_view(&mut self, view: ViewContribution) {
+    pub fn register_view(&mut self, mut view: ViewContribution) {
+        view.plugin_id = self.plugin_id;
+        if let ViewSlot::SettingsPageHeader { page_id } = view.slot
+            && page_id != self.plugin_id
+        {
+            log::warn!(
+                "plugin '{}' registered SettingsPageHeader for foreign page_id '{}'; normalizing to '{}'",
+                self.plugin_id,
+                page_id,
+                self.plugin_id
+            );
+            view.slot = ViewSlot::SettingsPageHeader {
+                page_id: self.plugin_id,
+            };
+        }
         if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
+            if existing.plugin_id != self.plugin_id {
+                log::warn!(
+                    "plugin '{}' attempted to overwrite view '{}' owned by '{}'",
+                    self.plugin_id,
+                    view.id,
+                    existing.plugin_id
+                );
+                return;
+            }
             *existing = view;
         } else {
             self.views.push(view);
@@ -507,6 +558,12 @@ impl<'a> ActivePluginRegistrar<'a> {
     pub fn register_text_decorator(&mut self, decorator: Rc<dyn TextDecorator>) {
         if let Some(registry) = self.services.get::<TextDecorationServiceKey>() {
             registry.register(self.plugin_id, decorator);
+        }
+    }
+
+    pub fn register_close_guard(&mut self, guard: Rc<dyn CloseGuard>) {
+        if let Some(reg) = self.services.get::<CloseGuardServiceKey>() {
+            reg.register(self.plugin_id, guard);
         }
     }
 

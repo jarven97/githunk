@@ -252,4 +252,3 @@ pub(crate) fn sync_auto_merged_submodules_during_merge(cli: &GitCli, context: &R
         }
     }
 }
-

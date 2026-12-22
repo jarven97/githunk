@@ -836,6 +836,38 @@ pub fn build_clone_args(
     Ok(args)
 }
 
+fn reject_unsafe_clone_flags(options: &githunk_core::CloneOptions) -> Result<(), CliError> {
+    for flag in &options.custom_flags {
+        let trimmed = flag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let is_dangerous = lower == "-c"
+            || lower.starts_with("-c") && trimmed.len() > 2 && !trimmed.starts_with("--")
+            || lower == "--config"
+            || lower.starts_with("--config=")
+            || lower == "-u"
+            || lower.starts_with("-u") && trimmed.len() > 2 && !trimmed.starts_with("--")
+            || lower == "--upload-pack"
+            || lower.starts_with("--upload-pack=")
+            || lower == "--template"
+            || lower.starts_with("--template=")
+            || lower == "--exec"
+            || lower.starts_with("--exec=");
+        if is_dangerous {
+            return Err(CliError::Output {
+                program: "git clone".to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("unsafe clone flag rejected in restricted mode: {trimmed}"),
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Clones a Git repository from `url` into `destination` with full [`CloneOptions`].
 pub fn clone_repository_with_options(
     cli: &GitCli,
@@ -843,6 +875,9 @@ pub fn clone_repository_with_options(
     destination: &Path,
     options: &githunk_core::CloneOptions,
 ) -> Result<(), CliError> {
+    if cli.is_restricted() {
+        reject_unsafe_clone_flags(options)?;
+    }
     let args = build_clone_args(url, destination, options)?;
     let cwd = destination
         .parent()

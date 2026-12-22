@@ -92,6 +92,7 @@ fn diff_context_menu_outside_selection_moves_cursor_and_copies_line_reference() 
     with_test_context(
         "diff_context_menu_outside_selection_moves_cursor_and_copies_line_reference",
         |cx| {
+            let _locale_guard = crate::lock_locale_for_test();
             rust_i18n::set_locale("en");
             let repo = multiline_repo();
             let oid = repo.history.head.expect("head oid");
@@ -140,6 +141,7 @@ fn working_tree_diff_context_menu_stages_hunk_and_toggles_blame() {
     with_test_context(
         "working_tree_diff_context_menu_stages_hunk_and_toggles_blame",
         |cx| {
+            let _locale_guard = crate::lock_locale_for_test();
             rust_i18n::set_locale("en");
             let repo = test_repo();
             let (_app, cx) = mount_repo_with_root(cx, &repo);
@@ -196,6 +198,7 @@ fn file_preview_context_menu_moves_cursor_copies_line_ref_and_toggles_blame() {
     with_test_context(
         "file_preview_context_menu_moves_cursor_copies_line_ref_and_toggles_blame",
         |cx| {
+            let _locale_guard = crate::lock_locale_for_test();
             rust_i18n::set_locale("en");
             let repo = multiline_repo();
             let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -256,6 +259,7 @@ fn conflict_editor_context_menu_handles_hunk_accept_and_common_lines() {
     with_test_context(
         "conflict_editor_context_menu_handles_hunk_accept_and_common_lines",
         |cx| {
+            let _locale_guard = crate::lock_locale_for_test();
             rust_i18n::set_locale("en");
             let repo = conflict_repo();
             let (app, cx) = mount_repo_with_root(cx, &repo);

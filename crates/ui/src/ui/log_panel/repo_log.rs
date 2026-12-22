@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     AvailableSpace, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId,
@@ -347,6 +348,29 @@ fn render_entry_header_row(
         .into_any_element()
 }
 
+fn selectable_detail_text(
+    entry_id: u64,
+    detail_ix: usize,
+    is_sticky: bool,
+    text: String,
+) -> AnyElement {
+    let id = if is_sticky {
+        format!("log-sticky-detail-text-{entry_id}-{detail_ix}")
+    } else {
+        format!("log-detail-text-{entry_id}-{detail_ix}")
+    };
+    div()
+        .flex_1()
+        .w_full()
+        .min_w_0()
+        .truncate()
+        .cursor_text()
+        .child(
+            SelectableText::new(ElementId::Name(id.into()), text).document_order(detail_ix as u64),
+        )
+        .into_any_element()
+}
+
 fn render_inline_detail_row(
     detail_ix: usize,
     row: &ExpandedDetailRow,
@@ -356,6 +380,7 @@ fn render_inline_detail_row(
     colors: ThemeColor,
     on_toggle_entry: ToggleExpandEntryCallback,
 ) -> AnyElement {
+    let entry_id = expanded_entry.id;
     let row_id = if is_sticky {
         ("log-sticky-panel-detail-row", detail_ix)
     } else {
@@ -403,10 +428,14 @@ fn render_inline_detail_row(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(meta_text.clone()),
+                        .child(selectable_detail_text(
+                            entry_id,
+                            detail_ix,
+                            is_sticky,
+                            meta_text.clone(),
+                        )),
                 )
                 .child(
                     div()
@@ -439,14 +468,12 @@ fn render_inline_detail_row(
             .text_xs()
             .font_family(crate::ui::MONO_FONT_FAMILY)
             .text_color(colors.foreground)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .child(line.clone()),
-            )
+            .child(selectable_detail_text(
+                entry_id,
+                detail_ix,
+                is_sticky,
+                line.clone(),
+            ))
             .into_any_element(),
         ExpandedDetailRow::SectionHeader { label, is_error } => base
             .text_xs()
@@ -456,14 +483,12 @@ fn render_inline_detail_row(
             } else {
                 colors.muted_foreground
             })
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .child(label.clone()),
-            )
+            .child(selectable_detail_text(
+                entry_id,
+                detail_ix,
+                is_sticky,
+                label.clone(),
+            ))
             .into_any_element(),
         ExpandedDetailRow::OutputLine { text, is_error } => base
             .when(*is_error, |d| d.bg(colors.danger.opacity(0.08)))
@@ -474,27 +499,23 @@ fn render_inline_detail_row(
             } else {
                 colors.foreground
             })
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .child(text.clone()),
-            )
+            .child(selectable_detail_text(
+                entry_id,
+                detail_ix,
+                is_sticky,
+                text.clone(),
+            ))
             .into_any_element(),
         ExpandedDetailRow::FallbackReason(reason) => base
             .bg(colors.danger.opacity(0.08))
             .text_xs()
             .text_color(colors.danger)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .child(reason.clone()),
-            )
+            .child(selectable_detail_text(
+                entry_id,
+                detail_ix,
+                is_sticky,
+                reason.clone(),
+            ))
             .into_any_element(),
     }
 }
@@ -829,4 +850,93 @@ pub(super) fn render_repo_log_view(
             on_open_dir,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn expanded_detail_rows_support_multi_line_text_selection(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::base::{TextSelection, TextSelectionLayer};
+        use gpui_kit::{Context, Modifiers, MouseButton, Render, Window};
+
+        struct DetailHarness {
+            entry: OpLogEntry,
+            rows: Vec<ExpandedDetailRow>,
+        }
+
+        impl Render for DetailHarness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                let on_toggle: ToggleExpandEntryCallback = Rc::new(|_, _| {});
+                let total = self.rows.len();
+                div()
+                    .w(px(640.0))
+                    .h(px(240.0))
+                    .flex()
+                    .flex_col()
+                    .child(TextSelectionLayer)
+                    .children(self.rows.iter().enumerate().map(|(ix, row)| {
+                        render_inline_detail_row(
+                            ix,
+                            row,
+                            &self.entry,
+                            ix + 1 == total,
+                            false,
+                            colors,
+                            on_toggle.clone(),
+                        )
+                    }))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let entry = OpLogEntry {
+            id: 42,
+            timestamp: "2026-12-23T12:00:00Z".to_owned(),
+            directory: Some(PathBuf::from("/tmp/demo")),
+            kind: OpLogKind::Command {
+                program: "git".to_owned(),
+                arguments: "status --short".to_owned(),
+                duration_ms: 12,
+                exit_code: Some(0),
+                running: false,
+                succeeded: true,
+                stdout_len: 11,
+                stdout: "M README.md".to_owned(),
+                stderr: String::new(),
+            },
+        };
+        let rows = build_expanded_detail_rows(&entry);
+        let (_view, vcx) = cx.add_window_view(|_, _| DetailHarness { entry, rows });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let row_h = vcx.update(|window, _| {
+            f32::from(gpui_kit::rems(LOG_ROW_HEIGHT_REMS).to_pixels(window.rem_size()))
+        });
+        // Drag from the CommandLine row (index 1) through the stdout OutputLine row (index 3).
+        let start = point(px(26.0), px(row_h * 1.5));
+        let end = point(px(560.0), px(row_h * 3.5));
+        vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+
+        vcx.update(|window, cx| {
+            let _ = window.draw(cx);
+            let selected = TextSelection::selected_text(window, cx);
+            assert!(
+                selected.contains("$ git status --short"),
+                "got: {selected:?}"
+            );
+            assert!(
+                selected.contains("--- stdout (11B) ---"),
+                "got: {selected:?}"
+            );
+            assert!(selected.contains("M README.md"), "got: {selected:?}");
+        });
+    }
 }

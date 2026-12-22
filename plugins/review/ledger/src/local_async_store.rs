@@ -171,3 +171,58 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         spawn_io(self.runner.as_ref(), move || Ok(store.stats()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ReviewAuthorRef, ReviewSource, ReviewVerdict};
+
+    #[test]
+    fn local_async_review_store_saves_queries_and_deletes_records() {
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-review-async-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = LocalAsyncReviewStore::new(LocalReviewStore::new(dir.clone()));
+        let record = ReviewRecord {
+            id: "rec-1".to_owned(),
+            source: ReviewSource::Local,
+            repo_id: "repo-1".to_owned(),
+            submodule_path: None,
+            target: ReviewTarget::Commit {
+                oid: "a".repeat(40),
+            },
+            reviewer: ReviewAuthorRef {
+                name: "Tester".to_owned(),
+                email: "tester@example.com".to_owned(),
+            },
+            reviewees: Vec::new(),
+            verdict: ReviewVerdict::Approved,
+            summary: "LGTM".to_owned(),
+            comments: Vec::new(),
+            total_files: 1,
+            covered_commits: 1,
+            covered_insertions: 10,
+            covered_deletions: 2,
+            created_at: 1_700_000_000,
+            updated_at: 1_700_000_000,
+        };
+        futures::executor::block_on(store.save_record(record.clone())).unwrap();
+        let all = futures::executor::block_on(store.load_all_records()).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, "rec-1");
+        let stats = futures::executor::block_on(store.stats()).unwrap();
+        assert_eq!(stats.total_records, 1);
+        assert!(
+            futures::executor::block_on(store.delete_record("rec-1".into(), 1_700_000_000))
+                .unwrap()
+        );
+        let after = futures::executor::block_on(store.load_all_records()).unwrap();
+        assert!(after.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

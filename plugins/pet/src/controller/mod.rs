@@ -7,13 +7,14 @@ use web_time::{Duration, Instant};
 use chrono::{Datelike, Local, Timelike};
 use gpui_kit::{Context, EventEmitter, Task};
 
-use crate::growth::compute_pet_growth;
+pub use crate::growth::compute_pet_growth;
 use crate::model::{
     PetActivitySummary, PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetSettings,
     PetWorkspaceContext,
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{PetRuntimeState, SPEECH_BUBBLE_DURATION, is_weekend_weekday};
+pub use actions::PetPointerMovePlan;
 
 #[derive(Clone, Debug)]
 pub enum PetControllerEvent {

@@ -6,12 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-plugin-api.workspace = true
+githunk-logger.workspace = true
+githunk-plugin-core.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+getrandom.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
 
 [lints]
 workspace = true

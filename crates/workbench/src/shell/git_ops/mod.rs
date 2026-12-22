@@ -197,7 +197,7 @@ async fn execute_undo_action(
 pub fn spawn_log_refresh_while_busy(
     tab_id: u64,
     operation_generation: u64,
-    app: Entity<AppShell>,
+    app: WeakEntity<AppShell>,
     cx: &mut Context<AppShell>,
 ) {
     cx.spawn(async move |_, cx| {
@@ -206,20 +206,22 @@ pub fn spawn_log_refresh_while_busy(
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            let still_running = app.update(cx, |app, cx| {
-                let Some(tab) = app.repository_tab(tab_id, cx) else {
-                    return false;
-                };
-                if !tab.read(cx).accepts_operation(operation_generation) {
-                    return false;
-                }
-                let rev = githunk_logger::oplog::revision();
-                if rev != last_rev {
-                    last_rev = rev;
-                    cx.notify();
-                }
-                true
-            });
+            let still_running = app
+                .update(cx, |app, cx| {
+                    let Some(tab) = app.repository_tab(tab_id, cx) else {
+                        return false;
+                    };
+                    if !tab.read(cx).accepts_operation(operation_generation) {
+                        return false;
+                    }
+                    let rev = githunk_logger::oplog::revision();
+                    if rev != last_rev {
+                        last_rev = rev;
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
             if !still_running {
                 break;
             }

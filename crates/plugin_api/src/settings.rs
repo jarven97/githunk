@@ -60,11 +60,7 @@ impl LocalizedText {
                 let primary = normalized.split('-').next().unwrap_or("");
                 if !primary.is_empty()
                     && let Some((_, val)) = map.iter().find(|(k, _)| {
-                        k.replace('_', "-")
-                            .to_ascii_lowercase()
-                            .split('-')
-                            .next()
-                            == Some(primary)
+                        k.replace('_', "-").to_ascii_lowercase().split('-').next() == Some(primary)
                     })
                 {
                     return val.as_str();
@@ -255,6 +251,7 @@ impl PluginSettingsView {
 pub struct PluginSettingsScope {
     store: Rc<PluginSettingsStore>,
     plugin_id: &'static str,
+    active_token: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
 
 impl PluginSettingsRead for PluginSettingsScope {
@@ -300,11 +297,25 @@ impl PluginSettingsScope {
         self.store.get_typed::<K>()
     }
 
+    pub(crate) fn with_active_token(
+        mut self,
+        active_token: std::rc::Rc<std::cell::Cell<bool>>,
+    ) -> Self {
+        self.active_token = Some(active_token);
+        self
+    }
+
     pub fn set(&self, key: &str, value: Value) {
+        if self.active_token.as_ref().is_some_and(|t| !t.get()) {
+            return;
+        }
         self.store.set(self.plugin_id, key, value);
     }
 
     pub fn set_typed<K: SettingKey>(&self, value: &K::Value) -> Result<(), serde_json::Error> {
+        if self.active_token.as_ref().is_some_and(|t| !t.get()) {
+            return Ok(());
+        }
         if K::PLUGIN_ID != self.plugin_id {
             log::warn!(
                 "plugin '{}' attempted to write setting '{}' belonging to '{}'",
@@ -341,6 +352,7 @@ impl PluginSettingsStore {
         PluginSettingsScope {
             store: Rc::clone(self),
             plugin_id,
+            active_token: None,
         }
     }
 

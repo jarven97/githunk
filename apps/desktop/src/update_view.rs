@@ -489,15 +489,24 @@ mod tests {
     use githunk_updater::set_test_release;
     use gpui_kit::test::TestWindowExt as _;
 
+    fn unique_test_state_path(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "githunk-update-view-{label}-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
     #[gpui_kit::test]
     fn update_window_confirms_prerelease_before_download(cx: &mut gpui_kit::TestAppContext) {
+        let state_path = unique_test_state_path("confirm-pre");
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            updater::init(
-                cx,
-                std::env::temp_dir().join("githunk-update-view-test.json"),
-            );
+            updater::init(cx, state_path.clone());
             set_test_release(cx, "99.0.0-beta.1", "Release notes");
         });
         let handle: AnyWindowHandle = cx
@@ -528,17 +537,16 @@ mod tests {
         })
         .unwrap();
         assert!(cx.update(|cx| updater::state(cx).job().is_none()));
+        let _ = std::fs::remove_file(&state_path);
     }
 
     #[gpui_kit::test]
     fn update_window_is_created_once(cx: &mut gpui_kit::TestAppContext) {
+        let state_path = unique_test_state_path("created-once");
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            updater::init(
-                cx,
-                std::env::temp_dir().join("githunk-update-view-test.json"),
-            );
+            updater::init(cx, state_path.clone());
         });
         let handle = cx.add_window(UpdateView::new);
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
@@ -546,23 +554,18 @@ mod tests {
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+        let _ = std::fs::remove_file(&state_path);
     }
 
     #[gpui_kit::test]
     fn update_window_shows_up_to_date_state(cx: &mut gpui_kit::TestAppContext) {
+        let check_path = unique_test_state_path("up-to-date");
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            updater::init(
-                cx,
-                std::env::temp_dir().join("githunk-update-view-test.json"),
-            );
-            updater::check(true, cx);
+            updater::init(cx, check_path.clone());
+            githunk_updater::set_test_up_to_date(cx);
         });
-        // An unconfigured build reports that directly, without a network call.
-        if updater::is_configured() {
-            return;
-        }
         let handle: AnyWindowHandle = cx.add_window(UpdateView::new).into();
         cx.update_window(handle, |_, window, cx| {
             window.draw(cx).clear(cx);
@@ -570,5 +573,6 @@ mod tests {
             assert!(window.try_find("update-start").is_none());
         })
         .unwrap();
+        let _ = std::fs::remove_file(&check_path);
     }
 }

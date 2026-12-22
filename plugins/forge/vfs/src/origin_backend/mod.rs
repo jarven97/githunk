@@ -272,6 +272,18 @@ pub(super) fn pick_default_branch<'a>(
 
 use history::FORGE_HISTORY_MAX_UNBOUNDED_LIMIT;
 
+pub(super) const FORGE_MAX_COMMIT_SOURCES: usize = 4_096;
+pub(super) const FORGE_MAX_COMMIT_PARENTS: usize = 4_096;
+pub(super) const FORGE_MAX_HISTORY_REFS: usize = 32;
+pub(super) const FORGE_MAX_HISTORY_COMMITS_PER_REF: usize = 1_000;
+pub(super) const FORGE_MAX_ALL_COMMITS: usize = 2_000;
+pub(super) const FORGE_MAX_REMOTE_ALL_COMMITS_REMOTES: usize = 16;
+pub(super) const FORGE_MAX_REMOTE_ALL_COMMITS_PER_REMOTE: usize = 1_000;
+
+fn new_lru<K: Eq + std::hash::Hash, V>(cap: usize) -> lru::LruCache<K, V> {
+    lru::LruCache::new(std::num::NonZeroUsize::new(cap.max(1)).expect("non-zero lru cap"))
+}
+
 pub(super) struct ForgeVirtualBackendService {
     pub(super) registry: Rc<ForgeRegistry>,
     pub(super) provider: Rc<dyn ForgeProvider>,
@@ -283,11 +295,11 @@ pub(super) struct ForgeVirtualBackendService {
     pub(super) branches_cache: RefCell<Vec<ForgeBranch>>,
     pub(super) tags_cache: RefCell<Vec<ForgeTag>>,
     extra_remotes: RefCell<Vec<VirtualRemote>>,
-    commit_sources: RefCell<HashMap<[u8; 20], CommitSource>>,
-    commit_parents: RefCell<HashMap<[u8; 20], Vec<[u8; 20]>>>,
-    history_pages: RefCell<HashMap<String, HistoryPageCacheEntry>>,
+    commit_sources: RefCell<lru::LruCache<[u8; 20], CommitSource>>,
+    commit_parents: RefCell<lru::LruCache<[u8; 20], Vec<[u8; 20]>>>,
+    history_pages: RefCell<lru::LruCache<String, HistoryPageCacheEntry>>,
     all_commits_cache: RefCell<AllCommitsCacheEntry>,
-    remote_all_commits_cache: RefCell<HashMap<String, AllCommitsCacheEntry>>,
+    remote_all_commits_cache: RefCell<lru::LruCache<String, AllCommitsCacheEntry>>,
 }
 
 impl ForgeVirtualBackendService {
@@ -312,12 +324,21 @@ impl ForgeVirtualBackendService {
             branches_cache: RefCell::new(initial_branches),
             tags_cache: RefCell::new(Vec::new()),
             extra_remotes: RefCell::new(Vec::new()),
-            commit_sources: RefCell::new(HashMap::new()),
-            commit_parents: RefCell::new(HashMap::new()),
-            history_pages: RefCell::new(HashMap::new()),
+            commit_sources: RefCell::new(new_lru(FORGE_MAX_COMMIT_SOURCES)),
+            commit_parents: RefCell::new(new_lru(FORGE_MAX_COMMIT_PARENTS)),
+            history_pages: RefCell::new(new_lru(FORGE_MAX_HISTORY_REFS)),
             all_commits_cache: RefCell::new(AllCommitsCacheEntry::default()),
-            remote_all_commits_cache: RefCell::new(HashMap::new()),
+            remote_all_commits_cache: RefCell::new(new_lru(FORGE_MAX_REMOTE_ALL_COMMITS_REMOTES)),
         }
+    }
+
+    pub(super) fn clear_repo_caches(&self) {
+        self.cache.clear();
+        self.commit_sources.borrow_mut().clear();
+        self.commit_parents.borrow_mut().clear();
+        self.history_pages.borrow_mut().clear();
+        *self.all_commits_cache.borrow_mut() = AllCommitsCacheEntry::default();
+        self.remote_all_commits_cache.borrow_mut().clear();
     }
 
     fn repo_context(&self) -> RepoContext {

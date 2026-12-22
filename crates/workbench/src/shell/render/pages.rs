@@ -168,7 +168,11 @@ impl AppShell {
             }
             let has_remote_repos = remote_repo_count > 0;
             let origin_filter = self.tab_state.hub_origin_filter;
-            let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
+            let batch_pull_states = if self.tab_state.hub_batch_pull_states.is_empty() {
+                HashMap::new()
+            } else {
+                self.tab_state.hub_batch_pull_states.clone()
+            };
             let pulling_workspaces: HashSet<String> = self
                 .tab_state
                 .hub_batch_pull_tasks
@@ -403,7 +407,7 @@ impl AppShell {
                         .into_iter()
                         .find(|v| v.id == view_id)?;
                     let read_ctx = self.plugin_read_context_for(contribution.plugin_id, cx);
-                    Some((contribution.render)(&read_ctx, window, cx))
+                    Some(contribution.render_isolated(&read_ctx, window, cx))
                 })
         } else {
             None
@@ -653,7 +657,10 @@ mod tests {
             .parent()
             .and_then(Path::parent)
             .expect("resolve workspace root");
-        for rel in ["apps/desktop/src/drag_drop.rs", "apps/web/src/shell_host.rs"] {
+        for rel in [
+            "apps/desktop/src/drag_drop.rs",
+            "apps/web/src/shell_host.rs",
+        ] {
             let path = workspace_root.join(rel);
             let content = std::fs::read_to_string(&path).expect("read host source");
             let prod_part = content.split("mod tests {").next().unwrap_or(&content);
@@ -687,15 +694,18 @@ mod tests {
         )
         .expect("read status_bar.rs");
         assert!(
-            status_bar.contains(".tooltip(tooltip.clone())")
-                && status_bar.contains(".accessibility_label(tooltip)"),
-            "status_bar plugin items must set accessibility_label"
+            status_bar.contains(".tooltip(label.clone())")
+                && status_bar.contains(".accessibility_label(label)")
+                && status_bar
+                    .contains(".accessibility_label(t!(\"log_panel.tooltip\").to_string())")
+                && status_bar.contains(".accessibility_label(t!(\"zoom.out\").to_string())")
+                && status_bar.contains(".accessibility_label(t!(\"zoom.in\").to_string())"),
+            "status_bar icon-only buttons must set accessibility_label"
         );
 
-        let forge_sidebar = std::fs::read_to_string(
-            workspace_root.join("plugins/forge/ui/src/sidebar/render.rs"),
-        )
-        .expect("read forge sidebar render.rs");
+        let forge_sidebar =
+            std::fs::read_to_string(workspace_root.join("plugins/forge/ui/src/sidebar/render.rs"))
+                .expect("read forge sidebar render.rs");
         for expected in [
             ".accessibility_label(auth_tooltip)",
             ".accessibility_label(create_label)",

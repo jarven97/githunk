@@ -138,7 +138,8 @@ pub(crate) fn open_forge_auth_dialog(
                         .label(label)
                         .aria_selected(selected);
                     if let Some(icon_path) = provider_icon_path(p.id()) {
-                        btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
+                        btn =
+                            btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
                     }
                     let btn = if selected {
                         btn.primary()
@@ -265,7 +266,10 @@ pub(crate) fn open_forge_auth_dialog(
                                 .aria_label(tr("SSH Host 别名", "SSH Host aliases")),
                         ),
                 )
-                .child(oauth_flows::render_auth_method_section(&auth_method, &flow_ctx))
+                .child(oauth_flows::render_auth_method_section(
+                    &auth_method,
+                    &flow_ctx,
+                ))
                 .child(oauth_flows::render_pat_section(&flow_ctx))
                 .when_some(st.status, |el, msg| {
                     el.child(div().text_xs().text_color(colors.success).child(msg))

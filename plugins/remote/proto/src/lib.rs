@@ -7,7 +7,8 @@ pub mod path_safety;
 pub use framing::{
     CompressionMode, DEFAULT_COMPRESS_THRESHOLD, FLAG_DEFLATE, FLAG_ZSTD, FRAME_HEADER_LEN,
     FrameDecoder, FrameError, MAX_FRAME_SIZE, MAX_IN_FLIGHT, decode_frame, decode_frame_with_limit,
-    encode_frame, encode_frame_with, read_frame_from, write_frame_to,
+    decode_frame_with_limit_measured, decode_payload_with_limit, encode_frame, encode_frame_with,
+    read_frame_from, read_frame_from_with_limit, write_frame_to,
 };
 pub use messages::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,

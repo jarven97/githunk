@@ -150,9 +150,7 @@ pub fn digest_repo_activity_scan(
     }
 }
 
-pub fn merge_activity_digests(
-    digests: &[&RepoActivityDigest],
-) -> ActivitySummarySnapshot {
+pub fn merge_activity_digests(digests: &[&RepoActivityDigest]) -> ActivitySummarySnapshot {
     let mut day_map: BTreeMap<NaiveDate, ActivityDaySummary> = BTreeMap::new();
     let mut weekly_repo_counts: HashMap<(i32, u32), usize> = HashMap::new();
     let mut early_bird_commits: u32 = 0;

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -10,6 +11,7 @@ pub(super) struct RegisteredPlugin {
     pub(super) plugin: Rc<dyn WorkbenchPlugin>,
     pub(super) manifest: PluginManifest,
     pub(super) status: PluginStatus,
+    pub(super) active_token: Option<Rc<Cell<bool>>>,
 }
 
 /// Microkernel plugin host owning lifecycle ordering, fault isolation,
@@ -23,7 +25,7 @@ pub struct PluginHost {
     shortcuts: Vec<PluginShortcutSpec>,
     runtime_shortcut_ids: HashSet<String>,
     pub(super) views: Vec<ViewContribution>,
-    runtime_view_ids: HashSet<&'static str>,
+    pub(super) runtime_view_ids: HashSet<&'static str>,
     file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
     pub(super) settings_store: Rc<PluginSettingsStore>,
@@ -43,12 +45,17 @@ impl PluginHost {
         let services = Rc::new(ServiceRegistry::new());
         let command_registry = Rc::new(CommandRegistry::new());
         let cli_registry = Rc::new(CliCommandRegistry::new());
-        services.provide::<CommandServiceKey>(Rc::clone(&command_registry));
-        services.provide::<CliCommandServiceKey>(Rc::clone(&cli_registry));
-        services.provide::<CloseGuardServiceKey>(Rc::new(CloseGuardRegistry::new()));
-        services.provide::<CodeViewExtensionServiceKey>(Rc::new(CodeViewExtensionRegistry::new()));
-        services.provide::<OriginExtensionServiceKey>(Rc::new(OriginExtensionRegistry::new()));
-        services.provide::<TextDecorationServiceKey>(Rc::new(TextDecorationRegistry::new()));
+        services.provide_protected::<CommandServiceKey>(Rc::clone(&command_registry));
+        services.provide_protected::<CliCommandServiceKey>(Rc::clone(&cli_registry));
+        services.provide_protected::<CloseGuardServiceKey>(Rc::new(CloseGuardRegistry::new()));
+        services.provide_protected::<CodeViewExtensionServiceKey>(Rc::new(
+            CodeViewExtensionRegistry::new(),
+        ));
+        services.provide_protected::<OriginExtensionServiceKey>(Rc::new(
+            OriginExtensionRegistry::new(),
+        ));
+        services
+            .provide_protected::<TextDecorationServiceKey>(Rc::new(TextDecorationRegistry::new()));
         Self {
             entries: Vec::new(),
             disabled_plugins: HashSet::new(),
@@ -77,6 +84,12 @@ impl PluginHost {
         self.disabled_plugins.contains(id)
     }
 
+    /// Returns a snapshot of all currently disabled plugin IDs (including
+    /// cascaded dependents deactivated via [`Self::deactivate_plugin`]).
+    pub fn disabled_plugin_ids(&self) -> std::collections::BTreeSet<String> {
+        self.disabled_plugins.iter().cloned().collect()
+    }
+
     /// Returns a snapshot of all registered plugin manifests and statuses.
     pub fn plugin_entries(&self) -> Vec<(Rc<dyn WorkbenchPlugin>, PluginManifest, PluginStatus)> {
         self.entries
@@ -89,7 +102,8 @@ impl PluginHost {
     pub fn set_locale(&mut self, locale: &str) {
         self.current_locale = locale.to_owned();
         for entry in &self.entries {
-            entry.plugin.set_locale(locale);
+            let id = entry.plugin.id();
+            let _ = Self::run_isolated(id, "set_locale", || entry.plugin.set_locale(locale));
         }
     }
 
@@ -100,14 +114,34 @@ impl PluginHost {
     /// Registers a plugin (replacing any existing plugin with the same ID).
     pub fn register(&mut self, plugin: Rc<dyn WorkbenchPlugin>) {
         let id = plugin.id();
-        let manifest = plugin.manifest();
+        let mut manifest = plugin.manifest();
+        if manifest.id != id {
+            log::warn!(
+                "plugin '{}' returned mismatched manifest.id '{}'; normalizing to '{}'",
+                id,
+                manifest.id,
+                id
+            );
+            manifest.id = id;
+        }
         let entry = RegisteredPlugin {
             plugin,
             manifest,
             status: PluginStatus::Registered,
+            active_token: None,
         };
         if let Some(existing) = self.entries.iter_mut().find(|e| e.plugin.id() == id) {
+            if let Some(token) = existing.active_token.take() {
+                token.set(false);
+            }
+            let was_live = !matches!(
+                existing.status,
+                PluginStatus::Registered | PluginStatus::Unmounted
+            );
             *existing = entry;
+            if was_live {
+                self.reclaim_all_resources(id);
+            }
         } else {
             self.entries.push(entry);
         }
@@ -175,11 +209,45 @@ impl PluginHost {
         &self.event_bus
     }
 
-    pub(super) fn is_entry_callable(status: &PluginStatus) -> bool {
-        !matches!(
-            status,
-            PluginStatus::Failed(_) | PluginStatus::Unmounted | PluginStatus::Disabled
-        )
+    pub(super) fn is_runtime_view(&self, id: &str) -> bool {
+        self.runtime_view_ids.contains(id)
     }
 
+    pub(super) fn is_entry_callable(status: &PluginStatus) -> bool {
+        matches!(status, PluginStatus::Active)
+    }
+
+    pub(super) fn is_entry_static_callable(status: &PluginStatus) -> bool {
+        matches!(status, PluginStatus::Mounted | PluginStatus::Active)
+    }
+
+    pub(super) fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+        if let Some(msg) = payload.downcast_ref::<&str>() {
+            (*msg).to_owned()
+        } else if let Some(msg) = payload.downcast_ref::<String>() {
+            msg.clone()
+        } else {
+            "unknown plugin panic".to_owned()
+        }
+    }
+
+    pub(crate) fn run_isolated<R>(
+        plugin_id: &str,
+        phase: &str,
+        f: impl FnOnce() -> R,
+    ) -> Result<R, String> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|payload| {
+            let msg = Self::panic_message(payload);
+            log::error!("plugin '{plugin_id}' panicked during {phase}: {msg}");
+            msg
+        })
+    }
+}
+
+pub(crate) fn run_isolated<R>(
+    plugin_id: &str,
+    phase: &str,
+    f: impl FnOnce() -> R,
+) -> Result<R, String> {
+    PluginHost::run_isolated(plugin_id, phase, f)
 }

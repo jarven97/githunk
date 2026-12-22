@@ -2,7 +2,7 @@ use super::*;
 
 impl AppShell {
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let app = cx.entity();
+        let app = cx.weak_entity();
         let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
@@ -13,7 +13,7 @@ impl AppShell {
             if let Ok(Ok(Some(mut paths))) = paths.await
                 && let Some(path) = paths.pop()
             {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     let origin = app.default_origin();
                     app.open_folder_for_origin(origin, path, cx);
                 });
@@ -101,7 +101,7 @@ impl AppShell {
         );
         cx.notify();
 
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
@@ -138,6 +138,7 @@ impl AppShell {
                     }
                 }
             })
+            .unwrap_or_else(|_| Err("workbench unavailable".to_owned()))
         })
     }
 
@@ -190,13 +191,13 @@ impl AppShell {
         app_log::info("repo", "init", path.display().to_string());
         cx.notify();
 
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
                 .init_repository(path.clone(), initial_branch)
                 .await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 app.tab_state.open_busy = None;
                 app.emit_plugin_event(
                     crate::plugin::WorkbenchEvent::BusyStateChanged {
@@ -241,6 +242,18 @@ impl AppShell {
         if self.tab_state.last_saved_workspaces.as_ref() == Some(&self.tab_state.workspaces) {
             return false;
         }
+        let active_set: HashSet<PathBuf> = self
+            .tab_state
+            .workspaces
+            .hub_display_order_repository_paths()
+            .into_iter()
+            .collect();
+        self.tab_state
+            .hub_repo_statuses
+            .retain(|path, _| active_set.contains(path));
+        self.tab_state
+            .hub_batch_pull_states
+            .retain(|path, _| active_set.contains(path));
         let snapshot = self.tab_state.workspaces.clone();
         let persisted = if self.tab_state.workspaces_path.is_none() {
             let default_origin = self.default_origin();

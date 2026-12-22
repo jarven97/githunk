@@ -24,7 +24,7 @@ impl AppShell {
             return;
         };
         let base_hex = githunk_core::oid_hex(&base_oid);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         let window_handle = window.window_handle();
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("rebase.loading_plan").to_string());
@@ -39,14 +39,14 @@ impl AppShell {
                 .load_rebase_plan(context, base_for_load)
                 .await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
             if window_handle
                 .update(cx, |_, window, cx| {
-                    app.update(cx, |app, cx| {
+                    let _ = app.update(cx, |app, cx| {
                         let Some(current) = app.repository_tab(id, cx) else {
                             return;
                         };
@@ -95,7 +95,7 @@ impl AppShell {
                 })
                 .is_err()
             {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
             }
@@ -133,19 +133,19 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
                 .execute_interactive_rebase(context, Some(base_oid), plan)
                 .await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -246,7 +246,7 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if skip {
                 bundle.advanced.skip_rebase(context).await
@@ -254,12 +254,12 @@ impl AppShell {
                 bundle.advanced.continue_rebase(context).await
             };
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -285,7 +285,10 @@ impl AppShell {
                 });
                 if accepted {
                     if succeeded {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RebaseSuccess, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::RebaseSuccess,
+                            cx,
+                        );
                         app.suppress_watcher_after_internal_op();
                     }
                     app.refresh_tab(current, cx);
@@ -330,18 +333,18 @@ impl AppShell {
         self.bottom_panel.reflog_loading = true;
         self.bottom_panel.reflog_error = None;
         self.bottom_panel.reflog_loaded_scope = Some(scope.clone());
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.advanced.load_reflog(context, 100).await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, _| {
+                let _ = app.update(cx, |app, _| {
                     if app.bottom_panel.reflog_loaded_scope.as_ref() == Some(&scope) {
                         app.bottom_panel.reflog_loading = false;
                     }
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if app.bottom_panel.reflog_loaded_scope.as_ref() != Some(&scope) {
                     return;
                 }
@@ -393,7 +396,7 @@ impl AppShell {
             tab.begin_operation()
         });
         let oid_hex = githunk_core::oid_hex(&oid);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = match action {
                 ui::ReflogRecoveryAction::Checkout => {
@@ -410,12 +413,12 @@ impl AppShell {
                 }
             };
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -476,19 +479,19 @@ impl AppShell {
             tab.begin_operation()
         });
         let good_hex = githunk_core::oid_hex(&good_oid);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
                 .bisect_start(context, "HEAD".to_owned(), good_hex)
                 .await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -558,16 +561,16 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.advanced.bisect_mark(context, mark).await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -633,16 +636,16 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.advanced.bisect_reset(context).await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -799,13 +802,13 @@ impl AppShell {
         }) else {
             return;
         };
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.read.load_commit_template(context).await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -907,7 +910,7 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = match (remote, delete_local_too) {
                 (Some(remote), true) => {
@@ -924,12 +927,12 @@ impl AppShell {
                 (None, _) => bundle.write.delete_tag(context, tag).await,
             };
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

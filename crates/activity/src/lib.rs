@@ -38,6 +38,19 @@ pub use view::ActivityView;
 
 #[cfg(test)]
 mod tests {
+    struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for LocaleTestGuard {
+        fn drop(&mut self) {
+            rust_i18n::set_locale("en");
+        }
+    }
+
+    fn lock_locale_for_test() -> LocaleTestGuard {
+        static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     use std::collections::{BTreeSet, HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -250,6 +263,7 @@ mod tests {
 
     #[test]
     fn builds_monthly_report_with_commits_and_reviews_and_exports_markdown_and_csv() {
+        let _locale_guard = lock_locale_for_test();
         super::set_locale("zh-CN");
         let groups = vec![AuthorAliasGroupConfig {
             id: "alice".to_owned(),
@@ -473,8 +487,12 @@ mod tests {
             scan: &scan,
             line_stats: &stats,
         };
-        let summary =
-            build_activity_summary_snapshot(&[input], &resolver, ActivityDateBasis::AuthorDate, None);
+        let summary = build_activity_summary_snapshot(
+            &[input],
+            &resolver,
+            ActivityDateBasis::AuthorDate,
+            None,
+        );
         assert!(summary.days.is_empty());
         assert_eq!(summary.early_bird_commits, 0);
         assert_eq!(summary.night_owl_commits, 0);
@@ -541,6 +559,7 @@ mod tests {
             keys(include_str!("../locales/en.yml")),
             keys(include_str!("../locales/zh-CN.yml"))
         );
+        let _locale_guard = lock_locale_for_test();
         super::set_locale("zh-CN");
         assert_eq!(
             super::ActivityLabels::localized().tab_title.as_ref(),

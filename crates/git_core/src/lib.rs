@@ -21,6 +21,7 @@ pub mod repository;
 pub mod resource_limits;
 pub mod rewrite;
 pub mod status;
+mod status_filter_cache;
 pub mod watcher;
 
 use std::path::{Path, PathBuf};
@@ -58,6 +59,9 @@ pub fn evict_cached_repo(work_dir: &Path, common_dir: Option<&Path>) {
     entries.retain(|entry| {
         entry.dir != work_dir && common_dir.is_none_or(|cd| entry.common_dir != cd)
     });
+    drop(entries);
+    cli_runner::evict_restricted_cache(work_dir, common_dir);
+    status::evict_filter_cache(common_dir);
 }
 
 /// Opens a `gix::Repository` via a shared process-wide `ThreadSafeRepository`

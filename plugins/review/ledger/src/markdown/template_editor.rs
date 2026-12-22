@@ -7,9 +7,7 @@ use crate::model::{
     ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
 };
 
-use super::{
-    DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE, MarkdownLocale,
-};
+use super::{DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE, MarkdownLocale};
 
 /// A user-saved custom Markdown export template pair (report + per-comment).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +66,10 @@ pub const COMMENT_TEMPLATE_VARS: &[(&str, &str)] = &[
     ("body_quoted", "{{body_quoted}}"),
     ("excerpt", "{{excerpt}}"),
     ("code_block", "{{code_block}}"),
-    ("#if code_block", "{{#if code_block}}\n{{code_block}}\n{{/if}}"),
+    (
+        "#if code_block",
+        "{{#if code_block}}\n{{code_block}}\n{{/if}}",
+    ),
 ];
 
 const KNOWN_REPORT_VAR_NAMES: &[&str] = &[
@@ -166,10 +167,7 @@ pub fn validate_template(template: &str, is_comment: bool) -> Vec<TemplateDiagno
         if let Some(cond) = token.strip_prefix("#if ") {
             if_depth += 1;
             let var = cond.trim();
-            if !var.is_empty()
-                && !known.contains(&var)
-                && !seen_unknown.iter().any(|v| v == var)
-            {
+            if !var.is_empty() && !known.contains(&var) && !seen_unknown.iter().any(|v| v == var) {
                 seen_unknown.push(var.to_owned());
                 diagnostics.push(TemplateDiagnostic {
                     kind: TemplateDiagnosticKind::UnknownVariable(var.to_owned()),

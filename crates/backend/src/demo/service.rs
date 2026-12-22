@@ -1,17 +1,21 @@
-use githunk_backend::{
-    AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture,
-    DemoRepoBackend, GitBackendCapabilities, NoopRepoWatchService, RepoBackend, RepoServiceBundle,
-};
-use githunk_core::{
-    CommitHistory, FileChange, FileDiff, HistoryVisibility, LocalRefsSnapshot, RefKind,
-    RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoOrigin, RepoSnapshot, RepoSummary,
-    RepoTargetKind, ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, oid_hex,
-};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::*;
+use githunk_core::{
+    CommitHistory, FileChange, FileDiff, HistoryVisibility, LocalRefsSnapshot,
+    RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoOrigin, RepoSnapshot, RepoSummary,
+    RepoTargetKind, ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, oid_hex,
+};
+
+use crate::snapshot_builder::{
+    build_commit_history, build_file_diff, build_remote_snapshot, build_repo_badge_status,
+    parse_oid_hex_str, split_refs,
+};
+use crate::{
+    AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture,
+    DemoRepoBackend, GitBackendCapabilities, NoopRepoWatchService, RepoBackend, RepoServiceBundle,
+};
 
 /// In-memory asynchronous Git service backed by [`DemoRepoBackend`].
 ///
@@ -143,22 +147,12 @@ impl AsyncRepoReadService for DemoAsyncGitService {
         _context: RepoContext,
     ) -> BoxFuture<'_, Result<LocalRefsSnapshot, BackendError>> {
         let res = self.backend.list_refs().map(|refs| {
-            let mut local = LocalRefsSnapshot::default();
-            for r in refs {
-                if r.kind == RefKind::LocalBranch {
-                    let name: Arc<str> = Arc::from(r.name.as_str());
-                    if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                        local.branch_tips.push((Arc::clone(&name), oid));
-                    }
-                    if let Some(upstream) = r.upstream {
-                        local
-                            .branch_upstreams
-                            .push((Arc::clone(&name), Arc::from(upstream.as_str())));
-                    }
-                    local.branches.push(name);
-                }
+            let split = split_refs(refs);
+            LocalRefsSnapshot {
+                branches: split.branches,
+                branch_tips: split.branch_tips,
+                branch_upstreams: split.branch_upstreams,
             }
-            local
         });
         Box::pin(async move { res })
     }
@@ -168,27 +162,13 @@ impl AsyncRepoReadService for DemoAsyncGitService {
         _context: RepoContext,
     ) -> BoxFuture<'_, Result<RemoteAndTagRefsSnapshot, BackendError>> {
         let res = self.backend.list_refs().map(|refs| {
-            let mut out = RemoteAndTagRefsSnapshot::default();
-            for r in refs {
-                match r.kind {
-                    RefKind::LocalBranch => {}
-                    RefKind::RemoteBranch => {
-                        let name: Arc<str> = Arc::from(r.name.as_str());
-                        if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                            out.remote_branch_tips.push((Arc::clone(&name), oid));
-                        }
-                        out.remote_branches.push(name);
-                    }
-                    RefKind::Tag => {
-                        let name: Arc<str> = Arc::from(r.name.as_str());
-                        if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                            out.tag_tips.push((Arc::clone(&name), oid));
-                        }
-                        out.tags.push(name);
-                    }
-                }
+            let split = split_refs(refs);
+            RemoteAndTagRefsSnapshot {
+                remote_branches: split.remote_branches,
+                remote_branch_tips: split.remote_branch_tips,
+                tags: split.tags,
+                tag_tips: split.tag_tips,
             }
-            out
         });
         Box::pin(async move { res })
     }

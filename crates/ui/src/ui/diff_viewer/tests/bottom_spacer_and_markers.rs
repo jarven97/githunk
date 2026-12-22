@@ -15,10 +15,22 @@ fn bottom_spacer_matches_vscode_viewport_minus_one_row() {
         super::super::compute_bottom_spacer_height(px(16.0), px(20.0)),
         px(0.0)
     );
-    assert_eq!(super::super::compute_bottom_spacer_rows(px(600.0), px(20.0)), 29);
-    assert_eq!(super::super::compute_bottom_spacer_rows(px(615.0), px(20.0)), 29);
-    assert_eq!(super::super::compute_bottom_spacer_rows(px(20.0), px(20.0)), 0);
-    assert_eq!(super::super::compute_bottom_spacer_rows(px(10.0), px(20.0)), 0);
+    assert_eq!(
+        super::super::compute_bottom_spacer_rows(px(600.0), px(20.0)),
+        29
+    );
+    assert_eq!(
+        super::super::compute_bottom_spacer_rows(px(615.0), px(20.0)),
+        29
+    );
+    assert_eq!(
+        super::super::compute_bottom_spacer_rows(px(20.0), px(20.0)),
+        0
+    );
+    assert_eq!(
+        super::super::compute_bottom_spacer_rows(px(10.0), px(20.0)),
+        0
+    );
 }
 
 #[test]
@@ -33,7 +45,13 @@ fn bottom_spacer_border_mask_x_range_excludes_vertical_scrollbar_track() {
         Some((px(0.0), px(900.0) - sb))
     );
     assert_eq!(
-        super::super::bottom_spacer_border_mask_x_range(px(450.0), px(900.0), px(0.0), px(900.0), sb),
+        super::super::bottom_spacer_border_mask_x_range(
+            px(450.0),
+            px(900.0),
+            px(0.0),
+            px(900.0),
+            sb
+        ),
         Some((px(450.0), px(900.0) - sb))
     );
 
@@ -133,7 +151,10 @@ fn split_divider_seam_x_aligns_with_left_pane_right_border() {
         super::super::split_divider_seam_x(px(10.0), px(800.0), 0.5),
         Some(px(409.0))
     );
-    assert_eq!(super::super::split_divider_seam_x(px(0.0), px(1.0), 0.5), None);
+    assert_eq!(
+        super::super::split_divider_seam_x(px(0.0), px(1.0), 0.5),
+        None
+    );
 }
 
 #[test]

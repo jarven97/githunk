@@ -84,7 +84,7 @@ impl CodeViewExtensionRegistry {
     }
 
     /// Registers or replaces the [`CodeViewExtension`] owned by `owner`.
-    pub fn register(&self, owner: &'static str, ext: Rc<dyn CodeViewExtension>) {
+    pub(crate) fn register(&self, owner: &'static str, ext: Rc<dyn CodeViewExtension>) {
         let mut entries = self.entries.borrow_mut();
         if let Some((_, existing)) = entries.iter_mut().find(|(id, _)| *id == owner) {
             *existing = ext;
@@ -94,7 +94,7 @@ impl CodeViewExtensionRegistry {
     }
 
     /// Removes all extensions owned by `owner`, returning how many were dropped.
-    pub fn unregister_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.entries.borrow_mut();
         let before = entries.len();
         entries.retain(|(id, _)| *id != owner);
@@ -115,15 +115,21 @@ impl CodeViewExtensionRegistry {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<DiffOverlayLayer> {
-        let exts: Vec<Rc<dyn CodeViewExtension>> = self
+        let exts: Vec<(&'static str, Rc<dyn CodeViewExtension>)> = self
             .entries
             .borrow()
             .iter()
-            .map(|(_, ext)| Rc::clone(ext))
+            .map(|(owner, ext)| (*owner, Rc::clone(ext)))
             .collect();
         let layers: Vec<DiffOverlayLayer> = exts
             .into_iter()
-            .filter_map(|ext| ext.diff_overlay(window, cx))
+            .filter_map(|(owner, ext)| {
+                crate::host::run_isolated(owner, "code_view.diff_overlay", || {
+                    ext.diff_overlay(window, cx)
+                })
+                .ok()
+                .flatten()
+            })
             .collect();
         DiffOverlayLayer::merge(layers)
     }
@@ -144,7 +150,13 @@ impl CodeViewExtensionRegistry {
         let mut out = Vec::new();
         for (owner, ext) in exts {
             let scoped_ctx = ctx.with_settings(settings_store.read_view(owner));
-            out.extend(ext.context_menu_items(menu, &scoped_ctx));
+            if let Ok(items) =
+                crate::host::run_isolated(owner, "code_view.context_menu_items", || {
+                    ext.context_menu_items(menu, &scoped_ctx)
+                })
+            {
+                out.extend(items);
+            }
         }
         out
     }
@@ -169,14 +181,18 @@ impl CodeViewExtensionRegistry {
             .collect();
         for (owner, ext) in exts {
             let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
-            if ext.on_diff_selection_action(
-                action_id,
-                anchor,
-                code_excerpt,
-                scoped_ctx,
-                window,
-                cx,
-            ) {
+            if crate::host::run_isolated(owner, "code_view.on_diff_selection_action", || {
+                ext.on_diff_selection_action(
+                    action_id,
+                    anchor,
+                    code_excerpt,
+                    scoped_ctx,
+                    window,
+                    cx,
+                )
+            })
+            .unwrap_or(false)
+            {
                 return true;
             }
         }
@@ -185,26 +201,34 @@ impl CodeViewExtensionRegistry {
 
     /// Returns `true` if any registered extension currently blocks code-cursor navigation.
     pub fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
-        let exts: Vec<Rc<dyn CodeViewExtension>> = self
+        let exts: Vec<(&'static str, Rc<dyn CodeViewExtension>)> = self
             .entries
             .borrow()
             .iter()
-            .map(|(_, ext)| Rc::clone(ext))
+            .map(|(owner, ext)| (*owner, Rc::clone(ext)))
             .collect();
-        exts.into_iter()
-            .any(|ext| ext.blocks_code_cursor_navigation(cx))
+        exts.into_iter().any(|(owner, ext)| {
+            crate::host::run_isolated(owner, "code_view.blocks_code_cursor_navigation", || {
+                ext.blocks_code_cursor_navigation(cx)
+            })
+            .unwrap_or(false)
+        })
     }
 
     /// Dismisses any active inline overlay owned by a registered extension.
     pub fn dismiss_overlay(&self, cx: &mut App) -> bool {
-        let exts: Vec<Rc<dyn CodeViewExtension>> = self
+        let exts: Vec<(&'static str, Rc<dyn CodeViewExtension>)> = self
             .entries
             .borrow()
             .iter()
-            .map(|(_, ext)| Rc::clone(ext))
+            .map(|(owner, ext)| (*owner, Rc::clone(ext)))
             .collect();
-        for ext in exts {
-            if ext.dismiss_overlay(cx) {
+        for (owner, ext) in exts {
+            if crate::host::run_isolated(owner, "code_view.dismiss_overlay", || {
+                ext.dismiss_overlay(cx)
+            })
+            .unwrap_or(false)
+            {
                 return true;
             }
         }
@@ -248,17 +272,17 @@ pub trait OriginExtension: 'static {
     }
 }
 
-struct OriginExtensionEntry {
+struct OriginExtensionSlot {
     owner: &'static str,
-    is_runtime: bool,
-    ext: Rc<dyn OriginExtension>,
+    static_ext: Option<Rc<dyn OriginExtension>>,
+    runtime_ext: Option<Rc<dyn OriginExtension>>,
 }
 
 /// Host-provided 1-to-many registry of [`OriginExtension`]s, exposed through
 /// [`crate::ServiceRegistry`] via [`OriginExtensionServiceKey`].
 #[derive(Default)]
 pub struct OriginExtensionRegistry {
-    entries: RefCell<Vec<OriginExtensionEntry>>,
+    entries: RefCell<Vec<OriginExtensionSlot>>,
 }
 
 impl OriginExtensionRegistry {
@@ -267,39 +291,49 @@ impl OriginExtensionRegistry {
     }
 
     /// Registers a static origin extension (persists across disable/re-enable).
-    pub fn register(&self, owner: &'static str, ext: Rc<dyn OriginExtension>) {
-        self.insert(owner, false, ext);
-    }
-
-    /// Registers a runtime origin extension (automatically reclaimed on deactivate).
-    pub fn register_runtime(&self, owner: &'static str, ext: Rc<dyn OriginExtension>) {
-        self.insert(owner, true, ext);
-    }
-
-    fn insert(&self, owner: &'static str, is_runtime: bool, ext: Rc<dyn OriginExtension>) {
+    pub(crate) fn register(&self, owner: &'static str, ext: Rc<dyn OriginExtension>) {
         let mut entries = self.entries.borrow_mut();
         if let Some(existing) = entries.iter_mut().find(|e| e.owner == owner) {
-            existing.is_runtime = is_runtime;
-            existing.ext = ext;
+            existing.static_ext = Some(ext);
         } else {
-            entries.push(OriginExtensionEntry {
+            entries.push(OriginExtensionSlot {
                 owner,
-                is_runtime,
-                ext,
+                static_ext: Some(ext),
+                runtime_ext: None,
+            });
+        }
+    }
+
+    /// Registers a runtime origin extension (automatically reclaimed on deactivate
+    /// without clobbering any static extension registered by the same owner).
+    pub(crate) fn register_runtime(&self, owner: &'static str, ext: Rc<dyn OriginExtension>) {
+        let mut entries = self.entries.borrow_mut();
+        if let Some(existing) = entries.iter_mut().find(|e| e.owner == owner) {
+            existing.runtime_ext = Some(ext);
+        } else {
+            entries.push(OriginExtensionSlot {
+                owner,
+                static_ext: None,
+                runtime_ext: Some(ext),
             });
         }
     }
 
     /// Removes runtime origin extensions owned by `owner`.
-    pub fn unregister_runtime_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_runtime_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.entries.borrow_mut();
-        let before = entries.len();
-        entries.retain(|e| !(e.owner == owner && e.is_runtime));
-        before - entries.len()
+        let mut removed = 0;
+        entries.retain_mut(|e| {
+            if e.owner == owner && e.runtime_ext.take().is_some() {
+                removed += 1;
+            }
+            e.static_ext.is_some() || e.runtime_ext.is_some()
+        });
+        removed
     }
 
     /// Removes all origin extensions (static and runtime) owned by `owner`.
-    pub fn unregister_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.entries.borrow_mut();
         let before = entries.len();
         entries.retain(|e| e.owner != owner);
@@ -307,22 +341,38 @@ impl OriginExtensionRegistry {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.borrow().len()
+        self.entries
+            .borrow()
+            .iter()
+            .map(|e| usize::from(e.static_ext.is_some()) + usize::from(e.runtime_ext.is_some()))
+            .sum()
     }
 
     pub fn is_empty(&self) -> bool {
         self.entries.borrow().is_empty()
     }
 
+    fn snapshot_exts(&self) -> Vec<(&'static str, Rc<dyn OriginExtension>)> {
+        let entries = self.entries.borrow();
+        let mut out = Vec::with_capacity(entries.len());
+        for slot in entries.iter() {
+            if let Some(ext) = &slot.runtime_ext {
+                out.push((slot.owner, Rc::clone(ext)));
+            }
+            if let Some(ext) = &slot.static_ext {
+                out.push((slot.owner, Rc::clone(ext)));
+            }
+        }
+        out
+    }
+
     pub fn origin_tab_icon(&self, origin: &RepoOrigin) -> Option<(String, Option<String>)> {
-        let exts: Vec<Rc<dyn OriginExtension>> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|e| Rc::clone(&e.ext))
-            .collect();
-        for ext in exts {
-            if let Some(icon) = ext.origin_tab_icon(origin) {
+        for (owner, ext) in self.snapshot_exts() {
+            if let Ok(Some(icon)) =
+                crate::host::run_isolated(owner, "origin.origin_tab_icon", || {
+                    ext.origin_tab_icon(origin)
+                })
+            {
                 return Some(icon);
             }
         }
@@ -334,15 +384,13 @@ impl OriginExtensionRegistry {
         origin: &RepoOrigin,
         settings_store: &Rc<PluginSettingsStore>,
     ) -> Option<(String, WorkspaceColor)> {
-        let exts: Vec<(&'static str, Rc<dyn OriginExtension>)> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|e| (e.owner, Rc::clone(&e.ext)))
-            .collect();
-        for (owner, ext) in exts {
+        for (owner, ext) in self.snapshot_exts() {
             let settings_view = settings_store.read_view(owner);
-            if let Some(ws) = ext.origin_default_workspace(origin, &settings_view) {
+            if let Ok(Some(ws)) =
+                crate::host::run_isolated(owner, "origin.origin_default_workspace", || {
+                    ext.origin_default_workspace(origin, &settings_view)
+                })
+            {
                 return Some(ws);
             }
         }
@@ -350,14 +398,12 @@ impl OriginExtensionRegistry {
     }
 
     pub fn origin_display_path(&self, origin: &RepoOrigin) -> Option<String> {
-        let exts: Vec<Rc<dyn OriginExtension>> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|e| Rc::clone(&e.ext))
-            .collect();
-        for ext in exts {
-            if let Some(path) = ext.origin_display_path(origin) {
+        for (owner, ext) in self.snapshot_exts() {
+            if let Ok(Some(path)) =
+                crate::host::run_isolated(owner, "origin.origin_display_path", || {
+                    ext.origin_display_path(origin)
+                })
+            {
                 return Some(path);
             }
         }
@@ -389,7 +435,7 @@ impl TextDecorationRegistry {
         Self::default()
     }
 
-    pub fn register(&self, owner: &'static str, decorator: Rc<dyn TextDecorator>) {
+    pub(crate) fn register(&self, owner: &'static str, decorator: Rc<dyn TextDecorator>) {
         let mut entries = self.entries.borrow_mut();
         if let Some((_, existing)) = entries.iter_mut().find(|(id, _)| *id == owner) {
             *existing = decorator;
@@ -398,7 +444,7 @@ impl TextDecorationRegistry {
         }
     }
 
-    pub fn unregister_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.entries.borrow_mut();
         let before = entries.len();
         entries.retain(|(id, _)| *id != owner);
@@ -429,7 +475,13 @@ impl TextDecorationRegistry {
         let mut out = Vec::new();
         for (owner, dec) in decorators {
             let scoped_ctx = ctx.with_settings(settings_store.read_view(owner));
-            out.extend(dec.decorate_text(text, &scoped_ctx));
+            if let Ok(items) =
+                crate::host::run_isolated(owner, "text_decorator.decorate_text", || {
+                    dec.decorate_text(text, &scoped_ctx)
+                })
+            {
+                out.extend(items);
+            }
         }
         out.sort_by_key(|d| (d.range.start, d.range.end));
         out
@@ -461,7 +513,7 @@ mod tests {
             active_repo: None,
             host,
             router,
-            services,
+            services: services.read_view(),
             settings: store.read_view("host"),
             menu_context: PluginMenuContext::default(),
         }
@@ -612,8 +664,7 @@ mod tests {
         let reg = TextDecorationRegistry::new();
         let store = Rc::new(PluginSettingsStore::default());
         let host: Arc<dyn AppHost> = Arc::new(NoopAppHost);
-        let router: Rc<dyn BackendRouter> =
-            Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
+        let router: Rc<dyn BackendRouter> = Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
         let services = Rc::new(ServiceRegistry::new());
         let ctx = make_read_ctx(&host, &router, &services, &store);
 
@@ -644,14 +695,12 @@ mod tests {
         assert_eq!(decs_after[0].label, "#42");
     }
 
-
     #[test]
     fn code_view_extension_registry_collects_context_menu_items_and_reclaims() {
         let reg = CodeViewExtensionRegistry::new();
         let store = Rc::new(PluginSettingsStore::default());
         let host: Arc<dyn AppHost> = Arc::new(NoopAppHost);
-        let router: Rc<dyn BackendRouter> =
-            Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
+        let router: Rc<dyn BackendRouter> = Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
         let services = Rc::new(ServiceRegistry::new());
         let ctx = make_read_ctx(&host, &router, &services, &store);
 

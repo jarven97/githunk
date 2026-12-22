@@ -481,11 +481,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
     let diff_drag_start = point(px(120.0), px(120.0));
     let diff_drag_end = point(px(260.0), px(120.0));
     vcx.simulate_mouse_down(diff_drag_start, MouseButton::Left, Modifiers::default());
-    vcx.simulate_mouse_move(
-        diff_drag_end,
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
+    vcx.simulate_mouse_move(diff_drag_end, Some(MouseButton::Left), Modifiers::default());
     vcx.simulate_mouse_up(diff_drag_end, MouseButton::Left, Modifiers::default());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(surface_mouse_downs.get(), 1);

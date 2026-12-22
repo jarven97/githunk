@@ -37,7 +37,13 @@ pub fn validate_repo_relative_path(raw: &str) -> Result<(), PathSafetyError> {
         if segment == ".." {
             return Err(PathSafetyError::TraversalNotAllowed(raw.to_owned()));
         }
-        if segment.eq_ignore_ascii_case(".git") {
+        if segment.contains(':') {
+            return Err(PathSafetyError::AbsoluteNotAllowed(raw.to_owned()));
+        }
+        if segment
+            .trim_end_matches(['.', ' '])
+            .eq_ignore_ascii_case(".git")
+        {
             return Err(PathSafetyError::TraversalNotAllowed(raw.to_owned()));
         }
     }

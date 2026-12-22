@@ -1,4 +1,5 @@
 pub mod card;
+pub mod context_menu_host;
 pub mod controller;
 pub mod growth;
 pub mod model;
@@ -40,7 +41,8 @@ pub use card::{
     PetGrowthCardCallbacks, PetGrowthCardView, PetPreviewStageView, render_pet_growth_card,
     render_pet_growth_card_with_physics, render_pet_preview_card,
 };
-pub use controller::{PetController, PetControllerEvent};
+pub use context_menu_host::PetContextMenuHost;
+pub use controller::{PetController, PetControllerEvent, PetPointerMovePlan};
 pub use growth::{compute_achievement_progress, compute_pet_growth};
 pub use model::{
     PetAccessory, PetAchievement, PetAchievementProgress, PetActivityDay, PetActivityScope,

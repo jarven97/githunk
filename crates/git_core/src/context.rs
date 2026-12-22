@@ -218,7 +218,7 @@ mod tests {
                 .join(format!("githunk-test-{}-{nonce}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             let status = Command::new("git")
-                .args(["init", "-q"])
+                .args(["init", "-q", "-b", "main"])
                 .arg(&path)
                 .status()
                 .unwrap();

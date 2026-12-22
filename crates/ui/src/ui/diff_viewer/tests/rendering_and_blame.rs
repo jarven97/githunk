@@ -26,8 +26,8 @@ fn first_diff_change_position_locates_first_hunk_in_full_context_patch() {
         diff.patch.as_str()
     };
     let files = DiffFile::parse(source).unwrap();
-    let pos =
-        super::super::first_diff_change_position(source, &files).expect("should locate first change");
+    let pos = super::super::first_diff_change_position(source, &files)
+        .expect("should locate first change");
     assert_eq!(pos.path(), "src/demo.rs");
     assert_eq!(pos.line(), 20);
 }
@@ -44,18 +44,22 @@ fn vertical_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
     );
 
     // Near / past bottom edge: positive delta (scroll down) that increases with distance.
-    let near_bottom = super::super::compute_vertical_auto_scroll_delta(super::super::px(440.0), top, bottom)
-        .expect("near bottom edge triggers scroll down");
-    let far_bottom = super::super::compute_vertical_auto_scroll_delta(super::super::px(520.0), top, bottom)
-        .expect("past bottom edge triggers faster scroll down");
+    let near_bottom =
+        super::super::compute_vertical_auto_scroll_delta(super::super::px(440.0), top, bottom)
+            .expect("near bottom edge triggers scroll down");
+    let far_bottom =
+        super::super::compute_vertical_auto_scroll_delta(super::super::px(520.0), top, bottom)
+            .expect("past bottom edge triggers faster scroll down");
     assert!(near_bottom > super::super::px(0.0));
     assert!(far_bottom > near_bottom);
 
     // Near / past top edge: negative delta (scroll up) that increases in magnitude with distance.
-    let near_top = super::super::compute_vertical_auto_scroll_delta(super::super::px(60.0), top, bottom)
-        .expect("near top edge triggers scroll up");
-    let far_top = super::super::compute_vertical_auto_scroll_delta(super::super::px(-20.0), top, bottom)
-        .expect("past top edge triggers faster scroll up");
+    let near_top =
+        super::super::compute_vertical_auto_scroll_delta(super::super::px(60.0), top, bottom)
+            .expect("near top edge triggers scroll up");
+    let far_top =
+        super::super::compute_vertical_auto_scroll_delta(super::super::px(-20.0), top, bottom)
+            .expect("past top edge triggers faster scroll up");
     assert!(near_top < super::super::px(0.0));
     assert!(far_top < near_top);
 
@@ -82,18 +86,22 @@ fn horizontal_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
     );
 
     // Near / past right edge: positive delta that increases with distance.
-    let near_right = super::super::compute_horizontal_auto_scroll_delta(super::super::px(490.0), left, right)
-        .expect("near right edge triggers scroll right");
-    let far_right = super::super::compute_horizontal_auto_scroll_delta(super::super::px(560.0), left, right)
-        .expect("past right edge triggers faster scroll right");
+    let near_right =
+        super::super::compute_horizontal_auto_scroll_delta(super::super::px(490.0), left, right)
+            .expect("near right edge triggers scroll right");
+    let far_right =
+        super::super::compute_horizontal_auto_scroll_delta(super::super::px(560.0), left, right)
+            .expect("past right edge triggers faster scroll right");
     assert!(near_right > super::super::px(0.0));
     assert!(far_right > near_right);
 
     // Near / past left edge: negative delta that increases in magnitude with distance.
-    let near_left = super::super::compute_horizontal_auto_scroll_delta(super::super::px(120.0), left, right)
-        .expect("near left edge triggers scroll left");
-    let far_left = super::super::compute_horizontal_auto_scroll_delta(super::super::px(40.0), left, right)
-        .expect("past left edge triggers faster scroll left");
+    let near_left =
+        super::super::compute_horizontal_auto_scroll_delta(super::super::px(120.0), left, right)
+            .expect("near left edge triggers scroll left");
+    let far_left =
+        super::super::compute_horizontal_auto_scroll_delta(super::super::px(40.0), left, right)
+            .expect("past left edge triggers faster scroll left");
     assert!(near_left < super::super::px(0.0));
     assert!(far_left < near_left);
 
@@ -674,4 +682,3 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
     let opened = vcx.read_entity(&view, |h, _| h.opened_commit);
     assert_eq!(opened, Some(oid));
 }
-

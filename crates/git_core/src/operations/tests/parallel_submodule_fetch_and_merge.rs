@@ -481,7 +481,9 @@ fn completing_merge_with_updated_submodule_updates_submodule_worktree() {
         )
         .unwrap();
         assert!(
-            during_merge_status.lines().any(|line| line == "M  earth-web"),
+            during_merge_status
+                .lines()
+                .any(|line| line == "M  earth-web"),
             "non-conflicted submodule should be pure staged (M ), got: {during_merge_status:?}"
         );
 

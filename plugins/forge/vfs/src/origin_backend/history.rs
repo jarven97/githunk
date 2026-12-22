@@ -62,7 +62,7 @@ impl ForgeVirtualBackendService {
         let cache_key = format!("{remote_name}\0{git_ref}");
         loop {
             let (cached_len, next_page, exhausted) = {
-                let pages = self.history_pages.borrow();
+                let mut pages = self.history_pages.borrow_mut();
                 match pages.get(&cache_key) {
                     Some(entry) => (entry.commits.len(), entry.next_page.max(1), entry.exhausted),
                     None => (0, 1, false),
@@ -78,9 +78,13 @@ impl ForgeVirtualBackendService {
                 .map_err(map_forge_err)?;
             let fetched_len = batch.len();
             let mut pages = self.history_pages.borrow_mut();
-            let entry = pages.entry(cache_key.clone()).or_default();
+            let entry = pages.get_or_insert_mut(cache_key.clone(), HistoryPageCacheEntry::default);
             let mut added = 0usize;
             for commit in batch {
+                if entry.commits.len() >= super::FORGE_MAX_HISTORY_COMMITS_PER_REF {
+                    entry.exhausted = true;
+                    break;
+                }
                 if entry.seen_shas.insert(commit.sha.clone()) {
                     entry.commits.push(commit);
                     added += 1;
@@ -92,7 +96,7 @@ impl ForgeVirtualBackendService {
             }
         }
 
-        let pages = self.history_pages.borrow();
+        let mut pages = self.history_pages.borrow_mut();
         match pages.get(&cache_key) {
             Some(entry) => Ok((entry.commits.clone(), entry.exhausted)),
             None => Ok((Vec::new(), true)),
@@ -110,7 +114,7 @@ impl ForgeVirtualBackendService {
             self.all_commits_cache.borrow().unsupported
         } else {
             self.remote_all_commits_cache
-                .borrow()
+                .borrow_mut()
                 .get(remote_name)
                 .is_some_and(|c| c.unsupported)
         };
@@ -128,7 +132,7 @@ impl ForgeVirtualBackendService {
                     cache.exhausted,
                 )
             } else {
-                let map = self.remote_all_commits_cache.borrow();
+                let mut map = self.remote_all_commits_cache.borrow_mut();
                 match map.get(remote_name) {
                     Some(cache) => (
                         cache.commits.len(),
@@ -148,8 +152,7 @@ impl ForgeVirtualBackendService {
                 } else {
                     self.remote_all_commits_cache
                         .borrow_mut()
-                        .entry(remote_name.to_owned())
-                        .or_default()
+                        .get_or_insert_mut(remote_name.to_owned(), AllCommitsCacheEntry::default)
                         .exhausted = true;
                 }
                 break;
@@ -165,10 +168,14 @@ impl ForgeVirtualBackendService {
                 .await
             {
                 Ok(page) => {
-                    let update_entry = |cache: &mut AllCommitsCacheEntry| {
+                    let update_entry = |cache: &mut AllCommitsCacheEntry, cap: usize| {
                         cache.fetched_initial = true;
                         let mut added = 0usize;
                         for commit in page.commits {
+                            if cache.commits.len() >= cap {
+                                cache.exhausted = true;
+                                break;
+                            }
                             if cache.seen_shas.insert(commit.sha.clone()) {
                                 cache.commits.push(commit);
                                 added += 1;
@@ -180,10 +187,19 @@ impl ForgeVirtualBackendService {
                         }
                     };
                     if is_origin {
-                        update_entry(&mut self.all_commits_cache.borrow_mut());
+                        update_entry(
+                            &mut self.all_commits_cache.borrow_mut(),
+                            super::FORGE_MAX_ALL_COMMITS,
+                        );
                     } else {
                         let mut map = self.remote_all_commits_cache.borrow_mut();
-                        update_entry(map.entry(remote_name.to_owned()).or_default());
+                        update_entry(
+                            map.get_or_insert_mut(
+                                remote_name.to_owned(),
+                                AllCommitsCacheEntry::default,
+                            ),
+                            super::FORGE_MAX_REMOTE_ALL_COMMITS_PER_REMOTE,
+                        );
                     }
                 }
                 Err(ForgeError::Unsupported(_)) => {
@@ -192,8 +208,10 @@ impl ForgeVirtualBackendService {
                     } else {
                         self.remote_all_commits_cache
                             .borrow_mut()
-                            .entry(remote_name.to_owned())
-                            .or_default()
+                            .get_or_insert_mut(
+                                remote_name.to_owned(),
+                                AllCommitsCacheEntry::default,
+                            )
                             .unsupported = true;
                     }
                     return Ok(None);
@@ -206,7 +224,7 @@ impl ForgeVirtualBackendService {
             let cache = self.all_commits_cache.borrow();
             Ok(Some((cache.commits.clone(), cache.exhausted)))
         } else {
-            let map = self.remote_all_commits_cache.borrow();
+            let mut map = self.remote_all_commits_cache.borrow_mut();
             match map.get(remote_name) {
                 Some(cache) => Ok(Some((cache.commits.clone(), cache.exhausted))),
                 None => Ok(Some((Vec::new(), true))),
@@ -587,15 +605,14 @@ impl ForgeVirtualBackendService {
                 let oid = parse_sha_or_zero(&commit.sha);
                 let parents: SmallVec<[[u8; 20]; 1]> =
                     commit.parents.iter().filter_map(|p| parse_oid(p)).collect();
-                parents_map.insert(oid, parents.to_vec());
+                parents_map.put(oid, parents.to_vec());
                 forge_commit_to_info(commit, oid, parents, refs_by_oid.remove(&oid))
             })
             .collect();
         drop(parents_map);
 
         if !visibility.hidden.is_empty() && visibility.solo.is_empty() {
-            let visible_tips =
-                collect_visible_tip_oids(&branches, &extra_remotes, &tags, &hidden);
+            let visible_tips = collect_visible_tip_oids(&branches, &extra_remotes, &tags, &hidden);
             mapped = filter_commits_reachable_from_tips(mapped, &visible_tips);
         }
 
@@ -617,10 +634,7 @@ impl ForgeVirtualBackendService {
     }
 }
 
-fn collect_hidden_sets(
-    visibility: &HistoryVisibility,
-    branches: &[ForgeBranch],
-) -> HiddenSets {
+fn collect_hidden_sets(visibility: &HistoryVisibility, branches: &[ForgeBranch]) -> HiddenSets {
     let mut origin_branches = HashSet::new();
     let mut remote_branches = HashSet::new();
     let mut remotes = HashSet::new();

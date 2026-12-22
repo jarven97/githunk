@@ -268,6 +268,15 @@ impl ServerState {
     fn dispatch_activity_and_storage(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
         match request {
             RpcRequest::ActivityResolveRepos { roots } => {
+                if roots.len() > MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "activity root count {} exceeds limit {MAX_BATCH_DIFF_TARGETS}",
+                            roots.len()
+                        ),
+                    ));
+                }
                 let mut resolved_roots = Vec::with_capacity(roots.len());
                 for root in &roots {
                     resolved_roots.push(self.validate_and_canonicalize_dir(root)?);
@@ -281,6 +290,15 @@ impl ServerState {
                 ))
             }
             RpcRequest::ActivityReadUserEmails { repo_roots } => {
+                if repo_roots.len() > MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "activity repo root count {} exceeds limit {MAX_BATCH_DIFF_TARGETS}",
+                            repo_roots.len()
+                        ),
+                    ));
+                }
                 let mut resolved_roots = Vec::with_capacity(repo_roots.len());
                 for root in &repo_roots {
                     resolved_roots.push(self.validate_and_canonicalize_dir(root)?);
@@ -312,6 +330,16 @@ impl ServerState {
                 )))
             }
             RpcRequest::ActivityScanLineStatsForOids { context, oids } => {
+                const MAX_ACTIVITY_OIDS_BATCH: usize = 10_000;
+                if oids.len() > MAX_ACTIVITY_OIDS_BATCH {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "activity OID count {} exceeds limit {MAX_ACTIVITY_OIDS_BATCH}",
+                            oids.len()
+                        ),
+                    ));
+                }
                 let ctx = self.validate_wire_context(&context)?;
                 let cache_dir = crate::storage::activity_cache_dir(&self.data_dir);
                 let mut cached = {
@@ -336,7 +364,7 @@ impl ServerState {
                             .line_stats_lru
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        let mut latest = lru.get_or_load(&cache_dir, &ctx.common_dir);
+                        let mut latest = (*lru.get_or_load(&cache_dir, &ctx.common_dir)).clone();
                         latest.extend(scanned);
                         if !self.config.read_only {
                             let _ = crate::storage::save_line_stats_cache(
@@ -345,8 +373,9 @@ impl ServerState {
                                 &latest,
                             );
                         }
-                        cached = latest.clone();
-                        lru.insert(ctx.common_dir.clone(), latest);
+                        let arc_latest = Arc::new(latest);
+                        cached = Arc::clone(&arc_latest);
+                        lru.insert(ctx.common_dir.clone(), arc_latest);
                     }
                 }
                 let results = oids
@@ -372,11 +401,11 @@ impl ServerState {
                         .line_stats_lru
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
-                    let mut cached = lru.get_or_load(&cache_dir, &ctx.common_dir);
+                    let mut cached = (*lru.get_or_load(&cache_dir, &ctx.common_dir)).clone();
                     cached.extend(map.iter().map(|(&oid, &stats)| (oid, stats)));
                     let _ =
                         crate::storage::save_line_stats_cache(&cache_dir, &ctx.common_dir, &cached);
-                    lru.insert(ctx.common_dir.clone(), cached);
+                    lru.insert(ctx.common_dir.clone(), Arc::new(cached));
                 }
                 Ok(RpcResponse::LineStats(
                     map.into_iter()
@@ -389,6 +418,16 @@ impl ServerState {
                 oids,
                 use_mailmap,
             } => {
+                const MAX_ACTIVITY_OIDS_BATCH: usize = 10_000;
+                if oids.len() > MAX_ACTIVITY_OIDS_BATCH {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "activity OID count {} exceeds limit {MAX_ACTIVITY_OIDS_BATCH}",
+                            oids.len()
+                        ),
+                    ));
+                }
                 let ctx = self.validate_wire_context(&context)?;
                 let details = self
                     .activity
@@ -399,7 +438,7 @@ impl ServerState {
                 ))
             }
             RpcRequest::LoadSettings => {
-                let path = crate::storage::settings_path(&self.data_dir);
+                let path = crate::storage::settings_path(&self.scoped_data_dir);
                 let doc = crate::storage::read_optional_utf8(&path).map_err(|e| {
                     RpcError::new(RpcErrorCode::Internal, format!("read settings failed: {e}"))
                 })?;
@@ -408,14 +447,18 @@ impl ServerState {
             RpcRequest::SaveSettings { json } => {
                 self.ensure_writable()?;
                 validate_json_object(&json, "settings")?;
-                let path = crate::storage::settings_path(&self.data_dir);
+                let _guard = self
+                    .settings_write_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let path = crate::storage::settings_path(&self.scoped_data_dir);
                 crate::storage::write_atomic_bytes(&path, json.as_bytes()).map_err(|e| {
                     RpcError::new(RpcErrorCode::Internal, format!("save settings failed: {e}"))
                 })?;
                 Ok(RpcResponse::Unit)
             }
             RpcRequest::LoadKeymap => {
-                let path = crate::storage::keymap_path(&self.data_dir);
+                let path = crate::storage::keymap_path(&self.scoped_data_dir);
                 let doc = crate::storage::read_optional_utf8(&path).map_err(|e| {
                     RpcError::new(RpcErrorCode::Internal, format!("read keymap failed: {e}"))
                 })?;
@@ -424,7 +467,11 @@ impl ServerState {
             RpcRequest::SaveKeymap { json } => {
                 self.ensure_writable()?;
                 validate_json_object(&json, "keymap")?;
-                let path = crate::storage::keymap_path(&self.data_dir);
+                let _guard = self
+                    .settings_write_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let path = crate::storage::keymap_path(&self.scoped_data_dir);
                 crate::storage::write_atomic_bytes(&path, json.as_bytes()).map_err(|e| {
                     RpcError::new(RpcErrorCode::Internal, format!("save keymap failed: {e}"))
                 })?;
@@ -553,6 +600,7 @@ impl ServerState {
                 rel_path,
             } => {
                 self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
                 let target = self.resolve_allowed_target(&repo_path, rel_path.as_deref())?;
                 reveal_path_on_host(&target)?;
                 Ok(RpcResponse::Unit)
@@ -563,6 +611,7 @@ impl ServerState {
                 editor,
             } => {
                 self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
                 let target = self.resolve_allowed_target(&repo_path, rel_path.as_deref())?;
                 open_path_in_editor_on_host(&target, editor.as_deref())?;
                 Ok(RpcResponse::Unit)

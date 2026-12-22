@@ -314,7 +314,7 @@ impl AppShell {
                 app_log::info("activity", "notice", msg);
             }),
             extra_card_renderers: self
-                .plugin_views_for_slot(crate::plugin::ViewSlot::ActivityExtraCard)
+                .visible_plugin_views_for_slot(crate::plugin::ViewSlot::ActivityExtraCard, cx)
                 .into_iter()
                 .map(|view| {
                     let app = app_weak.clone();
@@ -328,7 +328,7 @@ impl AppShell {
                                 shell.active_repo_info(cx),
                                 Arc::clone(&shell.host),
                                 std::rc::Rc::clone(&shell.services.router),
-                                std::rc::Rc::clone(shell.plugins.services()),
+                                shell.plugins.services().read_view(),
                                 shell.plugins.settings_store().read_view(plugin_id),
                             )
                         };
@@ -336,7 +336,7 @@ impl AppShell {
                             active_repo,
                             host: &host,
                             router: &router,
-                            services: &services,
+                            services,
                             settings,
                             menu_context: Default::default(),
                         };
@@ -381,9 +381,8 @@ impl AppShell {
             .activity
             .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
-        let view = cx.new(|cx| {
-            githunk_activity::ActivityView::new(prefs, cache_dir, host, window, cx)
-        });
+        let view =
+            cx.new(|cx| githunk_activity::ActivityView::new(prefs, cache_dir, host, window, cx));
         view.update(cx, |view, cx| view.refresh(false, cx));
         self.activity_view = Some(view.clone());
         view
@@ -651,6 +650,11 @@ impl AppShell {
                 self.file_tree_diff
                     .diff_center_view
                     .update(cx, |view, _| view.clear());
+                self.search_inputs.diff_search.clear_results();
+                self.bottom_panel.reflog_entries.clear();
+                ui::clear_diff_viewer_caches();
+                ui::clear_conflict_editor_caches();
+                ui::clear_image_viewer_cache();
                 if self
                     .file_tree_diff
                     .conflict_model

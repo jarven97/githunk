@@ -1,5 +1,7 @@
 pub use crate::error::CliError;
 use std::ffi::OsStr;
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -67,7 +69,13 @@ impl GitCli {
         }
         let started = std::time::Instant::now();
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
-        let mut command = self.command(dir, args);
+        let override_path = environment
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == "PATH")
+            .map(|(_, value)| OsStr::new(*value));
+        let mut command =
+            self.try_command_with_program_and_path(dir, "git", args, override_path)?;
         command
             .envs(environment.iter().copied().filter(|(name, _)| {
                 let is_rewrite_editor = allow_rewrite_editors
@@ -232,7 +240,7 @@ impl GitCli {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
-        let mut command = self.command(dir, args);
+        let mut command = self.try_command(dir, args)?;
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -358,7 +366,7 @@ impl GitCli {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
         let log_id = crate::oplog::begin_command(dir, program, &rendered_args);
-        let mut command = self.command_with_program(dir, program, args);
+        let mut command = self.try_command_with_program(dir, program, args)?;
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -430,17 +438,187 @@ impl GitCli {
         Ok(())
     }
 
-    pub(super) fn command(&self, dir: &Path, args: &[impl AsRef<OsStr>]) -> Command {
-        self.command_with_program(dir, "git", args)
+    /// Runs git and caps captured stdout bytes, terminating the child process
+    /// cleanly if output exceeds `max_stdout_bytes`.
+    pub fn output_capped(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        input: Option<&[u8]>,
+        max_stdout_bytes: usize,
+    ) -> Result<Output, CliError> {
+        let rendered_args = display_args(args);
+        let program_label = format!("git {rendered_args}");
+        let started = std::time::Instant::now();
+        let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
+        let mut command = self.try_command(dir, args)?;
+        command
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let result = thread::scope(|scope| {
+            let mut child = spawn_command(command).map_err(|source| CliError::Spawn {
+                program: "git".into(),
+                source,
+            })?;
+            let stdin_task = input.and_then(|bytes| {
+                let mut pipe = child.stdin.take()?;
+                Some(scope.spawn(move || {
+                    let _ = std::io::copy(&mut &bytes[..], &mut pipe);
+                }))
+            });
+            let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+            let stderr_task = scope.spawn(move || {
+                let mut captured = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while let Ok(n) = stderr_pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    if captured.len() < 256 * 1024 {
+                        let take = n.min(256 * 1024 - captured.len());
+                        captured.extend_from_slice(&chunk[..take]);
+                    }
+                }
+                captured
+            });
+            let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
+            let mut stdout = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let mut exceeded = false;
+            loop {
+                match stdout_pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if stdout.len().saturating_add(n) > max_stdout_bytes {
+                            exceeded = true;
+                            terminate_child_tree(&mut child, false);
+                            break;
+                        }
+                        stdout.extend_from_slice(&chunk[..n]);
+                    }
+                    Err(source) => {
+                        terminate_child_tree(&mut child, false);
+                        let _ = child.wait();
+                        let _ = stderr_task.join();
+                        if let Some(t) = stdin_task {
+                            let _ = t.join();
+                        }
+                        return Err(CliError::Output {
+                            program: program_label.clone(),
+                            source,
+                        });
+                    }
+                }
+            }
+            let status = child.wait().map_err(|source| CliError::Output {
+                program: program_label.clone(),
+                source,
+            })?;
+            let stderr = stderr_task.join().unwrap_or_default();
+            if let Some(t) = stdin_task {
+                let _ = t.join();
+            }
+            if exceeded {
+                return Err(CliError::Output {
+                    program: program_label.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("git output exceeded limit ({max_stdout_bytes} bytes)"),
+                    ),
+                });
+            }
+            Ok(Output {
+                status,
+                stdout,
+                stderr,
+            })
+        });
+
+        let mut output = match result {
+            Ok(output) => output,
+            Err(err) => {
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    "git",
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        crate::oplog::finish_command(
+            log_id,
+            dir,
+            "git",
+            &rendered_args,
+            started,
+            Some(output.status),
+            &output.stdout,
+            &output.stderr,
+            true,
+        );
+        output.stderr = strip_git_trace_performance_lines(&output.stderr);
+        if !output.status.success() {
+            return Err(CliError::Failed {
+                program: program_label,
+                status: output.status,
+                stderr: failure_message_from_output(&output),
+            });
+        }
+        Ok(output)
     }
 
-    fn command_with_program(
+    #[cfg(test)]
+    pub(super) fn command(&self, dir: &Path, args: &[impl AsRef<OsStr>]) -> Command {
+        self.try_command(dir, args)
+            .expect("test git command should not be blocked by restricted config")
+    }
+
+    pub(super) fn try_command(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+    ) -> Result<Command, CliError> {
+        self.try_command_with_program(dir, "git", args)
+    }
+
+    fn try_command_with_program(
         &self,
         dir: &Path,
         program: &str,
         args: &[impl AsRef<OsStr>],
-    ) -> Command {
-        let mut command = Command::new(program);
+    ) -> Result<Command, CliError> {
+        self.try_command_with_program_and_path(dir, program, args, None)
+    }
+
+    fn try_command_with_program_and_path(
+        &self,
+        dir: &Path,
+        program: &str,
+        args: &[impl AsRef<OsStr>],
+        override_path: Option<&OsStr>,
+    ) -> Result<Command, CliError> {
+        #[cfg(unix)]
+        let mut command = {
+            let resolved = resolve_unix_program_path(program, override_path, &self.environment);
+            Command::new(resolved)
+        };
+        #[cfg(not(unix))]
+        let mut command = {
+            let _ = override_path;
+            Command::new(program)
+        };
         configure_background_command(&mut command);
         command.current_dir(dir);
         command.env_remove("PWD");
@@ -488,6 +666,8 @@ impl GitCli {
                     "-c",
                     "protocol.fd.allow=never",
                     "-c",
+                    "uploadpack.packObjectsHook=",
+                    "-c",
                     "filter.lfs.clean=",
                     "-c",
                     "filter.lfs.smudge=",
@@ -496,35 +676,17 @@ impl GitCli {
                     "-c",
                     "filter.lfs.required=false",
                 ]);
-                if let Ok(repo) = crate::open_repo_cached(dir) {
-                    let config = repo.config_snapshot();
-                    if let Some(sections) = config.plumbing().sections_by_name("filter") {
-                        let mut seen = std::collections::HashSet::new();
-                        for section in sections {
-                            let Some(sub) = section.header().subsection_name() else {
-                                continue;
-                            };
-                            let name = sub.to_string();
-                            if name.is_empty()
-                                || name.eq_ignore_ascii_case("lfs")
-                                || name.contains(['\0', '=', '\r', '\n'])
-                                || !seen.insert(name.clone())
-                            {
-                                continue;
-                            }
-                            command.args([
-                                "-c",
-                                &format!("filter.{name}.clean="),
-                                "-c",
-                                &format!("filter.{name}.smudge="),
-                                "-c",
-                                &format!("filter.{name}.process="),
-                                "-c",
-                                &format!("filter.{name}.required=false"),
-                            ]);
+                let repo_overrides =
+                    restricted::restricted_repo_overrides(dir).map_err(|reason| {
+                        CliError::Output {
+                            program: program.to_owned(),
+                            source: std::io::Error::new(
+                                std::io::ErrorKind::PermissionDenied,
+                                reason,
+                            ),
                         }
-                    }
-                }
+                    })?;
+                command.args(repo_overrides);
             }
         }
         command
@@ -560,7 +722,7 @@ impl GitCli {
                 command.env("GIT_TRACE_PERFORMANCE", "1");
             }
         }
-        command
+        Ok(command)
     }
 }
 
@@ -735,4 +897,36 @@ pub(super) fn should_stream_live_output(args: &[impl AsRef<OsStr>]) -> bool {
             | "submodule"
             | "clean"
     )
+}
+
+#[cfg(unix)]
+fn resolve_unix_program_path(
+    program: &str,
+    override_path: Option<&OsStr>,
+    env: &ShellEnvironment,
+) -> OsString {
+    use std::os::unix::fs::PermissionsExt;
+
+    if program.contains('/') {
+        return OsString::from(program);
+    }
+    let effective_path = override_path
+        .map(OsStr::to_os_string)
+        .or_else(|| env.0.get("PATH").map(OsString::from))
+        .or_else(|| std::env::var_os("PATH"));
+    if let Some(path_val) = effective_path {
+        for dir in std::env::split_paths(&path_val) {
+            if !dir.is_absolute() {
+                continue;
+            }
+            let candidate = dir.join(program);
+            if let Ok(meta) = std::fs::metadata(&candidate)
+                && meta.is_file()
+                && (meta.permissions().mode() & 0o111) != 0
+            {
+                return candidate.into_os_string();
+            }
+        }
+    }
+    OsString::from(program)
 }

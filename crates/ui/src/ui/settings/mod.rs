@@ -1,6 +1,6 @@
+mod activity;
 mod general_page;
 mod keymap_plugins;
-mod activity;
 mod plugin_sections;
 mod repo_page;
 #[cfg(all(test, not(target_family = "wasm")))]

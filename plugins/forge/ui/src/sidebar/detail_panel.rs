@@ -42,24 +42,18 @@ impl ForgeSidebarPanelView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    Input::new(&self.title_input).aria_label(tr("标题", "Title")),
-                );
+                .child(Input::new(&self.title_input).aria_label(tr("标题", "Title")));
             if self.mode == ForgeSidebarMode::PullRequests {
                 form = form
+                    .child(Input::new(&self.source_input).aria_label(tr("源分支", "Source branch")))
                     .child(
-                        Input::new(&self.source_input)
-                            .aria_label(tr("源分支", "Source branch")),
-                    )
-                    .child(
-                        Input::new(&self.target_input)
-                            .aria_label(tr("目标分支", "Target branch")),
+                        Input::new(&self.target_input).aria_label(tr("目标分支", "Target branch")),
                     );
             }
             form.child(
-                div().h(px(120.0)).child(
-                    Textarea::new(&self.body_input).aria_label(tr("描述", "Description")),
-                ),
+                div()
+                    .h(px(120.0))
+                    .child(Textarea::new(&self.body_input).aria_label(tr("描述", "Description"))),
             )
             .child(
                 div()
@@ -139,16 +133,13 @@ impl ForgeSidebarPanelView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(if is_zh_locale() {
-                            format!("未找到匹配 \"{query_preview}\" 的结果")
-                        } else {
-                            format!("No results matching \"{query_preview}\"")
-                        }),
-                )
+                .child(div().text_xs().text_color(colors.muted_foreground).child(
+                    if is_zh_locale() {
+                        format!("未找到匹配 \"{query_preview}\" 的结果")
+                    } else {
+                        format!("No results matching \"{query_preview}\"")
+                    },
+                ))
                 .child(
                     div()
                         .flex()
@@ -171,9 +162,11 @@ impl ForgeSidebarPanelView {
                                 .ghost()
                                 .xsmall()
                                 .label(tr("加载更多", "Load More"))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.load_more(cx);
-                                })),
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.load_more(cx);
+                                    },
+                                )),
                             )
                         }),
                 )
@@ -480,9 +473,9 @@ impl ForgeSidebarPanelView {
                             format!("Comments ({})", detail.comments.len())
                         }),
                 );
-                for (idx, comment) in detail.comments.iter().enumerate() {
+                for comment in &detail.comments {
                     let comment_author = self.render_user_chip(
-                        format!("{prefix}-detail-pr-{number}-comment-{idx}-author"),
+                        format!("{prefix}-detail-pr-{number}-comment-{}-author", comment.id),
                         repo,
                         &comment.author,
                         px(18.0),
@@ -507,7 +500,10 @@ impl ForgeSidebarPanelView {
                                     .text_color(colors.foreground)
                                     .whitespace_normal()
                                     .child(selectable_text_block(
-                                        format!("{prefix}-detail-pr-{number}-comment-{idx}-body"),
+                                        format!(
+                                            "{prefix}-detail-pr-{number}-comment-{}-body",
+                                            comment.id
+                                        ),
                                         comment.body.clone(),
                                     )),
                             ),
@@ -540,17 +536,19 @@ impl ForgeSidebarPanelView {
                             .ghost()
                             .xsmall()
                             .label("Copy Branch")
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    branch_cmd.clone(),
-                                ));
-                                view.status = Some(if is_zh_locale() {
-                                    format!("已复制 #{number} 分支命令")
-                                } else {
-                                    format!("Copied branch command for #{number}")
-                                });
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        branch_cmd.clone(),
+                                    ));
+                                    view.status = Some(if is_zh_locale() {
+                                        format!("已复制 #{number} 分支命令")
+                                    } else {
+                                        format!("Copied branch command for #{number}")
+                                    });
+                                    cx.notify();
+                                },
+                            )),
                         )
                         .child(
                             Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
@@ -636,9 +634,12 @@ impl ForgeSidebarPanelView {
                             format!("Comments ({})", detail.comments.len())
                         }),
                 );
-                for (idx, comment) in detail.comments.iter().enumerate() {
+                for comment in &detail.comments {
                     let comment_author = self.render_user_chip(
-                        format!("{prefix}-detail-issue-{number}-comment-{idx}-author"),
+                        format!(
+                            "{prefix}-detail-issue-{number}-comment-{}-author",
+                            comment.id
+                        ),
                         repo,
                         &comment.author,
                         px(18.0),
@@ -664,7 +665,8 @@ impl ForgeSidebarPanelView {
                                     .whitespace_normal()
                                     .child(selectable_text_block(
                                         format!(
-                                            "{prefix}-detail-issue-{number}-comment-{idx}-body"
+                                            "{prefix}-detail-issue-{number}-comment-{}-body",
+                                            comment.id
                                         ),
                                         comment.body.clone(),
                                     )),

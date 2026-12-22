@@ -62,7 +62,7 @@ impl AppShell {
             return false;
         };
         let cancel = self.tab_cancel_token(id);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         let page_pinned_colors = pinned_colors.clone();
         let history_path = context.work_dir.clone();
         let filter_desc = if visibility.is_empty() {
@@ -264,7 +264,8 @@ impl AppShell {
                         app.after_history_applied(current, None, cx);
                     }
                     applied
-                });
+                })
+                .unwrap_or(false);
                 if !applied || page_is_complete {
                     return;
                 }
@@ -337,7 +338,7 @@ impl AppShell {
                 Err(githunk_backend::BackendError::Cancelled) => return,
                 Err(err) => Err(err),
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if cancel.is_cancelled() {
                     return;
                 }
@@ -446,7 +447,7 @@ impl AppShell {
         else {
             return;
         };
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let history_for_task = Arc::clone(&history);
             let layout = cx
@@ -461,7 +462,7 @@ impl AppShell {
                     )
                 })
                 .await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if let Some(current) = app.repository_tab(id, cx) {
                     current.update(cx, |tab, cx| {
                         if tab.active_worktree == worktree
@@ -524,8 +525,8 @@ impl AppShell {
                 }
                 None => true,
             };
-            let comparison_files_loaded = comparison_target
-                .is_some_and(|target| tab.comparison_files(target).is_some());
+            let comparison_files_loaded =
+                comparison_target.is_some_and(|target| tab.comparison_files(target).is_some());
             let comparison_diff_loaded = tab.comparison_diff().is_some();
             let commit_files_loaded =
                 selected_commit.is_some_and(|oid| tab.commit_files(oid).is_some());

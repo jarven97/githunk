@@ -2,12 +2,13 @@ pub mod async_api;
 pub mod demo;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_stores;
+pub mod snapshot_builder;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use async_api::*;
-pub use demo::DemoRepoBackend;
+pub use demo::{DemoAsyncGitService, DemoRepoBackend};
 pub use githunk_core::workspace;
 use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
@@ -15,6 +16,10 @@ use githunk_core::{
     RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 use serde::{Deserialize, Serialize};
+pub use snapshot_builder::{
+    SplitRefs, build_commit_history, build_file_diff, build_remote_snapshot,
+    build_repo_badge_status, parse_oid_hex_str, split_refs,
+};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Error, Serialize, Deserialize)]

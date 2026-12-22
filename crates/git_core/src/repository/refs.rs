@@ -321,24 +321,7 @@ fn oid_bytes(id: &gix::oid) -> Option<[u8; 20]> {
 }
 
 pub(super) fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    let bytes = hex.as_bytes();
-    if bytes.len() != 40 {
-        return None;
-    }
-    let hex_nibble = |byte: u8| match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    };
-    let mut oid = [0u8; 20];
-    let (chunks, []) = bytes.as_chunks::<2>() else {
-        return None;
-    };
-    for (slot, chunk) in oid.iter_mut().zip(chunks) {
-        *slot = (hex_nibble(chunk[0])? << 4) | hex_nibble(chunk[1])?;
-    }
-    Some(oid)
+    githunk_core::parse_oid(hex)
 }
 
 pub(super) fn stashes(

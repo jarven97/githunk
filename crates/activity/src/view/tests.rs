@@ -105,7 +105,14 @@ fn select_dimension_before_scan_preserves_loading_skeleton_and_avoids_double_sca
     let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
     let pref_saves = Rc::new(Cell::new(0));
     let host = test_host(sources, pref_saves.clone());
-    let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-1");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-view-test-1-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let window = cx.add_window(|window, cx| {
         ActivityView::new(
             ActivityPreferences::default(),
@@ -131,6 +138,7 @@ fn select_dimension_before_scan_preserves_loading_skeleton_and_avoids_double_sca
             assert_eq!(pref_saves.get(), 0);
         })
         .unwrap();
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[gpui_kit::test]
@@ -143,7 +151,14 @@ fn refresh_if_needed_reuses_warm_cache_until_sources_change(cx: &mut gpui_kit::T
     let sources = Arc::new(Mutex::new(sources_a.clone()));
     let pref_saves = Rc::new(Cell::new(0));
     let host = test_host(sources.clone(), pref_saves);
-    let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-2");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-view-test-2-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let window = cx.add_window(|window, cx| {
         ActivityView::new(
             ActivityPreferences::default(),
@@ -188,6 +203,7 @@ fn refresh_if_needed_reuses_warm_cache_until_sources_change(cx: &mut gpui_kit::T
             assert_eq!(view.scan_generation, 2);
         })
         .unwrap();
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[gpui_kit::test]
@@ -199,7 +215,14 @@ fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(cx: &mut gpui_kit::Test
     }));
     let pref_saves = Rc::new(Cell::new(0));
     let host = test_host(sources, pref_saves);
-    let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-dirty");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-view-test-dirty-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let window = cx.add_window(|window, cx| {
         ActivityView::new(
             ActivityPreferences::default(),
@@ -240,6 +263,7 @@ fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(cx: &mut gpui_kit::Test
             assert!(!view.scan_dirty);
         })
         .unwrap();
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[gpui_kit::test]
@@ -250,7 +274,14 @@ fn select_dimension_switches_immediately_with_skeleton_then_finishes_in_backgrou
     let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
     let pref_saves = Rc::new(Cell::new(0));
     let host = test_host(sources, pref_saves);
-    let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-3");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-view-test-3-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     let window = cx.add_window(|window, cx| {
         ActivityView::new(
             ActivityPreferences::default(),
@@ -294,6 +325,7 @@ fn select_dimension_switches_immediately_with_skeleton_then_finishes_in_backgrou
             assert!(view.aggregation().is_some());
         })
         .unwrap();
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[gpui_kit::test]
@@ -313,8 +345,16 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
     let ledger_reads = Rc::new(Cell::new(0_usize));
     let repo_id_reads = Rc::new(Cell::new(0_usize));
     let source_reads = Rc::new(Cell::new(0_usize));
-    let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-reentrancy");
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-view-test-reentrancy-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
 
+    let cache_dir = temp_dir.join("cache");
     let window = cx.add_window({
         let ledger_reads = ledger_reads.clone();
         let repo_id_reads = repo_id_reads.clone();
@@ -365,13 +405,7 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
             });
 
             let view = cx.new(|cx| {
-                ActivityView::new(
-                    ActivityPreferences::default(),
-                    temp_dir.join("cache"),
-                    host,
-                    window,
-                    cx,
-                )
+                ActivityView::new(ActivityPreferences::default(), cache_dir, host, window, cx)
             });
             ParentHost {
                 view,
@@ -447,4 +481,39 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
         source_reads.get() >= 1,
         "expected deferred repo_sources host read to execute"
     );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[gpui_kit::test]
+fn set_visible_defers_notifications_until_visible_again(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-visible-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
+    let saves = Rc::new(Cell::new(0));
+    let host = test_host(sources, saves);
+    let cache_dir = temp_dir.join("cache");
+    let window = cx.add_window(|window, cx| {
+        ActivityView::new(ActivityPreferences::default(), cache_dir, host, window, cx)
+    });
+    window
+        .update(cx, |view, _window, cx| {
+            view.set_visible(false, cx);
+            assert!(!view.visible);
+            view.notify_if_visible(cx);
+            assert!(view.dirty_while_hidden);
+            view.set_visible(true, cx);
+            assert!(view.visible);
+            assert!(!view.dirty_while_hidden);
+        })
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }

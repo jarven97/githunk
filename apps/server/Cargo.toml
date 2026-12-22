@@ -15,10 +15,12 @@ anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
-getrandom = "0.3"
+getrandom.workspace = true
+lru.workspace = true
 githunk-backend.workspace = true
 githunk-git-core.workspace = true
 githunk-core.workspace = true
+githunk-platform.workspace = true
 githunk-plugin-remote-proto = { workspace = true, features = ["compression", "deflate", "git-types"] }
 githunk-plugin-review-ledger.workspace = true
 hyper = { version = "1", features = ["http1", "server"] }

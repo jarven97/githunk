@@ -6,7 +6,7 @@ use githunk_backend::{
     BackendError, BoxFuture, OriginBackendProvider, OriginConnectionState, RepoServiceBundle,
 };
 use githunk_core::RepoOrigin;
-use githunk_plugin_api::ServiceKey;
+use githunk_plugin_core::ServiceKey;
 
 /// Snapshot of a single remote transport session managed by a
 /// [`RemoteTransportProvider`].
@@ -180,7 +180,7 @@ pub trait RemoteSessionProvider: 'static {
 }
 
 /// Strongly-typed [`ServiceKey`] binding [`RemoteSessionProvider`] in
-/// [`githunk_plugin_api::ServiceRegistry`].
+/// [`githunk_plugin_core::ServiceRegistry`].
 ///
 /// Downstream plugins only need to depend on `githunk-plugin-remote-api` and look up
 /// `ctx.service::<RemoteSessionKey>()` — no dependency on `githunk-plugin-remote-ui`
@@ -209,7 +209,7 @@ impl RemoteSessionProvider for RemoteRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_plugin_api::ServiceRegistry;
+    use githunk_plugin_core::ServiceRegistry;
 
     struct DummyTransport {
         id: &'static str,

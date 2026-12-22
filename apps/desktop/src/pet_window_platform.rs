@@ -67,6 +67,10 @@ mod imp {
     impl NativePetSyncOps {
         #[allow(unsafe_code)]
         pub(super) fn apply(self) -> NativePetSyncOutcome {
+            if objc2::MainThreadMarker::new().is_none() {
+                log::warn!("Skipping macOS pet window sync: not on main thread");
+                return NativePetSyncOutcome::default();
+            }
             let main_ns_window: *mut AnyObject = Retained::as_ptr(&self.main_ns_window).cast_mut();
             let pet_ns_window: *mut AnyObject = Retained::as_ptr(&self.pet_ns_window).cast_mut();
 
@@ -159,6 +163,7 @@ mod imp {
 
     #[allow(unsafe_code)]
     fn ns_window_from_gpui(window: &Window) -> Option<*mut AnyObject> {
+        objc2::MainThreadMarker::new()?;
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return None;

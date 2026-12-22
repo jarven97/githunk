@@ -48,6 +48,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test
         run: cargo test --locked --workspace
+      - name: Check --no-default-features (desktop)
+        run: cargo check --locked --no-default-features -p githunk
       - name: Clippy
         run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
 
@@ -61,6 +63,7 @@ jobs:
         run: |
           channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
           rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
           rustup target add wasm32-unknown-unknown --toolchain "$channel"
           rustc --version
       - uses: Swatinem/rust-cache@v2
@@ -71,16 +74,92 @@ jobs:
         run: >
           cargo check --locked --target wasm32-unknown-unknown
           -p githunk-core
-          -p githunk-review-ledger
+          -p githunk-plugin-core
+          -p githunk-plugin-review-ledger
+          -p githunk-plugin-review-api
+          -p githunk-plugin-review-ui
+          -p githunk-plugin-forge-api
+          -p githunk-plugin-forge-github
+          -p githunk-plugin-forge-gitlab
+          -p githunk-plugin-forge-vfs
+          -p githunk-plugin-forge-ui
           -p githunk-backend
           -p githunk-file-tree
           -p githunk-pet
           -p githunk-activity
           -p githunk-platform
+          -p githunk-plugin-api
+          -p githunk-plugin-remote-api
           -p githunk-plugin-remote-proto
           -p githunk-plugin-remote-client
+          -p githunk-plugin-remote-ui
+          -p githunk-ui
           -p githunk-workbench
           -p githunk-web
+      - name: Clippy wasm32-compatible crates
+        run: >
+          cargo clippy --no-deps --locked --target wasm32-unknown-unknown
+          -p githunk-core
+          -p githunk-plugin-core
+          -p githunk-plugin-review-ledger
+          -p githunk-plugin-review-api
+          -p githunk-plugin-review-ui
+          -p githunk-plugin-forge-api
+          -p githunk-plugin-forge-github
+          -p githunk-plugin-forge-gitlab
+          -p githunk-plugin-forge-vfs
+          -p githunk-plugin-forge-ui
+          -p githunk-backend
+          -p githunk-file-tree
+          -p githunk-pet
+          -p githunk-activity
+          -p githunk-platform
+          -p githunk-plugin-api
+          -p githunk-plugin-remote-api
+          -p githunk-plugin-remote-proto
+          -p githunk-plugin-remote-client
+          -p githunk-plugin-remote-ui
+          -p githunk-ui
+          -p githunk-workbench
+          -p githunk-web
+          -- -D warnings
+      - name: Check --no-default-features
+        run: cargo check --locked --no-default-features -p githunk-web
+
+  server-linux:
+    name: Server test and clippy (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk-server-linux
+          cache-on-failure: true
+      - name: Test githunk-server
+        run: cargo test --locked -p githunk-server
+      - name: Clippy githunk-server
+        run: cargo clippy --no-deps --locked -p githunk-server --all-targets -- -D warnings
+      - name: Test and clippy githunk-server (embedded-web)
+        shell: bash
+        run: |
+          web_dist="$(mktemp -d)"
+          trap 'rm -rf "$web_dist"' EXIT
+          mkdir -p "$web_dist/pkg"
+          cp apps/web/index.html "$web_dist/index.html"
+          if [[ -f apps/web/boot.js ]]; then
+            cp apps/web/boot.js "$web_dist/boot.js"
+          fi
+          printf '%s\n' 'export default function init() {}' > "$web_dist/pkg/githunk_web.js"
+          printf '\x00asm\x01\x00\x00\x00' > "$web_dist/pkg/githunk_web_bg.wasm"
+          GITHUNK_WEB_DIST="$web_dist" cargo test --locked -p githunk-server --features embedded-web
+          GITHUNK_WEB_DIST="$web_dist" cargo clippy --no-deps --locked -p githunk-server --features embedded-web --all-targets -- -D warnings
 
   packaging:
     name: Validate release scripts

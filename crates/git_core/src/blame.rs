@@ -7,6 +7,9 @@ use crate::error::CliError;
 
 pub use githunk_core::ops::{BlameLine, FileBlame};
 
+const MAX_BLAME_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BLAME_WORKTREE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Runs `git blame --line-porcelain` for `path` at `rev` (or the working tree when `rev` is `None`).
 pub fn load_file_blame(
     context: &RepoContext,
@@ -14,6 +17,19 @@ pub fn load_file_blame(
     rev: Option<&str>,
     path: &Path,
 ) -> Result<FileBlame, CliError> {
+    if rev.is_none()
+        && let Ok(full_path) = crate::resolve_worktree_path(&context.work_dir, path)
+        && let Ok(meta) = std::fs::metadata(&full_path)
+        && meta.len() > MAX_BLAME_WORKTREE_FILE_BYTES
+    {
+        return Err(CliError::Output {
+            program: "git blame".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("file exceeds blame size limit ({MAX_BLAME_WORKTREE_FILE_BYTES} bytes)"),
+            ),
+        });
+    }
     let mut args: Vec<OsString> = vec![OsString::from("blame"), OsString::from("--line-porcelain")];
     if let Some(rev) = rev {
         if rev.is_empty() || rev.starts_with('-') {
@@ -30,7 +46,7 @@ pub fn load_file_blame(
     args.push(OsString::from("--"));
     args.push(path.as_os_str().to_os_string());
 
-    let output = cli.output(&context.work_dir, &args, None)?;
+    let output = cli.output_capped(&context.work_dir, &args, None, MAX_BLAME_OUTPUT_BYTES)?;
     let raw = String::from_utf8_lossy(&output.stdout);
     Ok(parse_line_porcelain(&raw))
 }

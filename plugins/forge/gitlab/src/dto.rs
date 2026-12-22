@@ -109,6 +109,16 @@ pub(crate) struct GlMergeRequest {
     pub(crate) updated_at: String,
 }
 
+pub(crate) fn map_gitlab_ci_state(status: Option<&str>) -> CiState {
+    match status {
+        Some("success") => CiState::Success,
+        Some("failed") => CiState::Failure,
+        Some("running" | "pending" | "created") => CiState::Pending,
+        Some("canceled" | "skipped") => CiState::Neutral,
+        _ => CiState::Unknown,
+    }
+}
+
 impl GlMergeRequest {
     pub(crate) fn into_summary(self) -> PullRequestSummary {
         let state = match self.state.to_ascii_lowercase().as_str() {
@@ -116,13 +126,7 @@ impl GlMergeRequest {
             "merged" => ForgeItemState::Merged,
             _ => ForgeItemState::Closed,
         };
-        let ci_state = match self.head_pipeline.as_ref().map(|p| p.status.as_str()) {
-            Some("success") => CiState::Success,
-            Some("failed") => CiState::Failure,
-            Some("running" | "pending" | "created") => CiState::Pending,
-            Some("canceled" | "skipped") => CiState::Neutral,
-            _ => CiState::Unknown,
-        };
+        let ci_state = map_gitlab_ci_state(self.head_pipeline.as_ref().map(|p| p.status.as_str()));
         PullRequestSummary {
             number: self.iid,
             title: self.title,

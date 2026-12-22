@@ -376,7 +376,7 @@ impl AppShell {
                 if reset_to_remote { "reset" } else { "checkout" }
             ),
         );
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if reset_to_remote {
                 bundle
@@ -394,7 +394,7 @@ impl AppShell {
                     )
                     .await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -427,7 +427,10 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::BranchSwitched, cx);
+                    app.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::BranchSwitched,
+                        cx,
+                    );
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);

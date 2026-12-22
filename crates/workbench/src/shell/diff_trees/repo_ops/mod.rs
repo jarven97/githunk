@@ -186,8 +186,7 @@ impl AppShell {
         let mut available_ids: Vec<String> = Vec::new();
         for (panel, tooltip) in builtin_tooltips {
             let id = panel.activity_bar_id().to_owned();
-            let active =
-                active_visible_plugin_view.is_none() && self.active_sidebar_panel == panel;
+            let active = active_visible_plugin_view.is_none() && self.active_sidebar_panel == panel;
             available_ids.push(id.clone());
             by_id.insert(
                 id.clone(),
@@ -210,7 +209,9 @@ impl AppShell {
                 ui::ActivityBarItem {
                     id,
                     icon: view.icon,
-                    tooltip: view.title,
+                    tooltip: view
+                        .resolved_title(self.plugins.current_locale())
+                        .to_owned(),
                     target: ui::ActivityBarTarget::PluginView(view.id.to_owned()),
                     active,
                 },
@@ -268,11 +269,11 @@ impl AppShell {
         }) else {
             return;
         };
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.read.list_repository_files(context).await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, cx| {
                             if tab.active_worktree == worktree && tab.generation == generation {
@@ -284,7 +285,7 @@ impl AppShell {
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -524,7 +525,7 @@ impl AppShell {
         cx.notify();
         let slot = self.git_slots.file_preview.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .read
@@ -534,7 +535,7 @@ impl AppShell {
             if !slot.is_current(slot_gen) {
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

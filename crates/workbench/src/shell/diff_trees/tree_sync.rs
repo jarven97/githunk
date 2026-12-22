@@ -61,10 +61,7 @@ impl AppShell {
                 let in_conflict = tab.merge_head().is_some()
                     || tab.cherry_pick_head().is_some()
                     || tab.revert_head().is_some()
-                    || tab
-                        .snapshot
-                        .as_ref()
-                        .is_some_and(|s| s.rebase_in_progress)
+                    || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress)
                     || changes.iter().any(|c| c.is_conflict());
                 let selected = tab.selected_path().map(|path| {
                     let is_folder = !changes.iter().any(|change| change.path == path);
@@ -138,13 +135,28 @@ impl AppShell {
         if let Some(index) = new_index {
             self.file_tree_diff.changed_files_index = index;
         }
-        self.file_tree_diff
-            .unstaged_file_tree
-            .update(cx, |tree, cx| {
-                if let Some(items) = unstaged_items {
+        if changed || selection_changed {
+            self.file_tree_diff
+                .unstaged_file_tree
+                .update(cx, |tree, cx| {
+                    if let Some(items) = unstaged_items {
+                        set_tree_items_preserving_scroll(tree, items, cx);
+                    }
+                    if !selected_staged && let Some(id) = selected.as_ref() {
+                        if selection_changed {
+                            tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                        }
+                        let index = tree.index_of(id);
+                        tree.set_selected_index(index, cx);
+                    } else {
+                        tree.set_selected_index(None, cx);
+                    }
+                });
+            self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
+                if let Some(items) = staged_items {
                     set_tree_items_preserving_scroll(tree, items, cx);
                 }
-                if !selected_staged && let Some(id) = selected.as_ref() {
+                if selected_staged && let Some(id) = selected.as_ref() {
                     if selection_changed {
                         tree.reveal_item(id, ScrollStrategy::Nearest, cx);
                     }
@@ -154,20 +166,7 @@ impl AppShell {
                     tree.set_selected_index(None, cx);
                 }
             });
-        self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
-            if let Some(items) = staged_items {
-                set_tree_items_preserving_scroll(tree, items, cx);
-            }
-            if selected_staged && let Some(id) = selected.as_ref() {
-                if selection_changed {
-                    tree.reveal_item(id, ScrollStrategy::Nearest, cx);
-                }
-                let index = tree.index_of(id);
-                tree.set_selected_index(index, cx);
-            } else {
-                tree.set_selected_index(None, cx);
-            }
-        });
+        }
         self.file_tree_diff.file_tree_revision = Some(revision);
         self.file_tree_diff.file_tree_last_revealed = Some(selection_key);
     }
@@ -391,10 +390,26 @@ impl AppShell {
         if let Some(all_expanded) = new_all_expanded {
             self.file_tree_diff.commit_files_all_expanded = all_expanded;
         }
-        if target.is_some() {
-            self.file_tree_diff
-                .comparison_file_tree
-                .update(cx, |tree, cx| {
+        if changed || selection_changed {
+            if target.is_some() {
+                self.file_tree_diff
+                    .comparison_file_tree
+                    .update(cx, |tree, cx| {
+                        if let Some(items) = items {
+                            set_tree_items_preserving_scroll(tree, items, cx);
+                        }
+                        if let Some(id) = selected {
+                            if selection_changed {
+                                tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                            }
+                            let index = tree.index_of(&id);
+                            tree.set_selected_index(index, cx);
+                        } else {
+                            tree.set_selected_index(None, cx);
+                        }
+                    });
+            } else {
+                self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                     if let Some(items) = items {
                         set_tree_items_preserving_scroll(tree, items, cx);
                     }
@@ -408,21 +423,7 @@ impl AppShell {
                         tree.set_selected_index(None, cx);
                     }
                 });
-        } else {
-            self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
-                if let Some(items) = items {
-                    set_tree_items_preserving_scroll(tree, items, cx);
-                }
-                if let Some(id) = selected {
-                    if selection_changed {
-                        tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
-                    }
-                    let index = tree.index_of(&id);
-                    tree.set_selected_index(index, cx);
-                } else {
-                    tree.set_selected_index(None, cx);
-                }
-            });
+            }
         }
         self.file_tree_diff.commit_file_tree_revision = Some(revision);
         self.file_tree_diff.commit_file_tree_last_revealed = Some(selection_key);

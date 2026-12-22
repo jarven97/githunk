@@ -29,7 +29,6 @@ githunk-backend.workspace = true
 githunk-core.workspace = true
 githunk-pet = { workspace = true, optional = true }
 githunk-platform.workspace = true
-githunk-plugin-remote-client.workspace = true
 githunk-plugin-review-api = { workspace = true, optional = true }
 githunk-plugin-review-ui = { workspace = true, optional = true }
 githunk-terminal = { workspace = true, optional = true }
@@ -41,6 +40,7 @@ log.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }
+githunk-plugin-remote-client.workspace = true
 gpui-kit = { workspace = true, features = ["syntect"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"

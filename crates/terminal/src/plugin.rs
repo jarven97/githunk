@@ -3,18 +3,18 @@
 //!
 //! Host applications (`apps/desktop`, `apps/web`) inject their platform
 //! [`TerminalBackendFactory`] via [`TerminalPlugin::with_backend_factory`],
-//! which `TerminalPlugin::on_mount` registers under [`TerminalBackendKey`] in
+//! which `TerminalPlugin::on_activate` registers under [`TerminalBackendKey`] in
 //! `ServiceRegistry`.
 
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
-    KeybindingSpec, LocalizedText, PluginError, PluginManifest, PluginShortcutSpec,
-    WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
+    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginShortcutSpec, WorkbenchPlugin,
 };
-use gpui_kit::App;
 use gpui_kit::assets::IconName;
+use gpui_kit::{App, Window};
 
 use crate::backend::{TerminalBackendFactory, TerminalBackendKey};
 
@@ -26,6 +26,59 @@ impl CommandMarker for TerminalToggleCommand {
 pub struct TerminalNewSessionCommand;
 impl CommandMarker for TerminalNewSessionCommand {
     const ID: &'static str = "terminal.new_session";
+}
+
+struct TerminalCommandProvider;
+
+impl CommandProvider for TerminalCommandProvider {
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
+        vec![
+            CommandSpec::for_marker::<TerminalToggleCommand>(
+                "Terminal",
+                "Toggle Integrated Terminal",
+                IconName::SquareTerminal,
+            )
+            .with_default_keybinding(toggle_kb)
+            .with_keywords(vec![
+                "terminal".into(),
+                "shell".into(),
+                "pty".into(),
+                "终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalNewSessionCommand>(
+                "Terminal",
+                "New Terminal Session",
+                IconName::Plus,
+            )
+            .with_keywords(vec![
+                "terminal".into(),
+                "new".into(),
+                "session".into(),
+                "新建终端".into(),
+            ]),
+        ]
+    }
+
+    fn execute(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        match command_id {
+            TerminalToggleCommand::ID => {
+                ctx.nav.toggle_terminal(cx);
+                true
+            }
+            TerminalNewSessionCommand::ID => {
+                ctx.nav.new_terminal_session(cx);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Built-in [`WorkbenchPlugin`] for the integrated terminal panel.
@@ -44,7 +97,7 @@ impl TerminalPlugin {
     }
 
     /// Configures the host-provided [`TerminalBackendFactory`] registered under
-    /// [`TerminalBackendKey`] when this plugin mounts.
+    /// [`TerminalBackendKey`] when this plugin activates.
     pub fn with_backend_factory(mut self, factory: Rc<dyn TerminalBackendFactory>) -> Self {
         self.backend_factory = Some(factory);
         self
@@ -84,42 +137,9 @@ impl WorkbenchPlugin for TerminalPlugin {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<TerminalToggleCommand>(
-                "Terminal",
-                "Toggle Integrated Terminal",
-                IconName::SquareTerminal,
-            )
-            .with_default_keybinding(toggle_kb.clone())
-            .with_keywords(vec![
-                "terminal".into(),
-                "shell".into(),
-                "pty".into(),
-                "终端".into(),
-            ]),
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.toggle_terminal(cx);
-            }),
-        );
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<TerminalNewSessionCommand>(
-                "Terminal",
-                "New Terminal Session",
-                IconName::Plus,
-            )
-            .with_keywords(vec![
-                "terminal".into(),
-                "new".into(),
-                "session".into(),
-                "新建终端".into(),
-            ]),
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.new_terminal_session(cx);
-            }),
-        );
+        registrar.register_command_provider(Rc::new(TerminalCommandProvider));
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<TerminalToggleCommand>(
-                Self::ID,
                 LocalizedText::bilingual("Terminal", "终端"),
                 LocalizedText::bilingual("Toggle Integrated Terminal", "切换集成终端"),
             )
@@ -134,7 +154,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_plugin_declares_lazy_view_activation() {
+    fn terminal_plugin_declares_startup_activation() {
         let plugin = TerminalPlugin::new();
         assert_eq!(plugin.id(), TerminalPlugin::ID);
         assert_eq!(plugin.manifest().activation, ActivationPolicy::Startup);

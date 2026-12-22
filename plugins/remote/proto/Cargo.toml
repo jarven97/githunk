@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = []
+default = ["git-types"]
 compression = ["dep:zstd"]
 deflate = ["dep:flate2"]
 git-types = ["dep:githunk-core"]

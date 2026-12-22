@@ -56,17 +56,12 @@ impl ReviewController {
             })
             .collect();
 
-
         let format_chip_label = |path: &str, start: usize, end: usize| -> String {
             let short_file = Path::new(path)
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or(path);
-            let range = if end > start {
-                format!("L{start}–L{end}")
-            } else {
-                format!("L{start}")
-            };
+            let range = githunk_core::format_line_range_label(start, end);
             format!("{short_file}:{range}")
         };
         let composer = self
@@ -76,10 +71,13 @@ impl ReviewController {
             .and_then(|active| {
                 let comment_input = self.comment_input.clone()?;
                 let pending = self.pending.as_ref()?;
-                let target_label = match (pending.start_line, pending.end_line) {
-                    (Some(start), Some(end)) if end > start => format!("L{start}–L{end}"),
-                    (Some(start), _) => format!("L{start}"),
-                    _ => rust_i18n::t!("runtime.comment_file_level").into_owned(),
+                let target_label = if pending.start_line.is_some() {
+                    githunk_core::format_optional_line_range_label(
+                        pending.start_line,
+                        pending.end_line,
+                    )
+                } else {
+                    rust_i18n::t!("runtime.comment_file_level").into_owned()
                 };
                 let pending_range = pending.start_line.map(|start| {
                     let side = match pending.side.as_deref() {
@@ -193,9 +191,7 @@ impl ReviewController {
                 review_severity_color(c.severity, colors)
             }
         });
-        let editing_annotation_id = composer
-            .as_ref()
-            .and_then(|c| c.editing_comment_id.clone());
+        let editing_annotation_id = composer.as_ref().and_then(|c| c.editing_comment_id.clone());
 
         let overlay_ctx = Rc::new(ReviewOverlayContext {
             review_comments,
@@ -251,8 +247,7 @@ impl ReviewController {
             on_delete: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |id, _window, cx| {
-                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx))
-                        .ok();
+                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx)).ok();
                 }
             }),
             on_set_severity: Rc::new({
@@ -427,8 +422,7 @@ impl ReviewController {
             on_delete_comment: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |id, cx| {
-                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx))
-                        .ok();
+                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx)).ok();
                 }
             }),
             on_toggle_bookmark: Rc::new({

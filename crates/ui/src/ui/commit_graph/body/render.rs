@@ -133,7 +133,20 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 window,
                 cx,
             );
-            let text = fitted.tooltip_text(target.column)?.to_owned();
+            let text = if target.column == CommitGraphTooltipColumn::Subject
+                && let Some(link) = self
+                    .hovered_subject_link
+                    .as_ref()
+                    .filter(|link| link.commit_index == target.commit.index)
+            {
+                if link.label.is_empty() || link.label == link.url {
+                    link.url.clone()
+                } else {
+                    format!("{}\n{}", link.label, link.url)
+                }
+            } else {
+                fitted.tooltip_text(target.column)?.to_owned()
+            };
             let bounds = tooltip_target_bounds_for(
                 viewport,
                 target.visual_index,
@@ -165,6 +178,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_text_cache = self.text_cache.clone();
         let paint_visible_columns = visible_columns.clone();
         let paint_on_decorate_text = host.on_decorate_text.clone();
+        let paint_hovered_subject_link = self.hovered_subject_link.clone();
         let rendered_viewport_width = f32::from(viewport.size.width);
         let resize_view = cx.entity().downgrade();
         let history_canvas = div()
@@ -209,6 +223,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     &selected_commits,
                                     paint_hovered_wip,
                                     paint_hovered,
+                                    paint_hovered_subject_link.as_ref(),
                                     comparison_pair,
                                     search_match,
                                     &paint_search_query,
@@ -243,12 +258,11 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let tooltip_view = cx.entity().downgrade();
         let tooltip_overlay = text_tooltip.as_ref().map(|tooltip| {
             let hover_view = tooltip_view.clone();
-            let on_popup_hover: TooltipHoverCallback =
-                Rc::new(move |hovered, cx| {
-                    let _ = hover_view.update(cx, |view, cx| {
-                        view.set_tooltip_popup_hovered(hovered, cx);
-                    });
+            let on_popup_hover: TooltipHoverCallback = Rc::new(move |hovered, cx| {
+                let _ = hover_view.update(cx, |view, cx| {
+                    view.set_tooltip_popup_hovered(hovered, cx);
                 });
+            });
             commit_graph_tooltip_overlay(
                 tooltip,
                 state.tab_id,
@@ -346,10 +360,10 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 {
                     let x_in_col = event.position().x - desc_left;
                     if x_in_col >= px(0.0)
-                        && let Some(url) =
+                        && let Some(span) =
                             click_text_cache.subject_link_at_x(commit_index, x_in_col)
                     {
-                        on_open_url(url, cx);
+                        on_open_url(span.url, cx);
                         return;
                     }
                 }
@@ -411,6 +425,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         let next_x = scrolled_graph_offset(current_x, resolved.x, max_offset);
                         if next_x != current_x {
                             view.expanded_ref_stack = None;
+                            view.hovered_subject_link = None;
                             view.clear_tooltip_state();
                             view.horizontal_scroll.set_offset(point(next_x, px(0.0)));
                             view.last_horizontal_offset = next_x;
@@ -422,6 +437,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         let next_y = scrolled_graph_offset(current.y, resolved.y, max_offset);
                         if next_y != current.y {
                             view.expanded_ref_stack = None;
+                            view.hovered_subject_link = None;
                             view.clear_tooltip_state();
                             view.scroll_handle.set_offset(point(current.x, next_y));
                             view.last_scroll_offset = view.scroll_handle.offset();
@@ -648,6 +664,16 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             colors,
                         )
                     };
+                    let link_changed = view.update_hovered_subject_link(
+                        Some(event.position),
+                        &move_commits,
+                        wip_offset,
+                        viewport,
+                        offset_y,
+                        row_height,
+                        &move_visible_columns,
+                        column_widths,
+                    );
                     let raw_tooltip_target = view
                         .hover
                         .tooltip_target(
@@ -665,7 +691,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                 && view.expanded_ref_stack.is_some())
                         });
                     let tooltip_changed = view.sync_tooltip_target(raw_tooltip_target, cx);
-                    if hover_changed || stack_changed || tooltip_changed {
+                    if hover_changed || stack_changed || link_changed || tooltip_changed {
                         cx.notify();
                     }
                 }),
@@ -703,6 +729,16 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         colors,
                     )
                 };
+                let link_changed = view.update_hovered_subject_link(
+                    pos,
+                    &hover_commits,
+                    wip_offset,
+                    viewport,
+                    offset_y,
+                    row_height,
+                    &hover_visible_columns,
+                    column_widths,
+                );
                 let raw_tooltip_target = view
                     .hover
                     .tooltip_target(
@@ -720,7 +756,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             && view.expanded_ref_stack.is_some())
                     });
                 let tooltip_changed = view.sync_tooltip_target(raw_tooltip_target, cx);
-                if hover_changed || stack_changed || tooltip_changed {
+                if hover_changed || stack_changed || link_changed || tooltip_changed {
                     cx.notify();
                 }
             }))
@@ -747,6 +783,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     let cleared_tooltip = view.clear_tooltip_state();
                     if hit.is_some() {
                         view.hover.position = None;
+                        view.hovered_subject_link = None;
                         view.ref_stack_menu_open = true;
                         view.ref_stack_menu_sub = Some(window.subscribe(
                             &menu_entity,
@@ -769,10 +806,12 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         ));
                         cx.notify();
                     } else if view.hover.position.is_some()
+                        || view.hovered_subject_link.is_some()
                         || view.expanded_ref_stack.is_some()
                         || cleared_tooltip
                     {
                         view.hover.position = None;
+                        view.hovered_subject_link = None;
                         view.expanded_ref_stack = None;
                         view.ref_stack_menu_open = false;
                         view.ref_stack_menu_sub = None;

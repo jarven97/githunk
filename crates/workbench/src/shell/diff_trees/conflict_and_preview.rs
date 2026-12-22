@@ -825,7 +825,7 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         let patch_bytes = patch.into_bytes();
         cx.spawn(async move |_, cx| {
             let result = match kind {
@@ -834,12 +834,12 @@ impl AppShell {
                 PartialPatchKind::Discard => bundle.write.discard_patch(context, patch_bytes).await,
             };
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

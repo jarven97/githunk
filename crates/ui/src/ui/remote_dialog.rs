@@ -4,7 +4,7 @@ use githunk_core::RemoteInfo;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
@@ -347,27 +347,20 @@ pub fn confirm_remove_remote(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().colors.danger;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let on_remove = on_remove.clone();
-            let remove_name = name.clone();
-            alert
-                .title(crate::t!("sidebar_menu.remove_remote_title", name = &name).to_string())
-                .description(
-                    crate::t!("sidebar_menu.remove_remote_description", name = &name).to_string(),
-                )
-                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("sidebar_menu.remove_remote_confirm").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    on_remove(remove_name.clone(), cx);
-                    true
-                })
-        });
-    });
+    let title = crate::t!("sidebar_menu.remove_remote_title", name = &name).to_string();
+    let description = crate::t!("sidebar_menu.remove_remote_description", name = &name).to_string();
+    let ok_text = crate::t!("sidebar_menu.remove_remote_confirm").to_string();
+    crate::ui::commit_menu::confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            on_remove(name.clone(), cx);
+            true
+        },
+        window,
+        cx,
+    );
 }
 
 #[cfg(test)]

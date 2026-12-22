@@ -389,20 +389,18 @@ pub fn render(
         .h_10()
         .relative()
         .flex_shrink_0()
-        .when_some(
-            props.window_chrome.window_corner_radius,
-            |el, radius| el.rounded_t(radius),
-        )
+        .when_some(props.window_chrome.window_corner_radius, |el, radius| {
+            el.rounded_t(radius)
+        })
         .on_drop(move |dragged: &AppTabId, window, cx| {
             root_drop(*dragged, window, cx);
         })
         .child(
             TitleBar::new()
                 .h_10()
-                .when_some(
-                    props.window_chrome.window_corner_radius,
-                    |bar, radius| bar.rounded_t(radius),
-                )
+                .when_some(props.window_chrome.window_corner_radius, |bar, radius| {
+                    bar.rounded_t(radius)
+                })
                 .when_some(
                     effective_titlebar_leading_inset(
                         props.titlebar_leading_inset,

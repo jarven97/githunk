@@ -230,12 +230,9 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
     assert_eq!(overlay.marker_positions[0].line(), 10);
 
     let rendered = window.update(|_, cx| {
-        let hit = (overlay.render_gutter_marker)(
-            &overlay.marker_positions[0],
-            gpui_kit::px(20.0),
-            cx,
-        )
-        .is_some();
+        let hit =
+            (overlay.render_gutter_marker)(&overlay.marker_positions[0], gpui_kit::px(20.0), cx)
+                .is_some();
         let miss = (overlay.render_gutter_marker)(
             &gpui_kit::component::diff::DiffLinePosition::new(
                 "other.rs",
@@ -327,7 +324,6 @@ fn plugin_host_broadcasts_locale_and_syncs_newly_mounted_plugins(
     assert_eq!(seen_b.borrow().last().map(String::as_str), Some("en"));
 }
 
-
 use gpui_kit::IntoElement as _;
 use std::cell::RefCell;
 
@@ -402,11 +398,24 @@ impl WorkbenchPlugin for ToggleablePlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        struct ToggleStaticProvider;
+        impl CommandProvider for ToggleStaticProvider {
+            fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+                vec![CommandSpec::for_marker::<ToggleTestStaticCommand>(
+                    "Toggle",
+                    "Static Wake",
+                    IconName::Sparkles,
+                )]
+            }
+        }
         self.log.borrow_mut().push("mount");
-        registrar.register_command(CommandSpec::for_marker::<ToggleTestStaticCommand>(
-            "Toggle",
-            "Static Wake",
-            IconName::Sparkles,
+        registrar.register_command_provider(Rc::new(ToggleStaticProvider));
+        registrar.register_view(ViewContribution::new(
+            "toggle.settings_header",
+            ViewSlot::SettingsPageHeader { page_id: self.id },
+            "Toggle Header",
+            IconName::Activity,
+            Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
         ));
         Ok(())
     }
@@ -416,34 +425,34 @@ impl WorkbenchPlugin for ToggleablePlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        struct ToggleRuntimeProvider;
+        impl CommandProvider for ToggleRuntimeProvider {
+            fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+                vec![CommandSpec::for_marker::<ToggleTestCommand>(
+                    "Toggle",
+                    "Runtime Cmd",
+                    IconName::Activity,
+                )]
+            }
+        }
         self.log.borrow_mut().push("activate");
         registrar.provide_service::<ToggleServiceKey>(Rc::new(ToggleService));
-        registrar.register_command(CommandSpec::for_marker::<ToggleTestCommand>(
-            "Toggle",
-            "Runtime Cmd",
-            IconName::Activity,
-        ));
+        registrar.register_command_provider(Rc::new(ToggleRuntimeProvider));
         registrar.register_file_icon_provider(Rc::new(ToggleTestIconProvider));
-        registrar.register_view(ViewContribution {
-            id: "toggle.status_bar",
-            plugin_id: self.id,
-            slot: ViewSlot::StatusBarWidget,
-            title: "Toggle".to_owned(),
-            icon: IconName::Activity,
-            order: 0,
-            is_visible: None,
-            render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
-        });
-        registrar.register_view(ViewContribution {
-            id: "toggle.settings_header",
-            plugin_id: self.id,
-            slot: ViewSlot::SettingsPageHeader { page_id: self.id },
-            title: "Toggle Header".to_owned(),
-            icon: IconName::Activity,
-            order: 0,
-            is_visible: None,
-            render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
-        });
+        registrar.register_view(ViewContribution::new(
+            "toggle.status_bar",
+            ViewSlot::StatusBarWidget,
+            "Toggle",
+            IconName::Activity,
+            Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+        ));
+        registrar.register_view(ViewContribution::new(
+            "toggle.runtime_settings_header",
+            ViewSlot::SettingsPageHeader { page_id: self.id },
+            "Toggle Runtime Header",
+            IconName::Activity,
+            Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+        ));
         Ok(())
     }
 
@@ -473,13 +482,6 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
     cx.update(|cx| {
         host.mount_all(cx).unwrap();
     });
-    assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Active));
-    assert_eq!(*log.borrow(), vec!["mount", "activate"]);
-    assert!(host.services().has::<ToggleServiceKey>());
-    assert!(host.command_bus().get(ToggleTestCommand::ID).is_some());
-    assert!(host.command_bus().get(ToggleTestStaticCommand::ID).is_some());
-    assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
-    assert_eq!(host.file_icons().providers().len(), 1);
 
     let dummy_host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
     let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
@@ -489,7 +491,7 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         active_repo: None,
         host: dummy_host,
         router,
-        services: Rc::clone(host.services()),
+        services: host.services().read_view(),
         settings: host.settings_store().scoped("p.toggle"),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),
@@ -500,6 +502,21 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         menu_context: PluginMenuContext::default(),
         finish_command_palette: None,
     };
+    let read_ctx = ctx.read();
+    let has_cmd = |host: &PluginHost, id: &str| {
+        host.collect_commands(&read_ctx)
+            .iter()
+            .any(|spec| spec.id == id)
+    };
+
+    assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Active));
+    assert_eq!(*log.borrow(), vec!["mount", "activate"]);
+    assert!(host.services().has::<ToggleServiceKey>());
+    assert!(has_cmd(&host, ToggleTestCommand::ID));
+    assert!(has_cmd(&host, ToggleTestStaticCommand::ID));
+    assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
+    assert_eq!(host.settings_page_header_views().len(), 2);
+    assert_eq!(host.file_icons().providers().len(), 1);
 
     cx.update(|cx| {
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
@@ -508,8 +525,8 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         assert!(host.deactivate_plugin("p.toggle", cx));
         assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Disabled));
         assert!(!host.services().has::<ToggleServiceKey>());
-        assert!(host.command_bus().get(ToggleTestCommand::ID).is_none());
-        assert!(host.command_bus().get(ToggleTestStaticCommand::ID).is_some());
+        assert!(!has_cmd(&host, ToggleTestCommand::ID));
+        assert!(has_cmd(&host, ToggleTestStaticCommand::ID));
         assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
         assert_eq!(host.settings_page_header_views().len(), 1);
         assert!(host.file_icons().providers().is_empty());
@@ -520,9 +537,9 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         assert!(host.activate_plugin("p.toggle", cx).unwrap());
         assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Active));
         assert!(host.services().has::<ToggleServiceKey>());
-        assert!(host.command_bus().get(ToggleTestCommand::ID).is_some());
+        assert!(has_cmd(&host, ToggleTestCommand::ID));
         assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
-        assert_eq!(host.settings_page_header_views().len(), 1);
+        assert_eq!(host.settings_page_header_views().len(), 2);
         assert_eq!(host.file_icons().providers().len(), 1);
 
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
@@ -552,32 +569,32 @@ fn failed_on_activate_rolls_back_partial_runtime_resources(cx: &mut gpui_kit::Te
             registrar: &mut ActivePluginRegistrar<'_>,
             _cx: &mut App,
         ) -> Result<(), PluginError> {
+            struct PartialProvider;
+            impl CommandProvider for PartialProvider {
+                fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+                    vec![CommandSpec::for_marker::<ToggleTestCommand>(
+                        "Fail",
+                        "Partial Cmd",
+                        IconName::Activity,
+                    )]
+                }
+            }
             registrar.provide_service::<ToggleServiceKey>(Rc::new(ToggleService));
-            registrar.register_command(CommandSpec::for_marker::<ToggleTestCommand>(
+            registrar.register_command_provider(Rc::new(PartialProvider));
+            registrar.register_view(ViewContribution::new(
+                "fail.status_bar",
+                ViewSlot::StatusBarWidget,
                 "Fail",
-                "Partial Cmd",
                 IconName::Activity,
+                Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
             ));
-            registrar.register_view(ViewContribution {
-                id: "fail.status_bar",
-                plugin_id: self.id(),
-                slot: ViewSlot::StatusBarWidget,
-                title: "Fail".to_owned(),
-                icon: IconName::Activity,
-                order: 0,
-                is_visible: None,
-                render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
-            });
-            registrar.register_view(ViewContribution {
-                id: "fail.settings_header",
-                plugin_id: self.id(),
-                slot: ViewSlot::SettingsPageHeader { page_id: self.id() },
-                title: "Fail Header".to_owned(),
-                icon: IconName::Activity,
-                order: 0,
-                is_visible: None,
-                render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
-            });
+            registrar.register_view(ViewContribution::new(
+                "fail.settings_header",
+                ViewSlot::SettingsPageHeader { page_id: self.id() },
+                "Fail Header",
+                IconName::Activity,
+                Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+            ));
             Err(PluginError::ActivateFailed("boom".to_owned()))
         }
     }
@@ -588,12 +605,19 @@ fn failed_on_activate_rolls_back_partial_runtime_resources(cx: &mut gpui_kit::Te
         host.mount_all(cx).unwrap();
     });
 
+    let ctx = dummy_plugin_context(&host);
+    let read_ctx = ctx.read();
     assert!(matches!(
         host.status("p.fail_activate"),
         Some(PluginStatus::Failed(_))
     ));
     assert!(!host.services().has::<ToggleServiceKey>());
-    assert!(host.command_bus().get(ToggleTestCommand::ID).is_none());
+    assert!(
+        !host
+            .collect_commands(&read_ctx)
+            .iter()
+            .any(|spec| spec.id == ToggleTestCommand::ID)
+    );
     assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
     assert!(host.settings_page_header_views().is_empty());
 }
@@ -628,38 +652,296 @@ fn lazy_view_and_cli_activation_invoke_on_activate(cx: &mut gpui_kit::TestAppCon
         hits: Rc<Cell<usize>>,
     }
     impl WorkbenchPlugin for LazySpy {
-        fn id(&self) -> &'static str { self.id }
-        fn display_name(&self) -> String { self.id.to_owned() }
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> String {
+            self.id.to_owned()
+        }
         fn manifest(&self) -> PluginManifest {
             PluginManifest {
-                id: self.id, display_name: self.id, version: "0.1.0",
-                dependencies: &[], activation: self.activation, toggleable: false,
+                id: self.id,
+                display_name: self.id,
+                version: "0.1.0",
+                dependencies: &[],
+                activation: self.activation,
+                toggleable: false,
             }
         }
-        fn on_mount(&self, registrar: &mut PluginRegistrar<'_>, _: &mut App) -> Result<(), PluginError> {
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _: &mut App,
+        ) -> Result<(), PluginError> {
             if let Some(spec) = self.cli {
                 registrar.register_cli_command(spec, Rc::new(|_, _, _, _| CliOutcome::ok()));
             }
             Ok(())
         }
-        fn on_activate(&self, _: &mut ActivePluginRegistrar<'_>, _: &mut App) -> Result<(), PluginError> {
+        fn on_activate(
+            &self,
+            _: &mut ActivePluginRegistrar<'_>,
+            _: &mut App,
+        ) -> Result<(), PluginError> {
             self.hits.set(self.hits.get() + 1);
             Ok(())
         }
     }
     let (v_hits, c_hits) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let mut host = PluginHost::new();
-    host.register(Rc::new(LazySpy { id: "p.lv", activation: ActivationPolicy::OnViewOpen("lazy.panel"), cli: None, hits: Rc::clone(&v_hits) }));
-    host.register(Rc::new(LazySpy { id: "p.lc", activation: ActivationPolicy::OnCliCommand("echo"), cli: Some(ECHO_SPEC), hits: Rc::clone(&c_hits) }));
+    host.register(Rc::new(LazySpy {
+        id: "p.lv",
+        activation: ActivationPolicy::OnViewOpen("lazy.panel"),
+        cli: None,
+        hits: Rc::clone(&v_hits),
+    }));
+    host.register(Rc::new(LazySpy {
+        id: "p.lc",
+        activation: ActivationPolicy::OnCliCommand("echo"),
+        cli: Some(ECHO_SPEC),
+        hits: Rc::clone(&c_hits),
+    }));
     cx.update(|cx| {
         host.mount_all(cx).unwrap();
         assert_eq!((v_hits.get(), c_hits.get()), (0, 0));
         host.notify_view_opened_with_cx("lazy.panel", cx);
-        assert_eq!((host.status("p.lv"), v_hits.get()), (Some(&PluginStatus::Active), 1));
-        let inv = CliInvocation { command: "ec".into(), args: vec!["hi".into()], cwd: PathBuf::from("/tmp") };
+        assert_eq!(
+            (host.status("p.lv"), v_hits.get()),
+            (Some(&PluginStatus::Active), 1)
+        );
+        let inv = CliInvocation {
+            command: "ec".into(),
+            args: vec!["hi".into()],
+            cwd: PathBuf::from("/tmp"),
+        };
         let (canonical, handler) = host.prepare_cli_dispatch(&inv, cx);
         assert_eq!(canonical.command, "echo");
         assert_eq!(handler.as_ref().map(|(owner, _)| *owner), Some("p.lc"));
-        assert_eq!((host.status("p.lc"), c_hits.get()), (Some(&PluginStatus::Active), 1));
+        assert_eq!(
+            (host.status("p.lc"), c_hits.get()),
+            (Some(&PluginStatus::Active), 1)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn plugin_handle_uses_weak_services_without_reference_cycles(cx: &mut gpui_kit::TestAppContext) {
+    struct HandleHoldingProvider {
+        handle: PluginHandle,
+    }
+    impl CommandProvider for HandleHoldingProvider {
+        fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+            vec![CommandSpec::dynamic(
+                format!("{}.ping", self.handle.plugin_id()),
+                "Test",
+                "Ping",
+                IconName::Globe,
+            )]
+        }
+    }
+
+    struct CycleCheckPlugin {
+        weak_runtime_provider: RefCell<Option<std::rc::Weak<HandleHoldingProvider>>>,
+        weak_static_provider: RefCell<Option<std::rc::Weak<HandleHoldingProvider>>>,
+    }
+    impl WorkbenchPlugin for CycleCheckPlugin {
+        fn id(&self) -> &'static str {
+            "p.cycle"
+        }
+        fn display_name(&self) -> String {
+            "Cycle Check".to_owned()
+        }
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id(),
+                display_name: "Cycle Check",
+                version: "1.0.0",
+                dependencies: &[],
+                activation: ActivationPolicy::Startup,
+                toggleable: true,
+            }
+        }
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            let provider = Rc::new(HandleHoldingProvider {
+                handle: registrar.handle(),
+            });
+            *self.weak_static_provider.borrow_mut() = Some(Rc::downgrade(&provider));
+            registrar.register_command_provider(provider);
+            Ok(())
+        }
+        fn on_activate(
+            &self,
+            registrar: &mut ActivePluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            let provider = Rc::new(HandleHoldingProvider {
+                handle: registrar.handle(),
+            });
+            *self.weak_runtime_provider.borrow_mut() = Some(Rc::downgrade(&provider));
+            registrar.register_command_provider(provider);
+            Ok(())
+        }
+    }
+
+    let plugin = Rc::new(CycleCheckPlugin {
+        weak_runtime_provider: RefCell::new(None),
+        weak_static_provider: RefCell::new(None),
+    });
+    let weak_plugin = Rc::downgrade(&plugin);
+    let mut host = PluginHost::new();
+    host.register(plugin);
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+
+    let weak_runtime = weak_plugin
+        .upgrade()
+        .unwrap()
+        .weak_runtime_provider
+        .borrow()
+        .clone()
+        .unwrap();
+    let weak_static = weak_plugin
+        .upgrade()
+        .unwrap()
+        .weak_static_provider
+        .borrow()
+        .clone()
+        .unwrap();
+    assert_eq!(weak_runtime.strong_count(), 1);
+    assert_eq!(weak_static.strong_count(), 1);
+
+    // Deactivating immediately drops the runtime provider even though it holds PluginHandle.
+    cx.update(|cx| {
+        assert!(host.deactivate_plugin("p.cycle", cx));
+    });
+    assert_eq!(weak_runtime.strong_count(), 0);
+    assert_eq!(weak_static.strong_count(), 1);
+
+    // Dropping the host breaks all remaining references cleanly with zero leaks.
+    drop(host);
+    assert_eq!(weak_plugin.strong_count(), 0);
+    assert_eq!(weak_static.strong_count(), 0);
+}
+
+#[gpui_kit::test]
+fn plugin_handle_active_token_invalidates_on_deactivate_and_failed_activate(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    struct SpyNavigator {
+        executed: Rc<RefCell<Vec<String>>>,
+    }
+    impl ShellNavigator for SpyNavigator {
+        fn open_repositories(&self, _paths: Vec<PathBuf>, _cx: &mut App) {}
+        fn open_and_reveal_commit(
+            &self,
+            _repo_path: PathBuf,
+            _rev: String,
+            _cx: &mut App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_file_blame(
+            &self,
+            _repo_path: PathBuf,
+            _rel_path: String,
+            _line: Option<usize>,
+            _cx: &mut App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_file_history(
+            &self,
+            _repo_path: PathBuf,
+            _rel_path: String,
+            _cx: &mut App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_workspace(&self, _id_or_name: &str, _cx: &mut App) -> Result<(), String> {
+            Ok(())
+        }
+        fn list_workspaces(&self, _cx: &App) -> Vec<WorkspaceSummary> {
+            Vec::new()
+        }
+        fn execute_command(&self, command_id: &str, _cx: &mut App) {
+            self.executed.borrow_mut().push(command_id.to_owned());
+        }
+    }
+
+    struct TokenSpyPlugin {
+        id: &'static str,
+        fail_activate: bool,
+        captured_handle: Rc<RefCell<Option<PluginHandle>>>,
+    }
+    impl WorkbenchPlugin for TokenSpyPlugin {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> String {
+            self.id.to_owned()
+        }
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id,
+                display_name: self.id,
+                version: "1.0.0",
+                dependencies: &[],
+                activation: ActivationPolicy::Startup,
+                toggleable: true,
+            }
+        }
+        fn on_activate(
+            &self,
+            registrar: &mut ActivePluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            *self.captured_handle.borrow_mut() = Some(registrar.handle());
+            if self.fail_activate {
+                return Err(PluginError::ActivateFailed("fail".to_owned()));
+            }
+            Ok(())
+        }
+    }
+
+    let executed = Rc::new(RefCell::new(Vec::new()));
+    let ok_handle_slot = Rc::new(RefCell::new(None));
+    let fail_handle_slot = Rc::new(RefCell::new(None));
+    let mut host = PluginHost::new();
+    host.services()
+        .provide::<ShellNavigatorKey>(Rc::new(SharedShellNavigator(Rc::new(SpyNavigator {
+            executed: Rc::clone(&executed),
+        }))));
+    host.register(Rc::new(TokenSpyPlugin {
+        id: "p.token_ok",
+        fail_activate: false,
+        captured_handle: Rc::clone(&ok_handle_slot),
+    }));
+    host.register(Rc::new(TokenSpyPlugin {
+        id: "p.token_fail",
+        fail_activate: true,
+        captured_handle: Rc::clone(&fail_handle_slot),
+    }));
+
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+        let ok_handle = ok_handle_slot.borrow().clone().unwrap();
+        let fail_handle = fail_handle_slot.borrow().clone().unwrap();
+
+        assert!(ok_handle.is_active());
+        assert!(!fail_handle.is_active());
+
+        ok_handle.execute_command("p.token_ok.run", cx);
+        fail_handle.execute_command("p.token_fail.run", cx);
+        assert_eq!(*executed.borrow(), vec!["p.token_ok.run"]);
+
+        assert!(host.deactivate_plugin("p.token_ok", cx));
+        assert!(!ok_handle.is_active());
+        ok_handle.execute_command("p.token_ok.stale", cx);
+        assert_eq!(*executed.borrow(), vec!["p.token_ok.run"]);
     });
 }

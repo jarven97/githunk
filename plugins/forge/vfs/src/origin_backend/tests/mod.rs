@@ -667,4 +667,3 @@ fn multi_branch_history_merges_graphql_topologically_and_respects_solo_and_hide(
         assert_eq!(solo_subjects, vec!["feat tip", "base"]);
     });
 }
-

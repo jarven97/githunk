@@ -294,10 +294,18 @@ fn child_commands_for_ppids(parent_pids: &[u32]) -> Vec<String> {
     if parent_pids.is_empty() {
         return Vec::new();
     }
-    let Ok(output) = std::process::Command::new("ps")
-        .args(["-axo", "ppid=,stat=,comm="])
-        .output()
-    else {
+    let mut cmd = std::process::Command::new("ps");
+    cmd.args(["-axo", "ppid=,stat=,comm="]);
+    #[cfg(target_os = "macos")]
+    for name in [
+        "MallocStackLogging",
+        "MallocStackLoggingNoCompact",
+        "MallocStackLoggingLite",
+        "MallocStackLoggingDirectory",
+    ] {
+        cmd.env_remove(name);
+    }
+    let Ok(output) = cmd.output() else {
         return Vec::new();
     };
     if !output.status.success() {

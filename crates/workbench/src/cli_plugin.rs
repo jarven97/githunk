@@ -92,9 +92,7 @@ impl WorkbenchPlugin for GitCliPlugin {
         );
         registrar.register_cli_command(
             GIT_CLI_COMMANDS[2],
-            Rc::new(|inv, ctx, _window, cx| {
-                execute_log(&inv.args, &inv.cwd, ctx.nav.as_ref(), cx)
-            }),
+            Rc::new(|inv, ctx, _window, cx| execute_log(&inv.args, &inv.cwd, ctx.nav.as_ref(), cx)),
         );
         registrar.register_cli_command(
             GIT_CLI_COMMANDS[3],

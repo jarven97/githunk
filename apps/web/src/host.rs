@@ -2,12 +2,7 @@ use super::*;
 
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub(crate) fn is_safe_external_url(url: &str) -> bool {
-    if url.chars().any(char::is_control) {
-        return false;
-    }
-    let trimmed = url.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://")
+    !url.trim().chars().any(char::is_whitespace) && githunk_core::url_util::is_safe_http_url(url)
 }
 
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
@@ -266,33 +261,6 @@ pub fn strip_query_param(search: &str, key: &str) -> String {
 }
 
 pub(crate) fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        if bytes[i] == b'+' {
-            out.push(b' ');
-        } else {
-            out.push(bytes[i]);
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-pub(crate) fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    let normalized = input.replace('+', " ");
+    githunk_core::url_util::percent_decode(&normalized).unwrap_or(normalized)
 }

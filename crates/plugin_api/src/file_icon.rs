@@ -92,7 +92,7 @@ struct IconCacheKey {
 /// hot-path lookup cache.
 pub struct FileIconRegistry {
     providers: Vec<Rc<dyn FileIconProvider>>,
-    owners: HashMap<String, &'static str>,
+    owners: HashMap<String, (&'static str, bool)>,
     active_provider_id: Option<String>,
     cache: RefCell<HashMap<IconCacheKey, Option<ResolvedFileIcon>>>,
 }
@@ -138,21 +138,62 @@ impl FileIconRegistry {
         self.invalidate_cache();
     }
 
+    /// Registers a provider attributed to `owner` as a static contribution
+    /// (survives `on_deactivate` / runtime reclamation).
+    pub fn register_static_owned(
+        &mut self,
+        owner: &'static str,
+        provider: Rc<dyn FileIconProvider>,
+    ) {
+        let id = provider.id();
+        if let Some(&(existing_owner, _)) = self.owners.get(id)
+            && existing_owner != owner
+        {
+            log::warn!(
+                "plugin '{owner}' attempted to overwrite file icon provider '{id}' owned by '{existing_owner}'"
+            );
+            return;
+        }
+        self.register(provider);
+        self.owners.insert(id.to_owned(), (owner, false));
+    }
+
     /// Registers a provider attributed to `owner` so it can be removed when
     /// the owning plugin deactivates.
     pub fn register_owned(&mut self, owner: &'static str, provider: Rc<dyn FileIconProvider>) {
         let id = provider.id();
+        if let Some(&(existing_owner, _)) = self.owners.get(id)
+            && existing_owner != owner
+        {
+            log::warn!(
+                "plugin '{owner}' attempted to overwrite file icon provider '{id}' owned by '{existing_owner}'"
+            );
+            return;
+        }
         self.register(provider);
-        self.owners.insert(id.to_owned(), owner);
+        self.owners.insert(id.to_owned(), (owner, true));
     }
 
     /// Removes all providers owned by `owner`, invalidating the lookup cache
     /// and falling back `active_provider_id` to the first remaining provider.
     pub fn unregister_by_owner(&mut self, owner: &str) -> usize {
+        self.unregister_by_owner_filtered(owner, false)
+    }
+
+    /// Removes only runtime providers registered by `owner` (preserving static
+    /// `on_mount` icon providers).
+    pub fn unregister_runtime_by_owner(&mut self, owner: &str) -> usize {
+        self.unregister_by_owner_filtered(owner, true)
+    }
+
+    fn unregister_by_owner_filtered(&mut self, owner: &str, runtime_only: bool) -> usize {
         let mut removed = 0;
         self.providers.retain(|p| {
             let id = p.id();
-            let drop_it = self.owners.get(id).is_some_and(|o| *o == owner);
+            let drop_it = self
+                .owners
+                .get(id)
+                .is_some_and(|&(o, is_rt)| o == owner && (!runtime_only || is_rt));
             if drop_it {
                 self.owners.remove(id);
                 removed += 1;

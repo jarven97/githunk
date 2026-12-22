@@ -173,25 +173,7 @@ fn save_check(path: &Path, last_check: i64) {
 }
 
 pub fn default_check_path() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join(CHECK_FILE)
+    githunk_platform::default_app_data_dir().join(CHECK_FILE)
 }
 
 // -- global state --------------------------------------------------------------
@@ -776,6 +758,16 @@ pub fn set_test_release(cx: &mut App, version: &str, notes: &str) {
     });
     cx.global_mut::<UpdateState>().checked = true;
     cx.global_mut::<UpdateState>().error = None;
+    cx.refresh_windows();
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_test_up_to_date(cx: &mut App) {
+    ensure_initialized(cx);
+    let state = cx.global_mut::<UpdateState>();
+    state.release = None;
+    state.checked = true;
+    state.error = None;
     cx.refresh_windows();
 }
 

@@ -325,7 +325,7 @@ fn auto_refresh_background_fetches_parked_tabs_and_avoids_double_interval_skip(
     let pusher_a = std::env::temp_dir().join(format!("githunk-auto-fetch-pusher-{suffix}"));
     fs::create_dir_all(&remote_a).expect("create bare remote dir");
 
-    cli.run(&remote_a, &["init", "--bare"])
+    cli.run(&remote_a, &["init", "--bare", "-b", "main"])
         .expect("init bare remote");
     cli.run(
         &repo_a.path,

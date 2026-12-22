@@ -145,12 +145,8 @@ async fn main() -> Result<()> {
             raise_file_descriptor_headroom();
             let resolved_token =
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
-            let effective_allow_terminal = resolve_effective_allow_terminal(
-                read_only,
-                allow_terminal,
-                disable_terminal,
-                None,
-            );
+            let effective_allow_terminal =
+                resolve_effective_allow_terminal(read_only, allow_terminal, disable_terminal, None);
             let state = ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,

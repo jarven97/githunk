@@ -30,7 +30,8 @@ impl AppShell {
                 } else {
                     window.close_dialog(cx);
                 }
-                if !inline_overlay && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
+                if !inline_overlay && window.focused(cx).is_none() && !window.has_active_dialog(cx)
+                {
                     self.focus_handle.focus(window, cx);
                 }
                 cx.notify();

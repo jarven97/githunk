@@ -270,11 +270,34 @@ fn resolve_cli_path(path: &Path, cwd: &Path) -> PathBuf {
     std::fs::canonicalize(&joined).unwrap_or(joined)
 }
 
+#[cfg(target_os = "macos")]
+fn strip_inactive_malloc_stack_logging(cmd: &mut Command) {
+    for name in [
+        "MallocStackLogging",
+        "MallocStackLoggingNoCompact",
+        "MallocStackLoggingLite",
+        "MallocStackLoggingDirectory",
+    ] {
+        if let Ok(val) = std::env::var(name) {
+            let trimmed = val.trim();
+            if trimmed.is_empty()
+                || trimmed == "0"
+                || trimmed.eq_ignore_ascii_case("false")
+                || trimmed.eq_ignore_ascii_case("no")
+            {
+                cmd.env_remove(name);
+            }
+        }
+    }
+}
+
 /// Spawns the current executable in detached foreground mode so the invoking
 /// terminal returns immediately.
 pub(crate) fn spawn_detached_gui(paths: &[PathBuf], silent: bool) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
+    #[cfg(target_os = "macos")]
+    strip_inactive_malloc_stack_logging(&mut cmd);
     cmd.arg("--foreground")
         .env_remove(CLI_ENV_FLAG)
         .stdin(Stdio::null())
@@ -304,6 +327,8 @@ pub(crate) fn spawn_detached_gui(paths: &[PathBuf], silent: bool) -> std::io::Re
 pub(crate) fn spawn_detached_gui_for_command(invocation: &CliInvocation) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
+    #[cfg(target_os = "macos")]
+    strip_inactive_malloc_stack_logging(&mut cmd);
     cmd.arg("--foreground")
         .arg(&invocation.command)
         .args(&invocation.args)

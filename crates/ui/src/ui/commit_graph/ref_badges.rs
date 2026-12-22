@@ -689,6 +689,7 @@ pub(super) fn prepare_ref_slot(
     warning_color: gpui_kit::Hsla,
     search_query: &str,
     search_options: githunk_core::SearchOptions,
+    compiled_search: Option<&githunk_core::CompiledSearchQuery>,
     ref_highlight: Option<SearchHighlightStyle>,
     window: &mut gpui_kit::Window,
 ) -> Option<PreparedRefSlot> {
@@ -700,6 +701,7 @@ pub(super) fn prepare_ref_slot(
         warning_color,
         search_query,
         search_options,
+        compiled_search,
         ref_highlight,
         false,
         window,
@@ -715,6 +717,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     warning_color: gpui_kit::Hsla,
     search_query: &str,
     search_options: githunk_core::SearchOptions,
+    compiled_search: Option<&githunk_core::CompiledSearchQuery>,
     ref_highlight: Option<SearchHighlightStyle>,
     ghost: bool,
     window: &mut gpui_kit::Window,
@@ -836,11 +839,15 @@ pub(super) fn prepare_ref_slot_with_mode(
         extra_count_label.as_ref(),
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
-    let ref_ranges = if !search_query.is_empty() {
+    let ref_ranges = if search_query.is_empty() {
+        Vec::new()
+    } else if search_options.is_default() {
         githunk_core::search_match_ranges(&primary.label, search_query, search_options)
             .unwrap_or_default()
     } else {
-        Vec::new()
+        compiled_search
+            .map(|compiled| compiled.find_ranges(&primary.label))
+            .unwrap_or_default()
     };
     let mut label = fit_text_highlighted(
         &primary.label,

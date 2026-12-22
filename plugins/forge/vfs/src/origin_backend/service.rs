@@ -31,7 +31,7 @@ impl ForgeVirtualBackendService {
                     .any(|change| change.path.to_string_lossy() == file.path)
         }) {
             if let Some(cached) = self.cache.get_file_diff(&base_hex, &head_hex, &file.path) {
-                out.push(cached);
+                out.push((*cached).clone());
                 continue;
             }
 
@@ -283,7 +283,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         limit: usize,
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(Some(head), limit, &visibility).await })
+        Box::pin(async move {
+            self.load_history_inner(Some(head), limit, &visibility)
+                .await
+        })
     }
 
     fn load_history_page_with_visibility(
@@ -329,7 +332,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         limit: usize,
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(Some(head), limit, &visibility).await })
+        Box::pin(async move {
+            self.load_history_inner(Some(head), limit, &visibility)
+                .await
+        })
     }
 
     fn load_commit_files(
@@ -434,7 +440,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                 return Ok(Vec::new());
             }
             let entries = if let Some(cached) = self.cache.get_tree(&sha) {
-                cached
+                (*cached).clone()
             } else {
                 let fetched = self
                     .provider
@@ -482,7 +488,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                 }
                 None => {
                     if let Some(cached) = self.cache.get_blob(&sha, &path_str) {
-                        cached
+                        (*cached).clone()
                     } else {
                         let fetched = self
                             .provider
@@ -525,6 +531,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
 
     fn repo_has_remotes(&self, _context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
         Box::pin(async { Ok(true) })
+    }
+
+    fn evict_repo_cache(&self, _worktree: &Path, _common_dir: Option<&Path>) {
+        self.clear_repo_caches();
     }
 
     fn inspect_repo_badge_status(
@@ -696,7 +706,6 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move { self.fetch_all_inner().await })
     }
-
 
     fn fetch_remote(
         &self,

@@ -96,7 +96,7 @@ impl ActivityView {
             headers_done: 0,
             stats_done: 0,
         };
-        cx.notify();
+        self.notify_if_visible(cx);
 
         let view_weak = cx.weak_entity();
         // Defer reading host callbacks (`GitHunk`) to the spawned foreground task so
@@ -166,7 +166,7 @@ impl ActivityView {
                 if ready.is_empty() || view.aggregation.is_some() {
                     view.recompute_aggregation(cx);
                 }
-                cx.notify();
+                view.notify_if_visible(cx);
                 Some(ready)
             }) {
                 Ok(Some(ready)) => ready,
@@ -262,7 +262,7 @@ impl ActivityView {
                         headers_dirty = false;
                         last_recompute = Instant::now();
                     }
-                    cx.notify();
+                    view.notify_if_visible(cx);
                     true
                 });
                 if !matches!(should_continue, Ok(true)) {
@@ -303,7 +303,7 @@ impl ActivityView {
                     tasks.push((ctx.clone(), scan, precomputed_missing));
                 }
                 view.scan_progress.stats_done = skipped_done;
-                cx.notify();
+                view.notify_if_visible(cx);
                 Some(tasks)
             }) {
                 Ok(Some(inputs)) => inputs,
@@ -373,7 +373,7 @@ impl ActivityView {
                         stats_dirty = false;
                         last_stats_recompute = Instant::now();
                     }
-                    cx.notify();
+                    view.notify_if_visible(cx);
                     true
                 });
                 if !matches!(should_continue, Ok(true)) {
@@ -391,7 +391,7 @@ impl ActivityView {
                     if view.dimension == ActivityDimension::MonthlyReport {
                         view.load_monthly_reviews_async(cx);
                     }
-                    cx.notify();
+                    view.notify_if_visible(cx);
                 }
             });
         })
@@ -508,7 +508,7 @@ impl ActivityView {
                         dirty = false;
                         last_recompute = Instant::now();
                     }
-                    cx.notify();
+                    view.notify_if_visible(cx);
                     true
                 });
                 if !matches!(ok, Ok(true)) {
@@ -519,7 +519,7 @@ impl ActivityView {
                 let _ = view_weak.update(cx, |view, cx| {
                     if view.backfill_generation == backfill_gen {
                         view.recompute_aggregation(cx);
-                        cx.notify();
+                        view.notify_if_visible(cx);
                     }
                 });
             }
@@ -573,7 +573,7 @@ impl ActivityView {
                 view.monthly_reviews = records;
                 view.monthly_reviews_loaded_for = Some((start_date, end_date));
                 view.recompute_aggregation_async(false, false, cx);
-                cx.notify();
+                view.notify_if_visible(cx);
             });
         })
         .detach();
@@ -593,7 +593,7 @@ impl ActivityView {
         let agg_gen = self.aggregation_generation;
         if show_skeleton {
             self.aggregation_loading = true;
-            cx.notify();
+            self.notify_if_visible(cx);
         }
 
         let ready = self.ready_repos();
@@ -786,7 +786,7 @@ impl ActivityView {
                     view.day_details.clear();
                     view.day_detail_loading = false;
                 }
-                cx.notify();
+                view.notify_if_visible(cx);
             });
         })
         .detach();
@@ -902,7 +902,7 @@ impl ActivityView {
                 }
                 view.day_detail_loading = false;
                 view.day_details = details;
-                cx.notify();
+                view.notify_if_visible(cx);
             });
         })
         .detach();

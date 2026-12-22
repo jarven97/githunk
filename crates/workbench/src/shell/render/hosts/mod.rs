@@ -554,10 +554,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
-    fn branch_context_menu_items(
-        &self,
-        cx: &App,
-    ) -> Vec<githunk_plugin_api::UiItemContribution> {
+    fn branch_context_menu_items(&self, cx: &App) -> Vec<githunk_plugin_api::UiItemContribution> {
         self.app
             .upgrade()
             .map(|app| {

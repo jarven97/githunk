@@ -194,7 +194,10 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         };
         let app = self.app.clone();
         cx.defer(move |cx| {
-            if let Some(win) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         app.set_log_panel_open(true, window, cx);
@@ -208,7 +211,10 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
     fn toggle_terminal(&self, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
-            if let Some(win) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         if app.is_active_log_panel_open()
@@ -228,12 +234,32 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
     fn new_terminal_session(&self, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
-            if let Some(win) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         app.set_log_panel_open(true, window, cx);
                         app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
                         app.add_terminal_session(window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn execute_command(&self, command_id: &str, cx: &mut App) {
+        let app = self.app.clone();
+        let command_id = command_id.to_owned();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.execute_plugin_command(&command_id, window, cx);
                     });
                 });
             }

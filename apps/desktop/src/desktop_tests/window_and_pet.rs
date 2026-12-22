@@ -414,4 +414,3 @@ fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
     });
     cx.update(|window, cx| window.render_frame(cx));
 }
-

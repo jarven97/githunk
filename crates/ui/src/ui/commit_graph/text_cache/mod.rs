@@ -63,6 +63,16 @@ pub(super) struct CachedWipLabel {
     pub(super) fitted: FittedText,
 }
 
+pub(super) struct CachedHoveredSubject {
+    pub(super) commit_index: usize,
+    pub(super) link_start: usize,
+    pub(super) link_end: usize,
+    pub(super) width_bits: u32,
+    pub(super) selected: bool,
+    pub(super) is_search_match: bool,
+    pub(super) fitted: FittedText,
+}
+
 pub(super) struct CommitTextCache {
     pub(super) history: Option<Arc<githunk_core::CommitHistory>>,
     pub(super) epoch: Option<CommitTextEpoch>,
@@ -70,9 +80,11 @@ pub(super) struct CommitTextCache {
     pub(super) branch_owners: Vec<Option<usize>>,
     pub(super) ghost_refs: LruCache<usize, Rc<PreparedRefSlot>>,
     pub(super) wip_label: Option<CachedWipLabel>,
+    pub(super) hovered_subject: Option<CachedHoveredSubject>,
     pub(super) author_initials: LruCache<AuthorInitialKey, gpui_kit::ShapedLine>,
     pub(super) related_chain_key: Option<(usize, usize, [u8; 20])>,
     pub(super) related_chain: Option<Rc<RelatedCommitChain>>,
+    pub(super) compiled_search: Option<Rc<githunk_core::CompiledSearchQuery>>,
 }
 
 impl Default for CommitTextCache {
@@ -88,11 +100,13 @@ impl Default for CommitTextCache {
                 NonZeroUsize::new(64).expect("nonzero ghost ref cache capacity"),
             ),
             wip_label: None,
+            hovered_subject: None,
             author_initials: LruCache::new(
                 NonZeroUsize::new(128).expect("nonzero author initials cache capacity"),
             ),
             related_chain_key: None,
             related_chain: None,
+            compiled_search: None,
         }
     }
 }
@@ -106,9 +120,11 @@ impl CommitTextCache {
         self.branch_owners.shrink_to_fit();
         self.ghost_refs.clear();
         self.wip_label = None;
+        self.hovered_subject = None;
         self.author_initials.clear();
         self.related_chain_key = None;
         self.related_chain = None;
+        self.compiled_search = None;
     }
 
     pub(super) fn get_or_compute_related_chain(
@@ -197,6 +213,21 @@ impl CommitTextCache {
         {
             return;
         }
+        let search_changed = self.epoch.as_ref().is_none_or(|current| {
+            &current.search_query != search_query || current.search_options != search_options
+        });
+        if search_changed {
+            self.compiled_search = if !search_query.trim().is_empty()
+                && !search_options.is_default()
+            {
+                githunk_core::CompiledSearchQuery::compile(search_query.as_ref(), search_options)
+                    .ok()
+                    .flatten()
+                    .map(Rc::new)
+            } else {
+                None
+            };
+        }
         self.history = Some(Arc::clone(commits));
         self.epoch = Some(CommitTextEpoch {
             column_widths_bits,
@@ -246,6 +277,7 @@ impl CommitTextCache {
             colors.warning.opacity(0.85),
             "",
             githunk_core::SearchOptions::default(),
+            None,
             None,
             true,
             window,
@@ -341,6 +373,7 @@ impl CommitTextCache {
             is_dimmed,
             search_query,
             search_options,
+            self.compiled_search.as_deref(),
             on_decorate_text,
             window,
             cx,
@@ -555,7 +588,7 @@ impl CommitTextCacheHandle {
         &self,
         commit_index: usize,
         x_in_col: gpui_kit::Pixels,
-    ) -> Option<String> {
+    ) -> Option<SubjectLinkSpan> {
         let cache = self.0.borrow();
         for (key, prepared) in cache.rows.iter() {
             if key.index != commit_index {
@@ -566,7 +599,7 @@ impl CommitTextCacheHandle {
                 .iter()
                 .find(|span| x_in_col >= span.x_start && x_in_col <= span.x_end)
             {
-                return Some(span.url.clone());
+                return Some(span.clone());
             }
             break;
         }

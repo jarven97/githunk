@@ -381,6 +381,7 @@ pub(crate) fn paint_history(
     selected: &SelectedCommits,
     hovered_wip: bool,
     hovered: Option<HoveredCommit>,
+    hovered_subject_link: Option<&HoveredSubjectLink>,
     comparison_pair: Option<githunk_core::CommitPair>,
     search_match: Option<[u8; 20]>,
     search_query: &SharedString,
@@ -870,8 +871,56 @@ pub(crate) fn paint_history(
             }
         }
         if let Some(details_left) = details_left {
+            let hovered_subject = hovered_subject_link
+                .filter(|link| link.commit_index == index)
+                .map(|link| {
+                    let width_bits = f32::from(column_text_width(
+                        column_widths,
+                        CommitGraphColumn::Description,
+                        rem_size,
+                    ))
+                    .to_bits();
+                    let cache_hit = text_cache.hovered_subject.as_ref().is_some_and(|c| {
+                        c.commit_index == index
+                            && c.link_start == link.range.start
+                            && c.link_end == link.range.end
+                            && c.width_bits == width_bits
+                            && c.selected == visuals.is_selected
+                            && c.is_search_match == visuals.is_search_match
+                    });
+                    if !cache_hit {
+                        let fitted = fit_hovered_subject_text(
+                            &commits.commits[index],
+                            column_widths,
+                            rem_size,
+                            colors,
+                            visuals.is_selected,
+                            visuals.is_search_match,
+                            visuals.opacity,
+                            search_query.as_ref(),
+                            search_options,
+                            text_cache.compiled_search.as_deref(),
+                            &link.range,
+                            window,
+                        );
+                        text_cache.hovered_subject = Some(CachedHoveredSubject {
+                            commit_index: index,
+                            link_start: link.range.start,
+                            link_end: link.range.end,
+                            width_bits,
+                            selected: visuals.is_selected,
+                            is_search_match: visuals.is_search_match,
+                            fitted,
+                        });
+                    }
+                    &text_cache
+                        .hovered_subject
+                        .as_ref()
+                        .expect("hovered subject just populated")
+                        .fitted
+                });
             paint_text(
-                &text.subject,
+                hovered_subject.unwrap_or(&text.subject),
                 point(details_left, row_bounds.origin.y),
                 row_height,
                 clip_top,

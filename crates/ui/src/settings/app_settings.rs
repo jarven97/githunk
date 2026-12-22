@@ -146,7 +146,6 @@ pub enum TabBarDisplayMode {
     Flat,
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindowBounds {
     pub x: f32,
@@ -470,27 +469,7 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 }
 
 pub fn default_path() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_family = "wasm")]
-    let base = PathBuf::from(".");
-    base.join(FILE_NAME)
+    githunk_platform::default_app_data_dir().join(FILE_NAME)
 }
 
 pub const DEFAULT_AUTO_REFRESH_INTERVAL_SECS: u32 = 300;

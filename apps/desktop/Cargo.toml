@@ -73,7 +73,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAp
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSGeometry"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-getrandom = "0.3"
+getrandom.workspace = true
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 embed-resource = "3"

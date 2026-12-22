@@ -109,7 +109,7 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         }),
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings_store.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -426,12 +426,15 @@ fn forge_plugin_query_commands_and_sidebar_view_visibility() {
         active_repo: Some(ActiveRepoInfo {
             origin: githunk_core::RepoOrigin::Local,
             worktree_path: PathBuf::from("/tmp/local-only"),
-            remotes: vec![("origin".into(), format!("{scheme}://not-forge.invalid/foo/bar.git"))],
+            remotes: vec![(
+                "origin".into(),
+                format!("{scheme}://not-forge.invalid/foo/bar.git"),
+            )],
             head_branch: Some("main".into()),
         }),
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings_store.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -448,7 +451,7 @@ fn forge_plugin_query_commands_and_sidebar_view_visibility() {
         }),
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings_store.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -466,5 +469,9 @@ fn forge_plugin_query_commands_and_sidebar_view_visibility() {
         assert!(cmds[0].label.contains("org/repo"));
     }
 
-    assert!(plugin.query_commands("> pull request", &non_forge_ctx).is_empty());
+    assert!(
+        plugin
+            .query_commands("> pull request", &non_forge_ctx)
+            .is_empty()
+    );
 }

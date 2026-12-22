@@ -105,32 +105,33 @@ impl AppShell {
         for (page_id, view) in self.plugins.settings_page_header_views() {
             let app = app_entity.clone();
             let plugin_id = view.plugin_id;
-            let render = view.render;
             plugin_settings_page_headers
                 .entry(page_id.to_owned())
                 .or_default()
-                .push(std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-                    let entity = app.upgrade()?;
-                    let (active_repo, host, router, services, settings) = {
-                        let shell = entity.read(cx);
-                        (
-                            shell.active_repo_info(cx),
-                            Arc::clone(&shell.host),
-                            std::rc::Rc::clone(&shell.services.router),
-                            std::rc::Rc::clone(shell.plugins.services()),
-                            shell.plugins.settings_store().read_view(plugin_id),
-                        )
-                    };
-                    let read_ctx = crate::plugin::PluginReadContext {
-                        active_repo,
-                        host: &host,
-                        router: &router,
-                        services: &services,
-                        settings,
-                        menu_context: Default::default(),
-                    };
-                    Some((render)(&read_ctx, window, cx))
-                }));
+                .push(std::rc::Rc::new(
+                    move |window: &mut Window, cx: &mut App| {
+                        let entity = app.upgrade()?;
+                        let (active_repo, host, router, services, settings) = {
+                            let shell = entity.read(cx);
+                            (
+                                shell.active_repo_info(cx),
+                                Arc::clone(&shell.host),
+                                std::rc::Rc::clone(&shell.services.router),
+                                shell.plugins.services().read_view(),
+                                shell.plugins.settings_store().read_view(plugin_id),
+                            )
+                        };
+                        let read_ctx = crate::plugin::PluginReadContext {
+                            active_repo,
+                            host: &host,
+                            router: &router,
+                            services,
+                            settings,
+                            menu_context: Default::default(),
+                        };
+                        Some(view.render_isolated(&read_ctx, window, cx))
+                    },
+                ));
         }
         let plugins_list: Vec<ui::PluginManagerItemProps> = self
             .plugins

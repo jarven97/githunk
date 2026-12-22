@@ -11,6 +11,8 @@ use crate::cli_runner::GitCli;
 use crate::commit_store::CommitInfo;
 use crate::context::RepoContext;
 
+const MAX_COMMIT_PATCH_BYTES: usize = 16 * 1024 * 1024;
+
 pub fn load_commit_patch(
     context: &RepoContext,
     cli: &GitCli,
@@ -18,11 +20,25 @@ pub fn load_commit_patch(
     kind: CommitPatchKind,
 ) -> Result<String, CommitActionError> {
     let oid = crate::commit_store::oid_hex(&oid);
-    let args: &[&str] = match kind {
-        CommitPatchKind::FormatPatch => &["format-patch", "-1", "--stdout", &oid],
-        CommitPatchKind::ParentDiff => &["show", "--format=", "--binary", &oid],
+    let args: Vec<&str> = match kind {
+        CommitPatchKind::FormatPatch => {
+            let mut v = vec!["format-patch", "-1", "--stdout"];
+            if cli.is_restricted() {
+                v.extend(["--no-ext-diff", "--no-textconv"]);
+            }
+            v.push(&oid);
+            v
+        }
+        CommitPatchKind::ParentDiff => {
+            let mut v = vec!["show", "--format=", "--binary"];
+            if cli.is_restricted() {
+                v.extend(["--no-ext-diff", "--no-textconv"]);
+            }
+            v.push(&oid);
+            v
+        }
     };
-    let output = cli.output(&context.work_dir, args, None)?;
+    let output = cli.output_capped(&context.work_dir, &args, None, MAX_COMMIT_PATCH_BYTES)?;
     std::str::from_utf8(&output.stdout)
         .map(str::to_owned)
         .map_err(|_| CommitActionError::InvalidPatch)

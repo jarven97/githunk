@@ -20,7 +20,7 @@ pub enum KeybindingContext {
     SidebarFocus,
 }
 
-/// Declarative keybinding specification attached to a registered command.
+/// Declarative keybinding specification attached to a shortcut or command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeybindingSpec {
     /// Keystroke sequence in GPUI syntax (e.g. `"cmd-shift-p"`, `"ctrl-`"`).
@@ -53,17 +53,15 @@ impl KeybindingSpec {
 }
 
 /// Compile-time strongly-typed marker for a command ID.
-///
-/// Defining a zero-sized marker type per command eliminates string-literal
-/// typos when registering, referencing, or dispatching commands from Rust code,
-/// while serializing to [`Self::ID`] at the Command Palette / `keymap.json`
-/// boundary.
 pub trait CommandMarker: 'static {
     const ID: &'static str;
 }
 
 /// Customizable keyboard shortcut contributed by a plugin and displayed in the
 /// native Shortcuts settings page grouped by [`Self::category`].
+///
+/// `plugin_id` is populated automatically by `PluginRegistrar::register_shortcut`
+/// and `ActivePluginRegistrar::register_shortcut`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginShortcutSpec {
     pub plugin_id: &'static str,
@@ -75,13 +73,9 @@ pub struct PluginShortcutSpec {
 }
 
 impl PluginShortcutSpec {
-    pub fn for_marker<M: CommandMarker>(
-        plugin_id: &'static str,
-        category: LocalizedText,
-        label: LocalizedText,
-    ) -> Self {
+    pub fn for_marker<M: CommandMarker>(category: LocalizedText, label: LocalizedText) -> Self {
         Self {
-            plugin_id,
+            plugin_id: "",
             command_id: M::ID.to_owned(),
             category,
             label,
@@ -102,8 +96,8 @@ impl PluginShortcutSpec {
     }
 }
 
-/// Unified command descriptor registered statically or emitted dynamically by
-/// plugins for both Command Palette and Keymap Engine consumption.
+/// Unified command descriptor emitted by [`CommandProvider`]s for Command
+/// Palette consumption.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
     pub id: String,
@@ -123,8 +117,6 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
-    /// Constructs a [`CommandSpec`] whose ID is guaranteed at compile time to
-    /// match the strongly-typed [`CommandMarker`] `M`.
     pub fn for_marker<M: CommandMarker>(
         category: impl Into<String>,
         label: impl Into<String>,
@@ -133,8 +125,6 @@ impl CommandSpec {
         Self::dynamic(M::ID, category, label, icon)
     }
 
-    /// Constructs a [`CommandSpec`] with a runtime-generated command ID (for
-    /// example, dynamic query-dependent command palette entries).
     pub fn dynamic(
         id: impl Into<String>,
         category: impl Into<String>,
@@ -261,12 +251,16 @@ pub type ViewRenderFn = Rc<dyn Fn(&PluginReadContext<'_>, &mut Window, &mut App)
 pub type ViewVisibilityFn = Rc<dyn Fn(&PluginReadContext<'_>) -> bool>;
 
 /// Full GPUI view contribution registered into a [`ViewSlot`].
+///
+/// `plugin_id` is populated automatically by `PluginRegistrar::register_view`
+/// and `ActivePluginRegistrar::register_view`.
 #[derive(Clone)]
 pub struct ViewContribution {
     pub id: &'static str,
     pub plugin_id: &'static str,
     pub slot: ViewSlot,
     pub title: String,
+    pub localized_title: Option<LocalizedText>,
     pub icon: IconName,
     pub order: i32,
     pub render: ViewRenderFn,
@@ -274,6 +268,58 @@ pub struct ViewContribution {
 }
 
 impl ViewContribution {
+    pub fn new(
+        id: &'static str,
+        slot: ViewSlot,
+        title: impl Into<String>,
+        icon: IconName,
+        render: ViewRenderFn,
+    ) -> Self {
+        Self {
+            id,
+            plugin_id: "",
+            slot,
+            title: title.into(),
+            localized_title: None,
+            icon,
+            order: 0,
+            render,
+            is_visible: None,
+        }
+    }
+
+    pub fn with_localized_title(mut self, title: LocalizedText) -> Self {
+        self.localized_title = Some(title);
+        self
+    }
+
+    pub fn resolved_title<'a>(&'a self, locale: &str) -> &'a str {
+        if let Some(localized) = &self.localized_title {
+            localized.resolve(locale)
+        } else {
+            &self.title
+        }
+    }
+
+    pub fn render_isolated(
+        &self,
+        ctx: &PluginReadContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        use gpui_kit::IntoElement as _;
+
+        crate::host::run_isolated(self.plugin_id, "view.render", || {
+            (self.render)(ctx, window, cx)
+        })
+        .unwrap_or_else(|_| gpui_kit::div().into_any_element())
+    }
+
+    pub fn with_order(mut self, order: i32) -> Self {
+        self.order = order;
+        self
+    }
+
     pub fn with_visibility(
         mut self,
         predicate: impl Fn(&PluginReadContext<'_>) -> bool + 'static,
@@ -283,19 +329,27 @@ impl ViewContribution {
     }
 }
 
-/// Callback executing a registered command ID in O(1) dispatch time.
-pub type CommandHandler = Rc<dyn Fn(PluginContext, &mut Window, &mut App)>;
+/// Unified 1-to-many command extension point implemented by plugins to both
+/// expose commands (static, context-dependent, or live-query) and execute them.
+///
+/// Registered via `PluginRegistrar::register_command_provider` (static,
+/// survives disable) or `ActivePluginRegistrar::register_command_provider`
+/// (runtime, automatically reclaimed on deactivate).
+pub trait CommandProvider: 'static {
+    /// Commands shown in the Command Palette for the current read context.
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        Vec::new()
+    }
 
-/// Callback synthesizing context-dependent [`CommandSpec`]s for the Command Palette.
-pub type DynamicCommandsFn = Rc<dyn Fn(&PluginReadContext<'_>) -> Vec<CommandSpec>>;
+    /// Live query-matched commands synthesized from the user's Command Palette
+    /// input (for example, pasting a remote repository URL).
+    fn query_commands(&self, _query: &str, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        Vec::new()
+    }
 
-/// Optional 1-to-many extension trait for plugins that synthesize dynamic
-/// Command Palette entries in response to the user's live query string (e.g.
-/// pasting a GitHub/GitLab URL) and optionally execute them directly.
-pub trait QueryCommandProvider: 'static {
-    fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec>;
-
-    fn execute_query_command(
+    /// Executes `command_id` (from Command Palette, keybindings, [`UiSlot`],
+    /// or context menus). Returns `true` if handled.
+    fn execute(
         &self,
         _command_id: &str,
         _ctx: PluginContext,
@@ -306,40 +360,21 @@ pub trait QueryCommandProvider: 'static {
     }
 }
 
-struct CommandSpecEntry {
-    owner: Option<&'static str>,
-    is_runtime: bool,
-    spec: CommandSpec,
+#[derive(Default)]
+struct PluginCommandProviders {
+    static_provider: Option<Rc<dyn CommandProvider>>,
+    runtime_provider: Option<Rc<dyn CommandProvider>>,
 }
 
-struct CommandHandlerEntry {
-    owner: &'static str,
-    is_runtime: bool,
-    handler: CommandHandler,
-}
-
-struct DynamicCommandsEntry {
-    owner: &'static str,
-    is_runtime: bool,
-    provider: DynamicCommandsFn,
-}
-
-struct QueryProviderEntry {
-    owner: &'static str,
-    is_runtime: bool,
-    provider: Rc<dyn QueryCommandProvider>,
-}
-
-/// Host-provided 1-to-many command registry unifying static commands, dynamic
-/// command providers, O(1) command handlers, and live query-command providers.
+/// Host-provided 1-to-many command registry backed by O(1) `plugin_id` and
+/// `command_id -> owner` indices.
 ///
 /// Exposed through [`crate::ServiceRegistry`] via [`CommandServiceKey`].
 #[derive(Default)]
 pub struct CommandRegistry {
-    commands: RefCell<Vec<CommandSpecEntry>>,
-    handlers: RefCell<HashMap<String, CommandHandlerEntry>>,
-    dynamic_providers: RefCell<Vec<DynamicCommandsEntry>>,
-    query_providers: RefCell<Vec<QueryProviderEntry>>,
+    providers_by_plugin: RefCell<HashMap<&'static str, PluginCommandProviders>>,
+    plugin_order: RefCell<Vec<&'static str>>,
+    owner_by_command_id: RefCell<HashMap<String, &'static str>>,
 }
 
 /// Compatibility alias pointing at [`CommandRegistry`].
@@ -350,237 +385,283 @@ impl CommandRegistry {
         Self::default()
     }
 
-    pub fn register(&self, spec: CommandSpec) {
-        self.insert_spec(spec, None, false);
-    }
-
-    /// Registers a static command spec attributed to `owner` (survives disable
-    /// so wake-up commands and `ActivationPolicy::OnCommand` remain available).
-    pub fn register_owned(&self, owner: &'static str, spec: CommandSpec) {
-        self.insert_spec(spec, Some(owner), false);
-    }
-
-    /// Registers a runtime command spec attributed to `owner` (automatically
-    /// reclaimed on deactivate).
-    pub fn register_runtime(&self, owner: &'static str, spec: CommandSpec) {
-        self.insert_spec(spec, Some(owner), true);
-    }
-
-    fn insert_spec(&self, spec: CommandSpec, owner: Option<&'static str>, is_runtime: bool) {
-        let mut commands = self.commands.borrow_mut();
-        if let Some(existing) = commands.iter_mut().find(|e| e.spec.id == spec.id) {
-            existing.owner = owner;
-            existing.is_runtime = is_runtime;
-            existing.spec = spec;
-        } else {
-            commands.push(CommandSpecEntry {
-                owner,
-                is_runtime,
-                spec,
-            });
+    /// Registers a static [`CommandProvider`] attributed to `owner` (survives
+    /// disable so wake-up commands and `ActivationPolicy::OnCommand` remain available).
+    pub(crate) fn register_static_provider(
+        &self,
+        owner: &'static str,
+        provider: Rc<dyn CommandProvider>,
+    ) {
+        let mut map = self.providers_by_plugin.borrow_mut();
+        if !map.contains_key(owner) {
+            self.plugin_order.borrow_mut().push(owner);
         }
+        map.entry(owner).or_default().static_provider = Some(provider);
     }
 
-    /// Registers a static O(1) command handler (survives disable, e.g. wake commands).
-    pub fn register_handler(
+    /// Registers a runtime [`CommandProvider`] attributed to `owner`
+    /// (automatically reclaimed on deactivate or failed activation).
+    pub(crate) fn register_runtime_provider(
         &self,
         owner: &'static str,
-        command_id: impl Into<String>,
-        handler: CommandHandler,
+        provider: Rc<dyn CommandProvider>,
     ) {
-        self.handlers.borrow_mut().insert(
-            command_id.into(),
-            CommandHandlerEntry {
-                owner,
-                is_runtime: false,
-                handler,
-            },
-        );
-    }
-
-    /// Registers a runtime O(1) command handler (reclaimed on deactivate).
-    pub fn register_runtime_handler(
-        &self,
-        owner: &'static str,
-        command_id: impl Into<String>,
-        handler: CommandHandler,
-    ) {
-        self.handlers.borrow_mut().insert(
-            command_id.into(),
-            CommandHandlerEntry {
-                owner,
-                is_runtime: true,
-                handler,
-            },
-        );
-    }
-
-    /// Registers a static dynamic-commands provider (survives disable).
-    pub fn register_dynamic_provider(&self, owner: &'static str, provider: DynamicCommandsFn) {
-        self.dynamic_providers
-            .borrow_mut()
-            .push(DynamicCommandsEntry {
-                owner,
-                is_runtime: false,
-                provider,
-            });
-    }
-
-    /// Registers a runtime dynamic-commands provider (reclaimed on deactivate).
-    pub fn register_runtime_dynamic_provider(
-        &self,
-        owner: &'static str,
-        provider: DynamicCommandsFn,
-    ) {
-        self.dynamic_providers
-            .borrow_mut()
-            .push(DynamicCommandsEntry {
-                owner,
-                is_runtime: true,
-                provider,
-            });
-    }
-
-    /// Registers a runtime [`QueryCommandProvider`] (reclaimed on deactivate).
-    pub fn register_query_provider(
-        &self,
-        owner: &'static str,
-        provider: Rc<dyn QueryCommandProvider>,
-    ) {
-        let mut providers = self.query_providers.borrow_mut();
-        if let Some(existing) = providers.iter_mut().find(|e| e.owner == owner) {
-            existing.is_runtime = true;
-            existing.provider = provider;
-        } else {
-            providers.push(QueryProviderEntry {
-                owner,
-                is_runtime: true,
-                provider,
-            });
+        let mut map = self.providers_by_plugin.borrow_mut();
+        if !map.contains_key(owner) {
+            self.plugin_order.borrow_mut().push(owner);
         }
+        map.entry(owner).or_default().runtime_provider = Some(provider);
     }
 
-    /// Removes all runtime specs, handlers, dynamic providers, and query
-    /// providers owned by `owner`, returning how many command specs were dropped.
-    pub fn remove_runtime_by_owner(&self, owner: &str) -> usize {
-        let mut commands = self.commands.borrow_mut();
-        let before = commands.len();
-        commands.retain(|e| !(e.owner == Some(owner) && e.is_runtime));
-        let removed_specs = before - commands.len();
-        drop(commands);
-
-        self.handlers
+    /// Removes the runtime [`CommandProvider`] owned by `owner` and invalidates
+    /// cached command-ID routing entries attributed to `owner`.
+    pub(crate) fn remove_runtime_by_owner(&self, owner: &str) -> bool {
+        let removed = self
+            .providers_by_plugin
             .borrow_mut()
-            .retain(|_, e| !(e.owner == owner && e.is_runtime));
-        self.dynamic_providers
+            .get_mut(owner)
+            .and_then(|slot| slot.runtime_provider.take())
+            .is_some();
+        self.owner_by_command_id
             .borrow_mut()
-            .retain(|e| !(e.owner == owner && e.is_runtime));
-        self.query_providers
+            .retain(|_, cached_owner| *cached_owner != owner);
+        removed
+    }
+
+    /// Removes both static and runtime [`CommandProvider`]s owned by `owner`.
+    pub(crate) fn remove_all_by_owner(&self, owner: &str) -> bool {
+        let removed = self
+            .providers_by_plugin
             .borrow_mut()
-            .retain(|e| !(e.owner == owner && e.is_runtime));
-        removed_specs
+            .remove(owner)
+            .is_some();
+        if removed {
+            self.plugin_order.borrow_mut().retain(|&id| id != owner);
+            self.owner_by_command_id
+                .borrow_mut()
+                .retain(|_, cached_owner| *cached_owner != owner);
+        }
+        removed
     }
 
-    pub fn get(&self, id: &str) -> Option<CommandSpec> {
-        self.commands
+    /// Returns `true` if `owner` has a registered static or runtime provider.
+    pub fn has_provider(&self, owner: &str) -> bool {
+        self.providers_by_plugin
             .borrow()
-            .iter()
-            .find(|e| e.spec.id == id)
-            .map(|e| e.spec.clone())
+            .get(owner)
+            .is_some_and(|p| p.static_provider.is_some() || p.runtime_provider.is_some())
     }
 
-    pub fn all(&self) -> Vec<CommandSpec> {
-        self.commands
-            .borrow()
-            .iter()
-            .map(|e| e.spec.clone())
-            .collect()
+    /// Returns `true` if `command_id` is currently cached in the O(1) owner index.
+    pub fn cached_owner(&self, command_id: &str) -> Option<&'static str> {
+        self.owner_by_command_id.borrow().get(command_id).copied()
     }
 
-    pub fn keybindings(&self) -> Vec<(String, KeybindingSpec)> {
-        self.commands
-            .borrow()
+    fn snapshot_providers(&self) -> Vec<(&'static str, PluginCommandProviders)> {
+        let order = self.plugin_order.borrow();
+        let map = self.providers_by_plugin.borrow();
+        order
             .iter()
-            .filter_map(|e| {
-                e.spec
-                    .default_keybinding
-                    .as_ref()
-                    .map(|kb| (e.spec.id.clone(), kb.clone()))
+            .filter_map(|&owner| {
+                let entry = map.get(owner)?;
+                Some((
+                    owner,
+                    PluginCommandProviders {
+                        static_provider: entry.static_provider.as_ref().map(Rc::clone),
+                        runtime_provider: entry.runtime_provider.as_ref().map(Rc::clone),
+                    },
+                ))
             })
             .collect()
     }
 
-    /// Collects static/runtime registered commands merged with all dynamic
-    /// command providers (dynamic specs override static specs with the same ID).
+    /// Collects commands across all registered [`CommandProvider`]s whose owner
+    /// passes `is_owner_callable(owner, is_runtime)`, automatically populating
+    /// the O(1) `command_id -> owner` routing index.
     pub fn collect_commands(
         &self,
         ctx: &PluginReadContext<'_>,
         settings_store: &Rc<PluginSettingsStore>,
         is_owner_callable: impl Fn(&str, bool) -> bool,
     ) -> Vec<CommandSpec> {
-        let mut out: Vec<CommandSpec> = self
-            .commands
-            .borrow()
-            .iter()
-            .filter(|e| match e.owner {
-                Some(owner) => is_owner_callable(owner, e.is_runtime),
-                None => true,
-            })
-            .map(|e| e.spec.clone())
-            .collect();
-        let mut index_by_id: HashMap<String, usize> = out
-            .iter()
-            .enumerate()
-            .map(|(idx, c)| (c.id.clone(), idx))
-            .collect();
-        let providers: Vec<(&'static str, bool, DynamicCommandsFn)> = self
-            .dynamic_providers
-            .borrow()
-            .iter()
-            .map(|e| (e.owner, e.is_runtime, Rc::clone(&e.provider)))
-            .collect();
-        for (owner, is_runtime, provider) in providers {
-            if !is_owner_callable(owner, is_runtime) {
-                continue;
-            }
+        let snapshot = self.snapshot_providers();
+        let mut out: Vec<CommandSpec> = Vec::new();
+        let mut index_by_id: HashMap<String, usize> = HashMap::new();
+        let mut new_owner_links: Vec<(String, &'static str)> = Vec::new();
+
+        for (owner, entry) in snapshot {
             let scoped_ctx = ctx.with_settings(settings_store.read_view(owner));
-            for cmd in provider(&scoped_ctx) {
-                if let Some(&idx) = index_by_id.get(&cmd.id) {
-                    out[idx] = cmd;
-                } else {
-                    let idx = out.len();
-                    index_by_id.insert(cmd.id.clone(), idx);
-                    out.push(cmd);
+            if let Some(provider) = entry.static_provider
+                && is_owner_callable(owner, false)
+            {
+                for cmd in std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    provider.commands(&scoped_ctx)
+                }))
+                .unwrap_or_else(|payload| {
+                    log::error!(
+                        "plugin '{owner}' panicked during CommandProvider::commands: {}",
+                        panic_message(payload)
+                    );
+                    Vec::new()
+                }) {
+                    new_owner_links.push((cmd.id.clone(), owner));
+                    if let Some(&idx) = index_by_id.get(&cmd.id) {
+                        out[idx] = cmd;
+                    } else {
+                        let idx = out.len();
+                        index_by_id.insert(cmd.id.clone(), idx);
+                        out.push(cmd);
+                    }
                 }
             }
+            if let Some(provider) = entry.runtime_provider
+                && is_owner_callable(owner, true)
+            {
+                for cmd in std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    provider.commands(&scoped_ctx)
+                }))
+                .unwrap_or_else(|payload| {
+                    log::error!(
+                        "plugin '{owner}' panicked during CommandProvider::commands: {}",
+                        panic_message(payload)
+                    );
+                    Vec::new()
+                }) {
+                    new_owner_links.push((cmd.id.clone(), owner));
+                    if let Some(&idx) = index_by_id.get(&cmd.id) {
+                        out[idx] = cmd;
+                    } else {
+                        let idx = out.len();
+                        index_by_id.insert(cmd.id.clone(), idx);
+                        out.push(cmd);
+                    }
+                }
+            }
+        }
+
+        let mut owner_index = self.owner_by_command_id.borrow_mut();
+        for (id, owner) in new_owner_links {
+            owner_index.insert(id, owner);
         }
         out
     }
 
-    /// Collects dynamic query-matched commands across all registered
-    /// [`QueryCommandProvider`]s.
+    /// Collects live query-matched commands across all callable
+    /// [`CommandProvider`]s, caching each emitted `command_id -> owner` for O(1)
+    /// subsequent execution.
     pub fn collect_query_commands(
         &self,
         query: &str,
         ctx: &PluginReadContext<'_>,
         settings_store: &Rc<PluginSettingsStore>,
+        is_owner_callable: impl Fn(&str, bool) -> bool,
     ) -> Vec<CommandSpec> {
-        let providers: Vec<(&'static str, Rc<dyn QueryCommandProvider>)> = self
-            .query_providers
-            .borrow()
-            .iter()
-            .map(|e| (e.owner, Rc::clone(&e.provider)))
-            .collect();
+        let snapshot = self.snapshot_providers();
         let mut out = Vec::new();
-        for (owner, provider) in providers {
+        let mut new_owner_links: Vec<(String, &'static str)> = Vec::new();
+        for (owner, entry) in snapshot {
             let scoped_ctx = ctx.with_settings(settings_store.read_view(owner));
-            out.extend(provider.query_commands(query, &scoped_ctx));
+            if let Some(provider) = entry.runtime_provider
+                && is_owner_callable(owner, true)
+            {
+                for cmd in std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    provider.query_commands(query, &scoped_ctx)
+                }))
+                .unwrap_or_else(|payload| {
+                    log::error!(
+                        "plugin '{owner}' panicked during CommandProvider::query_commands: {}",
+                        panic_message(payload)
+                    );
+                    Vec::new()
+                }) {
+                    new_owner_links.push((cmd.id.clone(), owner));
+                    out.push(cmd);
+                }
+            }
+            if let Some(provider) = entry.static_provider
+                && is_owner_callable(owner, false)
+            {
+                for cmd in std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    provider.query_commands(query, &scoped_ctx)
+                }))
+                .unwrap_or_else(|payload| {
+                    log::error!(
+                        "plugin '{owner}' panicked during CommandProvider::query_commands: {}",
+                        panic_message(payload)
+                    );
+                    Vec::new()
+                }) {
+                    new_owner_links.push((cmd.id.clone(), owner));
+                    out.push(cmd);
+                }
+            }
+        }
+        let mut owner_index = self.owner_by_command_id.borrow_mut();
+        for (id, owner) in new_owner_links {
+            owner_index.insert(id, owner);
         }
         out
     }
 
-    /// Dispatches `command_id` via O(1) handler lookup first, then falls back
-    /// to registered [`QueryCommandProvider::execute_query_command`] handlers.
+    fn try_execute_for_owner(
+        &self,
+        owner: &'static str,
+        command_id: &str,
+        ctx: &PluginContext,
+        settings_store: &Rc<PluginSettingsStore>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let (runtime_p, static_p) = {
+            let map = self.providers_by_plugin.borrow();
+            let Some(entry) = map.get(owner) else {
+                return false;
+            };
+            (
+                entry.runtime_provider.as_ref().map(Rc::clone),
+                entry.static_provider.as_ref().map(Rc::clone),
+            )
+        };
+        if let Some(provider) = runtime_p {
+            let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                provider.execute(command_id, scoped_ctx, window, cx)
+            }))
+            .unwrap_or_else(|payload| {
+                log::error!(
+                    "plugin '{owner}' panicked during CommandProvider::execute('{command_id}'): {}",
+                    panic_message(payload)
+                );
+                false
+            });
+            if handled {
+                return true;
+            }
+        }
+        if let Some(provider) = static_p {
+            let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                provider.execute(command_id, scoped_ctx, window, cx)
+            }))
+            .unwrap_or_else(|payload| {
+                log::error!(
+                    "plugin '{owner}' panicked during CommandProvider::execute('{command_id}'): {}",
+                    panic_message(payload)
+                );
+                false
+            });
+            if handled {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Dispatches `command_id` using O(1) routing:
+    /// 1. Cached `owner_by_command_id` lookup -> O(1) `providers_by_plugin[owner]`
+    /// 2. Namespace prefix `command_id.split_once('.')` -> O(1) `providers_by_plugin[prefix]`
+    /// 3. Fallback scan across remaining providers (caches owner on hit so
+    ///    subsequent invocations are O(1)).
     pub fn dispatch(
         &self,
         command_id: &str,
@@ -590,35 +671,74 @@ impl CommandRegistry {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let exact = self
-            .handlers
-            .borrow()
-            .get(command_id)
-            .map(|e| (e.owner, Rc::clone(&e.handler)));
-        if let Some((owner, handler)) = exact {
-            if is_owner_dispatchable(owner) {
-                let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
-                handler(scoped_ctx, window, cx);
+        let mut tried_a: Option<&'static str> = None;
+        let mut tried_b: Option<&'static str> = None;
+
+        // 1. O(1) cached owner lookup.
+        if let Some(owner) = self.owner_by_command_id.borrow().get(command_id).copied() {
+            tried_a = Some(owner);
+            if is_owner_dispatchable(owner)
+                && self.try_execute_for_owner(owner, command_id, &ctx, settings_store, window, cx)
+            {
                 return true;
             }
-            return false;
         }
-        let query_providers: Vec<(&'static str, Rc<dyn QueryCommandProvider>)> = self
-            .query_providers
-            .borrow()
-            .iter()
-            .map(|e| (e.owner, Rc::clone(&e.provider)))
-            .collect();
-        for (owner, provider) in query_providers {
-            if !is_owner_dispatchable(owner) {
+
+        // 2. O(1) namespace prefix lookup (`<plugin_id>.<action>`).
+        if let Some((prefix, _)) = command_id.split_once('.') {
+            let prefix_owner = self
+                .providers_by_plugin
+                .borrow()
+                .get_key_value(prefix)
+                .map(|(&k, _)| k);
+            if let Some(owner) = prefix_owner
+                && tried_a != Some(owner)
+            {
+                tried_b = Some(owner);
+                if is_owner_dispatchable(owner)
+                    && self.try_execute_for_owner(
+                        owner,
+                        command_id,
+                        &ctx,
+                        settings_store,
+                        window,
+                        cx,
+                    )
+                {
+                    self.owner_by_command_id
+                        .borrow_mut()
+                        .insert(command_id.to_owned(), owner);
+                    return true;
+                }
+            }
+        }
+
+        // 3. Fallback scan for non-prefixed command IDs (cached on first hit).
+        let owners: Vec<&'static str> = self.plugin_order.borrow().clone();
+        for owner in owners {
+            if tried_a == Some(owner) || tried_b == Some(owner) || !is_owner_dispatchable(owner) {
                 continue;
             }
-            let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
-            if provider.execute_query_command(command_id, scoped_ctx, window, cx) {
+            if self.try_execute_for_owner(owner, command_id, &ctx, settings_store, window, cx) {
+                self.owner_by_command_id
+                    .borrow_mut()
+                    .insert(command_id.to_owned(), owner);
                 return true;
             }
         }
+
+        log::debug!("unhandled plugin command: {command_id}");
         false
+    }
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(msg) = payload.downcast_ref::<&str>() {
+        (*msg).to_owned()
+    } else if let Some(msg) = payload.downcast_ref::<String>() {
+        msg.clone()
+    } else {
+        "unknown plugin panic".to_owned()
     }
 }
 
@@ -637,78 +757,86 @@ mod tests {
     use githunk_platform::{AppHost, NoopAppHost};
     use std::sync::Arc;
 
-    struct DummyQueryProvider {
-        prefix: &'static str,
-        cmd_id: &'static str,
+    struct DummyProvider {
+        static_id: Option<&'static str>,
+        query_prefix: Option<&'static str>,
+        query_id: Option<&'static str>,
     }
 
-    impl QueryCommandProvider for DummyQueryProvider {
+    impl CommandProvider for DummyProvider {
+        fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+            self.static_id
+                .into_iter()
+                .map(|id| CommandSpec::dynamic(id, "Test", id, IconName::Globe))
+                .collect()
+        }
+
         fn query_commands(&self, query: &str, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-            if query.starts_with(self.prefix) {
-                vec![CommandSpec::dynamic(
-                    self.cmd_id,
+            if let (Some(prefix), Some(id)) = (self.query_prefix, self.query_id)
+                && query.starts_with(prefix)
+            {
+                return vec![CommandSpec::dynamic(
+                    id,
                     "Test",
-                    format!("Run {}", self.cmd_id),
+                    format!("Run {id}"),
                     IconName::Terminal,
-                )]
-            } else {
-                Vec::new()
+                )];
             }
+            Vec::new()
         }
     }
 
     #[test]
-    fn command_registry_merges_static_dynamic_and_query_commands_and_reclaims_runtime() {
+    fn command_registry_merges_static_runtime_and_query_commands_and_caches_owners() {
         let reg = CommandRegistry::new();
         let store = Rc::new(PluginSettingsStore::default());
         let host: Arc<dyn AppHost> = Arc::new(NoopAppHost);
-        let router: Rc<dyn BackendRouter> =
-            Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
+        let router: Rc<dyn BackendRouter> = Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
         let services = Rc::new(ServiceRegistry::new());
         let ctx = PluginReadContext {
             active_repo: None,
             host: &host,
             router: &router,
-            services: &services,
+            services: services.read_view(),
             settings: store.read_view("host"),
             menu_context: PluginMenuContext::default(),
         };
 
-        reg.register_owned(
+        reg.register_static_provider(
             "p1",
-            CommandSpec::dynamic("p1.static", "Cat", "Static", IconName::Globe),
+            Rc::new(DummyProvider {
+                static_id: Some("p1.static"),
+                query_prefix: None,
+                query_id: None,
+            }),
         );
-        reg.register_runtime(
+        reg.register_runtime_provider(
             "p1",
-            CommandSpec::dynamic("p1.rt", "Cat", "Runtime", IconName::Globe),
-        );
-        reg.register_runtime_dynamic_provider(
-            "p1",
-            Rc::new(|_| vec![CommandSpec::dynamic("p1.dyn", "Cat", "Dynamic", IconName::Globe)]),
-        );
-        reg.register_query_provider(
-            "p1",
-            Rc::new(DummyQueryProvider {
-                prefix: "https://",
-                cmd_id: "p1.url",
+            Rc::new(DummyProvider {
+                static_id: Some("p1.rt"),
+                query_prefix: Some("https://"),
+                query_id: Some("p1.url"),
             }),
         );
 
         let all = reg.collect_commands(&ctx, &store, |_, _| true);
         let ids: Vec<&str> = all.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, vec!["p1.static", "p1.rt", "p1.dyn"]);
+        assert_eq!(ids, vec!["p1.static", "p1.rt"]);
+        assert_eq!(reg.cached_owner("p1.rt"), Some("p1"));
         assert_eq!(
-            reg.collect_query_commands("https://example.com", &ctx, &store)
+            reg.collect_query_commands("https://example.com", &ctx, &store, |_, _| true)
                 .len(),
             1
         );
+        assert_eq!(reg.cached_owner("p1.url"), Some("p1"));
 
-        assert_eq!(reg.remove_runtime_by_owner("p1"), 1);
+        assert!(reg.remove_runtime_by_owner("p1"));
+        assert_eq!(reg.cached_owner("p1.rt"), None);
         let after = reg.collect_commands(&ctx, &store, |_, _| true);
         let after_ids: Vec<&str> = after.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(after_ids, vec!["p1.static"]);
         assert!(
-            reg.collect_query_commands("https://example.com", &ctx, &store)
+            reg.collect_query_commands("https://example.com", &ctx, &store, |_, _| true)
                 .is_empty()
         );
     }

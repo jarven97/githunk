@@ -567,7 +567,10 @@ mod tests {
     #[test]
     fn activity_preferences_defaults_are_stable() {
         let prefs = ActivityPreferences::default();
-        assert_eq!(prefs.branch_scope, ActivityBranchScope::LocalBranchesAndHead);
+        assert_eq!(
+            prefs.branch_scope,
+            ActivityBranchScope::LocalBranchesAndHead
+        );
         assert!(!prefs.include_merges);
         assert_eq!(prefs.week_start, ActivityWeekStart::Sunday);
         assert_eq!(prefs.date_basis, ActivityDateBasis::AuthorDate);

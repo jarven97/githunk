@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
 
@@ -14,142 +13,48 @@ pub enum PlatformError {
     Failed(String),
 }
 
-/// Cross-platform host boundary encapsulating desktop OS integrations
-/// (file pickers, external app launchers, notifications, autostart, global hotkeys,
-/// and window chrome). Web/WASM and headless targets use [`NoopPlatformHost`].
-pub trait PlatformHost: Send + Sync {
-    fn is_desktop(&self) -> bool {
-        false
+/// Returns the shared GitHunk application data directory for the current platform:
+/// - macOS: `~/Library/Application Support/dev.GitHunk.GitHunk`
+/// - Windows: `%APPDATA%/GitHunk`
+/// - Linux / other Unix: `~/.githunk`
+/// - wasm32: `.`
+pub fn default_app_data_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("dev.GitHunk.GitHunk")
+            })
+            .unwrap_or_else(std::env::temp_dir)
     }
-
-    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported(format!(
-            "reveal_in_file_manager({})",
-            path.display()
-        )))
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("GitHunk")
     }
-
-    fn open_in_external_app(&self, app_id: &str, path: &Path) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported(format!(
-            "open_in_external_app({app_id}, {})",
-            path.display()
-        )))
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join(".githunk"))
+            .unwrap_or_else(std::env::temp_dir)
     }
-
-    fn open_url(&self, url: &str) -> Result<(), PlatformError> {
-        Err(PlatformError::Unsupported(format!("open_url({url})")))
-    }
-
-    fn notify(&self, _title: &str, _body: &str) -> Result<(), PlatformError> {
-        Ok(())
-    }
-
-    fn default_config_dir(&self) -> Option<PathBuf> {
-        None
-    }
-
-    fn default_cache_dir(&self) -> Option<PathBuf> {
-        None
-    }
-}
-
-/// Default no-op host used by Web/WASM, headless servers, and unit tests.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoopPlatformHost;
-
-impl PlatformHost for NoopPlatformHost {}
-
-/// Persistence boundary for serialized application settings JSON.
-pub trait SettingsStore: Send + Sync {
-    fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError>;
-    fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError>;
-}
-
-/// Persistence boundary for serialized workspace/session JSON.
-pub trait WorkspaceStore: Send + Sync {
-    fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError>;
-    fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError>;
-}
-
-/// In-memory [`SettingsStore`] safe on all targets including `wasm32`.
-#[derive(Clone, Debug, Default)]
-pub struct MemorySettingsStore {
-    data: Arc<Mutex<Option<Vec<u8>>>>,
-}
-
-impl MemorySettingsStore {
-    pub fn new(initial: Option<Vec<u8>>) -> Self {
-        Self {
-            data: Arc::new(Mutex::new(initial)),
-        }
-    }
-}
-
-impl SettingsStore for MemorySettingsStore {
-    fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError> {
-        Ok(self
-            .data
-            .lock()
-            .map_err(|e| PlatformError::Failed(e.to_string()))?
-            .clone())
-    }
-
-    fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError> {
-        *self
-            .data
-            .lock()
-            .map_err(|e| PlatformError::Failed(e.to_string()))? = Some(bytes.to_vec());
-        Ok(())
-    }
-}
-
-/// In-memory [`WorkspaceStore`] safe on all targets including `wasm32`.
-#[derive(Clone, Debug, Default)]
-pub struct MemoryWorkspaceStore {
-    data: Arc<Mutex<Option<Vec<u8>>>>,
-}
-
-impl MemoryWorkspaceStore {
-    pub fn new(initial: Option<Vec<u8>>) -> Self {
-        Self {
-            data: Arc::new(Mutex::new(initial)),
-        }
-    }
-}
-
-impl WorkspaceStore for MemoryWorkspaceStore {
-    fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError> {
-        Ok(self
-            .data
-            .lock()
-            .map_err(|e| PlatformError::Failed(e.to_string()))?
-            .clone())
-    }
-
-    fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError> {
-        *self
-            .data
-            .lock()
-            .map_err(|e| PlatformError::Failed(e.to_string()))? = Some(bytes.to_vec());
-        Ok(())
+    #[cfg(target_family = "wasm")]
+    {
+        PathBuf::from(".")
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
 mod local_fs {
     use std::fs;
-    use std::io::ErrorKind;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
-    use super::{PlatformError, SettingsStore, WorkspaceStore};
-
-    fn read_optional_file(path: &Path) -> Result<Option<Vec<u8>>, PlatformError> {
-        match fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(PlatformError::Io(format!("{}: {err}", path.display()))),
-        }
-    }
+    use super::PlatformError;
 
     pub(super) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PlatformError> {
         use std::io::Write as _;
@@ -216,60 +121,7 @@ mod local_fs {
         }
         Ok(())
     }
-
-    #[derive(Clone, Debug)]
-    pub struct LocalFileSettingsStore {
-        path: PathBuf,
-    }
-
-    impl LocalFileSettingsStore {
-        pub fn new(path: PathBuf) -> Self {
-            Self { path }
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl SettingsStore for LocalFileSettingsStore {
-        fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError> {
-            read_optional_file(&self.path)
-        }
-
-        fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError> {
-            write_file_atomic(&self.path, bytes)
-        }
-    }
-
-    #[derive(Clone, Debug)]
-    pub struct LocalFileWorkspaceStore {
-        path: PathBuf,
-    }
-
-    impl LocalFileWorkspaceStore {
-        pub fn new(path: PathBuf) -> Self {
-            Self { path }
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.path
-        }
-    }
-
-    impl WorkspaceStore for LocalFileWorkspaceStore {
-        fn load_raw(&self) -> Result<Option<Vec<u8>>, PlatformError> {
-            read_optional_file(&self.path)
-        }
-
-        fn save_raw(&self, bytes: &[u8]) -> Result<(), PlatformError> {
-            write_file_atomic(&self.path, bytes)
-        }
-    }
 }
-
-#[cfg(not(target_family = "wasm"))]
-pub use local_fs::{LocalFileSettingsStore, LocalFileWorkspaceStore};
 
 /// Atomically writes `bytes` to `path` via a sibling temporary file and rename.
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -555,30 +407,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn memory_stores_round_trip() {
-        let settings = MemorySettingsStore::default();
-        assert_eq!(settings.load_raw().unwrap(), None);
-        settings.save_raw(br#"{"theme":"dark"}"#).unwrap();
-        assert_eq!(
-            settings.load_raw().unwrap().as_deref(),
-            Some(br#"{"theme":"dark"}"#.as_slice())
-        );
-
-        let workspaces = MemoryWorkspaceStore::default();
-        assert_eq!(workspaces.load_raw().unwrap(), None);
-        workspaces.save_raw(br#"{"repos":[]}"#).unwrap();
-        assert_eq!(
-            workspaces.load_raw().unwrap().as_deref(),
-            Some(br#"{"repos":[]}"#.as_slice())
-        );
-    }
-
-    #[test]
-    fn noop_platform_host_reports_non_desktop() {
-        let host = NoopPlatformHost;
-        assert!(!host.is_desktop());
-        assert!(host.open_url("https://example.com").is_err());
-        assert!(host.notify("title", "body").is_ok());
+    fn default_app_data_dir_is_non_empty() {
+        let dir = default_app_data_dir();
+        assert!(!dir.as_os_str().is_empty());
     }
 
     #[test]
@@ -629,7 +460,7 @@ mod tests {
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
-    fn local_file_stores_round_trip() {
+    fn write_atomic_bytes_round_trips() {
         let dir = std::env::temp_dir().join(format!(
             "githunk-platform-test-{}-{}",
             std::process::id(),
@@ -638,21 +469,9 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let settings = LocalFileSettingsStore::new(dir.join("settings.json"));
-        assert_eq!(settings.load_raw().unwrap(), None);
-        settings.save_raw(br#"{"ok":true}"#).unwrap();
-        assert_eq!(
-            settings.load_raw().unwrap().as_deref(),
-            Some(br#"{"ok":true}"#.as_slice())
-        );
-
-        let workspaces = LocalFileWorkspaceStore::new(dir.join("workspaces.json"));
-        workspaces.save_raw(br#"{"tabs":[]}"#).unwrap();
-        assert_eq!(
-            workspaces.load_raw().unwrap().as_deref(),
-            Some(br#"{"tabs":[]}"#.as_slice())
-        );
-
+        let target = dir.join("nested").join("settings.json");
+        write_atomic_bytes(&target, br#"{"ok":true}"#).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), br#"{"ok":true}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

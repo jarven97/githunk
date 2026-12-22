@@ -13,51 +13,60 @@ impl AppShell {
                 .is_some_and(|model| model.manual_override.is_some())
     }
 
-    /// Evicts per-tab UI/diff/combobox caches without closing terminal sessions.
-    pub(crate) fn evict_tab_ui_caches(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+    /// Shared helper retaining only per-tab UI/diff/combobox/override caches
+    /// matching `keep_tab`.
+    fn prune_tab_ui_caches(&mut self, keep_tab: impl Fn(u64) -> bool, cx: &mut Context<Self>) {
         retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
-            *id != tab_id
+            keep_tab(*id)
         });
         retain_cached(&mut self.file_tree_diff.code_cursors, |(id, _, _)| {
-            *id != tab_id
+            keep_tab(*id)
         });
         retain_cached(
             &mut self.file_tree_diff.comparison_diff_states,
-            |(id, _, _, _)| *id != tab_id,
+            |(id, _, _, _)| keep_tab(*id),
         );
         retain_cached(
             &mut self.file_tree_diff.comparison_diffs,
-            |(id, _, _, _)| *id != tab_id,
+            |(id, _, _, _)| keep_tab(*id),
         );
         retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
-            *id != tab_id
+            keep_tab(*id)
         });
         retain_cached(
             &mut self.file_tree_diff.file_history_cache,
-            |(id, _, _, _)| *id != tab_id,
+            |(id, _, _, _)| keep_tab(*id),
         );
         self.file_tree_diff
             .comparison_file_requests
-            .retain(|key| key.0 != tab_id);
+            .retain(|key| keep_tab(key.0));
         self.search_inputs
             .commit_author_filter_comboboxes
-            .retain(|key, _| key.0 != tab_id);
+            .retain(|key, _| keep_tab(key.0));
         self.search_inputs
             .commit_author_filter_subscriptions
-            .retain(|key, _| key.0 != tab_id);
+            .retain(|key, _| keep_tab(key.0));
         self.search_inputs
             .commit_author_filter_authors
-            .retain(|key, _| key.0 != tab_id);
+            .retain(|key, _| keep_tab(key.0));
         self.search_inputs
             .branch_switcher_comboboxes
-            .retain(|key, _| key.0 != tab_id);
+            .retain(|key, _| keep_tab(key.0));
         self.search_inputs
             .branch_switcher_subscriptions
-            .retain(|key, _| key.0 != tab_id);
+            .retain(|key, _| keep_tab(key.0));
         self.search_inputs
             .branch_switcher_revisions
-            .retain(|key, _| key.0 != tab_id);
-        self.git_slots.refresh_snapshot.remove(&tab_id);
+            .retain(|key, _| keep_tab(key.0));
+        self.git_slots
+            .refresh_snapshot
+            .retain(|id, _| keep_tab(*id));
+        let _ = cx;
+    }
+
+    /// Evicts per-tab UI/diff/combobox caches without closing terminal sessions.
+    pub(crate) fn evict_tab_ui_caches(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.prune_tab_ui_caches(|id| id != tab_id, cx);
         self.graph_ui
             .commit_graph_view
             .update(cx, |view, cx| view.clear_if_tab(tab_id, cx));
@@ -86,6 +95,7 @@ impl AppShell {
             .is_none_or(|active| active.read(cx).id == tab_id)
         {
             self.search_inputs.diff_search.clear_results();
+            self.bottom_panel.reflog_entries.clear();
             ui::clear_diff_viewer_caches();
             ui::clear_conflict_editor_caches();
             ui::clear_image_viewer_cache();
@@ -305,6 +315,14 @@ impl AppShell {
                         .flatten(),
                 );
             }
+            let closed_origin_still_open = self
+                .repository_tabs()
+                .any(|tab| tab.read(cx).origin == closed_origin);
+            if !closed_origin_still_open
+                && matches!(closed_origin, githunk_core::RepoOrigin::Virtual { .. })
+            {
+                self.services.router.disconnect(&closed_origin);
+            }
             app_log::info("repo", "close-tab", closed_path.display().to_string());
             self.cancel_tab_token(tab_id);
             self.tab_state.restored_tabs.remove(&tab_id);
@@ -320,48 +338,15 @@ impl AppShell {
                 .repository_tabs()
                 .map(|tab| tab.read(cx).id)
                 .collect::<HashSet<_>>();
-            retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
-                open_tab_ids.contains(id)
-            });
-            retain_cached(&mut self.file_tree_diff.code_cursors, |(id, _, _)| {
-                open_tab_ids.contains(id)
-            });
-            retain_cached(
-                &mut self.file_tree_diff.comparison_diff_states,
-                |(id, _, _, _)| open_tab_ids.contains(id),
-            );
-            retain_cached(
-                &mut self.file_tree_diff.comparison_diffs,
-                |(id, _, _, _)| open_tab_ids.contains(id),
-            );
-            retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
-                open_tab_ids.contains(id)
-            });
-            retain_cached(
-                &mut self.file_tree_diff.file_history_cache,
-                |(id, _, _, _)| open_tab_ids.contains(id),
-            );
-            self.file_tree_diff
-                .comparison_file_requests
-                .retain(|key| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .commit_author_filter_comboboxes
-                .retain(|key, _| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .commit_author_filter_subscriptions
-                .retain(|key, _| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .commit_author_filter_authors
-                .retain(|key, _| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .branch_switcher_comboboxes
-                .retain(|key, _| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .branch_switcher_subscriptions
-                .retain(|key, _| open_tab_ids.contains(&key.0));
-            self.search_inputs
-                .branch_switcher_revisions
-                .retain(|key, _| open_tab_ids.contains(&key.0));
+            self.prune_tab_ui_caches(|id| open_tab_ids.contains(&id), cx);
+            self.sidebar_panel_overrides
+                .retain(|(id, _), _| open_tab_ids.contains(id));
+            let open_worktrees = self
+                .repository_tabs()
+                .map(|tab| tab.read(cx).active_worktree.clone())
+                .collect::<HashSet<_>>();
+            self.git_lfs_checked_repos
+                .retain(|path| open_worktrees.contains(path));
             self.bottom_panel
                 .terminal_sessions
                 .retain(|(id, _), _| open_tab_ids.contains(id));
@@ -385,11 +370,6 @@ impl AppShell {
             {
                 self.clear_conflict_editor_state();
             }
-            self.git_slots
-                .refresh_snapshot
-                .retain(|id, _| open_tab_ids.contains(id));
-            self.sidebar_panel_overrides
-                .retain(|(id, _), _| open_tab_ids.contains(id));
             if self
                 .tab_state
                 .last_active_repository
@@ -406,6 +386,9 @@ impl AppShell {
                     .diff_center_view
                     .update(cx, |view, _| view.clear());
                 self.search_inputs.diff_search.clear_results();
+                self.bottom_panel.reflog_entries.clear();
+                self.file_tree_diff.expanded_tree_items.clear();
+                self.file_tree_diff.repo_file_expanded_items.clear();
                 ui::clear_diff_viewer_caches();
                 ui::clear_conflict_editor_caches();
                 ui::clear_image_viewer_cache();

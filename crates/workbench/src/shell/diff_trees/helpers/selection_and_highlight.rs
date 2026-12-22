@@ -1,14 +1,6 @@
 use super::*;
 
-pub fn format_line_range_label(start: usize, end: usize) -> String {
-    let lo = start.min(end).max(1);
-    let hi = start.max(end).max(lo);
-    if hi > lo {
-        format!("L{lo}–L{hi}")
-    } else {
-        format!("L{lo}")
-    }
-}
+pub use githunk_ui::format_line_range_label;
 
 pub fn normalize_diff_line_range(
     range: &DiffLineRange,

@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::{
@@ -11,8 +10,6 @@ use crate::{
 };
 use chrono::{Datelike, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
-
-static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 fn canonicalize_store_key(root: &Path) -> PathBuf {
     if let Ok(canon) = fs::canonicalize(root) {
@@ -51,25 +48,7 @@ fn store_lock_for(root: &Path) -> Arc<Mutex<()>> {
 const BOOKMARKS_FILE: &str = "bookmarks.json";
 
 pub fn default_reviews_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("reviews")
+    githunk_platform::default_app_data_dir().join("reviews")
 }
 
 #[derive(Clone, Debug)]
@@ -426,139 +405,8 @@ fn load_json_list_lenient<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, Re
 }
 
 fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Path has no file name"))?;
-
-    fs::create_dir_all(parent)?;
-    let (temporary_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
-    let temporary = TemporaryFile::new(temporary_path);
-
-    file.write_all(&serde_json::to_vec(value)?)?;
-    file.sync_all()?;
-    drop(file);
-
-    replace_file(&temporary.path, path)?;
-    Ok(())
-}
-
-fn create_unique_file(
-    parent: &Path,
-    file_name: &std::ffi::OsStr,
-    extension: &str,
-) -> io::Result<(PathBuf, File)> {
-    loop {
-        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let mut name = file_name.to_os_string();
-        name.push(format!(".{}.{id}.{extension}", std::process::id()));
-        let path = parent.join(name);
-
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return Ok((path, file)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        fs::rename(temporary, path)
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        match fs::rename(temporary, path) {
-            Ok(()) => Ok(()),
-            Err(error) if path.exists() => replace_existing_on_windows(temporary, path, error),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn replace_existing_on_windows(
-    temporary: &Path,
-    path: &Path,
-    original_error: io::Error,
-) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Path has no file name"))?;
-    let (backup_path, file) = create_unique_file(parent, file_name, "bak")?;
-    drop(file);
-    let mut backup = TemporaryFile::new(backup_path);
-
-    match fs::copy(path, &backup.path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            if fs::rename(temporary, path).is_ok() {
-                return Ok(());
-            }
-            return Err(original_error);
-        }
-        Err(error) => return Err(error),
-    }
-    match fs::remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-
-    if let Err(error) = fs::rename(temporary, path) {
-        if let Err(restore_error) = fs::rename(&backup.path, path) {
-            backup.remove_on_drop = false;
-            log::warn!(
-                "Could not replace {} or restore its backup at {}: {restore_error}",
-                path.display(),
-                backup.path.display()
-            );
-        }
-
-        return Err(error);
-    }
-
-    log::warn!(
-        "Could not rename over {} directly: {original_error}; replaced it using a backup",
-        path.display()
-    );
-    Ok(())
-}
-
-struct TemporaryFile {
-    path: PathBuf,
-    remove_on_drop: bool,
-}
-
-impl TemporaryFile {
-    fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            remove_on_drop: true,
-        }
-    }
-}
-
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        if !self.remove_on_drop {
-            return;
-        }
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => log::warn!(
-                "Could not remove temporary file {}: {error}",
-                self.path.display()
-            ),
-        }
-    }
+    let bytes = serde_json::to_vec(value)?;
+    githunk_platform::write_atomic_bytes(path, &bytes)
 }
 
 #[cfg(test)]

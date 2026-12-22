@@ -299,12 +299,12 @@ impl GitLabForgeProvider {
                     target_url: None,
                 });
             };
-            let (state, passed, failed, pending) = match latest.status.as_str() {
-                "success" => (CiState::Success, 1, 0, 0),
-                "failed" => (CiState::Failure, 0, 1, 0),
-                "running" | "pending" | "created" => (CiState::Pending, 0, 0, 1),
-                "canceled" | "skipped" => (CiState::Neutral, 0, 0, 0),
-                _ => (CiState::Unknown, 0, 0, 0),
+            let state = crate::dto::map_gitlab_ci_state(Some(latest.status.as_str()));
+            let (passed, failed, pending) = match state {
+                CiState::Success => (1, 0, 0),
+                CiState::Failure => (0, 1, 0),
+                CiState::Pending => (0, 0, 1),
+                CiState::Neutral | CiState::Unknown => (0, 0, 0),
             };
             Ok(CiStatusSummary {
                 state,

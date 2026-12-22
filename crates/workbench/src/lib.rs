@@ -25,6 +25,22 @@ pub use plugin::{
 };
 pub use shell::AppShell;
 
+#[cfg(test)]
+pub(crate) struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        githunk_ui::i18n::apply_locale("en");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
+    static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) use githunk_logger::app_log;
 #[cfg(all(test, not(target_family = "wasm")))]

@@ -21,19 +21,7 @@ impl ForgeRepoRef {
 
     /// Returns the percent-encoded project path used by GitLab's REST v4 API.
     pub fn url_encoded_path(&self) -> String {
-        let mut out = String::new();
-        for ch in self.full_name().chars() {
-            match ch {
-                'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => out.push(ch),
-                _ => {
-                    let mut buf = [0u8; 4];
-                    for byte in ch.encode_utf8(&mut buf).as_bytes() {
-                        out.push_str(&format!("%{byte:02X}"));
-                    }
-                }
-            }
-        }
-        out
+        crate::auth::percent_encode_query(&self.full_name())
     }
 }
 
@@ -159,6 +147,15 @@ pub struct IssueDetail {
     pub comments: Vec<ForgeComment>,
 }
 
+/// Clamps pagination parameters to `(page >= 1, 1 <= per_page <= 100)` with
+/// default `per_page = 30` when `0` is passed.
+pub fn clamp_page_params(page: u32, per_page: u32) -> (u32, u32) {
+    (
+        page.max(1),
+        if per_page == 0 { 30 } else { per_page.min(100) },
+    )
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListPrQuery {
     pub state: ForgeStateFilter,
@@ -168,38 +165,15 @@ pub struct ListPrQuery {
 
 impl ListPrQuery {
     pub fn effective_page(&self) -> u32 {
-        self.page.max(1)
+        clamp_page_params(self.page, self.per_page).0
     }
 
     pub fn effective_per_page(&self) -> u32 {
-        if self.per_page == 0 {
-            30
-        } else {
-            self.per_page.min(100)
-        }
+        clamp_page_params(self.page, self.per_page).1
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ListIssueQuery {
-    pub state: ForgeStateFilter,
-    pub page: u32,
-    pub per_page: u32,
-}
-
-impl ListIssueQuery {
-    pub fn effective_page(&self) -> u32 {
-        self.page.max(1)
-    }
-
-    pub fn effective_per_page(&self) -> u32 {
-        if self.per_page == 0 {
-            30
-        } else {
-            self.per_page.min(100)
-        }
-    }
-}
+pub type ListIssueQuery = ListPrQuery;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatePrRequest {

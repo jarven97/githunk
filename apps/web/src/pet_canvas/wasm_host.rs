@@ -9,7 +9,7 @@ use githunk_pet::{
     paint_standalone_toy_to,
 };
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, point};
+use gpui_kit::{Anchor, App, Entity, Window, point, px};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 

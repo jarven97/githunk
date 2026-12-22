@@ -46,7 +46,7 @@ use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Pixels, Rgba, Size};
 use keymap::*;
 use session::*;
 
-const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+const DEFAULT_SCROLLBACK_LINES: usize = 3_000;
 const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
 
 #[cfg_attr(test, allow(dead_code))]
@@ -67,6 +67,7 @@ pub struct PtyTerminalBackend {
     title: Option<String>,
     last_cell_size: Option<Size<Pixels>>,
     last_grid_size: (u16, u16),
+    cached_grid_rows: Vec<Vec<RenderedCell>>,
     selection_anchor: Option<(TermPoint, Side)>,
     #[cfg(not(test))]
     pending_events: Rc<RefCell<Vec<TerminalEvent>>>,
@@ -87,6 +88,7 @@ impl PtyTerminalBackend {
             title: None,
             last_cell_size: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
+            cached_grid_rows: Vec::new(),
             selection_anchor: None,
             #[cfg(not(test))]
             pending_events: Rc::new(RefCell::new(Vec::new())),
@@ -300,7 +302,15 @@ impl TerminalBackend for PtyTerminalBackend {
             wide: false,
             spacer: false,
         };
-        let mut grid_rows = vec![vec![default_cell; screen_cols]; screen_lines];
+        let mut grid_rows = std::mem::take(&mut self.cached_grid_rows);
+        grid_rows.truncate(screen_lines);
+        for row in &mut grid_rows {
+            row.clear();
+            row.resize(screen_cols, default_cell);
+        }
+        while grid_rows.len() < screen_lines {
+            grid_rows.push(vec![default_cell; screen_cols]);
+        }
 
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + content.display_offset as i32;
@@ -374,6 +384,10 @@ impl TerminalBackend for PtyTerminalBackend {
             cursor,
             display_offset: content.display_offset,
         })
+    }
+
+    fn recycle_grid_rows(&mut self, rows: Vec<Vec<RenderedCell>>) {
+        self.cached_grid_rows = rows;
     }
 
     fn cursor_viewport_position(&self) -> (usize, usize) {

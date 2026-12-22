@@ -58,7 +58,11 @@ pub fn list_changes_smart(
 /// `.gitattributes`. In-process `gix` status does not execute external filter
 /// drivers, so we route status through `git status --porcelain=v2 -z` to avoid
 /// false-positive modifications or filter errors.
-pub(crate) fn repo_uses_clean_smudge_filters(repo: &gix::Repository) -> bool {
+/// Cached result of `repo_uses_clean_smudge_filters`, invalidated when
+/// `.git/config`, `.git/index`, or root `.gitattributes` changes on disk.
+pub(crate) use crate::status_filter_cache::{evict_filter_cache, repo_uses_clean_smudge_filters};
+
+pub(super) fn compute_repo_uses_clean_smudge_filters(repo: &gix::Repository) -> bool {
     let config = repo.config_snapshot();
     if let Some(sections) = config.sections_by_name("filter") {
         for section in sections {
@@ -168,6 +172,21 @@ fn list_changes_porcelain_v2(
     cli: &crate::cli_runner::GitCli,
     work_dir: &Path,
 ) -> Option<Vec<FileChange>> {
+    list_changes_porcelain_v2_inner(cli, work_dir, "--untracked-files=all")
+}
+
+fn list_tracked_changes_porcelain_v2(
+    cli: &crate::cli_runner::GitCli,
+    work_dir: &Path,
+) -> Option<Vec<FileChange>> {
+    list_changes_porcelain_v2_inner(cli, work_dir, "--untracked-files=no")
+}
+
+fn list_changes_porcelain_v2_inner(
+    cli: &crate::cli_runner::GitCli,
+    work_dir: &Path,
+    untracked_flag: &str,
+) -> Option<Vec<FileChange>> {
     let output = cli
         .output(
             work_dir,
@@ -176,7 +195,7 @@ fn list_changes_porcelain_v2(
                 "status",
                 "--porcelain=v2",
                 "-z",
-                "--untracked-files=all",
+                untracked_flag,
                 "--renames",
             ],
             None,
@@ -201,7 +220,7 @@ fn list_changes_porcelain_v2(
                     "status",
                     "--porcelain=v2",
                     "-z",
-                    "--untracked-files=all",
+                    untracked_flag,
                     "--renames",
                 ],
                 None,
@@ -339,7 +358,7 @@ pub fn count_tracked_changes_with_cli(
 ) -> Result<usize, StatusError> {
     if repo_uses_clean_smudge_filters(repo)
         && let Some(work_dir) = repo.workdir()
-        && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
+        && let Some(changes) = list_tracked_changes_porcelain_v2(cli, work_dir)
     {
         return Ok(changes
             .into_iter()
@@ -378,7 +397,7 @@ pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
 pub fn is_dirty_tracked_with_cli(repo: &gix::Repository, cli: &crate::cli_runner::GitCli) -> bool {
     if repo_uses_clean_smudge_filters(repo)
         && let Some(work_dir) = repo.workdir()
-        && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
+        && let Some(changes) = list_tracked_changes_porcelain_v2(cli, work_dir)
     {
         return changes.iter().any(|change| !change.is_untracked());
     }
@@ -512,13 +531,13 @@ mod tests {
                 std::process::id()
             ));
             std::fs::create_dir_all(&path).unwrap();
-            git(&path, &["init", "-q"]);
+            git(&path, &["init", "-q", "-b", "main"]);
             git(&path, &["config", "user.name", "GitHunk Test"]);
             git(&path, &["config", "user.email", "test@example.com"]);
             std::fs::write(path.join("tracked.txt"), "one\n").unwrap();
             git(&path, &["add", "."]);
             git(&path, &["commit", "-qm", "initial"]);
-            let repo = gix::open(&path).unwrap();
+            let repo = gix::open_opts(&path, gix::open::Options::isolated()).unwrap();
             Self(repo, path)
         }
     }
@@ -531,6 +550,8 @@ mod tests {
 
     fn git(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .current_dir(dir)
             .args(args)
             .status()
@@ -630,6 +651,8 @@ mod tests {
         let repo = TestRepo::new();
         let branch = String::from_utf8(
             Command::new("git")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .current_dir(&repo.1)
                 .args(["branch", "--show-current"])
                 .output()
@@ -646,6 +669,8 @@ mod tests {
         git(&repo.1, &["commit", "-qam", "main"]);
         assert!(
             !Command::new("git")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .current_dir(&repo.1)
                 .args(["merge", "other"])
                 .status()
@@ -751,7 +776,7 @@ mod tests {
             "repo with clean/smudge filter must trigger git status fallback"
         );
 
-        let cli = crate::cli_runner::GitCli::default();
+        let cli = isolated_test_cli();
         // Worktree has lowercase "hello\n" while index has cleaned "HELLO\n";
         // git status via clean filter must report clean (no false-positive Modified).
         let clean = list_changes_smart(&reopened, &cli, &repo.1).unwrap();
@@ -796,7 +821,8 @@ mod tests {
             "nested tracked .gitattributes declaring filter= must be detected"
         );
 
-        // Configure a required broken LFS filter simulating missing `git-lfs`.
+        // Configure a required broken LFS filter simulating missing `git-lfs`,
+        // overriding `process` as well so host `~/.gitconfig` cannot hijack it.
         git(&repo.1, &["config", "filter.lfs.required", "true"]);
         git(
             &repo.1,
@@ -806,8 +832,12 @@ mod tests {
             &repo.1,
             &["config", "filter.lfs.smudge", "nonexistent-git-lfs-binary"],
         );
+        git(
+            &repo.1,
+            &["config", "filter.lfs.process", "nonexistent-git-lfs-binary"],
+        );
         let reopened = gix::open(&repo.1).unwrap();
-        let cli = crate::cli_runner::GitCli::default();
+        let cli = isolated_test_cli();
         let changes = list_changes_smart(&reopened, &cli, &repo.1).unwrap();
         assert!(
             changes.is_empty(),
@@ -833,5 +863,15 @@ mod tests {
             .find(|c| c.path == Path::new("racy.txt"))
             .expect("racy-git same-size modification must be detected");
         assert_eq!(racy.unstaged, Some(ChangeKind::Modified));
+    }
+
+    fn isolated_test_cli() -> crate::cli_runner::GitCli {
+        let env = crate::cli_runner::ShellEnvironment(std::sync::Arc::new(
+            std::collections::HashMap::from([
+                ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".to_owned()),
+                ("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()),
+            ]),
+        ));
+        crate::cli_runner::GitCli::with_environment(env)
     }
 }

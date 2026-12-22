@@ -216,18 +216,31 @@ pub(super) fn render_review_list(
             .into_any_element();
     }
 
-    let preview_tip_base: SharedString = rust_i18n::t!("report.preview_markdown").into_owned().into();
+    let preview_tip_base: SharedString =
+        rust_i18n::t!("report.preview_markdown").into_owned().into();
     let copy_tip_base: SharedString = rust_i18n::t!("report.copy_markdown").into_owned().into();
     let export_tip_base: SharedString = rust_i18n::t!("report.export_markdown").into_owned().into();
     let delete_tip_base: SharedString = rust_i18n::t!("report.delete_review").into_owned().into();
     let copied_msg_base = rust_i18n::t!("report.copied").into_owned();
-    let verdict_approved: SharedString = rust_i18n::t!("inspector.verdict_approved").into_owned().into();
-    let verdict_commented: SharedString = rust_i18n::t!("inspector.verdict_commented").into_owned().into();
+    let verdict_approved: SharedString = rust_i18n::t!("inspector.verdict_approved")
+        .into_owned()
+        .into();
+    let verdict_commented: SharedString = rust_i18n::t!("inspector.verdict_commented")
+        .into_owned()
+        .into();
     let verdict_changes_requested: SharedString =
-        rust_i18n::t!("inspector.verdict_changes_requested").into_owned().into();
-    let sev_blocker: SharedString = rust_i18n::t!("inspector.severity_blocker").into_owned().into();
-    let sev_major: SharedString = rust_i18n::t!("inspector.severity_major").into_owned().into();
-    let sev_suggestion: SharedString = rust_i18n::t!("inspector.severity_suggestion").into_owned().into();
+        rust_i18n::t!("inspector.verdict_changes_requested")
+            .into_owned()
+            .into();
+    let sev_blocker: SharedString = rust_i18n::t!("inspector.severity_blocker")
+        .into_owned()
+        .into();
+    let sev_major: SharedString = rust_i18n::t!("inspector.severity_major")
+        .into_owned()
+        .into();
+    let sev_suggestion: SharedString = rust_i18n::t!("inspector.severity_suggestion")
+        .into_owned()
+        .into();
     let sev_note: SharedString = rust_i18n::t!("inspector.severity_note").into_owned().into();
 
     v_flex()

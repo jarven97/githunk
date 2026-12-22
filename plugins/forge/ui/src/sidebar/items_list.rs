@@ -1,16 +1,11 @@
-use std::cell::Cell;
-use std::rc::Rc;
-
 use githunk_plugin_forge_api::{ForgeRepoRef, IssueSummary, PullRequestSummary};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Context, FontWeight, InteractiveText, SharedString, StyledText, WeakEntity, Window, div,
-    px,
-};
+use gpui_kit::{App, Context, FontWeight, SharedString, WeakEntity, Window, div, px};
 
 use crate::accounts::ci_badge_label;
 
@@ -130,8 +125,6 @@ impl ListDelegate for ForgeItemsListDelegate {
         let sidebar_for_url = self.sidebar.clone();
         let sidebar_for_click = self.sidebar.clone();
         let number = entry.number();
-        let clicked_title = Rc::new(Cell::new(false));
-        let clicked_title_row = Rc::clone(&clicked_title);
 
         let (is_pr, card_id, title_text, url, state_icon, author_chip, meta_extra) = match entry {
             ForgeListEntry::Pr(pr) => {
@@ -228,12 +221,13 @@ impl ListDelegate for ForgeItemsListDelegate {
             }
         };
 
-        let title_len = title_text.len();
         let title_id = if is_pr {
             format!("{prefix}-pr-{number}-title")
         } else {
             format!("{prefix}-issue-{number}-title")
         };
+        let tip_text = format!("{title_text}\n{url}");
+        let link_color = colors.link;
 
         Some(
             ListItem::new(ix.row)
@@ -254,10 +248,6 @@ impl ListDelegate for ForgeItemsListDelegate {
                         .bg(colors.background.opacity(0.4))
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
-                            if clicked_title_row.replace(false) {
-                                cx.stop_propagation();
-                                return;
-                            }
                             let _ = sidebar_for_click.update(cx, |view, cx| {
                                 if is_pr {
                                     view.open_pr_detail(number, cx);
@@ -278,30 +268,30 @@ impl ListDelegate for ForgeItemsListDelegate {
                                 .min_w_0()
                                 .child(div().flex_shrink_0().child(state_icon))
                                 .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(
-                                            InteractiveText::new(
-                                                SharedString::from(title_id),
-                                                StyledText::new(title_text),
-                                            )
-                                            .on_click(
-                                                std::iter::once(0..title_len).collect(),
-                                                move |_, _, cx| {
-                                                    clicked_title.set(true);
-                                                    let _ = sidebar_for_url.update(cx, |view, _| {
-                                                        if let Some(host) = view.host.as_ref() {
-                                                            let _ = host.open_url(&url);
-                                                        }
-                                                    });
-                                                },
-                                            ),
-                                        ),
+                                    div().min_w_0().flex_1().flex().child(
+                                        div()
+                                            .id(SharedString::from(title_id))
+                                            .min_w_0()
+                                            .max_w_full()
+                                            .truncate()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(colors.foreground)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.text_color(link_color).underline())
+                                            .hoverable_tooltip(move |window, cx| {
+                                                Tooltip::new(tip_text.clone()).build(window, cx)
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                let _ = sidebar_for_url.update(cx, |view, _| {
+                                                    if let Some(host) = view.host.as_ref() {
+                                                        let _ = host.open_url(&url);
+                                                    }
+                                                });
+                                            })
+                                            .child(title_text),
+                                    ),
                                 ),
                         )
                         .child(

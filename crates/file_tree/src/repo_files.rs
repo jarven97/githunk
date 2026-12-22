@@ -269,7 +269,9 @@ pub fn render_repo_files(
                                         .when(options.case_sensitive, |b| b.secondary())
                                         .when(!options.case_sensitive, |b| b.ghost())
                                         .selected(options.case_sensitive)
-                                        .tooltip(rust_i18n::t!("diff.search_match_case").to_string())
+                                        .tooltip(
+                                            rust_i18n::t!("diff.search_match_case").to_string(),
+                                        )
                                         .on_click(move |_, _, cx| {
                                             let mut next = options;
                                             next.case_sensitive = !next.case_sensitive;
@@ -283,7 +285,9 @@ pub fn render_repo_files(
                                         .when(options.whole_word, |b| b.secondary())
                                         .when(!options.whole_word, |b| b.ghost())
                                         .selected(options.whole_word)
-                                        .tooltip(rust_i18n::t!("diff.search_whole_word").to_string())
+                                        .tooltip(
+                                            rust_i18n::t!("diff.search_whole_word").to_string(),
+                                        )
                                         .on_click(move |_, _, cx| {
                                             let mut next = options;
                                             next.whole_word = !next.whole_word;

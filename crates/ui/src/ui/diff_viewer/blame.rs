@@ -202,11 +202,15 @@ struct PreparedBlameRow {
     byte_range: std::ops::Range<usize>,
 }
 
+type BlameRowHighlight = Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>;
+
 struct CachedBlameRender {
     source: std::sync::Weak<githunk_core::FileBlame>,
     path: String,
     rows: Arc<Vec<PreparedBlameRow>>,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    hl_theme_ptr: usize,
+    row_highlights: Arc<Vec<BlameRowHighlight>>,
 }
 
 thread_local! {
@@ -222,23 +226,32 @@ pub fn clear_blame_render_cache() {
 fn cached_blame_render(
     path: &Path,
     file_blame: &Arc<githunk_core::FileBlame>,
-) -> (
-    Arc<Vec<PreparedBlameRow>>,
-    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
-) {
+    hl_theme_arc: &Arc<gpui_kit::component::highlighter::HighlightTheme>,
+) -> (Arc<Vec<PreparedBlameRow>>, Arc<Vec<BlameRowHighlight>>) {
     let len = file_blame.lines.len();
     let path_str = path.display().to_string();
+    let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
+    let hl_theme = hl_theme_arc.as_ref();
 
     BLAME_RENDER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.as_ref()
+        if let Some(entry) = cache.as_mut()
             && entry
                 .source
                 .upgrade()
                 .is_some_and(|prev| Arc::ptr_eq(&prev, file_blame))
             && entry.path == path_str
         {
-            return (Arc::clone(&entry.rows), entry.highlighter.clone());
+            if entry.hl_theme_ptr != hl_theme_ptr {
+                let row_highlights = compute_blame_row_highlights(
+                    &entry.rows,
+                    entry.highlighter.as_deref(),
+                    hl_theme,
+                );
+                entry.hl_theme_ptr = hl_theme_ptr;
+                entry.row_highlights = Arc::new(row_highlights);
+            }
+            return (Arc::clone(&entry.rows), Arc::clone(&entry.row_highlights));
         }
 
         let uncommitted_label = crate::t!("blame.uncommitted").to_string();
@@ -314,14 +327,52 @@ fn cached_blame_render(
         };
 
         let rows = Arc::new(rows);
+        let row_highlights = Arc::new(compute_blame_row_highlights(
+            &rows,
+            highlighter.as_deref(),
+            hl_theme,
+        ));
         *cache = Some(CachedBlameRender {
             source: Arc::downgrade(file_blame),
             path: path_str,
             rows: Arc::clone(&rows),
-            highlighter: highlighter.clone(),
+            highlighter,
+            hl_theme_ptr,
+            row_highlights: Arc::clone(&row_highlights),
         });
-        (rows, highlighter)
+        (rows, row_highlights)
     })
+}
+
+fn compute_blame_row_highlights(
+    rows: &[PreparedBlameRow],
+    highlighter: Option<&gpui_kit::component::highlighter::SyntaxHighlighter>,
+    hl_theme: &gpui_kit::component::highlighter::HighlightTheme,
+) -> Vec<Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>> {
+    let Some(hl) = highlighter else {
+        return Vec::new();
+    };
+    rows.iter()
+        .map(|row| {
+            let content_len = row.content.len();
+            if content_len == 0 {
+                return Vec::new();
+            }
+            let line_start = row.byte_range.start;
+            hl.styles(&row.byte_range, hl_theme)
+                .into_iter()
+                .filter_map(|(r, style)| {
+                    let start = r.start.saturating_sub(line_start);
+                    let end = r.end.saturating_sub(line_start);
+                    (start < end
+                        && end <= content_len
+                        && row.content.is_char_boundary(start)
+                        && row.content.is_char_boundary(end))
+                    .then_some((start..end, style))
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// Renders IntelliJ IDEA-style full-file Blame view with a dedicated left
@@ -440,7 +491,8 @@ pub fn render_idea_blame_view(
                 .into_any_element()
         });
 
-    let (prepared_rows, syntax_highlighter) = cached_blame_render(path, file_blame);
+    let (prepared_rows, cached_row_highlights) =
+        cached_blame_render(path, file_blame, &cx.theme().highlight_theme);
     let lines_arc = Arc::clone(file_blame);
     let on_toggle_line = blame.on_toggle_line.clone();
     let on_click_code_line = blame
@@ -507,7 +559,6 @@ pub fn render_idea_blame_view(
                             let line_digits = line_count.max(1).ilog10() as usize + 1;
                             let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
                             let date_width = font_size * 6.4;
-                            let hl_theme = theme.highlight_theme.as_ref();
                             range
                                 .map(|ix| {
                                     if ix >= line_count {
@@ -569,28 +620,11 @@ pub fn render_idea_blame_view(
                                     let on_click_code = on_click_code_line.clone();
                                     let tooltip = row.tooltip.clone();
 
-                                    // Compute Tree-sitter syntax highlights + search span highlights
-                                    // only for the currently visible rows.
+                                    // Reuse cached per-row Tree-sitter highlights; only append
+                                    // dynamic search span highlights for matched visible rows.
                                     let content_len = row.content.len();
-                                    let line_start = row.byte_range.start;
-                                    let mut highlights = if content_len > 0
-                                        && let Some(hl) = syntax_highlighter.as_ref()
-                                    {
-                                        hl.styles(&row.byte_range, hl_theme)
-                                            .into_iter()
-                                            .filter_map(|(r, style)| {
-                                                let start = r.start.saturating_sub(line_start);
-                                                let end = r.end.saturating_sub(line_start);
-                                                (start < end
-                                                    && end <= content_len
-                                                    && row.content.is_char_boundary(start)
-                                                    && row.content.is_char_boundary(end))
-                                                .then_some((start..end, style))
-                                            })
-                                            .collect::<Vec<_>>()
-                                    } else {
-                                        Vec::new()
-                                    };
+                                    let mut highlights =
+                                        cached_row_highlights.get(ix).cloned().unwrap_or_default();
                                     if let Some(spans) = line_search_spans {
                                         for (span, bg) in spans {
                                             let start = span.start.min(content_len);
@@ -705,11 +739,7 @@ pub fn render_idea_blame_view(
                                                 .flex()
                                                 .items_center()
                                                 .on_click(move |_, window, cx| {
-                                                    on_click_code(
-                                                        pos_for_code.clone(),
-                                                        window,
-                                                        cx,
-                                                    );
+                                                    on_click_code(pos_for_code.clone(), window, cx);
                                                 })
                                                 .child(
                                                     div()

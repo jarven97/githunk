@@ -290,11 +290,8 @@ fn render_review_view_popover_body(
                     } else {
                         review_severity_color(item.severity, colors)
                     };
-                    let range_label = if item.end_line > item.line {
-                        format!("L{}–L{}", item.line, item.end_line)
-                    } else {
-                        format!("L{}", item.line)
-                    };
+                    let range_label =
+                        githunk_core::format_line_range_label(item.line, item.end_line);
                     let id_copy = item.id.clone();
                     let id_resolve = item.id.clone();
                     let id_edit = item.id.clone();
@@ -573,36 +570,40 @@ fn render_review_compose_popover_body(
                     .items_center()
                     .flex_wrap()
                     .gap_1()
-                    .children(composer.sibling_comments.iter().enumerate().map(
-                        |(ix, item)| {
-                            let active = editing_id.as_deref() == Some(item.id.as_str());
-                            let accent = if item.resolved {
-                                colors.muted_foreground
-                            } else {
-                                review_severity_color(item.severity, colors)
-                            };
-                            let id_for_edit = item.id.clone();
-                            let on_edit = overlay_ctx.on_edit.clone();
-                            Button::new(ElementId::Name(
-                                format!("review-popover-switch:{}", item.id).into(),
-                            ))
-                            .xsmall()
-                            .when(active, |b| b.secondary())
-                            .when(!active, |b| b.ghost())
-                            .selected(active)
-                            .on_click(move |_, window, cx| {
-                                on_edit(id_for_edit.clone(), window, cx);
-                            })
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(div().size(px(6.0)).rounded_full().bg(accent))
-                                    .child(format!("#{}", ix + 1)),
-                            )
-                        },
-                    ))
+                    .children(
+                        composer
+                            .sibling_comments
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, item)| {
+                                let active = editing_id.as_deref() == Some(item.id.as_str());
+                                let accent = if item.resolved {
+                                    colors.muted_foreground
+                                } else {
+                                    review_severity_color(item.severity, colors)
+                                };
+                                let id_for_edit = item.id.clone();
+                                let on_edit = overlay_ctx.on_edit.clone();
+                                Button::new(ElementId::Name(
+                                    format!("review-popover-switch:{}", item.id).into(),
+                                ))
+                                .xsmall()
+                                .when(active, |b| b.secondary())
+                                .when(!active, |b| b.ghost())
+                                .selected(active)
+                                .on_click(move |_, window, cx| {
+                                    on_edit(id_for_edit.clone(), window, cx);
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(div().size(px(6.0)).rounded_full().bg(accent))
+                                        .child(format!("#{}", ix + 1)),
+                                )
+                            }),
+                    )
                     .child(
                         Button::new("review-popover-add-here")
                             .debug_selector(|| "review-popover-add-here".into())

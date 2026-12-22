@@ -8,6 +8,22 @@ impl PluginHost {
     /// Broadcasts a [`WorkbenchEvent`] to all active plugins and records it in
     /// the [`EventBus`].
     pub fn emit_event(&mut self, event: WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
+        self.emit_event_inner(event, ctx, true, cx);
+    }
+
+    /// Broadcasts a [`WorkbenchEvent`] to all active plugins without recording
+    /// a duplicate entry in the [`EventBus`].
+    pub fn emit_event_silent(&mut self, event: WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
+        self.emit_event_inner(event, ctx, false, cx);
+    }
+
+    fn emit_event_inner(
+        &mut self,
+        event: WorkbenchEvent,
+        ctx: &PluginContext,
+        record: bool,
+        cx: &mut App,
+    ) {
         // Lazily activate OnOriginKind plugins when a matching repo opens.
         if let WorkbenchEvent::RepoOpened { ref origin, .. } = event {
             let kind = origin.kind_id();
@@ -18,8 +34,11 @@ impl PluginHost {
                     e.status == PluginStatus::Mounted
                         && e.manifest.activation == ActivationPolicy::OnOriginKind(kind)
                         && !self.disabled_plugins.contains(e.plugin.id())
-                        && e.plugin
-                            .should_activate(&self.settings_store.read_view(e.plugin.id()))
+                        && Self::run_isolated(e.plugin.id(), "should_activate", || {
+                            e.plugin
+                                .should_activate(&self.settings_store.read_view(e.plugin.id()))
+                        })
+                        .unwrap_or(false)
                 })
                 .map(|e| e.plugin.id())
                 .collect();
@@ -28,7 +47,9 @@ impl PluginHost {
             }
         }
 
-        self.event_bus.record(event.clone());
+        if record {
+            self.event_bus.record(event.clone());
+        }
         let active_plugins: Vec<Rc<dyn WorkbenchPlugin>> = self
             .entries
             .iter()
@@ -36,23 +57,28 @@ impl PluginHost {
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in active_plugins {
-            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
-            plugin.on_event(&event, &scoped_ctx, cx);
+            let id = plugin.id();
+            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(id));
+            let _ = Self::run_isolated(id, "on_event", || plugin.on_event(&event, &scoped_ctx, cx));
         }
     }
 
     /// Collects static + dynamic commands from [`CommandRegistry`] across all
     /// callable plugins (static wake commands remain visible while disabled).
     pub fn collect_commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        self.command_registry.collect_commands(ctx, &self.settings_store, |owner, is_runtime| {
-            let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == owner) else {
-                return true;
-            };
-            if !is_runtime {
-                return !matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted);
-            }
-            Self::is_entry_callable(&entry.status)
-        })
+        self.command_registry
+            .collect_commands(ctx, &self.settings_store, |owner, is_runtime| {
+                let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == owner) else {
+                    return true;
+                };
+                if !is_runtime {
+                    return !matches!(
+                        entry.status,
+                        PluginStatus::Failed(_) | PluginStatus::Unmounted
+                    );
+                }
+                Self::is_entry_callable(&entry.status)
+            })
     }
 
     /// Collects UI action items for a [`UiSlot`].
@@ -66,17 +92,55 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            out.extend(entry.plugin.ui_items(slot, &scoped_ctx));
+            let id = entry.plugin.id();
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(id));
+            if let Ok(items) =
+                Self::run_isolated(id, "ui_items", || entry.plugin.ui_items(slot, &scoped_ctx))
+            {
+                out.extend(items);
+            }
         }
         out
+    }
+
+    pub(crate) fn is_view_eligible(&self, view: &ViewContribution) -> bool {
+        let Some(entry) = self
+            .entries
+            .iter()
+            .find(|e| e.plugin.id() == view.plugin_id)
+        else {
+            return true;
+        };
+        if self.is_runtime_view(view.id) {
+            Self::is_entry_callable(&entry.status)
+        } else {
+            Self::is_entry_static_callable(&entry.status)
+        }
+    }
+
+    fn is_view_not_failed(&self, view: &ViewContribution) -> bool {
+        let Some(entry) = self
+            .entries
+            .iter()
+            .find(|e| e.plugin.id() == view.plugin_id)
+        else {
+            return true;
+        };
+        if self.is_runtime_view(view.id) {
+            Self::is_entry_callable(&entry.status)
+        } else {
+            !matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            )
+        }
     }
 
     /// Returns all view contributions registered for a [`ViewSlot`], sorted by `order`.
     pub fn views_for_slot(&self, slot: ViewSlot) -> Vec<ViewContribution> {
         self.views
             .iter()
-            .filter(|v| v.slot == slot)
+            .filter(|v| v.slot == slot && self.is_view_not_failed(v))
             .cloned()
             .collect()
     }
@@ -86,22 +150,12 @@ impl PluginHost {
         self.views
             .iter()
             .filter_map(|v| match v.slot {
-                ViewSlot::SettingsPageHeader { page_id } => Some((page_id, v.clone())),
+                ViewSlot::SettingsPageHeader { page_id } if self.is_view_not_failed(v) => {
+                    Some((page_id, v.clone()))
+                }
                 _ => None,
             })
             .collect()
-    }
-
-    /// Marks any `OnViewOpen(view_id)` plugin as active (and invokes `on_activate` if `cx` is used).
-    pub fn notify_view_opened(&mut self, view_id: &str) {
-        for entry in &mut self.entries {
-            if entry.status == PluginStatus::Mounted
-                && !self.disabled_plugins.contains(entry.plugin.id())
-                && matches!(entry.manifest.activation, ActivationPolicy::OnViewOpen(id) if id == view_id)
-            {
-                entry.status = PluginStatus::Active;
-            }
-        }
     }
 
     /// Activates any lazy `OnViewOpen(view_id)` plugin including invoking `on_activate`.
@@ -224,10 +278,27 @@ impl PluginHost {
                     .entries
                     .iter()
                     .find(|e| e.plugin.id() == owner)
-                    .is_none_or(|e| Self::is_entry_callable(&e.status));
+                    .is_none_or(|e| Self::is_entry_static_callable(&e.status));
                 callable.then_some((owner, handler))
             });
         (normalized, resolved)
+    }
+
+    /// Invokes a resolved CLI command handler with panic isolation so a
+    /// panicking plugin converts into [`CliOutcome::error`] rather than
+    /// unwinding into the workbench shell.
+    pub fn invoke_cli_handler(
+        owner: &'static str,
+        handler: &CliCommandHandler,
+        invocation: &CliInvocation,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> CliOutcome {
+        Self::run_isolated(owner, "cli_command", || {
+            handler(invocation, ctx, window, cx)
+        })
+        .unwrap_or_else(|msg| CliOutcome::error(format!("plugin '{owner}' panicked: {msg}")))
     }
 
     /// Dispatches a CLI subcommand invocation via [`CliCommandRegistry`],
@@ -243,7 +314,14 @@ impl PluginHost {
         let (normalized, resolved) = self.prepare_cli_dispatch(invocation, cx);
         let (owner, handler) = resolved?;
         let scoped_ctx = ctx.with_settings(self.settings_store.scoped(owner));
-        Some(handler(&normalized, scoped_ctx, window, cx))
+        Some(Self::invoke_cli_handler(
+            owner,
+            &handler,
+            &normalized,
+            scoped_ctx,
+            window,
+            cx,
+        ))
     }
 
     /// Queries registered [`OriginExtension`]s for a repository tab SVG icon

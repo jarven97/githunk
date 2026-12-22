@@ -55,7 +55,10 @@ pub(crate) fn snapshot_submodule_branches(context: &RepoContext) -> HashMap<Stri
     branches
 }
 
-pub(crate) fn configured_submodule_branch(context: &RepoContext, normalized_path: &str) -> Option<String> {
+pub(crate) fn configured_submodule_branch(
+    context: &RepoContext,
+    normalized_path: &str,
+) -> Option<String> {
     read_gitmodules_entries(context)
         .into_iter()
         .find(|(path, _)| path == normalized_path)
@@ -406,4 +409,3 @@ pub(crate) fn is_submodule_worktree_clean(cli: &GitCli, sub_dir: &Path) -> bool 
             out.status.success() && String::from_utf8_lossy(&out.stdout).trim().is_empty()
         })
 }
-

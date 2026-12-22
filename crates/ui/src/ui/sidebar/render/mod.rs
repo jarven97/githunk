@@ -107,9 +107,7 @@ pub(super) fn render_sidebar<V: Render>(
     let on_clear_search = host.on_clear_search.clone();
     let on_set_search_options = host.on_set_search_options.clone();
     let search_options = data.key.search_options;
-    let search_error =
-        githunk_core::CompiledSearchQuery::compile(data.key.search_query(group), search_options)
-            .err();
+    let search_error = cached.search_error.clone();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
     let (tab_loading, local_loading, remote_loading) = {
@@ -245,6 +243,7 @@ pub(super) fn render_sidebar<V: Render>(
                         actions: actions.clone(),
                         owner: view_entity.clone(),
                         context_menu_entry: data.context_menu_entry.clone(),
+                        compiled_search: group_cache.compiled_search.clone(),
                         scope: SidebarScope::Inline,
                     },
                     cx,
@@ -504,9 +503,7 @@ pub(super) fn render_sidebar<V: Render>(
                                                     .when(search_options.whole_word, |b| {
                                                         b.secondary()
                                                     })
-                                                    .when(!search_options.whole_word, |b| {
-                                                        b.ghost()
-                                                    })
+                                                    .when(!search_options.whole_word, |b| b.ghost())
                                                     .selected(search_options.whole_word)
                                                     .tooltip(
                                                         crate::t!("diff.search_whole_word")
@@ -556,6 +553,7 @@ pub(super) struct SidebarEntriesRenderCtx<'a> {
     pub(super) actions: SidebarActions,
     pub(super) owner: Entity<SidebarView>,
     pub(super) context_menu_entry: Option<ElementId>,
+    pub(super) compiled_search: Option<Rc<githunk_core::CompiledSearchQuery>>,
     pub(super) scope: SidebarScope,
 }
 
@@ -574,6 +572,7 @@ pub(super) fn render_entries<V: Render>(
         actions,
         owner,
         context_menu_entry,
+        compiled_search,
         scope,
     } = ctx;
     let tab = actions.tab;
@@ -625,6 +624,7 @@ pub(super) fn render_entries<V: Render>(
                                             compact,
                                             search_query: search_query.as_ref(),
                                             search_options,
+                                            compiled_search: compiled_search.as_deref(),
                                             visibility: &visibility,
                                             tab: tab.clone(),
                                             host: host.clone(),

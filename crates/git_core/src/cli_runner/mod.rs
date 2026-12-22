@@ -1,10 +1,12 @@
 mod exec;
+mod restricted;
 mod shell_env;
 
 #[cfg(test)]
 mod tests;
 
 use self::exec::*;
+pub(crate) use self::restricted::evict_restricted_cache;
 #[cfg(test)]
 use self::shell_env::*;
 pub use self::shell_env::{capture_login_shell_environment, fallback_shell_environment};
@@ -107,13 +109,27 @@ fn is_restricted_blocked_env(name: &str) -> bool {
         .any(|blocked| name.eq_ignore_ascii_case(blocked))
 }
 
+#[cfg(target_os = "macos")]
+const MACOS_MALLOC_STACK_LOGGING_ENVS: &[&str] = &[
+    "MallocStackLogging",
+    "MallocStackLoggingNoCompact",
+    "MallocStackLoggingLite",
+    "MallocStackLoggingDirectory",
+];
+
 fn configure_background_command(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        for name in MACOS_MALLOC_STACK_LOGGING_ENVS {
+            command.env_remove(name);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = command;
     }
@@ -457,9 +473,10 @@ impl GitCli {
 
     /// Returns a `GitCli` in restricted mode (similar to VS Code Workspace Trust),
     /// disabling repository-controlled `core.fsmonitor`, `core.hooksPath`, `diff.external`,
-    /// and filter/signing hooks while preserving host Git transport authentication
-    /// (`core.sshCommand`, `credential.helper`, `GIT_SSH*`) so remote sync behaves
-    /// identically to Desktop.
+    /// `uploadpack.packObjectsHook`, `filter.*`, signing hooks, and repo-local
+    /// `core.sshCommand`, `credential.helper`, `remote.*.uploadpack|receivepack`, and
+    /// `submodule.*.update` entries while preserving legitimate host global `~/.gitconfig`
+    /// transport authentication (`core.sshCommand`, `credential.helper`, `GIT_SSH*`).
     pub fn restricted() -> Self {
         Self {
             environment: ShellEnvironment::default(),
@@ -533,7 +550,7 @@ impl GitCli {
         let stream_live_output = should_stream_live_output(args);
         let may_require_auth = command_may_require_auth(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
-        let mut command = self.command(dir, args);
+        let mut command = self.try_command(dir, args)?;
         let askpass = if may_require_auth {
             match AskpassGuard::create() {
                 Ok(guard) => {

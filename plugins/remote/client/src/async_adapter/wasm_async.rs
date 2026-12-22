@@ -1,10 +1,4 @@
-use std::collections::{HashMap, HashSet};
-
-use githunk_backend::{AsyncActivityBackend, AsyncPersistenceStore};
-use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-    IncrementalHeaderScanOutcome,
-};
+use githunk_backend::AsyncPersistenceStore;
 
 use crate::wasm::WebSocketRpcClient;
 
@@ -61,109 +55,14 @@ impl WebSocketAsyncReviewStore {
     }
 }
 
-/// Browser WebSocket implementation of [`AsyncActivityBackend`].
-#[derive(Clone)]
-pub struct WebSocketAsyncActivityBackend {
-    client: Rc<WebSocketRpcClient>,
-}
+/// Browser WebSocket implementation of [`githunk_backend::AsyncActivityBackend`].
+pub type WebSocketAsyncActivityBackend = RpcAsyncActivityBackend<WebSocketRpcCaller>;
 
 impl WebSocketAsyncActivityBackend {
     pub fn new(client: Rc<WebSocketRpcClient>) -> Self {
-        Self { client }
-    }
-}
-
-impl AsyncActivityBackend for WebSocketAsyncActivityBackend {
-    fn resolve_repositories(&self, roots: Vec<PathBuf>) -> BoxFuture<'_, Vec<ActivityRepoEntry>> {
-        let client = Rc::clone(&self.client);
-        let root_strings: Vec<String> = roots
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        Box::pin(async move {
-            client
-                .activity_resolve_repos(root_strings)
-                .await
-                .unwrap_or_default()
-        })
-    }
-
-    fn read_configured_user_emails(
-        &self,
-        repo_roots: Vec<PathBuf>,
-    ) -> BoxFuture<'_, HashSet<String>> {
-        let client = Rc::clone(&self.client);
-        let root_strings: Vec<String> = repo_roots
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        Box::pin(async move {
-            client
-                .activity_read_user_emails(root_strings)
-                .await
-                .unwrap_or_default()
-        })
-    }
-
-    fn scan_headers_incremental(
-        &self,
-        context: RepoContext,
-        scope: ActivityBranchScope,
-        use_mailmap: bool,
-        cached_fingerprint: Option<u64>,
-    ) -> BoxFuture<'_, Result<IncrementalHeaderScanOutcome, BackendError>> {
-        let client = Rc::clone(&self.client);
-        Box::pin(async move {
-            client
-                .activity_scan_headers_incremental(
-                    &context,
-                    &scope,
-                    use_mailmap,
-                    cached_fingerprint,
-                )
-                .await
-        })
-    }
-
-    fn scan_line_stats_for_oids(
-        &self,
-        context: RepoContext,
-        oids: Vec<[u8; 20]>,
-    ) -> BoxFuture<'_, Result<HashMap<[u8; 20], CommitLineStats>, BackendError>> {
-        let client = Rc::clone(&self.client);
-        Box::pin(async move {
-            client
-                .activity_scan_line_stats_for_oids(&context, oids)
-                .await
-        })
-    }
-
-    fn scan_line_stats_since(
-        &self,
-        context: RepoContext,
-        scope: ActivityBranchScope,
-        since_ts: Option<i64>,
-    ) -> BoxFuture<'_, Result<HashMap<[u8; 20], CommitLineStats>, BackendError>> {
-        let client = Rc::clone(&self.client);
-        Box::pin(async move {
-            client
-                .activity_scan_line_stats_since(&context, &scope, since_ts)
-                .await
-        })
-    }
-
-    fn load_commits_summary(
-        &self,
-        context: RepoContext,
-        oids: Vec<[u8; 20]>,
-        use_mailmap: bool,
-    ) -> BoxFuture<'_, Result<Vec<ActivityCommitDetail>, BackendError>> {
-        let client = Rc::clone(&self.client);
-        Box::pin(async move {
-            client
-                .activity_load_commits_summary(&context, oids, use_mailmap)
-                .await
-        })
+        Self {
+            caller: WebSocketRpcCaller { client },
+        }
     }
 }
 

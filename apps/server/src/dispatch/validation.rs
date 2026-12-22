@@ -51,21 +51,12 @@ pub(super) fn validate_ref_arg(value: &str, label: &str) -> Result<(), RpcError>
 }
 
 pub(super) fn parse_oid_hex(raw: &str, label: &str) -> Result<[u8; 20], RpcError> {
-    let hex = raw.trim();
-    if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(RpcError::new(
+    githunk_core::parse_oid(raw.trim()).ok_or_else(|| {
+        RpcError::new(
             RpcErrorCode::InvalidRequest,
             format!("invalid {label}: expected 40-char hex OID"),
-        ));
-    }
-    let mut out = [0u8; 20];
-    for (idx, chunk) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let pair = std::str::from_utf8(chunk)
-            .map_err(|_| RpcError::new(RpcErrorCode::InvalidRequest, format!("invalid {label}")))?;
-        out[idx] = u8::from_str_radix(pair, 16)
-            .map_err(|_| RpcError::new(RpcErrorCode::InvalidRequest, format!("invalid {label}")))?;
-    }
-    Ok(out)
+        )
+    })
 }
 
 pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {

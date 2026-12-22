@@ -388,7 +388,7 @@ impl AppShell {
         let plugins = crate::plugin::PluginRegistry::new();
         plugins
             .services()
-            .provide::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(
+            .provide_protected::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(
                 githunk_plugin_api::SharedShellNavigator(Rc::new(
                     plugins_and_nav::AppShellNavigator::new(cx.weak_entity()),
                 )),
@@ -400,13 +400,13 @@ impl AppShell {
         ));
         plugins
             .services()
-            .provide::<githunk_plugin_api::WorkbenchDiffHostKey>(
+            .provide_protected::<githunk_plugin_api::WorkbenchDiffHostKey>(
                 Rc::clone(&diff_host) as Rc<dyn githunk_plugin_api::WorkbenchDiffHost>
             );
         if services.activity.is_some() {
             plugins
                 .services()
-                .provide::<githunk_plugin_api::ActivitySummaryServiceKey>(Rc::new(
+                .provide_protected::<githunk_plugin_api::ActivitySummaryServiceKey>(Rc::new(
                     plugin_runtime::AppShellActivitySummaryService::new(cx.weak_entity()),
                 ));
         }

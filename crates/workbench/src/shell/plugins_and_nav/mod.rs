@@ -96,12 +96,10 @@ impl AppShell {
     }
 
     pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
-        let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> =
-            self.plugins.command_bus().keybindings();
         let plugin_shortcuts = self.plugins.shortcuts();
-        if !plugin_keybindings.is_empty() || !plugin_shortcuts.is_empty() {
+        if !plugin_shortcuts.is_empty() {
             githunk_ui::keymap::apply_plugin_keybindings(
-                &plugin_keybindings,
+                &[],
                 plugin_shortcuts,
                 &self.settings_form.keymap,
                 cx,
@@ -144,53 +142,65 @@ impl AppShell {
         self.diff_host.enter_lease(self, cx)
     }
 
-    pub fn set_plugin_enabled(
-        &mut self,
-        plugin_id: &str,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_plugin_enabled(&mut self, plugin_id: &str, enabled: bool, cx: &mut Context<Self>) {
         let _diff_host_lease = self.lease_diff_host(cx);
         if enabled {
-            self.settings_form.settings.disabled_plugins.remove(plugin_id);
-            if let Err(err) = self.plugins.activate_plugin(plugin_id, cx) {
-                log::warn!("failed to activate plugin '{plugin_id}': {err}");
+            match self.plugins.activate_plugin(plugin_id, cx) {
+                Ok(transitioned) => {
+                    self.settings_form.settings.disabled_plugins =
+                        self.plugins.disabled_plugin_ids();
+                    if transitioned {
+                        let ctx = self.build_plugin_context(cx);
+                        self.plugins.emit_event_silent(
+                            crate::plugin::WorkbenchEvent::PluginActivated {
+                                plugin_id: plugin_id.to_owned(),
+                            },
+                            &ctx,
+                            cx,
+                        );
+                    }
+                }
+                Err(err) => {
+                    log::warn!("failed to activate plugin '{plugin_id}': {err}");
+                    self.settings_form.settings.disabled_plugins =
+                        self.plugins.disabled_plugin_ids();
+                }
             }
-            self.emit_plugin_event(
-                crate::plugin::WorkbenchEvent::PluginActivated {
-                    plugin_id: plugin_id.to_owned(),
-                },
-                cx,
-            );
         } else {
-            self.settings_form
-                .settings
-                .disabled_plugins
-                .insert(plugin_id.to_owned());
-            self.plugins.deactivate_plugin(plugin_id, cx);
-            if plugin_id == "activity" && self.tab_state.hub_section == HubSection::Activity {
+            let deactivated = self.plugins.deactivate_plugin(plugin_id, cx);
+            self.settings_form.settings.disabled_plugins = self.plugins.disabled_plugin_ids();
+            if plugin_id == githunk_activity::ActivityPlugin::ID
+                && self.tab_state.hub_section == HubSection::Activity
+            {
                 self.tab_state.hub_section = HubSection::Workspaces;
+                if let Some(view) = self.activity_view.clone() {
+                    view.update(cx, |view, cx| view.set_visible(false, cx));
+                }
             }
-            if plugin_id == "terminal"
+            if plugin_id == githunk_terminal::TerminalPlugin::ID
                 && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
             {
                 self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
                 self.bottom_panel.log_panel_open = false;
                 self.bottom_panel.non_repo_log_panel_open = false;
             }
-            self.emit_plugin_event(
-                crate::plugin::WorkbenchEvent::PluginDeactivated {
-                    plugin_id: plugin_id.to_owned(),
-                },
-                cx,
-            );
+            if deactivated {
+                let ctx = self.build_plugin_context(cx);
+                self.plugins.emit_event_silent(
+                    crate::plugin::WorkbenchEvent::PluginDeactivated {
+                        plugin_id: plugin_id.to_owned(),
+                    },
+                    &ctx,
+                    cx,
+                );
+            }
         }
         self.sync_activity_host_state(cx);
         if plugin_id == githunk_plugin_review_api::REVIEW_PLUGIN_ID {
             let mut left_report_without_activity = false;
             if let Some(view) = self.activity_view.clone() {
-                let was_report =
-                    view.read(cx).current_dimension() == githunk_activity::ActivityDimension::MonthlyReport;
+                let was_report = view.read(cx).current_dimension()
+                    == githunk_activity::ActivityDimension::MonthlyReport;
                 view.update(cx, |view, cx| {
                     view.on_review_plugin_state_changed(enabled, cx);
                 });
@@ -203,6 +213,9 @@ impl AppShell {
             }
             if left_report_without_activity && self.tab_state.hub_section == HubSection::Activity {
                 self.tab_state.hub_section = HubSection::Workspaces;
+                if let Some(view) = self.activity_view.clone() {
+                    view.update(cx, |view, cx| view.set_visible(false, cx));
+                }
             }
         }
         githunk_file_tree::set_global_file_icon_registry(
@@ -265,7 +278,7 @@ impl AppShell {
             active_repo: self.active_repo_info(cx),
             host: &self.host,
             router: &self.services.router,
-            services: self.plugins.services(),
+            services: self.plugins.services().read_view(),
             settings: self.plugins.settings_store().read_view(plugin_id),
             menu_context: Default::default(),
         }
@@ -284,7 +297,7 @@ impl AppShell {
             active_repo: self.active_repo_info(cx),
             host: &self.host,
             router: &self.services.router,
-            services: self.plugins.services(),
+            services: self.plugins.services().read_view(),
             settings: self.plugins.settings_store().read_view(""),
             menu_context,
         }
@@ -298,26 +311,27 @@ impl AppShell {
         let app_open_clone = cx.weak_entity();
         let nav = Rc::new(AppShellNavigator::new(cx.weak_entity()));
         #[allow(clippy::type_complexity)]
-        let finish_command_palette: Option<Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>> =
-            self.command_palette_view.clone().map(|palette_view| {
-                Rc::new(
-                    move |result: Result<(), String>, window: &mut Window, cx: &mut App| {
-                        let palette_view = palette_view.clone();
-                        window.defer(cx, move |window, cx| {
-                            palette_view.update(cx, |view, cx| match result {
-                                Ok(()) => view.finish_pending_ok(window, cx),
-                                Err(message) => view.finish_pending_error(message, window, cx),
-                            });
-                            window.refresh();
+        let finish_command_palette: Option<
+            Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>,
+        > = self.command_palette_view.clone().map(|palette_view| {
+            Rc::new(
+                move |result: Result<(), String>, window: &mut Window, cx: &mut App| {
+                    let palette_view = palette_view.clone();
+                    window.defer(cx, move |window, cx| {
+                        palette_view.update(cx, |view, cx| match result {
+                            Ok(()) => view.finish_pending_ok(window, cx),
+                            Err(message) => view.finish_pending_error(message, window, cx),
                         });
-                    },
-                ) as Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>
-            });
+                        window.refresh();
+                    });
+                },
+            ) as Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>
+        });
         crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
             router: Rc::clone(&self.services.router),
-            services: Rc::clone(self.plugins.services()),
+            services: self.plugins.services().read_view(),
             settings: self.plugins.settings_store().scoped(""),
             open_repository: Rc::new(move |origin, path, cx| {
                 let app_open = app_open.clone();
@@ -405,7 +419,14 @@ impl AppShell {
         });
         if let Some((owner, handler)) = resolved {
             let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
-            return handler(&normalized, scoped_ctx, window, cx);
+            return crate::plugin::PluginHost::invoke_cli_handler(
+                owner,
+                &handler,
+                &normalized,
+                scoped_ctx,
+                window,
+                cx,
+            );
         }
         crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
     }
@@ -630,7 +651,6 @@ impl AppShell {
         cx.notify();
     }
 }
-
 
 mod diff_host;
 mod navigator;

@@ -150,7 +150,10 @@ fn conflict_mode_excludes_staged_non_conflicted_submodule_from_conflicted_sectio
         ChangeSection::Unstaged,
         true,
     );
-    let conflicted_ids: Vec<&str> = conflicted_items.iter().map(|item| item.id.as_ref()).collect();
+    let conflicted_ids: Vec<&str> = conflicted_items
+        .iter()
+        .map(|item| item.id.as_ref())
+        .collect();
     assert_eq!(
         conflicted_ids,
         vec![

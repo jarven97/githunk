@@ -410,15 +410,16 @@ impl AppShell {
                     }
                 }
             }
+            let read_ctx = self.plugin_read_context(cx);
             for oid in oids {
                 if let Some(commit) = tab_ref.commit_by_oid(oid) {
                     let subject = commit.subject.as_ref();
-                    let decs = self.decorate_text(subject, cx);
+                    let decs = self.plugins.decorate_text(subject, &read_ctx);
                     if !decs.is_empty() {
                         decorated_lines.insert(subject.to_owned(), decs);
                     }
                     for line in commit.body.trim().lines() {
-                        let decs = self.decorate_text(line, cx);
+                        let decs = self.plugins.decorate_text(line, &read_ctx);
                         if !decs.is_empty() {
                             decorated_lines.insert(line.to_owned(), decs);
                         }
@@ -432,7 +433,7 @@ impl AppShell {
             }));
         }
         let review_pane = self
-            .plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection)
+            .visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx)
             .into_iter()
             .any(|v| v.id == githunk_plugin_review_api::REVIEW_INSPECTOR_VIEW_ID)
             .then(|| self.render_review_bar_pane_parts(window, cx))
@@ -785,7 +786,9 @@ impl AppShell {
                 selected_range,
                 search_overlays,
                 image_view,
-                annotations: (!is_worktree).then(|| self.diff_annotation_layer(window, cx)).flatten(),
+                annotations: (!is_worktree)
+                    .then(|| self.diff_annotation_layer(window, cx))
+                    .flatten(),
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
                 conflict: conflict_layer,

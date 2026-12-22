@@ -1,8 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_core::CommitLineStats;
 use githunk_plugin_remote_proto::canonicalize_within_root;
@@ -13,34 +12,10 @@ const SETTINGS_FILE: &str = "settings.json";
 const KEYMAP_FILE: &str = "keymap.json";
 const WORKSPACES_FILE: &str = "workspaces.json";
 
-const CACHE_MAGIC: &[u8; 8] = b"GHACT001";
-const HEADER_BYTES: usize = 16;
-const RECORD_BYTES: usize = 32;
-
-static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
-
 /// Returns the shared GitHunk application data directory used by Desktop
 /// (`settings.json`, `keymap.json`, `workspaces.json`, and `cache/activity`).
 pub fn default_data_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    let base = std::env::var_os("HOME")
-        .map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("dev.GitHunk.GitHunk")
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("GitHunk");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".githunk"))
-        .unwrap_or_else(std::env::temp_dir);
-    base
+    githunk_platform::default_app_data_dir()
 }
 
 pub fn settings_path(data_dir: &Path) -> PathBuf {
@@ -59,6 +34,20 @@ pub fn activity_cache_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cache").join("activity")
 }
 
+/// Computes an isolated data directory for settings, keymap, and review ledger
+/// when the server is scoped with `--root`, preventing remote clients from
+/// reading or overwriting host-global desktop configuration or out-of-root
+/// review records.
+pub fn scoped_data_dir(base_data_dir: &Path, allowed_root: Option<&Path>) -> PathBuf {
+    let Some(root) = allowed_root else {
+        return base_data_dir.to_path_buf();
+    };
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    base_data_dir
+        .join("scoped")
+        .join(repo_cache_key_prefix(&canonical))
+}
+
 pub fn read_optional_utf8(path: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -67,58 +56,7 @@ pub fn read_optional_utf8(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("githunk");
-    let tmp_path = path.with_file_name(format!(".{file_name}.{}.{tmp_id}.tmp", std::process::id()));
-    {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        if let Err(err) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Err(err) = fs::rename(&tmp_path, path) {
-            if !path.exists() {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(err);
-            }
-            let backup =
-                path.with_file_name(format!(".{file_name}.{}.{tmp_id}.bak", std::process::id()));
-            let _ = fs::remove_file(&backup);
-            fs::rename(path, &backup)?;
-            match fs::rename(&tmp_path, path) {
-                Ok(()) => {
-                    let _ = fs::remove_file(&backup);
-                }
-                Err(replace_err) => {
-                    let _ = fs::rename(&backup, path);
-                    let _ = fs::remove_file(&tmp_path);
-                    return Err(replace_err);
-                }
-            }
-        }
-    }
-    Ok(())
-}
+pub use githunk_platform::write_atomic_bytes;
 
 fn entry_is_within_root(entry: &Value, allowed_root: &Path) -> bool {
     entry
@@ -372,35 +310,7 @@ pub fn load_line_stats_cache(
     if file.read_to_end(&mut bytes).is_err() {
         return HashMap::new();
     }
-    decode_line_stats_bytes(&bytes).unwrap_or_default()
-}
-
-fn decode_line_stats_bytes(bytes: &[u8]) -> Option<HashMap<[u8; 20], CommitLineStats>> {
-    if bytes.len() < HEADER_BYTES || &bytes[..8] != CACHE_MAGIC {
-        return None;
-    }
-    let count = u64::from_le_bytes(bytes[8..16].try_into().ok()?) as usize;
-    let expected_len = HEADER_BYTES.checked_add(count.checked_mul(RECORD_BYTES)?)?;
-    if bytes.len() != expected_len {
-        return None;
-    }
-    let mut map = HashMap::with_capacity(count);
-    let (chunks, _) = bytes[HEADER_BYTES..].as_chunks::<RECORD_BYTES>();
-    for chunk in chunks {
-        let oid: [u8; 20] = chunk[0..20].try_into().ok()?;
-        let insertions = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
-        let deletions = u32::from_le_bytes(chunk[24..28].try_into().ok()?);
-        let files_changed = u32::from_le_bytes(chunk[28..32].try_into().ok()?);
-        map.insert(
-            oid,
-            CommitLineStats {
-                insertions,
-                deletions,
-                files_changed,
-            },
-        );
-    }
-    Some(map)
+    githunk_core::decode_line_stats_cache(&bytes).unwrap_or_default()
 }
 
 /// Persists Desktop-compatible `GHACT001` line stats cache for a repository.
@@ -410,15 +320,7 @@ pub fn save_line_stats_cache(
     stats: &HashMap<[u8; 20], CommitLineStats>,
 ) -> io::Result<()> {
     let path = repo_line_stats_cache_path(cache_dir, common_dir);
-    let mut buffer = Vec::with_capacity(HEADER_BYTES + stats.len() * RECORD_BYTES);
-    buffer.extend_from_slice(CACHE_MAGIC);
-    buffer.extend_from_slice(&(stats.len() as u64).to_le_bytes());
-    for (oid, entry) in stats {
-        buffer.extend_from_slice(oid);
-        buffer.extend_from_slice(&entry.insertions.to_le_bytes());
-        buffer.extend_from_slice(&entry.deletions.to_le_bytes());
-        buffer.extend_from_slice(&entry.files_changed.to_le_bytes());
-    }
+    let buffer = githunk_core::encode_line_stats_cache(stats);
     write_atomic_bytes(&path, &buffer)
 }
 
@@ -429,6 +331,8 @@ mod tests {
     use githunk_plugin_remote_proto::{RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse};
 
     fn make_temp_dir(label: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "githunk-server-storage-{label}-{}-{id}",

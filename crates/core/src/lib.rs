@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod activity_cache;
 pub mod commit;
 pub mod compact;
 pub mod context;
@@ -15,6 +16,7 @@ pub mod origin;
 pub mod repo;
 pub mod review_types;
 pub mod status;
+pub mod url_util;
 pub mod visibility;
 pub mod workbench;
 pub mod workspace;
@@ -23,6 +25,10 @@ pub use activity::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
     RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+};
+pub use activity_cache::{
+    LINE_STATS_CACHE_MAGIC, LINE_STATS_HEADER_BYTES, LINE_STATS_RECORD_BYTES,
+    decode_line_stats_cache, encode_line_stats_cache,
 };
 pub use commit::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
@@ -104,6 +110,27 @@ pub fn format_bytes_human(bytes: u64) -> String {
         format!("{:.1} KB", b / KB)
     } else {
         format!("{bytes} B")
+    }
+}
+
+/// Format a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
+pub fn format_line_range_label(start: usize, end: usize) -> String {
+    let lo = start.min(end).max(1);
+    let hi = start.max(end).max(lo);
+    if hi > lo {
+        format!("L{lo}–L{hi}")
+    } else {
+        format!("L{lo}")
+    }
+}
+
+/// Format an optional 1-based line range (`L3`, `L2–L5`, or empty string).
+pub fn format_optional_line_range_label(start: Option<u32>, end: Option<u32>) -> String {
+    match (start, end) {
+        (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
+        (Some(s), _) => format!("L{s}"),
+        (None, Some(e)) => format!("L{e}"),
+        (None, None) => String::new(),
     }
 }
 

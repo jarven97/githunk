@@ -145,6 +145,15 @@ pub fn decode_frame_with_limit<T: DeserializeOwned>(
     frame: &[u8],
     max_frame_size: usize,
 ) -> Result<T, FrameError> {
+    decode_frame_with_limit_measured(frame, max_frame_size).map(|(value, _)| value)
+}
+
+/// Decodes a single framed message and also returns the decompressed (or raw)
+/// payload byte length for memory-budget accounting.
+pub fn decode_frame_with_limit_measured<T: DeserializeOwned>(
+    frame: &[u8],
+    max_frame_size: usize,
+) -> Result<(T, usize), FrameError> {
     if frame.len() < FRAME_HEADER_LEN {
         return Err(FrameError::TruncatedHeader { got: frame.len() });
     }
@@ -161,16 +170,31 @@ pub fn decode_frame_with_limit<T: DeserializeOwned>(
             got: payload.len(),
         });
     }
-    decode_payload(flags, payload, effective_limit)
+    decode_payload_measured(flags, payload, effective_limit)
 }
 
-fn decode_payload<T: DeserializeOwned>(
+/// Public helper decoding a raw framed payload `(flags, payload)` under a strict
+/// decoded-size cap (safe to invoke on a blocking worker pool).
+pub fn decode_payload_with_limit<T: DeserializeOwned>(
     flags: u8,
     payload: &[u8],
     max_decoded_size: usize,
 ) -> Result<T, FrameError> {
+    decode_payload_measured(flags, payload, max_decoded_size.min(MAX_FRAME_SIZE))
+        .map(|(value, _)| value)
+}
+
+fn decode_payload_measured<T: DeserializeOwned>(
+    flags: u8,
+    payload: &[u8],
+    max_decoded_size: usize,
+) -> Result<(T, usize), FrameError> {
     match flags {
-        0 => postcard::from_bytes(payload).map_err(|e| FrameError::Decode(e.to_string())),
+        0 => {
+            let value =
+                postcard::from_bytes(payload).map_err(|e| FrameError::Decode(e.to_string()))?;
+            Ok((value, payload.len()))
+        }
         #[cfg(all(feature = "compression", not(target_family = "wasm")))]
         FLAG_ZSTD => {
             let decoder = zstd::stream::read::Decoder::new(payload)
@@ -185,7 +209,9 @@ fn decode_payload<T: DeserializeOwned>(
                     size: decoded.len(),
                 });
             }
-            postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))
+            let value =
+                postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))?;
+            Ok((value, decoded.len()))
         }
         #[cfg(feature = "deflate")]
         FLAG_DEFLATE => {
@@ -200,13 +226,23 @@ fn decode_payload<T: DeserializeOwned>(
                     size: decoded.len(),
                 });
             }
-            postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))
+            let value =
+                postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))?;
+            Ok((value, decoded.len()))
         }
         other => {
             let _ = max_decoded_size;
             Err(FrameError::UnsupportedFlags { flags: other })
         }
     }
+}
+
+fn decode_payload<T: DeserializeOwned>(
+    flags: u8,
+    payload: &[u8],
+    max_decoded_size: usize,
+) -> Result<T, FrameError> {
+    decode_payload_measured(flags, payload, max_decoded_size).map(|(value, _)| value)
 }
 
 /// Reusable incremental frame decoder that buffers streaming reads and parses
@@ -248,6 +284,39 @@ impl FrameDecoder {
     /// Returns `true` if there are partial/unconsumed bytes in the buffer.
     pub fn has_pending_bytes(&self) -> bool {
         self.buffered_len() > 0
+    }
+
+    /// Extracts the next raw frame `(flags, payload_bytes)` without running
+    /// decompression on the caller's thread so async servers can offload
+    /// decompression to a blocking worker pool.
+    pub fn try_take_next_raw(
+        &mut self,
+        max_frame_size: usize,
+    ) -> Result<Option<(u8, Vec<u8>)>, FrameError> {
+        let available = self.buffered_len();
+        if available < FRAME_HEADER_LEN {
+            return Ok(None);
+        }
+        let header = &self.buf[self.read_pos..self.read_pos + FRAME_HEADER_LEN];
+        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let flags = header[4];
+        let effective_limit = max_frame_size.min(MAX_FRAME_SIZE);
+        if len > effective_limit {
+            return Err(FrameError::TooLarge { size: len });
+        }
+        let total = FRAME_HEADER_LEN
+            .checked_add(len)
+            .ok_or(FrameError::TooLarge { size: len })?;
+        if available < total {
+            return Ok(None);
+        }
+
+        let payload_start = self.read_pos + FRAME_HEADER_LEN;
+        let payload_end = payload_start + len;
+        let payload = self.buf[payload_start..payload_end].to_vec();
+        self.read_pos = payload_end;
+        self.maybe_compact();
+        Ok(Some((flags, payload)))
     }
 
     /// Attempts to decode the next complete frame from the buffer.
@@ -325,6 +394,16 @@ pub fn write_frame_to<W: Write, T: Serialize>(
 pub fn read_frame_from<R: Read, T: DeserializeOwned>(
     reader: &mut R,
 ) -> Result<Option<T>, FrameError> {
+    read_frame_from_with_limit(reader, MAX_FRAME_SIZE)
+}
+
+/// Reads a single framed message from any synchronous reader enforcing an upper
+/// payload limit (clamped to `MAX_FRAME_SIZE`) and reading in bounded chunks so
+/// a spoofed 5-byte length header cannot pre-allocate gigabytes upfront.
+pub fn read_frame_from_with_limit<R: Read, T: DeserializeOwned>(
+    reader: &mut R,
+    max_frame_size: usize,
+) -> Result<Option<T>, FrameError> {
     let mut header = [0u8; FRAME_HEADER_LEN];
     let mut read = 0;
     while read < FRAME_HEADER_LEN {
@@ -337,14 +416,22 @@ pub fn read_frame_from<R: Read, T: DeserializeOwned>(
     }
     let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
     let flags = header[4];
-    if len > MAX_FRAME_SIZE {
+    let effective_limit = max_frame_size.min(MAX_FRAME_SIZE);
+    if len > effective_limit {
         return Err(FrameError::TooLarge { size: len });
     }
-    let mut payload = vec![0u8; len];
+    let mut payload = Vec::with_capacity(len.min(64 * 1024));
     reader
-        .read_exact(&mut payload)
+        .take(len as u64)
+        .read_to_end(&mut payload)
         .map_err(|e| FrameError::Io(e.to_string()))?;
-    decode_payload(flags, &payload, MAX_FRAME_SIZE).map(Some)
+    if payload.len() != len {
+        return Err(FrameError::TruncatedPayload {
+            expected: len,
+            got: payload.len(),
+        });
+    }
+    decode_payload(flags, &payload, effective_limit).map(Some)
 }
 
 #[cfg(test)]

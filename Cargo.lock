@@ -2663,6 +2663,7 @@ dependencies = [
  "futures",
  "githunk-backend",
  "githunk-core",
+ "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
  "gpui-kit",
@@ -2677,9 +2678,11 @@ dependencies = [
 name = "githunk-backend"
 version = "0.0.1-beta.1"
 dependencies = [
+ "chrono",
  "futures",
  "githunk-core",
  "githunk-executor",
+ "githunk-platform",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2707,6 +2710,9 @@ dependencies = [
 [[package]]
 name = "githunk-external-apps"
 version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-platform",
+]
 
 [[package]]
 name = "githunk-file-tree"
@@ -2773,6 +2779,7 @@ dependencies = [
  "githunk-backend",
  "githunk-core",
  "githunk-platform",
+ "githunk-plugin-core",
  "gpui-kit",
  "log",
  "serde",
@@ -2781,15 +2788,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-plugin-core"
+version = "0.0.1-beta.1"
+
+[[package]]
 name = "githunk-plugin-forge-api"
 version = "0.0.1-beta.1"
 dependencies = [
- "githunk-plugin-api",
+ "getrandom 0.3.4",
+ "githunk-logger",
+ "githunk-plugin-core",
+ "js-sys",
  "regex",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "web-time",
 ]
 
 [[package]]
@@ -2825,6 +2840,8 @@ dependencies = [
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-vfs",
  "gpui-kit",
+ "log",
+ "lru",
  "rust-i18n",
  "serde_json",
 ]
@@ -2854,14 +2871,13 @@ dependencies = [
  "futures",
  "githunk-backend",
  "githunk-core",
- "githunk-plugin-api",
+ "githunk-plugin-core",
 ]
 
 [[package]]
 name = "githunk-plugin-remote-client"
 version = "0.0.1-beta.1"
 dependencies = [
- "chrono",
  "futures",
  "githunk-backend",
  "githunk-core",
@@ -2913,6 +2929,8 @@ name = "githunk-plugin-review-api"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
+ "githunk-backend",
+ "githunk-core",
  "githunk-plugin-api",
  "githunk-plugin-review-ledger",
  "gpui-kit",
@@ -2927,6 +2945,7 @@ dependencies = [
  "githunk-backend",
  "githunk-core",
  "githunk-executor",
+ "githunk-platform",
  "log",
  "serde",
  "serde_json",
@@ -2964,12 +2983,14 @@ dependencies = [
  "githunk-backend",
  "githunk-core",
  "githunk-git-core",
+ "githunk-platform",
  "githunk-plugin-remote-proto",
  "githunk-plugin-review-ledger",
  "http-body-util",
  "hyper",
  "hyper-util",
  "log",
+ "lru",
  "serde",
  "serde_json",
  "sha2",
@@ -3022,6 +3043,7 @@ name = "githunk-updater"
 version = "0.0.1-beta.1"
 dependencies = [
  "anyhow",
+ "githunk-platform",
  "gpui-kit",
  "log",
  "serde",

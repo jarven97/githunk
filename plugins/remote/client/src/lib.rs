@@ -12,8 +12,8 @@ pub mod ws_native;
 pub mod wasm;
 
 pub use async_adapter::{
-    DemoAsyncGitService, build_commit_history, build_file_diff, build_remote_snapshot,
-    build_repo_badge_status, parse_oid_hex_str,
+    DemoAsyncGitService, RpcAsyncActivityBackend, build_commit_history, build_file_diff,
+    build_remote_snapshot, build_repo_badge_status, parse_oid_hex_str,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use async_adapter::{

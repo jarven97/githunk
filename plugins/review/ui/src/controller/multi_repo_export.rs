@@ -25,8 +25,7 @@ impl ReviewController {
         is_active_tab: bool,
     ) -> ReviewBuildRequest {
         let reviewer_fallback = rust_i18n::t!("runtime.reviewer_me").into_owned();
-        let editing_id = if is_active_tab
-            && let Some(existing_id) = self.editing_record_id.clone()
+        let editing_id = if is_active_tab && let Some(existing_id) = self.editing_record_id.clone()
         {
             let timestamp = now_ts();
             Some((
@@ -104,11 +103,8 @@ impl ReviewController {
             if !has_content {
                 continue;
             }
-            let repo_info = host.resolve_repo_info(
-                &draft.repo_id,
-                draft.submodule_path.as_deref(),
-                cx,
-            );
+            let repo_info =
+                host.resolve_repo_info(&draft.repo_id, draft.submodule_path.as_deref(), cx);
             let (request, display_name, work_dir, bundle) =
                 if let Some(context) = active_by_key.get(&draft.key) {
                     let Some(bundle) = self.bundle_for_origin(&context.diff.origin) else {
@@ -264,8 +260,7 @@ fn open_multi_repo_export_dialog_window(
     let export_label = rust_i18n::t!("runtime.export_markdown").into_owned();
     let copied_toast = rust_i18n::t!("runtime.copied").into_owned();
     let select_all_label = rust_i18n::t!("runtime.multi_export_select_all").into_owned();
-    let clear_selection_label =
-        rust_i18n::t!("runtime.multi_export_clear_selection").into_owned();
+    let clear_selection_label = rust_i18n::t!("runtime.multi_export_clear_selection").into_owned();
 
     window.defer(cx, move |window, cx| {
         let focus_target = title_input.clone();

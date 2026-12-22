@@ -20,8 +20,8 @@ pub use changed_files::{
 };
 pub use file_order::{compare_file_names, compare_paths};
 pub use icon_plugin::{
-    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal, ThemePlugin, render_tree_item_icon,
-    set_global_file_icon_registry,
+    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal, ThemePlugin,
+    render_tree_item_icon, set_global_file_icon_registry,
 };
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
 pub use repo_files::{
@@ -33,9 +33,9 @@ pub use tree_builder::{
     ChangeSection, ChangedFilesIndex, FileTreeView, PreparedRepoTree, all_file_items_expanded,
     build_change_items, build_commit_items, build_repo_file_items,
     build_repo_file_items_with_options, build_section_change_items,
-    build_section_change_items_in_mode, change_expansion_ids,
-    commit_expansion_ids, commit_items_all_expanded, file_action_id, file_path_from_tree_id,
-    file_selection_from_item_id, path_from_file_tree_id, path_from_item_id, prepare_repo_file_tree,
+    build_section_change_items_in_mode, change_expansion_ids, commit_expansion_ids,
+    commit_items_all_expanded, file_action_id, file_path_from_tree_id, file_selection_from_item_id,
+    path_from_file_tree_id, path_from_item_id, prepare_repo_file_tree,
     prepare_repo_file_tree_with_options, repo_file_expansion_ids, repo_items_all_expanded,
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
     selection_from_item_id,
@@ -49,6 +49,19 @@ mod tests {
     use githunk_core::{ChangeKind, FileChange};
 
     use super::*;
+
+    struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for LocaleTestGuard {
+        fn drop(&mut self) {
+            rust_i18n::set_locale("en");
+        }
+    }
+
+    fn lock_locale_for_test() -> LocaleTestGuard {
+        static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 
     #[test]
     fn builds_repo_file_tree_with_folders_before_files_and_search_filter() {
@@ -223,6 +236,7 @@ mod tests {
             keys(include_str!("../locales/en.yml")),
             keys(include_str!("../locales/zh-CN.yml"))
         );
+        let _locale_guard = lock_locale_for_test();
         set_locale("zh-CN");
         assert_eq!(rust_i18n::t!("files.stage_all"), "全部暂存");
         set_locale("en");

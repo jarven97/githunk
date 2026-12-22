@@ -91,7 +91,9 @@ pub(super) fn build_plugin_pages(
             continue;
         };
         sections.sort_by_key(|(idx, section)| (section.order, *idx));
-        let mut page = SettingPage::new(title.clone()).default_open(true).resettable(false);
+        let mut page = SettingPage::new(title.clone())
+            .default_open(true)
+            .resettable(false);
         if let Some(desc) = description {
             page = page.description(desc);
         }
@@ -101,13 +103,18 @@ pub(super) fn build_plugin_pages(
 
         // Optional feature modules manage their own enable switch directly inside
         // their injected settings page so the Settings UI never exposes "Plugins".
-        let page_plugin_id = sections.first().map(|(_, s)| s.plugin_id);
-        let toggle_item = page_plugin_id.and_then(|pid| {
-            props
-                .plugins
-                .iter()
-                .find(|item| item.id == pid && item.toggleable)
-        });
+        let toggle_item = props
+            .plugins
+            .iter()
+            .find(|item| item.id == id && item.toggleable)
+            .or_else(|| {
+                sections.first().and_then(|(_, s)| {
+                    props
+                        .plugins
+                        .iter()
+                        .find(|item| item.id == s.plugin_id && item.toggleable)
+                })
+            });
         let page_enabled = toggle_item.is_none_or(|item| item.enabled);
         if let Some(item) = toggle_item {
             let is_zh = locale.to_ascii_lowercase().starts_with("zh");
@@ -125,7 +132,9 @@ pub(super) fn build_plugin_pages(
                     let pid_cb = pid.clone();
                     let on_toggle = on_toggle.clone();
                     h_flex()
-                        .id(ElementId::Name(format!("settings-feature-row-{pid}").into()))
+                        .id(ElementId::Name(
+                            format!("settings-feature-row-{pid}").into(),
+                        ))
                         .w_full()
                         .items_center()
                         .justify_between()

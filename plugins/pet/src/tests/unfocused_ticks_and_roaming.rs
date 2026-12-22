@@ -715,3 +715,39 @@ fn floating_geometry_quantizes_origin_when_not_dragging() {
     assert_eq!(g0.win_origin_x, g1.win_origin_x);
     assert!(((g1.win_origin_x + g1.pet_local_x) - g1.pet_main_x).abs() < 0.01);
 }
+
+#[test]
+fn plan_window_mouse_move_tracks_radius_and_floating_suppression() {
+    let settings = PetSettings {
+        species: PetSpecies::Fox,
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let mut ctrl = crate::PetController::new(settings, crate::PetGrowthSnapshot::default());
+    let win = (1280.0, 800.0);
+    let geom = crate::compute_pet_floating_geometry(&ctrl.runtime, win, ctrl.rem_scale);
+
+    // Near the pet: tracks cursor gaze without suppressing floating hover when unpressed.
+    let near = (
+        geom.pet_main_x + geom.pet_w * 0.5,
+        geom.pet_main_y + geom.pet_h * 0.5,
+    );
+    let p_near = ctrl.plan_window_mouse_move(near, win, false);
+    assert!(p_near.roaming);
+    assert!(p_near.should_track);
+    assert!(!p_near.suppress_floating_capture);
+    assert!(!p_near.skip_floating_update);
+
+    // Far away with button pressed: suppresses floating hover capture.
+    let far = (0.0, 0.0);
+    let p_pressed = ctrl.plan_window_mouse_move(far, win, true);
+    assert!(p_pressed.roaming);
+    assert!(!p_pressed.should_track);
+    assert!(p_pressed.suppress_floating_capture);
+
+    // Docked mode: does not roam or track.
+    ctrl.runtime.habitat = PetHabitatMode::Docked;
+    let p_docked = ctrl.plan_window_mouse_move(near, win, false);
+    assert!(!p_docked.roaming);
+    assert!(!p_docked.should_track);
+}

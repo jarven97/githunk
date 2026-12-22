@@ -11,12 +11,13 @@ impl AppShell {
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let is_activity_tab = active == Some(AppTabId::Activity);
-        let status_widget_views = self.plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget);
+        let status_widget_views =
+            self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget, cx);
         let status_widgets: Vec<AnyElement> = status_widget_views
             .into_iter()
             .map(|view| {
                 let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
-                (view.render)(&read_ctx, window, cx)
+                view.render_isolated(&read_ctx, window, cx)
             })
             .collect();
         div()

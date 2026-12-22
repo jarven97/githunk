@@ -382,6 +382,7 @@ impl KeymapStore {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn is_plugin_shortcut_id(id: &str) -> bool {
     id.contains('.') && !id.starts_with('.') && !id.ends_with('.')
 }

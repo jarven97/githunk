@@ -2,11 +2,12 @@ use gpui_kit::{App, Window};
 
 use crate::{
     CodeMenuContext, CodeViewExtensionServiceKey, CommandServiceKey, CommandSpec, DiffOverlayLayer,
-    PluginHost, PluginReadContext, UiItemContribution, ViewContribution, ViewSlot,
+    PluginHost, PluginReadContext, PluginStatus, UiItemContribution, ViewContribution, ViewSlot,
 };
 
 impl PluginHost {
-    /// Returns all views registered for `slot` whose owning plugin is callable
+    /// Returns all views registered for `slot` whose owning plugin is eligible
+    /// (static views on `Mounted | Active`, runtime views on `Active`)
     /// and whose [`ViewContribution::is_visible`] predicate (if any) returns `true`.
     pub fn visible_views_for_slot(
         &self,
@@ -16,26 +17,22 @@ impl PluginHost {
         self.views
             .iter()
             .filter(|v| {
-                if v.slot != slot {
-                    return false;
-                }
-                if let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == v.plugin_id)
-                    && !Self::is_entry_callable(&entry.status)
-                {
+                if v.slot != slot || !self.is_view_eligible(v) {
                     return false;
                 }
                 let Some(is_visible) = &v.is_visible else {
                     return true;
                 };
                 let scoped_ctx = ctx.with_settings(self.settings_store.read_view(v.plugin_id));
-                is_visible(&scoped_ctx)
+                Self::run_isolated(v.plugin_id, "view.is_visible", || is_visible(&scoped_ctx))
+                    .unwrap_or(false)
             })
             .cloned()
             .collect()
     }
 
-    /// Collects dynamic query-matched commands across all registered
-    /// [`crate::QueryCommandProvider`]s in [`crate::CommandRegistry`].
+    /// Collects live query-matched commands across all callable
+    /// [`crate::CommandProvider`]s in [`crate::CommandRegistry`].
     pub fn collect_query_commands(
         &self,
         query: &str,
@@ -43,7 +40,20 @@ impl PluginHost {
     ) -> Vec<CommandSpec> {
         self.services()
             .get::<CommandServiceKey>()
-            .map(|reg| reg.collect_query_commands(query, ctx, &self.settings_store))
+            .map(|reg| {
+                reg.collect_query_commands(query, ctx, &self.settings_store, |owner, is_runtime| {
+                    let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == owner) else {
+                        return true;
+                    };
+                    if !is_runtime {
+                        return !matches!(
+                            entry.status,
+                            PluginStatus::Failed(_) | PluginStatus::Unmounted
+                        );
+                    }
+                    Self::is_entry_callable(&entry.status)
+                })
+            })
             .unwrap_or_default()
     }
 

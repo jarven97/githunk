@@ -79,7 +79,6 @@ fn new_test_desktop_app(
     app
 }
 
-
 #[test]
 fn desktop_app_opens_and_renders_repository_with_configured_plugins() {
     let repo = test_repo();

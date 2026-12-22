@@ -51,6 +51,33 @@ pub(super) fn reset_menu_item(
         })
 }
 
+pub(crate) fn confirm_danger_dialog(
+    title: String,
+    description: String,
+    ok_text: String,
+    on_confirm: impl Fn(&mut Window, &mut gpui_kit::App) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let on_confirm = std::rc::Rc::new(on_confirm);
+    window.defer(cx, move |window, cx| {
+        let danger = cx.theme().danger;
+        let on_confirm = std::rc::Rc::clone(&on_confirm);
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let on_confirm = std::rc::Rc::clone(&on_confirm);
+            alert
+                .title(title.clone())
+                .description(description.clone())
+                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
+                .confirm()
+                .ok_text(ok_text.clone())
+                .cancel_text(crate::t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| on_confirm(window, cx))
+        });
+    });
+}
+
 pub(super) fn confirm_delete_branch(
     target: &CommitMenuTarget,
     branch: String,
@@ -60,33 +87,24 @@ pub(super) fn confirm_delete_branch(
     // Opening a dialog from the menu item that is being dismissed would place it
     // in the menu's own layer, so it waits for the dismissal to finish.
     let target = target.clone();
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        let value = target.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::t!("commit_menu.delete_branch_title", name = &branch).to_string())
-                .description(
-                    crate::t!("commit_menu.delete_branch_description", name = &branch).to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.delete_branch").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let value = value.clone();
-                    let branch = branch.clone();
-                    move |_, _, cx| {
-                        run_branch_action(
-                            &value,
-                            CommitHistoryAction::DeleteBranch(branch.clone()),
-                            cx,
-                        )
-                    }
-                })
-        });
-    });
+    let title = crate::t!("commit_menu.delete_branch_title", name = &branch).to_string();
+    let description =
+        crate::t!("commit_menu.delete_branch_description", name = &branch).to_string();
+    let ok_text = crate::t!("commit_menu.delete_branch").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            run_branch_action(
+                &target,
+                CommitHistoryAction::DeleteBranch(branch.clone()),
+                cx,
+            )
+        },
+        window,
+        cx,
+    );
 }
 
 pub(super) fn confirm_delete_remote_branch(
@@ -99,44 +117,32 @@ pub(super) fn confirm_delete_remote_branch(
     // The dialog has to outlive the menu that opened it, so it is created once
     // the menu's dismissal has finished.
     let value = target.clone();
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        let full = format!("{remote}/{branch}");
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(
-                    crate::t!("commit_menu.delete_remote_branch_title", name = &full).to_string(),
-                )
-                .description(
-                    crate::t!(
-                        "commit_menu.delete_remote_branch_description",
-                        name = &branch,
-                        remote = &remote
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.delete_branch").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let value = value.clone();
-                    let remote = remote.clone();
-                    let branch = branch.clone();
-                    move |_, _, cx| {
-                        run_branch_action(
-                            &value,
-                            CommitHistoryAction::DeleteRemoteBranch {
-                                remote: remote.clone(),
-                                branch: branch.clone(),
-                            },
-                            cx,
-                        )
-                    }
-                })
-        });
-    });
+    let full = format!("{remote}/{branch}");
+    let title = crate::t!("commit_menu.delete_remote_branch_title", name = &full).to_string();
+    let description = crate::t!(
+        "commit_menu.delete_remote_branch_description",
+        name = &branch,
+        remote = &remote
+    )
+    .to_string();
+    let ok_text = crate::t!("commit_menu.delete_branch").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            run_branch_action(
+                &value,
+                CommitHistoryAction::DeleteRemoteBranch {
+                    remote: remote.clone(),
+                    branch: branch.clone(),
+                },
+                cx,
+            )
+        },
+        window,
+        cx,
+    );
 }
 
 pub(super) fn confirm_delete_both(
@@ -147,42 +153,32 @@ pub(super) fn confirm_delete_both(
     cx: &mut gpui_kit::App,
 ) {
     let value = target.clone();
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        let full = format!("{remote}/{branch}");
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::t!("commit_menu.delete_both_title", name = &branch).to_string())
-                .description(
-                    crate::t!(
-                        "commit_menu.delete_both_description",
-                        name = &branch,
-                        remote = &full
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.delete_both").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let value = value.clone();
-                    let remote = remote.clone();
-                    let branch = branch.clone();
-                    move |_, _, cx| {
-                        run_branch_action(
-                            &value,
-                            CommitHistoryAction::DeleteBranchEverywhere {
-                                remote: remote.clone(),
-                                branch: branch.clone(),
-                            },
-                            cx,
-                        )
-                    }
-                })
-        });
-    });
+    let full = format!("{remote}/{branch}");
+    let title = crate::t!("commit_menu.delete_both_title", name = &branch).to_string();
+    let description = crate::t!(
+        "commit_menu.delete_both_description",
+        name = &branch,
+        remote = &full
+    )
+    .to_string();
+    let ok_text = crate::t!("commit_menu.delete_both").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            run_branch_action(
+                &value,
+                CommitHistoryAction::DeleteBranchEverywhere {
+                    remote: remote.clone(),
+                    branch: branch.clone(),
+                },
+                cx,
+            )
+        },
+        window,
+        cx,
+    );
 }
 
 /// A branch action is valid without the commit being on screen, so it checks
@@ -204,34 +200,23 @@ pub fn confirm_delete_local_tag(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::t!("sidebar_menu.delete_tag_title").to_string())
-                .description(
-                    crate::t!("sidebar_menu.delete_tag_description", name = &tag).to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("sidebar_menu.delete_tag").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let tab = tab.clone();
-                    let host = host.clone();
-                    let scope = scope.clone();
-                    let tag = tag.clone();
-                    move |_, _, cx| {
-                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
-                        if ready {
-                            (host.delete_tag)(tab.clone(), tag.clone(), cx);
-                        }
-                        true
-                    }
-                })
-        });
-    });
+    let title = crate::t!("sidebar_menu.delete_tag_title").to_string();
+    let description = crate::t!("sidebar_menu.delete_tag_description", name = &tag).to_string();
+    let ok_text = crate::t!("sidebar_menu.delete_tag").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+            if ready {
+                (host.delete_tag)(tab.clone(), tag.clone(), cx);
+            }
+            true
+        },
+        window,
+        cx,
+    );
 }
 
 pub fn confirm_delete_remote_tag(
@@ -243,40 +228,28 @@ pub fn confirm_delete_remote_tag(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::t!("commit_menu.delete_remote_tag_title", name = &tag).to_string())
-                .description(
-                    crate::t!(
-                        "commit_menu.delete_remote_tag_description",
-                        name = &tag,
-                        remote = &remote
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.delete_remote_tag").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let tab = tab.clone();
-                    let host = host.clone();
-                    let scope = scope.clone();
-                    let remote = remote.clone();
-                    let tag = tag.clone();
-                    move |_, _, cx| {
-                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
-                        if ready {
-                            (host.delete_remote_tag)(tab.clone(), remote.clone(), tag.clone(), cx);
-                        }
-                        true
-                    }
-                })
-        });
-    });
+    let title = crate::t!("commit_menu.delete_remote_tag_title", name = &tag).to_string();
+    let description = crate::t!(
+        "commit_menu.delete_remote_tag_description",
+        name = &tag,
+        remote = &remote
+    )
+    .to_string();
+    let ok_text = crate::t!("commit_menu.delete_remote_tag").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+            if ready {
+                (host.delete_remote_tag)(tab.clone(), remote.clone(), tag.clone(), cx);
+            }
+            true
+        },
+        window,
+        cx,
+    );
 }
 
 pub fn confirm_delete_tag_everywhere(
@@ -288,47 +261,28 @@ pub fn confirm_delete_tag_everywhere(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(
-                    crate::t!("commit_menu.delete_tag_everywhere_title", name = &tag).to_string(),
-                )
-                .description(
-                    crate::t!(
-                        "commit_menu.delete_tag_everywhere_description",
-                        name = &tag,
-                        remote = &remote
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.delete_tag_everywhere").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let tab = tab.clone();
-                    let host = host.clone();
-                    let scope = scope.clone();
-                    let remote = remote.clone();
-                    let tag = tag.clone();
-                    move |_, _, cx| {
-                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
-                        if ready {
-                            (host.delete_tag_everywhere)(
-                                tab.clone(),
-                                remote.clone(),
-                                tag.clone(),
-                                cx,
-                            );
-                        }
-                        true
-                    }
-                })
-        });
-    });
+    let title = crate::t!("commit_menu.delete_tag_everywhere_title", name = &tag).to_string();
+    let description = crate::t!(
+        "commit_menu.delete_tag_everywhere_description",
+        name = &tag,
+        remote = &remote
+    )
+    .to_string();
+    let ok_text = crate::t!("commit_menu.delete_tag_everywhere").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| {
+            let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+            if ready {
+                (host.delete_tag_everywhere)(tab.clone(), remote.clone(), tag.clone(), cx);
+            }
+            true
+        },
+        window,
+        cx,
+    );
 }
 
 pub(super) fn open_name_dialog(
@@ -924,27 +878,19 @@ pub(super) fn confirm_hard_reset(
     cx: &mut gpui_kit::App,
 ) {
     let target = target.clone();
-    window.defer(cx, move |window, cx| {
-        let danger = cx.theme().danger;
-        let on_ok_target = target.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            alert
-                .title(crate::t!("commit_menu.hard_reset_title").to_string())
-                .description(crate::t!(
-                    "commit_menu.hard_reset_description",
-                    oid = githunk_core::oid_hex(&target.oid)[..8].to_string()
-                ))
-                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(crate::t!("commit_menu.hard_reset_confirm").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok({
-                    let value = on_ok_target.clone();
-                    move |_, _, cx| {
-                        run_action(&value, CommitHistoryAction::Reset(ResetMode::Hard), cx)
-                    }
-                })
-        });
-    });
+    let title = crate::t!("commit_menu.hard_reset_title").to_string();
+    let description = crate::t!(
+        "commit_menu.hard_reset_description",
+        oid = githunk_core::oid_hex(&target.oid)[..8].to_string()
+    )
+    .to_string();
+    let ok_text = crate::t!("commit_menu.hard_reset_confirm").to_string();
+    confirm_danger_dialog(
+        title,
+        description,
+        ok_text,
+        move |_, cx| run_action(&target, CommitHistoryAction::Reset(ResetMode::Hard), cx),
+        window,
+        cx,
+    );
 }

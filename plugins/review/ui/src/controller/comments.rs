@@ -229,7 +229,12 @@ impl ReviewController {
         if let Some(pop) = popover
             && let Some(host) = self.diff_host.as_ref()
         {
-            host.set_code_cursor(pop.anchor.path().as_str(), pop.anchor.side(), pop.anchor.line(), cx);
+            host.set_code_cursor(
+                pop.anchor.path().as_str(),
+                pop.anchor.side(),
+                pop.anchor.line(),
+                cx,
+            );
         }
         if let Some(input) = self.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -265,9 +270,7 @@ impl ReviewController {
             .as_ref()
             .and_then(|host| host.active_code_file_path(cx));
         let switched_file = active_path.as_deref() != Some(existing.path.as_str());
-        if switched_file
-            && let Some(host) = self.diff_host.as_ref()
-        {
+        if switched_file && let Some(host) = self.diff_host.as_ref() {
             host.select_diff_file(PathBuf::from(&existing.path), context.pair.is_some(), cx);
         }
         self.ensure_inputs(window, cx);
@@ -546,9 +549,7 @@ impl ReviewController {
             .as_ref()
             .and_then(|host| host.active_code_file_path(cx));
         let switched_file = active_path.as_deref() != Some(path.as_str());
-        if switched_file
-            && let Some(host) = self.diff_host.as_ref()
-        {
+        if switched_file && let Some(host) = self.diff_host.as_ref() {
             host.select_diff_file(PathBuf::from(&path), context.pair.is_some(), cx);
         }
         let anchor = DiffLinePosition::new(path, side, start_line.max(1));

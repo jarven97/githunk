@@ -25,19 +25,19 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardScope,
-    CloseGuardServiceKey, CodeMenuContext, CodeViewExtension,
-    CommandMarker, CommandSpec, DiffAnchor, DiffOverlayLayer, KeybindingContext, LocalizedText,
-    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
-    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
-    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
-    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    CodeMenuContext, CodeViewExtension, CommandMarker, CommandProvider, CommandSpec, DiffAnchor,
+    DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError,
+    PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec,
+    SettingFieldKind, SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
+    ShellNavigatorKey, UiItemContribution, UiSlot, ViewContribution, ViewSlot,
+    WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
     REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewAppendCommentCommand,
-    ReviewClearBookmarkCommand, ReviewExportMultiRepoCommand, ReviewFacadeServiceKey,
-    ReviewInspectorRendererKey, ReviewMonthlyReportRendererKey, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
-    ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
+    ReviewClearBookmarkCommand, ReviewExportMultiRepoCommand, ReviewInspectorRendererKey,
+    ReviewMonthlyReportRendererKey, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand,
+    ReviewStartBranchIncrementalCommand, ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, AppContext as _, Entity, IntoElement as _, Window, div};
@@ -100,6 +100,135 @@ impl ReviewPlugin {
 
     fn controller(&self) -> Option<Entity<ReviewController>> {
         self.controller.borrow().clone()
+    }
+}
+
+struct ReviewCommandProvider {
+    controller: Entity<ReviewController>,
+}
+
+impl CommandProvider for ReviewCommandProvider {
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        vec![
+            CommandSpec::for_marker::<ReviewAddCommentCommand>(
+                "Review",
+                "Add Review Comment",
+                IconName::Plus,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "comment".into(),
+                "annotate".into(),
+                "diff".into(),
+            ]),
+            CommandSpec::for_marker::<ReviewStartBranchIncrementalCommand>(
+                "Review",
+                "Review Unreviewed Branch Changes",
+                IconName::GitBranch,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "branch".into(),
+                "incremental".into(),
+            ]),
+            CommandSpec::for_marker::<ReviewStartBranchBaseCommand>(
+                "Review",
+                "Review Branch Against Base",
+                IconName::GitCompare,
+            )
+            .with_keywords(vec!["review".into(), "branch".into(), "base".into()]),
+            CommandSpec::for_marker::<ReviewClearBookmarkCommand>(
+                "Review",
+                "Clear Branch Review Bookmark",
+                IconName::Trash,
+            )
+            .with_keywords(vec!["review".into(), "bookmark".into(), "clear".into()]),
+            CommandSpec::for_marker::<ReviewExportMultiRepoCommand>(
+                "Review",
+                "Export Multi-Repo Review Markdown",
+                IconName::FileText,
+            )
+            .with_keywords(vec!["review".into(), "export".into(), "markdown".into()]),
+            CommandSpec::for_marker::<ReviewToggleAnnotationsCommand>(
+                "Review",
+                "Toggle Review Gutter Annotations",
+                IconName::Eye,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "annotations".into(),
+                "toggle".into(),
+            ]),
+        ]
+    }
+
+    fn execute(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        match command_id {
+            ReviewAddCommentCommand::ID => {
+                self.controller.update(cx, |ctrl, cx| {
+                    ctrl.begin_comment_for_active_file(window, cx)
+                });
+                true
+            }
+            ReviewStartBranchIncrementalCommand::ID => {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    self.controller.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Incremental, cx);
+                    });
+                }
+                true
+            }
+            ReviewStartBranchBaseCommand::ID => {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    self.controller.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Base, cx);
+                    });
+                }
+                true
+            }
+            ReviewClearBookmarkCommand::ID => {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    self.controller
+                        .update(cx, |ctrl, cx| ctrl.clear_branch_bookmark(branch, cx));
+                }
+                true
+            }
+            ReviewExportMultiRepoCommand::ID => {
+                self.controller.update(cx, |ctrl, cx| {
+                    let ws_id = ctrl
+                        .diff_host
+                        .as_ref()
+                        .and_then(|host| host.active_workspace_info(cx))
+                        .map(|(id, _)| id);
+                    ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
+                });
+                true
+            }
+            ReviewToggleAnnotationsCommand::ID => {
+                self.controller
+                    .update(cx, |ctrl, cx| ctrl.toggle_annotations_visible(cx));
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -258,9 +387,7 @@ impl WorkbenchPlugin for ReviewPlugin {
             ReviewController::new(store, diff_host, settings, nav, Rc::clone(&can_append_flag))
         });
         *self.controller.borrow_mut() = Some(ctrl.clone());
-        if let Some(close_guards) = registrar.services().get::<CloseGuardServiceKey>() {
-            close_guards.register(REVIEW_PLUGIN_ID, Rc::new(ReviewCloseGuard(ctrl.clone())));
-        }
+        registrar.register_close_guard(Rc::new(ReviewCloseGuard(ctrl.clone())));
         registrar.register_code_view_extension(Rc::new(ReviewCodeViewExtension {
             controller: ctrl.clone(),
             can_append_flag,
@@ -270,155 +397,39 @@ impl WorkbenchPlugin for ReviewPlugin {
         registrar.provide_service::<ReviewRuntimeServiceKey>(Rc::new(
             controller::PluginReviewRuntimeService::new(ctrl.clone()),
         ));
-        registrar.provide_service::<ReviewFacadeServiceKey>(Rc::new(
-            controller::PluginReviewFacade,
-        ));
         registrar.provide_service::<ReviewInspectorRendererKey>(Rc::new(
             inspector::PluginReviewInspectorRenderer,
         ));
-        registrar.provide_service::<ReviewMonthlyReportRendererKey>(
-            Rc::clone(&self.monthly_report_renderer)
-                as Rc<dyn githunk_plugin_review_api::ReviewMonthlyReportRenderer>,
-        );
-        registrar.register_view(ViewContribution {
-            id: REVIEW_INSPECTOR_VIEW_ID,
-            plugin_id: REVIEW_PLUGIN_ID,
-            slot: ViewSlot::InspectorSection,
-            title: rust_i18n::t!("page.title").into_owned(),
-            icon: IconName::FileText,
-            order: 0,
-            render: Rc::new(|_, _, _| div().into_any_element()),
-            is_visible: None,
-        });
-        registrar.register_view(ViewContribution {
-            id: REVIEW_REPORT_VIEW_ID,
-            plugin_id: REVIEW_PLUGIN_ID,
-            slot: ViewSlot::NavigationPage,
-            title: rust_i18n::t!("nav.report").into_owned(),
-            icon: IconName::FileText,
-            order: 30,
-            render: Rc::new(|_, _, _| div().into_any_element()),
-            is_visible: None,
-        });
-
-        let c_add = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewAddCommentCommand>(
-                "Review",
-                "Add Review Comment",
-                IconName::Plus,
-            )
-            .with_keywords(vec![
-                "review".into(),
-                "comment".into(),
-                "annotate".into(),
-                "diff".into(),
-            ]),
-            Rc::new(move |_ctx, window, cx| {
-                c_add.update(cx, |ctrl, cx| ctrl.begin_comment_for_active_file(window, cx));
-            }),
-        );
-        let c_inc = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewStartBranchIncrementalCommand>(
-                "Review",
-                "Review Unreviewed Branch Changes",
-                IconName::GitBranch,
-            )
-            .with_keywords(vec![
-                "review".into(),
-                "branch".into(),
-                "incremental".into(),
-            ]),
-            Rc::new(move |ctx, _window, cx| {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    c_inc.update(cx, |ctrl, cx| {
-                        ctrl.start_branch_review(branch, BranchReviewMode::Incremental, cx);
-                    });
-                }
-            }),
-        );
-        let c_base = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewStartBranchBaseCommand>(
-                "Review",
-                "Review Branch Against Base",
-                IconName::GitCompare,
-            )
-            .with_keywords(vec!["review".into(), "branch".into(), "base".into()]),
-            Rc::new(move |ctx, _window, cx| {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    c_base.update(cx, |ctrl, cx| {
-                        ctrl.start_branch_review(branch, BranchReviewMode::Base, cx);
-                    });
-                }
-            }),
-        );
-        let c_clear = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewClearBookmarkCommand>(
-                "Review",
-                "Clear Branch Review Bookmark",
-                IconName::Trash,
-            )
-            .with_keywords(vec!["review".into(), "bookmark".into(), "clear".into()]),
-            Rc::new(move |ctx, _window, cx| {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    c_clear.update(cx, |ctrl, cx| ctrl.clear_branch_bookmark(branch, cx));
-                }
-            }),
-        );
-        let c_export = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewExportMultiRepoCommand>(
-                "Review",
-                "Export Multi-Repo Review Markdown",
+        registrar.provide_service::<ReviewMonthlyReportRendererKey>(Rc::clone(
+            &self.monthly_report_renderer,
+        )
+            as Rc<dyn githunk_plugin_review_api::ReviewMonthlyReportRenderer>);
+        registrar.register_view(
+            ViewContribution::new(
+                REVIEW_INSPECTOR_VIEW_ID,
+                ViewSlot::InspectorSection,
+                rust_i18n::t!("page.title").into_owned(),
                 IconName::FileText,
+                Rc::new(|_, _, _| div().into_any_element()),
             )
-            .with_keywords(vec!["review".into(), "export".into(), "markdown".into()]),
-            Rc::new(move |_ctx, window, cx| {
-                c_export.update(cx, |ctrl, cx| {
-                    let ws_id = ctrl
-                        .diff_host
-                        .as_ref()
-                        .and_then(|host| host.active_workspace_info(cx))
-                        .map(|(id, _)| id);
-                    ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
-                });
-            }),
+            .with_localized_title(localized("page.title")),
         );
-        let c_toggle = ctrl.clone();
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ReviewToggleAnnotationsCommand>(
-                "Review",
-                "Toggle Review Gutter Annotations",
-                IconName::Eye,
+        registrar.register_view(
+            ViewContribution::new(
+                REVIEW_REPORT_VIEW_ID,
+                ViewSlot::NavigationPage,
+                rust_i18n::t!("nav.report").into_owned(),
+                IconName::FileText,
+                Rc::new(|_, _, _| div().into_any_element()),
             )
-            .with_keywords(vec![
-                "review".into(),
-                "annotations".into(),
-                "toggle".into(),
-            ]),
-            Rc::new(move |_ctx, _window, cx| {
-                c_toggle.update(cx, |ctrl, cx| ctrl.toggle_annotations_visible(cx));
-            }),
+            .with_localized_title(localized("nav.report"))
+            .with_order(30),
         );
-
+        registrar.register_command_provider(Rc::new(ReviewCommandProvider {
+            controller: ctrl.clone(),
+        }));
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<ReviewToggleAnnotationsCommand>(
-                REVIEW_PLUGIN_ID,
                 localized("command.category"),
                 localized("command.toggle_annotations"),
             )
@@ -426,7 +437,6 @@ impl WorkbenchPlugin for ReviewPlugin {
         );
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<ReviewExportMultiRepoCommand>(
-                REVIEW_PLUGIN_ID,
                 localized("command.category"),
                 localized("command.export_multi_repo"),
             )
@@ -492,7 +502,6 @@ impl WorkbenchPlugin for ReviewPlugin {
             _ => Vec::new(),
         }
     }
-
 
     fn on_mount(
         &self,
@@ -584,6 +593,7 @@ impl WorkbenchPlugin for ReviewPlugin {
                 page_id: REVIEW_PLUGIN_ID,
             },
             title: rust_i18n::t!("runtime.template_header_title").into_owned(),
+            localized_title: Some(localized("runtime.template_header_title")),
             icon: IconName::FileText,
             order: 0,
             render: Rc::new(move |ctx, window, cx| {
@@ -604,11 +614,26 @@ impl WorkbenchPlugin for ReviewPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_plugin_api::{CodeViewExtensionServiceKey, CommandMarker, PluginHost, PluginStatus};
+    use githunk_plugin_api::{
+        CloseGuardServiceKey, CodeViewExtensionServiceKey, CommandMarker, PluginHost, PluginStatus,
+    };
     use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
         SwappableAsyncReviewStore,
     };
+
+    struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for LocaleTestGuard {
+        fn drop(&mut self) {
+            rust_i18n::set_locale("en");
+        }
+    }
+
+    fn lock_locale_for_test() -> LocaleTestGuard {
+        static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 
     #[gpui_kit::test]
     fn review_plugin_mounts_and_provides_injected_store_service(cx: &mut gpui_kit::TestAppContext) {
@@ -625,7 +650,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
         assert_eq!(
@@ -650,16 +674,7 @@ mod tests {
                 .iter()
                 .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
         );
-        assert!(
-            host.command_bus()
-                .get(ReviewAddCommentCommand::ID)
-                .is_some()
-        );
-        assert!(
-            host.command_bus()
-                .get(ReviewExportMultiRepoCommand::ID)
-                .is_some()
-        );
+        assert!(host.command_bus().has_provider(REVIEW_PLUGIN_ID));
         assert_eq!(host.settings_sections().len(), 2);
         assert_eq!(host.settings_sections()[0].plugin_id, REVIEW_PLUGIN_ID);
         assert_eq!(host.settings_sections()[1].plugin_id, REVIEW_PLUGIN_ID);
@@ -706,7 +721,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Disabled));
         assert!(!host.services().has::<ReviewStoreServiceKey>());
         assert!(!host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(!host.services().has::<ReviewFacadeServiceKey>());
         assert!(!host.services().has::<ReviewInspectorRendererKey>());
         assert!(!host.services().has::<ReviewMonthlyReportRendererKey>());
         assert_eq!(
@@ -723,11 +737,7 @@ mod tests {
         );
         assert!(host.views_for_slot(ViewSlot::InspectorSection).is_empty());
         assert!(host.views_for_slot(ViewSlot::NavigationPage).is_empty());
-        assert!(
-            host.command_bus()
-                .get(ReviewAddCommentCommand::ID)
-                .is_none()
-        );
+        assert!(!host.command_bus().has_provider(REVIEW_PLUGIN_ID));
         assert!(host.shortcuts().is_empty());
 
         // Re-activating restores all contributions cleanly.
@@ -737,7 +747,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
         assert_eq!(
@@ -762,11 +771,7 @@ mod tests {
                 .iter()
                 .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
         );
-        assert!(
-            host.command_bus()
-                .get(ReviewAddCommentCommand::ID)
-                .is_some()
-        );
+        assert!(host.command_bus().has_provider(REVIEW_PLUGIN_ID));
     }
 
     #[gpui_kit::test]
@@ -785,6 +790,7 @@ mod tests {
             host.mount_all(cx).expect("mount review plugin");
         });
 
+        let _locale_guard = lock_locale_for_test();
         host.set_locale("zh-CN");
         assert_eq!(
             host.get(REVIEW_PLUGIN_ID).unwrap().display_name(),
@@ -796,6 +802,20 @@ mod tests {
             "Code Review"
         );
 
+        let app_host: std::sync::Arc<dyn githunk_platform::AppHost> =
+            std::sync::Arc::new(githunk_platform::NoopAppHost);
+        let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+            githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+        );
+        let read_ctx = PluginReadContext {
+            active_repo: None,
+            host: &app_host,
+            router: &router,
+            services: host.services().read_view(),
+            settings: host.settings_store().read_view(REVIEW_PLUGIN_ID),
+            menu_context: Default::default(),
+        };
+        let collected = host.collect_commands(&read_ctx);
         for cmd_id in [
             ReviewAddCommentCommand::ID,
             ReviewStartBranchIncrementalCommand::ID,
@@ -805,7 +825,7 @@ mod tests {
             ReviewToggleAnnotationsCommand::ID,
         ] {
             assert!(
-                host.command_bus().get(cmd_id).is_some(),
+                collected.iter().any(|c| c.id == cmd_id),
                 "expected command {cmd_id} to be registered"
             );
         }
@@ -836,14 +856,20 @@ mod tests {
         use std::path::{Path, PathBuf};
 
         assert_eq!(format_review_repo_breadcrumb("githunk", None), "githunk");
-        assert_eq!(format_review_repo_breadcrumb("githunk", Some("  ")), "githunk");
+        assert_eq!(
+            format_review_repo_breadcrumb("githunk", Some("  ")),
+            "githunk"
+        );
         assert_eq!(
             format_review_repo_breadcrumb("githunk", Some("libs/core")),
             "githunk / libs/core"
         );
 
         let root = Path::new("/tmp/repo");
-        assert_eq!(join_safe_submodule_dir(root, None), Some(PathBuf::from("/tmp/repo")));
+        assert_eq!(
+            join_safe_submodule_dir(root, None),
+            Some(PathBuf::from("/tmp/repo"))
+        );
         assert_eq!(
             join_safe_submodule_dir(root, Some("sub/mod")),
             Some(PathBuf::from("/tmp/repo/sub/mod"))

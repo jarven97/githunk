@@ -66,15 +66,7 @@ pub(crate) fn load_commit_body(
         .and_then(|loader| loader(context, oid))
 }
 
-pub fn format_line_range_label(start: usize, end: usize) -> String {
-    let lo = start.min(end).max(1);
-    let hi = start.max(end).max(lo);
-    if hi > lo {
-        format!("L{lo}–L{hi}")
-    } else {
-        format!("L{lo}")
-    }
-}
+pub use githunk_core::format_line_range_label;
 
 // Internal compatibility shims for moved desktop modules that reference `crate::app::*` or `crate::workspaces::*`.
 pub(crate) mod app {

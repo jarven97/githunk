@@ -11,6 +11,7 @@ pub use githunk_core::ops::FileHistoryEntry;
 
 const RECORD_SEP: char = '\x1e';
 const FIELD_SEP: char = '\x1f';
+const MAX_FILE_HISTORY_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
     githunk_core::oid::parse_oid(hex)
@@ -26,7 +27,7 @@ pub fn load_file_history(
     let limit_arg = format!("-n{}", limit.clamp(1, 500));
     let format_arg =
         format!("--format={RECORD_SEP}%H{FIELD_SEP}%h{FIELD_SEP}%an{FIELD_SEP}%at{FIELD_SEP}%s");
-    let output = cli.output(
+    let output = cli.output_capped(
         &context.work_dir,
         &[
             OsStr::new("--literal-pathspecs"),
@@ -39,6 +40,7 @@ pub fn load_file_history(
             path.as_os_str(),
         ],
         None,
+        MAX_FILE_HISTORY_OUTPUT_BYTES,
     )?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();
@@ -117,16 +119,22 @@ pub fn load_line_history(
         "--format={RECORD_SEP}%H{FIELD_SEP}%h{FIELD_SEP}%an{FIELD_SEP}%at{FIELD_SEP}%s{FIELD_SEP}"
     );
     let range_spec = format!("{lo},{hi}:{rel_str}");
-    let output = cli.output(
+    let mut args: Vec<&OsStr> = vec![
+        OsStr::new("log"),
+        OsStr::new(&limit_arg),
+        OsStr::new(&format_arg),
+    ];
+    if cli.is_restricted() {
+        args.push(OsStr::new("--no-ext-diff"));
+        args.push(OsStr::new("--no-textconv"));
+    }
+    args.push(OsStr::new("-L"));
+    args.push(OsStr::new(&range_spec));
+    let output = cli.output_capped(
         &context.work_dir,
-        &[
-            OsStr::new("log"),
-            OsStr::new(&limit_arg),
-            OsStr::new(&format_arg),
-            OsStr::new("-L"),
-            OsStr::new(&range_spec),
-        ],
+        &args,
         None,
+        MAX_FILE_HISTORY_OUTPUT_BYTES,
     )?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();

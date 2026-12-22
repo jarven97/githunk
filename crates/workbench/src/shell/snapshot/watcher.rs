@@ -59,7 +59,7 @@ impl AppShell {
         if !bundle.capabilities.supports_watch {
             return;
         }
-        let app = cx.entity();
+        let app = cx.weak_entity();
         self.watcher.watch_task = Some(cx.spawn(async move |_, cx| {
             let subscription = match bundle.watch.subscribe(vec![path]).await {
                 Ok(sub) => sub,
@@ -70,13 +70,16 @@ impl AppShell {
             };
             let (mut rx, guard) = subscription.into_parts();
             let mut guard_slot = Some(guard);
-            let attached = app.update(cx, |app_cx, _| {
+            let Ok(attached) = app.update(cx, |app_cx, _| {
                 if app_cx.watcher.watch_generation != generation {
                     return false;
                 }
                 app_cx.watcher._watch_guard = guard_slot.take();
                 true
-            });
+            }) else {
+                drop_watch_guard_in_background(guard_slot.take(), cx.background_executor());
+                return;
+            };
             if !attached {
                 drop_watch_guard_in_background(guard_slot.take(), cx.background_executor());
                 return;
@@ -130,7 +133,7 @@ impl AppShell {
                     }
                 }
 
-                let (running, changed_scope, retry_watcher, next_cooldown) =
+                let Ok((running, changed_scope, retry_watcher, next_cooldown)) =
                     app.update(cx, |app_cx, cx| {
                         if app_cx.watcher.watch_generation != generation {
                             return (false, WatchScope::EMPTY, false, None);
@@ -194,13 +197,16 @@ impl AppShell {
                             };
                             (true, WatchScope::EMPTY, false, rem)
                         }
-                    });
+                    })
+                else {
+                    break;
+                };
                 if !running {
                     break;
                 }
                 pending_cooldown_wait = next_cooldown;
                 if !changed_scope.is_empty() {
-                    let keep_watching = app.update(cx, |app, cx| {
+                    let Ok(keep_watching) = app.update(cx, |app, cx| {
                         if let Some(tab) = app.active_tab() {
                             let path = tab.read(cx).active_worktree.display().to_string();
                             app_log::info(
@@ -215,14 +221,16 @@ impl AppShell {
                         } else {
                             false
                         }
-                    });
+                    }) else {
+                        break;
+                    };
                     if !keep_watching {
                         break;
                     }
                 }
                 if retry_watcher {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
-                    app.update(cx, |app, cx| {
+                    let _ = app.update(cx, |app, cx| {
                         if app.watcher.watch_generation == generation {
                             app.watch_active(cx);
                         }

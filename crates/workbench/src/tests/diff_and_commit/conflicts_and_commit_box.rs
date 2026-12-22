@@ -440,7 +440,7 @@ fn commit_summary_enter_moves_focus_and_multiline_paste_splits_and_amend_and_hoo
 
 #[test]
 fn returning_from_submodule_after_parent_merge_finishes_clears_stale_commit_summary_and_description()
-{
+ {
     with_test_context(
         "returning_from_submodule_after_parent_merge_finishes_clears_stale_commit_summary_and_description",
         |cx| {
@@ -450,7 +450,12 @@ fn returning_from_submodule_after_parent_merge_finishes_clears_stale_commit_summ
 
             cli.run(
                 &repo.path,
-                &["switch", "-c", "feature/submodule-return-merge", &parent_hex],
+                &[
+                    "switch",
+                    "-c",
+                    "feature/submodule-return-merge",
+                    &parent_hex,
+                ],
             )
             .expect("create feature branch from parent");
             fs::write(repo.path.join("notes.txt"), "feature conflict line\n")

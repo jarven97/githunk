@@ -21,7 +21,6 @@ use crate::shell::tabs::{
 use crate::shell::{AppShell, BlameCacheEntry, RepoTab};
 use githunk_ui::state::repo_tab::{ActiveDiff, Comparison};
 
-
 /// Snapshot captured while `AppShell` is mutably leased by GPUI (e.g. during
 /// `AppShell::render` or `app.update(cx, ...)`). Reading from this snapshot
 /// prevents GPUI double-borrow panics when a plugin calls back into
@@ -201,55 +200,55 @@ impl WorkbenchDiffHostImpl {
         );
         let repo_name = format_repo_breadcrumb(&root_name, submodule_path.as_deref());
 
-        if matches!(tab_ref.active_diff_target(), Some(ActiveDiff::Worktree { .. })) {
+        if matches!(
+            tab_ref.active_diff_target(),
+            Some(ActiveDiff::Worktree { .. })
+        ) {
             return None;
         }
 
-        let (target, total_files, target_author) = if let Some(comparison) =
-            tab_ref.comparison_target()
-        {
-            match comparison {
-                Comparison::Worktree { .. } => return None,
-                Comparison::Commits(pair) => {
-                    let base = oid_hex(&pair.base);
-                    let tgt = oid_hex(&pair.target);
-                    let total_files = tab_ref
-                        .comparison_files(comparison)
-                        .map_or(0, |f| f.len() as u32);
-                    let author = tab_ref.history().and_then(|h| {
-                        h.commits
-                            .iter()
-                            .find(|c| c.oid == pair.target)
-                            .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
-                    });
-                    (
-                        ActiveDiffTarget::CommitRange {
-                            base_oid: base,
-                            target_oid: tgt,
-                            branch_name: None,
-                        },
-                        total_files,
-                        author,
-                    )
+        let (target, total_files, target_author) =
+            if let Some(comparison) = tab_ref.comparison_target() {
+                match comparison {
+                    Comparison::Worktree { .. } => return None,
+                    Comparison::Commits(pair) => {
+                        let base = oid_hex(&pair.base);
+                        let tgt = oid_hex(&pair.target);
+                        let total_files = tab_ref
+                            .comparison_files(comparison)
+                            .map_or(0, |f| f.len() as u32);
+                        let author = tab_ref.history().and_then(|h| {
+                            h.commits
+                                .iter()
+                                .find(|c| c.oid == pair.target)
+                                .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
+                        });
+                        (
+                            ActiveDiffTarget::CommitRange {
+                                base_oid: base,
+                                target_oid: tgt,
+                                branch_name: None,
+                            },
+                            total_files,
+                            author,
+                        )
+                    }
                 }
-            }
-        } else {
-            let oid = tab_ref.selected_commit()?;
-            let total_files = tab_ref.commit_files(oid).map_or(0, |f| f.len() as u32);
-            let author = tab_ref.history().and_then(|h| {
-                h.commits
-                    .iter()
-                    .find(|c| c.oid == oid)
-                    .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
-            });
-            (
-                ActiveDiffTarget::Commit {
-                    oid: oid_hex(&oid),
-                },
-                total_files,
-                author,
-            )
-        };
+            } else {
+                let oid = tab_ref.selected_commit()?;
+                let total_files = tab_ref.commit_files(oid).map_or(0, |f| f.len() as u32);
+                let author = tab_ref.history().and_then(|h| {
+                    h.commits
+                        .iter()
+                        .find(|c| c.oid == oid)
+                        .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
+                });
+                (
+                    ActiveDiffTarget::Commit { oid: oid_hex(&oid) },
+                    total_files,
+                    author,
+                )
+            };
 
         Some(ActiveDiffContext {
             repo_id,
@@ -448,7 +447,10 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         cx: &App,
     ) -> Option<String> {
         let (blame_file, diff_state) = if let Some(snap) = self.leased.borrow().as_ref() {
-            (snap.active_blame_file.clone(), snap.active_diff_state.clone())
+            (
+                snap.active_blame_file.clone(),
+                snap.active_diff_state.clone(),
+            )
         } else {
             let entity = self.app.upgrade()?;
             let shell = entity.read(cx);

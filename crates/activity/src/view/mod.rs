@@ -119,6 +119,8 @@ pub struct ActivityView {
     sidebar_search_options: SearchOptions,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
+    visible: bool,
+    dirty_while_hidden: bool,
 }
 
 impl Focusable for ActivityView {
@@ -263,6 +265,8 @@ impl ActivityView {
             sidebar_search_options: SearchOptions::default(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
+            visible: true,
+            dirty_while_hidden: false,
         }
     }
 
@@ -354,7 +358,22 @@ impl ActivityView {
     }
 
     /// Hook called when the Activity page visibility changes.
-    pub fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let became_visible = !self.visible && visible;
+        self.visible = visible;
+        if became_visible && self.dirty_while_hidden {
+            self.dirty_while_hidden = false;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn notify_if_visible(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            cx.notify();
+        } else {
+            self.dirty_while_hidden = true;
+        }
+    }
 
     pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.memory_cache.clear();

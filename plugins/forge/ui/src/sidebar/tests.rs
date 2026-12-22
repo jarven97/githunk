@@ -191,7 +191,10 @@ fn avatar_cache_deduplicates_in_flight_evicts_lru_and_caches_failures() {
     let url_c = "avatar-key-c";
 
     assert!(cache.start_fetch(url_a));
-    assert!(!cache.start_fetch(url_a), "in-flight URL should deduplicate");
+    assert!(
+        !cache.start_fetch(url_a),
+        "in-flight URL should deduplicate"
+    );
 
     let img_a = Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]));
     cache.finish_fetch(url_a.to_owned(), AvatarEntry::Loaded(img_a));
@@ -314,7 +317,10 @@ fn build_search_input_content_respects_cursor_and_cycles_tokens_by_mode() {
         next_cycled_token(ForgeSidebarMode::Issues, "state:open"),
         Some("state:closed")
     );
-    assert_eq!(next_cycled_token(ForgeSidebarMode::Issues, "state:closed"), None);
+    assert_eq!(
+        next_cycled_token(ForgeSidebarMode::Issues, "state:closed"),
+        None
+    );
 }
 
 #[test]

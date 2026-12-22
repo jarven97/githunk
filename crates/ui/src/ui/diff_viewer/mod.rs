@@ -48,7 +48,6 @@ pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
 };
-pub use githunk_plugin_api::DiffOverlayLayer;
 pub use self::types::{
     BlameAnnotatePreviousCallback, BlameCloseDetailCallback, BlameOpenCommitCallback,
     BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer, CodePointerCallbacks,
@@ -69,6 +68,7 @@ pub use self::viewport::{
     render_bottom_spacer_border_mask, render_viewport_height_observer,
     split_bottom_spacer_empty_opposite_side, split_divider_seam_x,
 };
+pub use githunk_plugin_api::DiffOverlayLayer;
 
 pub(super) struct DiffViewFlags {
     pub(super) mode: DiffMode,

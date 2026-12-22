@@ -153,11 +153,7 @@ pub(crate) fn run_plugin_matrix(root: &Path, args: &[String]) -> Result<(), Stri
     let steps = build_plugin_matrix_steps(&opts);
     let total = steps.len();
     for (idx, step) in steps.iter().enumerate() {
-        eprintln!(
-            "[plugin-matrix] ({}/{total}) {}",
-            idx + 1,
-            step.label
-        );
+        eprintln!("[plugin-matrix] ({}/{total}) {}", idx + 1, step.label);
         let status = Command::new("cargo")
             .current_dir(root)
             .args(&step.cargo_args)

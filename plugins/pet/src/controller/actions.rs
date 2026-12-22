@@ -7,7 +7,7 @@ use crate::runtime::{
     PetBubbleAction, PetClickOutcome, PetMotion, PetPointerReleaseOutcome, SPEECH_BUBBLE_DURATION,
 };
 use chrono::Local;
-use gpui_kit::Context;
+use gpui_kit::{App, Context, Entity, MouseButton, Pixels, Point, Window};
 use web_time::{Duration, Instant};
 
 use super::*;
@@ -311,6 +311,139 @@ impl PetController {
         }
         self.runtime.pending_click_zone = Some(zone);
         self.handle_roam_mouse_down(origin_px, cx);
+    }
+}
+
+/// Result of evaluating whether a host window pointer-move event should drive
+/// pet gaze tracking, roaming chase, or floating-window pointer capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PetPointerMovePlan {
+    pub should_track: bool,
+    pub roaming: bool,
+    pub suppress_floating_capture: bool,
+    pub skip_floating_update: bool,
+}
+
+impl PetController {
+    /// Evaluates whether a host window pointer-move at `cursor` should update
+    /// the pet controller and floating-window hover tracking.
+    pub fn plan_window_mouse_move(
+        &self,
+        cursor: (f32, f32),
+        win_size: (f32, f32),
+        pointer_pressed: bool,
+    ) -> PetPointerMovePlan {
+        let roaming =
+            self.settings.species.is_visible() && self.runtime.habitat == PetHabitatMode::FreeRoam;
+        let pointer_tracking = self.runtime.is_pointer_tracking();
+        let suppress_floating_capture = pointer_pressed && !pointer_tracking;
+        let rem_scale = self.rem_scale.clamp(0.5, 4.0);
+        let pet_size = (
+            (crate::ROAM_PET_BASE_W_PX * rem_scale).round().max(1.0),
+            (crate::ROAM_PET_BASE_H_PX * rem_scale).round().max(1.0),
+        );
+        let (px_left, px_top) = self.runtime.clamped_pixel_pos(win_size, pet_size);
+        let should_track = if pointer_tracking || self.runtime.cursor_chase {
+            true
+        } else if roaming {
+            let cx_pet = px_left + pet_size.0 * 0.5;
+            let cy_pet = px_top + pet_size.1 * 0.5;
+            let dx = cursor.0 - cx_pet;
+            let dy = cursor.1 - cy_pet;
+            let max_radius = crate::CURSOR_LOOK_RADIUS_PX * rem_scale;
+            dx * dx + dy * dy <= max_radius * max_radius
+                || self.runtime.physics.has_cursor_look_target()
+        } else {
+            false
+        };
+        let skip_floating_update = if !roaming
+            || should_track
+            || suppress_floating_capture
+            || self.floating_pointer_over()
+        {
+            false
+        } else {
+            let win_w = (crate::FLOATING_PET_WINDOW_BASE_W_PX * rem_scale)
+                .round()
+                .max(pet_size.0);
+            let win_h = (crate::FLOATING_PET_WINDOW_BASE_H_PX * rem_scale)
+                .round()
+                .max(pet_size.1);
+            let near_floating = cursor.0 >= px_left - win_w
+                && cursor.0 <= px_left + pet_size.0 + win_w
+                && cursor.1 >= px_top - win_h
+                && cursor.1 <= px_top + pet_size.1 + win_h;
+            !near_floating
+                && self.floating_pointer_px().is_some_and(|prev| {
+                    (cursor.0 - prev.0).abs() < 8.0 && (cursor.1 - prev.1).abs() < 8.0
+                })
+        };
+        PetPointerMovePlan {
+            should_track,
+            roaming,
+            suppress_floating_capture,
+            skip_floating_update,
+        }
+    }
+
+    /// Dispatches a host window mouse-move event into `controller`, optionally
+    /// synchronizing floating-window pointer capture (desktop host).
+    pub fn dispatch_host_mouse_move(
+        controller: &Entity<Self>,
+        position: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
+        sync_floating_pointer: bool,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let (cursor, win_size, plan) = {
+            let ctrl = controller.read(cx);
+            let cursor = ctrl.to_local_cursor(position);
+            let win_size = ctrl.effective_window_size(window);
+            let plan = ctrl.plan_window_mouse_move(cursor, win_size, pressed_button.is_some());
+            (cursor, win_size, plan)
+        };
+        let needs_floating = sync_floating_pointer && plan.roaming && !plan.skip_floating_update;
+        if !plan.should_track && !needs_floating {
+            return;
+        }
+        controller.update(cx, |ctrl, cx| {
+            if plan.should_track {
+                ctrl.handle_window_mouse_move(cursor, win_size, cx);
+            }
+            if sync_floating_pointer {
+                if plan.suppress_floating_capture {
+                    if ctrl.floating_pointer_over() {
+                        ctrl.clear_floating_pointer(cx);
+                    }
+                } else if plan.roaming {
+                    ctrl.update_floating_pointer(cursor, cx);
+                }
+            }
+        });
+    }
+
+    /// Dispatches a host window mouse-up event into `controller` if it is
+    /// currently tracking an active pointer drag or interaction.
+    pub fn dispatch_host_mouse_up(
+        controller: &Entity<Self>,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let (cursor, win_size) = {
+            let ctrl = controller.read(cx);
+            if !ctrl.runtime.is_pointer_tracking() {
+                return;
+            }
+            (
+                ctrl.to_local_cursor(position),
+                ctrl.effective_window_size(window),
+            )
+        };
+        controller.update(cx, |ctrl, cx| {
+            ctrl.handle_window_mouse_up(cursor, win_size, cx);
+        });
     }
 
     pub fn handle_window_mouse_move(

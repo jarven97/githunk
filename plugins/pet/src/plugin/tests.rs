@@ -47,6 +47,23 @@ fn pet_plugin_skips_activation_when_species_none_and_cleans_up_on_deactivate(
     assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
     assert_eq!(host.settings_page_header_views().len(), 1);
 
+    // Activating while species is still None is rejected by should_activate.
+    cx.update(|cx| {
+        assert!(!host.activate_plugin(PetPlugin::ID, cx).unwrap());
+    });
+    assert_eq!(
+        host.status(PetPlugin::ID),
+        Some(&githunk_plugin_api::PluginStatus::Disabled)
+    );
+
+    // Selecting a visible species allows explicit activation.
+    save_pet_settings(
+        &store,
+        &PetSettings {
+            species: PetSpecies::Fox,
+            ..Default::default()
+        },
+    );
     cx.update(|cx| {
         assert!(host.activate_plugin(PetPlugin::ID, cx).unwrap());
     });

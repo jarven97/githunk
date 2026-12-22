@@ -6,7 +6,7 @@ mod terminal;
 mod tests;
 mod validation;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,12 +74,19 @@ impl SessionAuth {
     }
 }
 
-/// Bounded in-memory LRU cache of per-repository activity line stats so repeated
-/// `ActivityScanLineStatsForOids` requests avoid re-reading disk on every call.
-#[derive(Default)]
+/// Bounded in-memory LRU cache of per-repository activity line stats backed by
+/// `lru::LruCache` and `Arc` so hits return in O(1) without cloning the map.
 pub(super) struct ActivityLineStatsLru {
-    order: VecDeque<PathBuf>,
-    entries: HashMap<PathBuf, HashMap<[u8; 20], CommitLineStats>>,
+    entries: lru::LruCache<PathBuf, Arc<HashMap<[u8; 20], CommitLineStats>>>,
+}
+
+impl Default for ActivityLineStatsLru {
+    fn default() -> Self {
+        let cap = std::num::NonZeroUsize::new(MAX_ACTIVITY_CACHE_REPOS).expect("non-zero capacity");
+        Self {
+            entries: lru::LruCache::new(cap),
+        }
+    }
 }
 
 impl ActivityLineStatsLru {
@@ -87,41 +94,26 @@ impl ActivityLineStatsLru {
         &mut self,
         cache_dir: &Path,
         common_dir: &Path,
-    ) -> HashMap<[u8; 20], CommitLineStats> {
-        if let Some(existing) = self.entries.get(common_dir).cloned() {
-            self.touch(common_dir);
-            return existing;
+    ) -> Arc<HashMap<[u8; 20], CommitLineStats>> {
+        if let Some(existing) = self.entries.get(common_dir) {
+            return Arc::clone(existing);
         }
-        let loaded = crate::storage::load_line_stats_cache(cache_dir, common_dir);
-        self.insert(common_dir.to_path_buf(), loaded.clone());
+        let loaded = Arc::new(crate::storage::load_line_stats_cache(cache_dir, common_dir));
+        self.entries
+            .put(common_dir.to_path_buf(), Arc::clone(&loaded));
         loaded
     }
 
-    pub(super) fn insert(&mut self, common_dir: PathBuf, map: HashMap<[u8; 20], CommitLineStats>) {
-        if self.entries.contains_key(&common_dir) {
-            self.entries.insert(common_dir.clone(), map);
-            self.touch(&common_dir);
-            return;
-        }
-        while self.entries.len() >= MAX_ACTIVITY_CACHE_REPOS {
-            if let Some(evicted) = self.order.pop_front() {
-                self.entries.remove(&evicted);
-            } else {
-                break;
-            }
-        }
-        self.order.push_back(common_dir.clone());
-        self.entries.insert(common_dir, map);
-    }
-
-    pub(super) fn touch(&mut self, common_dir: &Path) {
-        if let Some(pos) = self.order.iter().position(|p| p == common_dir)
-            && let Some(key) = self.order.remove(pos)
-        {
-            self.order.push_back(key);
-        }
+    pub(super) fn insert(
+        &mut self,
+        common_dir: PathBuf,
+        map: Arc<HashMap<[u8; 20], CommitLineStats>>,
+    ) {
+        self.entries.put(common_dir, map);
     }
 }
+
+const MAX_TRACKED_REPO_ENTRIES: usize = 128;
 
 /// Short cooldown window preventing multi-tab / multi-client background fetch
 /// stampedes against the same repository on `githunk-server`.
@@ -158,8 +150,10 @@ pub struct ServerState {
     activity: Arc<LocalActivityBackend>,
     review_store: Arc<LocalReviewStore>,
     data_dir: Arc<PathBuf>,
+    scoped_data_dir: Arc<PathBuf>,
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
     workspaces_write_lock: Arc<Mutex<()>>,
+    settings_write_lock: Arc<Mutex<()>>,
     bg_fetch_state: Arc<Mutex<HashMap<PathBuf, BgFetchSlot>>>,
     repo_write_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
 }
@@ -173,15 +167,19 @@ impl ServerState {
         };
         let activity = Arc::new(LocalActivityBackend::new(cli.clone()));
         let data_dir = crate::storage::default_data_dir();
-        let review_store = Arc::new(LocalReviewStore::new(data_dir.join("reviews")));
+        let scoped_data_dir =
+            crate::storage::scoped_data_dir(&data_dir, config.allowed_root.as_deref());
+        let review_store = Arc::new(LocalReviewStore::new(scoped_data_dir.join("reviews")));
         Self {
             config: Arc::new(config),
             cli,
             activity,
             review_store,
             data_dir: Arc::new(data_dir),
+            scoped_data_dir: Arc::new(scoped_data_dir),
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
             workspaces_write_lock: Arc::new(Mutex::new(())),
+            settings_write_lock: Arc::new(Mutex::new(())),
             bg_fetch_state: Arc::new(Mutex::new(HashMap::new())),
             repo_write_locks: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -196,6 +194,9 @@ impl ServerState {
             .repo_write_locks
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        if !map.contains_key(common_dir) && map.len() >= MAX_TRACKED_REPO_ENTRIES {
+            map.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
         Arc::clone(
             map.entry(common_dir.to_path_buf())
                 .or_insert_with(|| Arc::new(Mutex::new(()))),
@@ -246,6 +247,14 @@ impl ServerState {
     /// same `common_dir` or one completed within `BG_FETCH_COOLDOWN`.
     pub(super) fn try_acquire_bg_fetch(&self, common_dir: &Path) -> Option<BgFetchGuard> {
         let mut map = self.bg_fetch_state.lock().ok()?;
+        if !map.contains_key(common_dir) && map.len() >= MAX_TRACKED_REPO_ENTRIES {
+            map.retain(|_, slot| {
+                slot.in_flight
+                    || slot
+                        .last_completed
+                        .is_some_and(|at| at.elapsed() < BG_FETCH_COOLDOWN)
+            });
+        }
         let slot = map.entry(common_dir.to_path_buf()).or_default();
         if slot.in_flight {
             return None;
@@ -265,7 +274,10 @@ impl ServerState {
 
     #[cfg(test)]
     pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
-        self.review_store = Arc::new(LocalReviewStore::new(data_dir.join("reviews")));
+        let scoped =
+            crate::storage::scoped_data_dir(&data_dir, self.config.allowed_root.as_deref());
+        self.review_store = Arc::new(LocalReviewStore::new(scoped.join("reviews")));
+        self.scoped_data_dir = Arc::new(scoped);
         self.data_dir = Arc::new(data_dir);
         self
     }
@@ -502,8 +514,26 @@ pub(super) fn read_git_blob(
     relative_path: &str,
 ) -> Option<Vec<u8>> {
     let spec = format!("{oid}:{relative_path}");
+    let size_out = cli
+        .output_unchecked(work_dir, &["cat-file", "-s", "--", &spec], None)
+        .ok()?;
+    if !size_out.status.success() {
+        return None;
+    }
+    let size = String::from_utf8_lossy(&size_out.stdout)
+        .trim()
+        .parse::<usize>()
+        .ok()?;
+    if size > githunk_core::diff_engine::MAX_DIFF_BYTES {
+        return None;
+    }
     let out = cli
-        .output_unchecked(work_dir, &["cat-file", "blob", "--", &spec], None)
+        .output_capped(
+            work_dir,
+            &["cat-file", "blob", "--", &spec],
+            None,
+            githunk_core::diff_engine::MAX_DIFF_BYTES,
+        )
         .ok()?;
     out.status.success().then_some(out.stdout)
 }

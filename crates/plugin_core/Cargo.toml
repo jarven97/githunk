@@ -1,0 +1,10 @@
+[package]
+name = "githunk-plugin-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless zero-dependency plugin service registry contracts for GitHunk"
+
+[lints]
+workspace = true

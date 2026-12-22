@@ -332,7 +332,9 @@ pub(super) fn render_single_search_bar(
                                         .when(!pane.options.case_sensitive, |b| b.ghost())
                                         .selected(pane.options.case_sensitive)
                                         .tooltip(crate::t!("diff.search_match_case").to_string())
-                                        .debug_selector(move || format!("diff-search-case-{suffix}"))
+                                        .debug_selector(move || {
+                                            format!("diff-search-case-{suffix}")
+                                        })
                                         .on_click(move |_, window, cx| {
                                             on_toggle_case(side, window, cx)
                                         }),
@@ -345,7 +347,9 @@ pub(super) fn render_single_search_bar(
                                         .when(!pane.options.whole_word, |b| b.ghost())
                                         .selected(pane.options.whole_word)
                                         .tooltip(crate::t!("diff.search_whole_word").to_string())
-                                        .debug_selector(move || format!("diff-search-word-{suffix}"))
+                                        .debug_selector(move || {
+                                            format!("diff-search-word-{suffix}")
+                                        })
                                         .on_click(move |_, window, cx| {
                                             on_toggle_word(side, window, cx)
                                         }),
@@ -358,7 +362,9 @@ pub(super) fn render_single_search_bar(
                                         .when(!pane.options.regex, |b| b.ghost())
                                         .selected(pane.options.regex)
                                         .tooltip(crate::t!("diff.search_regex").to_string())
-                                        .debug_selector(move || format!("diff-search-regex-{suffix}"))
+                                        .debug_selector(move || {
+                                            format!("diff-search-regex-{suffix}")
+                                        })
                                         .on_click(move |_, window, cx| {
                                             on_toggle_regex(side, window, cx)
                                         }),

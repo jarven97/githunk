@@ -711,19 +711,19 @@ impl AppShell {
             rev = &short_oid
         )
         .to_string();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .write
                 .restore_file_from_revision(context, oid_hex, path)
                 .await;
             if matches!(result, Err(githunk_backend::BackendError::Cancelled)) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

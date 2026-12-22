@@ -144,7 +144,10 @@ pub fn save_pet_settings(store: &PluginSettingsScope, settings: &PetSettings) {
         "habitat",
         serde_json::Value::String(habitat_to_str(settings.habitat).to_owned()),
     );
-    store.set("allow_wander", serde_json::Value::Bool(settings.allow_wander));
+    store.set(
+        "allow_wander",
+        serde_json::Value::Bool(settings.allow_wander),
+    );
     store.set(
         "wander_zone",
         serde_json::Value::String(wander_zone_to_str(settings.wander_zone).to_owned()),
@@ -344,4 +347,3 @@ pub(super) fn register_pet_settings_sections(registrar: &mut PluginRegistrar<'_>
         ],
     });
 }
-

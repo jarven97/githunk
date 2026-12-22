@@ -135,38 +135,16 @@ mod disk {
     use super::*;
     use githunk_core::{ActivityCommitRecord, RawActivityAuthor};
     use sha2::{Digest, Sha256};
-    use std::fs::{self, File, OpenOptions};
-    use std::io::{self, ErrorKind, Read, Write};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::fs::{self, File};
+    use std::io::{self, ErrorKind, Read};
 
-    const CACHE_MAGIC: &[u8; 8] = b"GHACT001";
     const HEADERS_CACHE_MAGIC: &[u8; 8] = b"GHHDR001";
-    const HEADER_BYTES: usize = 16;
-    const RECORD_BYTES: usize = 32;
     const COMMIT_HEADER_RECORD_BYTES: usize = 41;
 
-    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
-
     pub fn default_activity_cache_dir() -> PathBuf {
-        #[cfg(target_os = "macos")]
-        let base = std::env::var_os("HOME")
-            .map(|home| {
-                PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("dev.GitHunk.GitHunk")
-            })
-            .unwrap_or_else(std::env::temp_dir);
-        #[cfg(target_os = "windows")]
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("GitHunk");
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let base = std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join(".githunk"))
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("cache").join("activity")
+        githunk_platform::default_app_data_dir()
+            .join("cache")
+            .join("activity")
     }
 
     fn repo_cache_key_prefix(common_dir: &Path) -> String {
@@ -206,7 +184,7 @@ mod disk {
             log::warn!("Could not read activity cache {}: {error}", path.display());
             return HashMap::new();
         }
-        decode_line_stats_bytes(&bytes).unwrap_or_else(|| {
+        githunk_core::decode_line_stats_cache(&bytes).unwrap_or_else(|| {
             log::warn!(
                 "Corrupt or outdated activity cache {}, rebuilding on demand",
                 path.display()
@@ -215,63 +193,14 @@ mod disk {
         })
     }
 
-    fn decode_line_stats_bytes(bytes: &[u8]) -> Option<HashMap<[u8; 20], CommitLineStats>> {
-        if bytes.len() < HEADER_BYTES || &bytes[..8] != CACHE_MAGIC {
-            return None;
-        }
-        let count = u64::from_le_bytes(bytes[8..16].try_into().ok()?) as usize;
-        let expected_len = HEADER_BYTES.checked_add(count.checked_mul(RECORD_BYTES)?)?;
-        if bytes.len() != expected_len {
-            return None;
-        }
-        let mut map = HashMap::with_capacity(count);
-        let (chunks, _) = bytes[HEADER_BYTES..].as_chunks::<RECORD_BYTES>();
-        for chunk in chunks {
-            let oid: [u8; 20] = chunk[0..20].try_into().ok()?;
-            let insertions = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
-            let deletions = u32::from_le_bytes(chunk[24..28].try_into().ok()?);
-            let files_changed = u32::from_le_bytes(chunk[28..32].try_into().ok()?);
-            map.insert(
-                oid,
-                CommitLineStats {
-                    insertions,
-                    deletions,
-                    files_changed,
-                },
-            );
-        }
-        Some(map)
-    }
-
     pub fn save_line_stats_cache(
         cache_dir: &Path,
         common_dir: &Path,
         stats: &HashMap<[u8; 20], CommitLineStats>,
     ) -> io::Result<()> {
         let path = repo_cache_file_path(cache_dir, common_dir);
-        let parent = path.parent().unwrap_or(cache_dir);
-        fs::create_dir_all(parent)?;
-        let file_name = path.file_name().ok_or_else(|| {
-            io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name")
-        })?;
-        let (temp_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
-        let temp = TempFileGuard::new(temp_path);
-
-        let mut buffer = Vec::with_capacity(HEADER_BYTES + stats.len() * RECORD_BYTES);
-        buffer.extend_from_slice(CACHE_MAGIC);
-        buffer.extend_from_slice(&(stats.len() as u64).to_le_bytes());
-        for (oid, entry) in stats {
-            buffer.extend_from_slice(oid);
-            buffer.extend_from_slice(&entry.insertions.to_le_bytes());
-            buffer.extend_from_slice(&entry.deletions.to_le_bytes());
-            buffer.extend_from_slice(&entry.files_changed.to_le_bytes());
-        }
-
-        file.write_all(&buffer)?;
-        file.sync_all()?;
-        drop(file);
-        replace_file(&temp.path, &path)?;
-        Ok(())
+        let buffer = githunk_core::encode_line_stats_cache(stats);
+        githunk_platform::write_atomic_bytes(&path, &buffer)
     }
 
     pub fn load_headers_cache(
@@ -429,13 +358,6 @@ mod disk {
         scan: &RepoActivityHeaderScan,
     ) -> io::Result<()> {
         let path = repo_headers_cache_file_path(cache_dir, &scan.common_dir);
-        let parent = path.parent().unwrap_or(cache_dir);
-        fs::create_dir_all(parent)?;
-        let file_name = path.file_name().ok_or_else(|| {
-            io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name")
-        })?;
-        let (temp_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
-        let temp = TempFileGuard::new(temp_path);
 
         let est_size = 64
             + scan.tip_oids.len() * 20
@@ -480,11 +402,7 @@ mod disk {
             buffer.push(u8::from(commit.is_merge));
         }
 
-        file.write_all(&buffer)?;
-        file.sync_all()?;
-        drop(file);
-        replace_file(&temp.path, &path)?;
-        Ok(())
+        githunk_platform::write_atomic_bytes(&path, &buffer)
     }
 
     pub fn clear_line_stats_cache(cache_dir: &Path) -> io::Result<usize> {
@@ -526,88 +444,21 @@ mod disk {
             let bytes = meta.len();
             summary.files += 1;
             summary.total_bytes = summary.total_bytes.saturating_add(bytes);
-            if ext == Some("bin") && bytes >= HEADER_BYTES as u64 {
-                summary.commits += ((bytes - HEADER_BYTES as u64) / RECORD_BYTES as u64) as usize;
+            if ext == Some("bin") && bytes >= githunk_core::LINE_STATS_HEADER_BYTES as u64 {
+                summary.commits += ((bytes - githunk_core::LINE_STATS_HEADER_BYTES as u64)
+                    / githunk_core::LINE_STATS_RECORD_BYTES as u64)
+                    as usize;
             }
         }
         summary
     }
 
-    fn create_unique_file(
-        parent: &Path,
-        file_name: &std::ffi::OsStr,
-        extension: &str,
-    ) -> io::Result<(PathBuf, File)> {
-        loop {
-            let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-            let mut name = file_name.to_os_string();
-            name.push(format!(".{}.{id}.{extension}", std::process::id()));
-            let path = parent.join(name);
-
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => return Ok((path, file)),
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
-        #[cfg(not(target_os = "windows"))]
-        {
-            fs::rename(temporary, path)
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            match fs::rename(temporary, path) {
-                Ok(()) => Ok(()),
-                Err(error) if path.exists() => {
-                    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-                    let file_name = path.file_name().ok_or_else(|| {
-                        io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name")
-                    })?;
-                    let (backup_path, backup_file) = create_unique_file(parent, file_name, "bak")?;
-                    drop(backup_file);
-                    let mut backup = TempFileGuard::new(backup_path);
-                    fs::copy(path, &backup.path)?;
-                    fs::remove_file(path)?;
-                    if let Err(rename_err) = fs::rename(temporary, path) {
-                        if fs::rename(&backup.path, path).is_err() {
-                            backup.keep = true;
-                        }
-                        return Err(rename_err);
-                    }
-                    let _ = error;
-                    Ok(())
-                }
-                Err(error) => Err(error),
-            }
-        }
-    }
-
-    struct TempFileGuard {
-        path: PathBuf,
-        keep: bool,
-    }
-
-    impl TempFileGuard {
-        fn new(path: PathBuf) -> Self {
-            Self { path, keep: false }
-        }
-    }
-
-    impl Drop for TempFileGuard {
-        fn drop(&mut self) {
-            if !self.keep {
-                let _ = fs::remove_file(&self.path);
-            }
-        }
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
         fn unique_temp_dir(label: &str) -> PathBuf {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);

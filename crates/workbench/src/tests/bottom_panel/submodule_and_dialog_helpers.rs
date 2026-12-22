@@ -182,6 +182,7 @@ pub(super) fn run_conflicted_submodule_loads_submodule_diff_without_error_or_ope
 pub(super) fn run_conflicted_submodule_sidebar_menu_resolves_conflict(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let mut repo = submodule_repo();
     let cli = GitCli::default();
@@ -333,6 +334,7 @@ pub(super) fn run_push_rejected_dialog_suppresses_log_panel_and_pull_button_trig
 ) {
     use gpui_kit::component::WindowExt as _;
 
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let mut repo = test_repo();
     let cli = GitCli::default();

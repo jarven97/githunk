@@ -17,6 +17,7 @@ mod pet_window;
 #[cfg(feature = "plugin-pet")]
 mod pet_window_platform;
 mod platform_host;
+mod secrets;
 #[cfg(feature = "plugin-terminal")]
 mod terminal_pty;
 pub(crate) use githunk_ui::{actions, i18n, keymap, settings};
@@ -84,10 +85,10 @@ fn register_system_fonts(cx: &mut App) {
         .into_iter()
         .filter_map(|path| std::fs::read(path).ok().map(Cow::Owned))
         .collect::<Vec<_>>();
-    if !fonts.is_empty() {
-        text_system
-            .add_fonts(fonts)
-            .expect("failed to register macOS system fonts");
+    if !fonts.is_empty()
+        && let Err(err) = text_system.add_fonts(fonts)
+    {
+        log::warn!("failed to register macOS system fonts: {err}");
     }
 }
 
@@ -278,11 +279,9 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         let app_id = app.entity_id();
         let app_for_close = app.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            app_for_close
-                .upgrade()
-                .is_none_or(|app| {
-                    app.update(cx, |app, cx| app.handle_window_should_close(window, cx))
-                })
+            app_for_close.upgrade().is_none_or(|app| {
+                app.update(cx, |app, cx| app.handle_window_should_close(window, cx))
+            })
         });
         app.update(cx, |_, cx| {
             cx.observe_window_bounds(window, |app, window, _| {
@@ -388,8 +387,8 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         cx.update(|cx| {
             #[cfg(feature = "plugin-pet")]
             let (pet_window_manager, pet_lifecycle_sub) = {
-                let pet_window_manager = initial_pet_parts.map(
-                    |(pet_controller, pet_overlay, context_menu_host)| {
+                let pet_window_manager =
+                    initial_pet_parts.map(|(pet_controller, pet_overlay, context_menu_host)| {
                         pet_window::PetFloatingWindowManager::install(
                             handle,
                             pet_controller,
@@ -397,8 +396,7 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                             context_menu_host,
                             cx,
                         )
-                    },
-                );
+                    });
                 let app_id = app.entity_id();
                 let drop_target_weak = drop_target.downgrade();
                 let pet_lifecycle_sub = cx.observe(&app, move |app, cx| {
@@ -430,9 +428,9 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                     }
                     match next_pet {
                         Some((pet_controller, pet_overlay)) => {
-                            let context_menu_host = cx.new(|_|
+                            let context_menu_host = cx.new(|_| {
                                 pet_window::PetContextMenuHost::new(pet_controller.clone())
-                            );
+                            });
                             drop_target.update(cx, |dt, cx| {
                                 dt.attach_pet(
                                     pet_controller.clone(),
@@ -665,11 +663,9 @@ fn refresh_in_main_window(cx: &mut App) {
 }
 
 fn request_quit_app(cx: &mut App) {
-    let target = cx.try_global::<MainWindowState>().and_then(|state| {
-        state
-            .window
-            .zip(state.app.clone())
-    });
+    let target = cx
+        .try_global::<MainWindowState>()
+        .and_then(|state| state.window.zip(state.app.clone()));
     if let Some((handle, app)) = target {
         let updated = handle.update(cx, |_, window, cx| {
             window.activate_window();
@@ -807,13 +803,17 @@ fn main() {
         cx.set_global(app::CurrentCodeDiffFontSize(startup_code_font_size));
         let startup_recent_paths = startup_config.workspaces.repository_paths();
         i18n::apply(startup_config.settings.language);
-        if let Some(directory) = settings::default_path().parent() {
-            let _ = githunk_git_core::oplog::enable_with_retention(
+        let oplog_enable_err = settings::default_path().parent().and_then(|directory| {
+            githunk_git_core::oplog::enable_with_retention(
                 directory.join("logs"),
                 startup_config.settings.log_retention_days,
-            );
-        }
+            )
+            .err()
+        });
         app_log::install_logger();
+        if let Some(err) = oplog_enable_err {
+            app_log::warn("oplog", "enable", format!("failed to enable oplog: {err}"));
+        }
         match &fd_headroom {
             Ok(report) => {
                 if report.previous_soft != report.current_soft {
@@ -905,8 +905,12 @@ fn main() {
             let open_res = open_task.await;
             let window_ms = window_started.elapsed().as_millis() as u64;
             cx.update(|cx| {
-                let (handle, app, window_timings) =
-                    finish_opening_main_window(open_res, cx).expect("failed to open GitHunk window");
+                let Some((handle, app, window_timings)) = finish_opening_main_window(open_res, cx)
+                else {
+                    log::error!("failed to open GitHunk window");
+                    cx.quit();
+                    return;
+                };
                 githunk_updater::schedule_automatic_check(cx);
                 app_log::timed(
                     "app",

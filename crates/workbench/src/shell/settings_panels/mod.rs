@@ -34,7 +34,9 @@ impl AppShell {
                 .pending_settings_page_id
                 .take()
                 .and_then(|page_id| self.plugin_settings_page_index(&page_id))
-                .unwrap_or_else(|| self.settings_section_page_index(self.settings_form.active_section));
+                .unwrap_or_else(|| {
+                    self.settings_section_page_index(self.settings_form.active_section)
+                });
             let state = cx.new(|cx| {
                 let mut state = gpui_kit::component::setting::SettingsState::new(window, cx);
                 if page_ix != 0 {
@@ -321,8 +323,7 @@ impl AppShell {
                         }
                     }
                     crate::plugin::SettingFieldKind::TextArea { placeholder, .. } => {
-                        if let Some(input) =
-                            self.settings_form.plugin_textarea_inputs.get(&map_key)
+                        if let Some(input) = self.settings_form.plugin_textarea_inputs.get(&map_key)
                         {
                             let ph = placeholder
                                 .as_ref()
@@ -872,8 +873,12 @@ impl AppShell {
     }
 
     pub fn save_keymap(&self) {
-        let Ok(json) = serde_json::to_string_pretty(&self.settings_form.keymap) else {
-            return;
+        let json = match serde_json::to_string_pretty(&self.settings_form.keymap) {
+            Ok(json) => json,
+            Err(error) => {
+                log::warn!("Could not serialize keymap: {error}");
+                return;
+            }
         };
         if let Some(path) = &self.settings_form.keymap_path {
             if let Err(error) = self.host.write_exported_file(path, json.as_bytes()) {
@@ -918,8 +923,12 @@ impl AppShell {
         if !plugin_snapshot.is_empty() {
             settings_to_save.plugins = plugin_snapshot;
         }
-        let Ok(json) = serde_json::to_string_pretty(&settings_to_save) else {
-            return;
+        let json = match serde_json::to_string_pretty(&settings_to_save) {
+            Ok(json) => json,
+            Err(error) => {
+                log::warn!("Could not serialize settings: {error}");
+                return;
+            }
         };
         if let Some(path) = &self.settings_form.settings_path {
             if let Err(error) = self.host.write_exported_file(path, json.as_bytes()) {

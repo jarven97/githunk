@@ -322,7 +322,10 @@ impl AppShell {
                 }
                 app_log::info("repo", "open-repository", load_target.display().to_string());
                 if activate {
-                    self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
+                    self.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::RepoOpened,
+                        cx,
+                    );
                 }
                 cx.notify();
 
@@ -360,7 +363,10 @@ impl AppShell {
                     format!("{} @ {}", origin.connection_key(), load_target.display()),
                 );
                 if activate {
-                    self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
+                    self.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::RepoOpened,
+                        cx,
+                    );
                 }
                 cx.notify();
 
@@ -532,7 +538,7 @@ impl AppShell {
         let needs_async_direct_probe = sync_probe.is_none();
         let existing_bundle = self.bundle_for_origin(&origin);
         let router = std::rc::Rc::clone(&self.services.router);
-        let app = cx.entity();
+        let app = cx.weak_entity();
 
         cx.spawn(async move |_, cx| {
             let bundle = match existing_bundle {
@@ -541,7 +547,7 @@ impl AppShell {
                     Ok(bundle) => bundle,
                     Err(err) => {
                         let error = err.to_string();
-                        app.update(cx, |app, cx| {
+                        let _ = app.update(cx, |app, cx| {
                             app.report_invalid_repository_open(&origin, &folder, &error, true, cx);
                             app.sync_remote_connection_badge(cx);
                         });
@@ -557,7 +563,7 @@ impl AppShell {
                     .await
                     .is_ok()
             {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.open_repository_for_origin(origin, folder, true, cx);
                 });
                 return;
@@ -569,7 +575,7 @@ impl AppShell {
                 .await
                 .unwrap_or_default();
 
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 if repos.is_empty() {
                     let message =
                         t!("hub.workspace_empty", path = folder.display().to_string()).to_string();

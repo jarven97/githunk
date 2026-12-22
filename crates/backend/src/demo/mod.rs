@@ -1,4 +1,6 @@
 mod fixtures;
+pub mod service;
+pub use service::DemoAsyncGitService;
 
 #[cfg(test)]
 mod tests;

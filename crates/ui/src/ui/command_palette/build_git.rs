@@ -535,7 +535,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
         }
     }
 
-
     // 7. Themes / Appearance
     let theme_items = [
         (

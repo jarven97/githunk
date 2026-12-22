@@ -248,186 +248,183 @@ fn render_comments_tab(
         })
         .collect();
 
-    let list_body: AnyElement =
-        if filtered.is_empty() {
-            div()
-                .py_3()
-                .text_xs()
-                .text_color(colors.muted_foreground)
-                .child(rust_i18n::t!("inspector.comments_empty").into_owned())
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .children(filtered.into_iter().map(|comment| {
-                    let sev_color = match comment.severity {
-                        ReviewSeverity::Blocker => colors.danger,
-                        ReviewSeverity::Major => colors.warning,
-                        ReviewSeverity::Suggestion => colors.info,
-                        ReviewSeverity::Note => colors.muted_foreground,
-                    };
-                    let line_label = match (comment.start_line, comment.end_line) {
-                        (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
-                        (Some(s), _) => format!("L{s}"),
-                        _ => String::new(),
-                    };
-                    let location = if line_label.is_empty() {
-                        comment.path.clone()
-                    } else {
-                        format!("{}:{line_label}", comment.path)
-                    };
-                    let comment_id_for_jump = comment.id.clone();
-                    let id_for_copy = comment.id.clone();
-                    let id_for_edit = comment.id.clone();
-                    let id_for_resolve = comment.id.clone();
-                    let id_for_delete = comment.id.clone();
-                    let on_jump = callbacks.on_jump_comment.clone();
-                    let on_copy = callbacks.on_copy_comment.clone();
-                    let on_edit = callbacks.on_edit_comment.clone();
-                    let on_resolve = callbacks.on_toggle_resolved.clone();
-                    let on_delete = callbacks.on_delete_comment.clone();
-                    let resolve_tip = if comment.resolved {
-                        rust_i18n::t!("inspector.comment_unresolve").into_owned()
-                    } else {
-                        rust_i18n::t!("inspector.comment_resolve").into_owned()
-                    };
+    let list_body: AnyElement = if filtered.is_empty() {
+        div()
+            .py_3()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(rust_i18n::t!("inspector.comments_empty").into_owned())
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(filtered.into_iter().map(|comment| {
+                let sev_color = match comment.severity {
+                    ReviewSeverity::Blocker => colors.danger,
+                    ReviewSeverity::Major => colors.warning,
+                    ReviewSeverity::Suggestion => colors.info,
+                    ReviewSeverity::Note => colors.muted_foreground,
+                };
+                let line_label = githunk_core::format_optional_line_range_label(
+                    comment.start_line,
+                    comment.end_line,
+                );
+                let location = if line_label.is_empty() {
+                    comment.path.clone()
+                } else {
+                    format!("{}:{line_label}", comment.path)
+                };
+                let comment_id_for_jump = comment.id.clone();
+                let id_for_copy = comment.id.clone();
+                let id_for_edit = comment.id.clone();
+                let id_for_resolve = comment.id.clone();
+                let id_for_delete = comment.id.clone();
+                let on_jump = callbacks.on_jump_comment.clone();
+                let on_copy = callbacks.on_copy_comment.clone();
+                let on_edit = callbacks.on_edit_comment.clone();
+                let on_resolve = callbacks.on_toggle_resolved.clone();
+                let on_delete = callbacks.on_delete_comment.clone();
+                let resolve_tip = if comment.resolved {
+                    rust_i18n::t!("inspector.comment_unresolve").into_owned()
+                } else {
+                    rust_i18n::t!("inspector.comment_resolve").into_owned()
+                };
 
-                    div()
-                        .id(ElementId::Name(
-                            format!("review-nav-comment:{}", comment.id).into(),
-                        ))
-                        .test_support()
-                        .p_2()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(colors.border.opacity(0.7))
-                        .bg(colors
-                            .background
-                            .opacity(if comment.resolved { 0.35 } else { 0.65 }))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
-                        .on_click(move |_, window, cx| {
-                            on_jump(comment_id_for_jump.clone(), window, cx)
-                        })
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .size_2()
-                                                .rounded_full()
-                                                .flex_shrink_0()
-                                                .bg(sev_color),
+                div()
+                    .id(ElementId::Name(
+                        format!("review-nav-comment:{}", comment.id).into(),
+                    ))
+                    .test_support()
+                    .p_2()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(colors.border.opacity(0.7))
+                    .bg(colors
+                        .background
+                        .opacity(if comment.resolved { 0.35 } else { 0.65 }))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                    .on_click(move |_, window, cx| on_jump(comment_id_for_jump.clone(), window, cx))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        div().size_2().rounded_full().flex_shrink_0().bg(sev_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .truncate()
+                                            .child(location),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-copy:{}", comment.id).into(),
+                                        ))
+                                        .debug_selector({
+                                            let id = comment.id.clone();
+                                            move || format!("review-nav-copy-{id}")
+                                        })
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Copy).size_3())
+                                        .tooltip(
+                                            rust_i18n::t!("inspector.comment_copy").into_owned(),
                                         )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .truncate()
-                                                .child(location),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap_0p5()
-                                        .child(
-                                            Button::new(ElementId::Name(
-                                                format!("review-nav-copy:{}", comment.id).into(),
-                                            ))
-                                            .debug_selector({
-                                                let id = comment.id.clone();
-                                                move || format!("review-nav-copy-{id}")
-                                            })
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(Icon::new(AssetIconName::Copy).size_3())
-                                            .tooltip(
-                                                rust_i18n::t!("inspector.comment_copy")
-                                                    .into_owned(),
-                                            )
-                                            .on_click(move |_, _, cx| {
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 on_copy(id_for_copy.clone(), cx);
-                                            }),
-                                        )
-                                        .child(
-                                            Button::new(ElementId::Name(
-                                                format!("review-nav-resolve:{}", comment.id).into(),
-                                            ))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(Icon::new(AssetIconName::Check).size_3())
-                                            .tooltip(resolve_tip)
-                                            .on_click(move |_, _, cx| {
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-resolve:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Check).size_3())
+                                        .tooltip(resolve_tip)
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 on_resolve(id_for_resolve.clone(), cx);
-                                            }),
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-edit:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Pencil).size_3())
+                                        .tooltip(
+                                            rust_i18n::t!("inspector.comment_edit").into_owned(),
                                         )
-                                        .child(
-                                            Button::new(ElementId::Name(
-                                                format!("review-nav-edit:{}", comment.id).into(),
-                                            ))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(Icon::new(AssetIconName::Pencil).size_3())
-                                            .tooltip(
-                                                rust_i18n::t!("inspector.comment_edit")
-                                                    .into_owned(),
-                                            )
-                                            .on_click(move |_, window, cx| {
+                                        .on_click(
+                                            move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_edit(id_for_edit.clone(), window, cx);
-                                            }),
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-del:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Trash).size_3())
+                                        .tooltip(
+                                            rust_i18n::t!("inspector.comment_delete").into_owned(),
                                         )
-                                        .child(
-                                            Button::new(ElementId::Name(
-                                                format!("review-nav-del:{}", comment.id).into(),
-                                            ))
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(Icon::new(AssetIconName::Trash).size_3())
-                                            .tooltip(
-                                                rust_i18n::t!("inspector.comment_delete")
-                                                    .into_owned(),
-                                            )
-                                            .on_click(move |_, _, cx| {
+                                        .on_click(
+                                            move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 on_delete(id_for_delete.clone(), cx);
-                                            }),
+                                            },
                                         ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if comment.resolved {
-                                    colors.muted_foreground
-                                } else {
-                                    colors.foreground
-                                })
-                                .truncate()
-                                .child(comment.body.trim().replace('\n', " ")),
-                        )
-                }))
-                .into_any_element()
-        };
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if comment.resolved {
+                                colors.muted_foreground
+                            } else {
+                                colors.foreground
+                            })
+                            .truncate()
+                            .child(comment.body.trim().replace('\n', " ")),
+                    )
+            }))
+            .into_any_element()
+    };
 
     div()
         .flex()

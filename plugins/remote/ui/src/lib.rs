@@ -7,15 +7,16 @@ use std::rc::Rc;
 
 use githunk_backend::{AsyncDeliveryRunner, OriginBackendProvider};
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, PluginError,
-    PluginManifest, PluginReadContext, UiItemContribution, UiSlot, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, UiItemContribution, UiSlot,
+    WorkbenchPlugin,
 };
 use githunk_plugin_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::prelude::*;
-use gpui_kit::App;
+use gpui_kit::{App, Window};
 
 pub use githunk_plugin_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
@@ -112,6 +113,34 @@ struct RemoteOriginExtension {
     registry: RemoteRegistry,
 }
 
+struct RemoteCommandProvider {
+    #[cfg(not(target_family = "wasm"))]
+    ws_provider: Option<Rc<WebSocketOriginBackendProvider>>,
+}
+
+impl CommandProvider for RemoteCommandProvider {
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        SshRemotePlugin::build_commands()
+    }
+
+    fn execute(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        if command_id != SshRemotePlugin::CMD_CONNECT {
+            return false;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        open_connect_dialog(ctx, self.ws_provider.clone(), window, cx);
+        #[cfg(target_family = "wasm")]
+        open_connect_dialog(ctx, window, cx);
+        true
+    }
+}
+
 impl githunk_plugin_api::OriginExtension for RemoteOriginExtension {
     fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
         if self.registry.is_empty() {
@@ -159,19 +188,15 @@ impl WorkbenchPlugin for SshRemotePlugin {
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<RemoteSessionKey>(self.session_service());
-        registrar.register_dynamic_commands(Rc::new(|_ctx| Self::build_commands()));
-        #[cfg(not(target_family = "wasm"))]
-        let ws_provider = self.ws_provider.clone();
-        registrar.register_command_handler(
-            Self::CMD_CONNECT,
-            Rc::new(move |ctx, window, cx| {
-                #[cfg(not(target_family = "wasm"))]
-                open_connect_dialog(ctx, ws_provider.clone(), window, cx);
-                #[cfg(target_family = "wasm")]
-                open_connect_dialog(ctx, window, cx);
-            }),
-        );
+        registrar.register_command_provider(Rc::new(RemoteCommandProvider {
+            #[cfg(not(target_family = "wasm"))]
+            ws_provider: self.ws_provider.clone(),
+        }));
         Ok(())
+    }
+
+    fn set_locale(&self, locale: &str) {
+        rust_i18n::set_locale(locale);
     }
 
     fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {

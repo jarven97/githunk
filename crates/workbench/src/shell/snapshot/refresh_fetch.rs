@@ -138,14 +138,14 @@ impl AppShell {
                 return;
             };
             let tab_weak = tab.downgrade();
-            let app = cx.entity();
+            let app = cx.weak_entity();
             cx.spawn(async move |_, cx| {
                 let can_fetch = bundle
                     .read
                     .repo_has_fetchable_submodules(context)
                     .await
                     .unwrap_or(false);
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     let Some(tab) = tab_weak.upgrade() else {
                         return;
                     };
@@ -247,7 +247,7 @@ impl AppShell {
 
         let started = Instant::now();
         oplog::repo_action(&worktree, "git-op", "refresh-fetch-all");
-        let app = cx.entity();
+        let app = cx.weak_entity();
         git_ops::spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
 
         cx.spawn(async move |_, cx| {
@@ -257,7 +257,7 @@ impl AppShell {
                 Err(err) => Some(Err(err)),
             };
 
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let err_for_registry = match &result {
                     Some(Ok(())) => None,
                     Some(Err(e)) => Some(e.to_string()),
@@ -340,5 +340,4 @@ impl AppShell {
         })
         .detach();
     }
-
 }

@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use super::*;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::{Fill, TestAppContext};
+use gpui_kit::{Fill, IntoElement, Render, TestAppContext, div};
 
 struct EmptyView;
 

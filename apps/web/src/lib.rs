@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[cfg(target_family = "wasm")]
 use githunk_backend::GitBackendCapabilities;
 use githunk_backend::{
-    AppServices, BackendError, BackendRouter, BoxFuture, DemoRepoBackend,
+    AppServices, BackendError, BackendRouter, BoxFuture, DemoAsyncGitService, DemoRepoBackend,
     MemoryAsyncPersistenceStore, OriginConnectionState, RepoBackend, RepoServiceBundle,
     StaticBackendRouter,
 };
@@ -21,7 +21,6 @@ use githunk_core::workspace::WorkspaceStore;
 use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
-use githunk_plugin_remote_client::DemoAsyncGitService;
 pub use githunk_ui::i18n::current as current_locale;
 use githunk_ui::keymap::KeymapStore;
 pub use githunk_ui::settings::ThemePreference;
@@ -30,11 +29,13 @@ pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowC
 use githunk_workbench::AppShell;
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
 pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::{InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement};
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TaskExt, Window,
     WindowOptions, div,
+};
+#[cfg(feature = "plugin-pet")]
+use gpui_kit::{
+    InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
 };
 
 mod demo;

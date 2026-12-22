@@ -24,6 +24,7 @@ use gpui_kit::{App, Entity, Focusable, Window, div, rems};
 
 use crate::{CommitHistoryAction, state::RepoTab};
 
+pub(crate) use dialogs::confirm_danger_dialog;
 use dialogs::*;
 pub use dialogs::{
     confirm_delete_remote_tag, confirm_delete_tag_everywhere, open_worktree_dialog_for_tab,

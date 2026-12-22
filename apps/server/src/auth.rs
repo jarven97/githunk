@@ -279,3 +279,74 @@ pub fn build_clear_session_cookie(secure: bool) -> String {
     }
     cookie
 }
+
+const MAX_WEB_SESSIONS: usize = 1024;
+const WEB_SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Bounded, revocable, expiring in-memory session store for Web Cookie auth.
+/// Keeps raw static connection tokens out of browser cookies and ensures
+/// `POST /api/logout` immediately invalidates the session server-side.
+#[derive(Clone, Debug)]
+pub struct WebSessionStore {
+    ttl: Duration,
+    max_sessions: usize,
+    sessions: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+impl Default for WebSessionStore {
+    fn default() -> Self {
+        Self::new(WEB_SESSION_TTL, MAX_WEB_SESSIONS)
+    }
+}
+
+impl WebSessionStore {
+    pub fn new(ttl: Duration, max_sessions: usize) -> Self {
+        Self {
+            ttl,
+            max_sessions: max_sessions.max(1),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn issue(&self) -> Result<String> {
+        let id = generate_connection_token()?;
+        let now = Instant::now();
+        let expires_at = now + self.ttl;
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= self.max_sessions {
+            map.retain(|_, exp| *exp > now);
+            while map.len() >= self.max_sessions {
+                let oldest = map
+                    .iter()
+                    .min_by_key(|(_, exp)| **exp)
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(k) => {
+                        map.remove(&k);
+                    }
+                    None => break,
+                }
+            }
+        }
+        map.insert(id.clone(), expires_at);
+        Ok(id)
+    }
+
+    pub fn validate(&self, session_id: &str) -> bool {
+        let now = Instant::now();
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(&exp) = map.get(session_id) else {
+            return false;
+        };
+        if exp <= now {
+            map.remove(session_id);
+            return false;
+        }
+        true
+    }
+
+    pub fn revoke(&self, session_id: &str) -> bool {
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(session_id).is_some()
+    }
+}

@@ -197,6 +197,8 @@ fn intern_category(cat: &str) -> &'static str {
         "command" => "command",
         "activity" => "activity",
         "ui" => "ui",
+        "forge" => "forge",
+        "review" => "review",
         _ => "app",
     }
 }
@@ -304,6 +306,8 @@ fn category_for_target(target: &str) -> &'static str {
         "env"
     } else if target.contains("watcher") {
         "watcher"
+    } else if target.contains("forge") {
+        "forge"
     } else if target.contains("git_core") {
         "git"
     } else {

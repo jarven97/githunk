@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+githunk-backend.workspace = true
+githunk-core.workspace = true
 githunk-plugin-api.workspace = true
 githunk-plugin-review-ledger.workspace = true
 gpui-kit.workspace = true

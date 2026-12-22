@@ -51,7 +51,7 @@ impl AppShell {
                     .finish(&req.repo_id, Some("backend unavailable".to_owned()));
                 continue;
             };
-            let app = cx.entity();
+            let app = cx.weak_entity();
             let queued_started = Instant::now();
             cx.spawn(async move |_, cx| {
                 let scan_path = req.repo_path.clone();
@@ -95,7 +95,7 @@ impl AppShell {
                 };
 
                 let completed_at = Instant::now();
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     let fetch_err = match &fetch_result {
                         Some(Err(msg)) => Some(msg.clone()),
                         _ => None,
@@ -285,6 +285,9 @@ impl AppShell {
         self.tab_state
             .hub_repo_statuses
             .retain(|path, _| active_set.contains(path));
+        self.tab_state
+            .hub_batch_pull_states
+            .retain(|path, _| active_set.contains(path));
 
         if all_paths.is_empty() {
             return;
@@ -343,6 +346,9 @@ impl AppShell {
         let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
         self.tab_state
             .hub_repo_statuses
+            .retain(|path, _| active_set.contains(path));
+        self.tab_state
+            .hub_batch_pull_states
             .retain(|path, _| active_set.contains(path));
 
         let target_paths = if force {

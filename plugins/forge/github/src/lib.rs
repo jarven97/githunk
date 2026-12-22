@@ -1,18 +1,14 @@
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use githunk_plugin_forge_api::http::{
-    ForgeFuture, ForgeHttpResponse, ForgeHttpTransport, map_http_error,
-};
+use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpResponse, ForgeHttpTransport};
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, CiStatusSummary, CreateIssueRequest, CreatePrRequest,
     DeviceCodeChallenge, DevicePollOutcome, ForgeAllCommitsPage, ForgeAuthMethod, ForgeBranch,
     ForgeCapabilities, ForgeCommit, ForgeCompareFile, ForgeError, ForgeOAuthConfig, ForgeProvider,
-    ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry, IssueDetail, IssueSummary,
-    ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary, SubmitReviewRequest,
-    parse_git_remote_url,
+    ForgeProviderState, ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry,
+    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary,
+    SubmitReviewRequest, parse_forge_json, parse_git_remote_url,
 };
-use parking_lot::RwLock;
 use serde::Deserialize;
 
 mod auth;
@@ -27,9 +23,7 @@ const HTTPS_SCHEME: &str = "https";
 /// Pluggable GitHub / GitHub Enterprise Server implementation of [`ForgeProvider`].
 pub struct GitHubForgeProvider {
     pub(crate) transport: Arc<dyn ForgeHttpTransport>,
-    tokens: Arc<RwLock<HashMap<String, String>>>,
-    enterprise_hosts: Arc<RwLock<HashSet<String>>>,
-    oauth_config: Arc<RwLock<Option<ForgeOAuthConfig>>>,
+    state: ForgeProviderState,
 }
 
 impl GitHubForgeProvider {
@@ -53,23 +47,18 @@ impl GitHubForgeProvider {
             });
         Self {
             transport,
-            tokens: Arc::new(RwLock::new(HashMap::new())),
-            enterprise_hosts: Arc::new(RwLock::new(HashSet::new())),
-            oauth_config: Arc::new(RwLock::new(default_oauth)),
+            state: ForgeProviderState::new(default_oauth),
         }
     }
 
     /// Configures the GitHub OAuth App / GitHub App client ID used for Device Flow.
     pub fn set_oauth_config(&self, config: Option<ForgeOAuthConfig>) {
-        *self.oauth_config.write() = config;
+        self.state.set_oauth_config(config);
     }
 
     /// Registers an additional GitHub Enterprise Server host (e.g. `"git.corp.local"`).
     pub fn add_enterprise_host(&self, host: impl Into<String>) {
-        let normalized = host.into().trim().to_ascii_lowercase();
-        if !normalized.is_empty() {
-            self.enterprise_hosts.write().insert(normalized);
-        }
+        self.state.add_custom_host(host);
     }
 
     pub(crate) fn api_base_url(host: &str) -> String {
@@ -101,7 +90,7 @@ impl GitHubForgeProvider {
         if has_json_body {
             headers.push(("Content-Type".into(), "application/json".into()));
         }
-        if let Some(token) = self.tokens.read().get(&host.to_ascii_lowercase()) {
+        if let Some(token) = self.state.token(host) {
             headers.push(("Authorization".into(), format!("Bearer {token}")));
         }
         headers
@@ -111,26 +100,11 @@ impl GitHubForgeProvider {
         host: &str,
         response: &ForgeHttpResponse,
     ) -> Result<T, ForgeError> {
-        if !(200..300).contains(&response.status) {
-            return Err(map_http_error(host, response));
-        }
-        serde_json::from_str(&response.body)
-            .map_err(|err| ForgeError::Protocol(format!("invalid GitHub JSON response: {err}")))
+        parse_forge_json("GitHub", host, response)
     }
 
     pub(crate) fn oauth_client_id(&self) -> Result<(String, String), ForgeError> {
-        let guard = self.oauth_config.read();
-        let Some(cfg) = guard.as_ref() else {
-            return Err(ForgeError::Unsupported(
-                "GitHub OAuth client_id is not configured; use Personal Access Token or configure OAuth client_id".into(),
-            ));
-        };
-        let scope = if cfg.scopes.is_empty() {
-            Self::DEFAULT_SCOPES.to_owned()
-        } else {
-            cfg.scopes.join(" ")
-        };
-        Ok((cfg.client_id.clone(), scope))
+        self.state.oauth_client_id("GitHub", Self::DEFAULT_SCOPES)
     }
 }
 
@@ -161,7 +135,7 @@ impl ForgeProvider for GitHubForgeProvider {
     }
 
     fn auth_method(&self, host: &str) -> ForgeAuthMethod {
-        if self.oauth_config.read().is_some() {
+        if self.state.has_oauth_config() {
             ForgeAuthMethod::DeviceFlow
         } else {
             ForgeAuthMethod::PatFallback {
@@ -175,8 +149,7 @@ impl ForgeProvider for GitHubForgeProvider {
 
     fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef> {
         let parsed = parse_git_remote_url(remote_url)?;
-        let matched = parsed.host == Self::DEFAULT_HOST
-            || self.enterprise_hosts.read().contains(&parsed.host);
+        let matched = parsed.host == Self::DEFAULT_HOST || self.state.has_custom_host(&parsed.host);
         if !matched || parsed.namespace.contains('/') {
             return None;
         }
@@ -193,22 +166,11 @@ impl ForgeProvider for GitHubForgeProvider {
     }
 
     fn set_token(&self, host: &str, token: Option<String>) {
-        let key = host.trim().to_ascii_lowercase();
-        let mut map = self.tokens.write();
-        match token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
-            Some(tok) => {
-                map.insert(key, tok);
-            }
-            None => {
-                map.remove(&key);
-            }
-        }
+        self.state.set_token(host, token);
     }
 
     fn has_token(&self, host: &str) -> bool {
-        self.tokens
-            .read()
-            .contains_key(&host.trim().to_ascii_lowercase())
+        self.state.has_token(host)
     }
 
     fn get_current_user(

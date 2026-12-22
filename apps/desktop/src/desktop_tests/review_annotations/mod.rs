@@ -78,9 +78,12 @@ fn review_commit_repo() -> ReviewTestRepo {
     let snapshot = load_snapshot(&path, &cli).expect("load snapshot");
     let context = snapshot.context.clone();
     let history = load_history(&context, &cli).expect("load history");
-    let graph = layout_graph(history.commits.iter().map(|c| {
-        (&c.oid, c.parents.as_slice(), c.refs.as_slice())
-    }));
+    let graph = layout_graph(
+        history
+            .commits
+            .iter()
+            .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+    );
     let oid = history.head.expect("head oid");
     let commit_files = load_commit_files(&context, &cli, oid).expect("load commit files");
     ReviewTestRepo {
@@ -97,9 +100,12 @@ fn reload_review_repo(repo: &mut ReviewTestRepo) {
     repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
     let context = repo.snapshot.context.clone();
     repo.history = load_history(&context, &cli).expect("reload history");
-    repo.graph = layout_graph(repo.history.commits.iter().map(|c| {
-        (&c.oid, c.parents.as_slice(), c.refs.as_slice())
-    }));
+    repo.graph = layout_graph(
+        repo.history
+            .commits
+            .iter()
+            .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+    );
     let oid = repo.history.head.expect("head oid");
     repo.commit_files = load_commit_files(&context, &cli, oid).expect("reload commit files");
 }

@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use githunk_plugin_api::PluginSettingsScope;
 use githunk_plugin_forge_api::{ForgePluginConfig, ForgeProvider};
-use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, SharedString, div, px};
 
@@ -132,22 +132,24 @@ pub(super) fn render_accounts_section(
                                 .ghost()
                                 .xsmall()
                                 .label(tr("设为默认", "Set Default"))
-                                .on_click(move |_, window, cx| {
-                                    let mut next = load_forge_config(&settings_default);
-                                    next.set_default_account(&acc_id_default);
-                                    save_forge_config(&settings_default, &next);
-                                    state_default.update(cx, |s, cx| {
-                                        s.error = None;
-                                        s.status = Some(if is_zh_locale() {
-                                            format!("已将 @{acc_login} 设为默认账号")
-                                        } else {
-                                            format!("Set @{acc_login} as default account")
+                                .on_click(
+                                    move |_, window, cx| {
+                                        let mut next = load_forge_config(&settings_default);
+                                        next.set_default_account(&acc_id_default);
+                                        save_forge_config(&settings_default, &next);
+                                        state_default.update(cx, |s, cx| {
+                                            s.error = None;
+                                            s.status = Some(if is_zh_locale() {
+                                                format!("已将 @{acc_login} 设为默认账号")
+                                            } else {
+                                                format!("Set @{acc_login} as default account")
+                                            });
+                                            cx.notify();
                                         });
-                                        cx.notify();
-                                    });
-                                    notify_default(cx);
-                                    window.refresh();
-                                }),
+                                        notify_default(cx);
+                                        window.refresh();
+                                    },
+                                ),
                             )
                         })
                         .child(
@@ -156,22 +158,34 @@ pub(super) fn render_accounts_section(
                                 .xsmall()
                                 .label(tr("删除", "Remove"))
                                 .on_click(move |_, window, cx| {
-                                    if let Some(p) = providers_remove
-                                        .iter()
-                                        .find(|p| p.id() == acc_provider)
-                                    {
-                                        let _ = clear_account_token_from_host(
+                                    let mut token_clear_err = None;
+                                    if let Some(p) =
+                                        providers_remove.iter().find(|p| p.id() == acc_provider)
+                                        && let Err(err) = clear_account_token_from_host(
                                             host_api_remove.as_ref(),
                                             p.as_ref(),
                                             &acc_host,
                                             &acc_id_remove,
+                                        )
+                                    {
+                                        log::warn!(
+                                            "Could not clear stored token for @{acc_login_remove}: {err}"
                                         );
+                                        token_clear_err = Some(err.to_string());
                                     }
                                     let mut next = load_forge_config(&settings_remove);
                                     next.remove_account(&acc_id_remove);
                                     save_forge_config(&settings_remove, &next);
                                     state_remove.update(cx, |s, cx| {
-                                        s.error = None;
+                                        s.error = token_clear_err.map(|err| {
+                                            if is_zh_locale() {
+                                                format!("账号已移除，但清理凭据失败：{err}")
+                                            } else {
+                                                format!(
+                                                    "Account removed, but clearing saved token failed: {err}"
+                                                )
+                                            }
+                                        });
                                         s.status = Some(if is_zh_locale() {
                                             format!("已删除账号 @{acc_login_remove}")
                                         } else {

@@ -1,6 +1,9 @@
+use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use githunk_backend::BackendError;
 use githunk_plugin_remote_proto::{
@@ -125,13 +128,306 @@ fn is_loopback_authority(authority: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
-/// Native synchronous WebSocket [`RpcTransport`] for Desktop connections to
+const WS_IDLE_RECV_TIMEOUT: Duration = Duration::from_millis(500);
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_ACTIVE_BACKOFF_STEPS: [Duration; 5] = [
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(5),
+    Duration::from_millis(15),
+    Duration::from_millis(30),
+];
+const WS_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+enum WsCommand {
+    Call {
+        id: u64,
+        payload: Vec<u8>,
+        reply: mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>,
+    },
+    Cancel {
+        id: u64,
+    },
+    Shutdown,
+}
+
+fn set_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>, nonblocking: bool) {
+    match stream {
+        MaybeTlsStream::Plain(tcp) => {
+            let _ = tcp.set_nonblocking(nonblocking);
+        }
+        MaybeTlsStream::Rustls(tls) => {
+            let _ = tls.get_mut().set_nonblocking(nonblocking);
+        }
+        _ => {}
+    }
+}
+
+fn is_would_block_err(err: &tungstenite::Error) -> bool {
+    matches!(
+        err,
+        tungstenite::Error::Io(io_err)
+            if matches!(io_err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+    )
+}
+
+fn flush_outbox(
+    ws: &mut WebSocket<MaybeTlsStream<TcpStream>>,
+    outbox: &mut VecDeque<Message>,
+    write_blocked_since: &mut Option<Instant>,
+) -> Result<bool, tungstenite::Error> {
+    let mut did_work = false;
+    loop {
+        match ws.flush() {
+            Ok(()) => {
+                *write_blocked_since = None;
+            }
+            Err(err) if is_would_block_err(&err) => {
+                let since = write_blocked_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= WS_WRITE_TIMEOUT {
+                    return Err(err);
+                }
+                return Ok(did_work);
+            }
+            Err(err) => return Err(err),
+        }
+        let Some(msg) = outbox.pop_front() else {
+            return Ok(did_work);
+        };
+        did_work = true;
+        match ws.write(msg) {
+            Ok(()) => {}
+            Err(tungstenite::Error::WriteBufferFull(unsent)) => {
+                outbox.push_front(*unsent);
+                return Ok(did_work);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn fail_pending_calls(
+    pending: &mut HashMap<u64, mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>>,
+    reason: &str,
+) {
+    for (_, tx) in pending.drain() {
+        let _ = tx.send(Err(BackendError::Transport(reason.to_owned())));
+    }
+}
+
+fn handle_ws_command(
+    cmd: WsCommand,
+    ws: &mut WebSocket<MaybeTlsStream<TcpStream>>,
+    outbox: &mut VecDeque<Message>,
+    write_blocked_since: &mut Option<Instant>,
+    pending: &mut HashMap<u64, mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>>,
+    notify_close: &impl Fn(String),
+) -> bool {
+    match cmd {
+        WsCommand::Call { id, payload, reply } => {
+            outbox.push_back(Message::Binary(payload.into()));
+            pending.insert(id, reply);
+            if let Err(err) = flush_outbox(ws, outbox, write_blocked_since) {
+                let msg = format!("WebSocket write failed: {err}");
+                fail_pending_calls(pending, &msg);
+                notify_close(msg);
+                return false;
+            }
+            true
+        }
+        WsCommand::Cancel { id } => {
+            pending.remove(&id);
+            true
+        }
+        WsCommand::Shutdown => {
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            fail_pending_calls(pending, "WebSocket connection closed");
+            notify_close("WebSocket connection closed".to_owned());
+            false
+        }
+    }
+}
+
+fn drain_ws_reads(
+    ws: &mut WebSocket<MaybeTlsStream<TcpStream>>,
+    outbox: &mut VecDeque<Message>,
+    pending: &mut HashMap<u64, mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>>,
+    notify_close: &impl Fn(String),
+) -> (bool, bool) {
+    let mut did_work = false;
+    loop {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                did_work = true;
+                let response: ResponseEnvelope = match decode_frame(&bytes) {
+                    Ok(resp) => resp,
+                    Err(e) => {
+                        let text = format!("WebSocket frame decode failed: {e}");
+                        fail_pending_calls(pending, &text);
+                        notify_close(text);
+                        return (false, did_work);
+                    }
+                };
+                if response.id == 0 {
+                    continue;
+                }
+                if let Some(reply) = pending.remove(&response.id) {
+                    let _ = reply.send(Ok(response));
+                }
+            }
+            Ok(Message::Ping(data)) => {
+                did_work = true;
+                outbox.push_back(Message::Pong(data));
+            }
+            Ok(Message::Pong(_)) | Ok(Message::Text(_)) | Ok(Message::Frame(_)) => {
+                did_work = true;
+            }
+            Ok(Message::Close(frame)) => {
+                let reason = frame
+                    .map(|f| format!("WebSocket closed ({}: {})", f.code, f.reason))
+                    .unwrap_or_else(|| "WebSocket closed by server".to_owned());
+                fail_pending_calls(pending, &reason);
+                notify_close(reason);
+                return (false, true);
+            }
+            Err(err) if is_would_block_err(&err) => return (true, did_work),
+            Err(err) => {
+                let text = format!("WebSocket read failed: {err}");
+                fail_pending_calls(pending, &text);
+                notify_close(text);
+                return (false, did_work);
+            }
+        }
+    }
+}
+
+fn run_ws_io_loop(
+    mut ws: WebSocket<MaybeTlsStream<TcpStream>>,
+    rx: mpsc::Receiver<WsCommand>,
+    closed: Arc<AtomicBool>,
+    on_close: Option<Arc<dyn Fn(String) + Send + Sync>>,
+) {
+    set_stream_nonblocking(ws.get_mut(), true);
+    let mut pending: HashMap<u64, mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>> =
+        HashMap::new();
+    let mut outbox: VecDeque<Message> = VecDeque::new();
+    let mut write_blocked_since: Option<Instant> = None;
+    let notify_close = |reason: String| {
+        if !closed.swap(true, Ordering::AcqRel)
+            && let Some(ref cb) = on_close
+        {
+            cb(reason);
+        }
+    };
+    let mut backoff_idx = 0usize;
+
+    loop {
+        let mut did_work = false;
+        loop {
+            match rx.try_recv() {
+                Ok(cmd) => {
+                    did_work = true;
+                    if !handle_ws_command(
+                        cmd,
+                        &mut ws,
+                        &mut outbox,
+                        &mut write_blocked_since,
+                        &mut pending,
+                        &notify_close,
+                    ) {
+                        return;
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let _ = ws.close(None);
+                    let _ = ws.flush();
+                    fail_pending_calls(&mut pending, "WebSocket connection closed");
+                    notify_close("WebSocket connection closed".to_owned());
+                    return;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+
+        let (alive, read_work) = drain_ws_reads(&mut ws, &mut outbox, &mut pending, &notify_close);
+        if !alive {
+            return;
+        }
+        did_work |= read_work;
+
+        match flush_outbox(&mut ws, &mut outbox, &mut write_blocked_since) {
+            Ok(write_work) => did_work |= write_work,
+            Err(err) => {
+                let msg = format!("WebSocket write failed: {err}");
+                fail_pending_calls(&mut pending, &msg);
+                notify_close(msg);
+                return;
+            }
+        }
+
+        let is_idle = pending.is_empty() && outbox.is_empty() && write_blocked_since.is_none();
+        if is_idle {
+            backoff_idx = 0;
+            match rx.recv_timeout(WS_IDLE_RECV_TIMEOUT) {
+                Ok(cmd) => {
+                    if !handle_ws_command(
+                        cmd,
+                        &mut ws,
+                        &mut outbox,
+                        &mut write_blocked_since,
+                        &mut pending,
+                        &notify_close,
+                    ) {
+                        return;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = ws.close(None);
+                    let _ = ws.flush();
+                    notify_close("WebSocket connection closed".to_owned());
+                    return;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        } else if did_work {
+            backoff_idx = 0;
+        } else {
+            let wait = WS_ACTIVE_BACKOFF_STEPS[backoff_idx];
+            backoff_idx = (backoff_idx + 1).min(WS_ACTIVE_BACKOFF_STEPS.len() - 1);
+            match rx.recv_timeout(wait) {
+                Ok(cmd) => {
+                    backoff_idx = 0;
+                    if !handle_ws_command(
+                        cmd,
+                        &mut ws,
+                        &mut outbox,
+                        &mut write_blocked_since,
+                        &mut pending,
+                        &notify_close,
+                    ) {
+                        return;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = ws.close(None);
+                    let _ = ws.flush();
+                    fail_pending_calls(&mut pending, "WebSocket connection closed");
+                    notify_close("WebSocket connection closed".to_owned());
+                    return;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+}
+
+/// Native multiplexed WebSocket [`RpcTransport`] for Desktop connections to
 /// `githunk-server web` (`/ws`), reusing the same binary Deflate framing as
 /// the browser WASM client.
 pub struct WebSocketTransport {
-    socket: Mutex<WebSocket<MaybeTlsStream<TcpStream>>>,
+    tx: mpsc::Sender<WsCommand>,
     closed: Arc<AtomicBool>,
-    on_close: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 impl WebSocketTransport {
@@ -167,90 +463,88 @@ impl WebSocketTransport {
             ))
         })?;
 
-        Ok(Self {
-            socket: Mutex::new(socket),
-            closed: Arc::new(AtomicBool::new(false)),
-            on_close,
-        })
-    }
+        let closed = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let bg_closed = Arc::clone(&closed);
+        std::thread::Builder::new()
+            .name("githunk-ws-io".to_owned())
+            .spawn(move || run_ws_io_loop(socket, rx, bg_closed, on_close))
+            .map_err(|e| BackendError::Transport(format!("failed to spawn WS I/O thread: {e}")))?;
 
-    fn notify_closed(&self, reason: String) {
-        if !self.closed.swap(true, Ordering::AcqRel)
-            && let Some(ref cb) = self.on_close
-        {
-            cb(reason);
-        }
+        Ok(Self { tx, closed })
     }
 }
 
 impl Drop for WebSocketTransport {
     fn drop(&mut self) {
-        if let Ok(mut ws) = self.socket.lock() {
-            let _ = ws.close(None);
+        let _ = self.tx.send(WsCommand::Shutdown);
+    }
+}
+
+struct CancelOnDrop<'a> {
+    tx: &'a mpsc::Sender<WsCommand>,
+    id: u64,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.tx.send(WsCommand::Cancel { id: self.id });
+        }
+    }
+}
+
+impl WebSocketTransport {
+    fn call_with_timeout(
+        &self,
+        envelope: RequestEnvelope,
+        timeout: Duration,
+    ) -> Result<ResponseEnvelope, BackendError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(BackendError::Transport(
+                "WebSocket connection closed".to_owned(),
+            ));
+        }
+        let id = envelope.id;
+        let payload = encode_frame_with(&envelope, CompressionMode::Deflate)
+            .map_err(|e| BackendError::Transport(format!("ws encode failed: {e}")))?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(WsCommand::Call {
+                id,
+                payload,
+                reply: reply_tx,
+            })
+            .map_err(|_| BackendError::Transport("WebSocket connection closed".to_owned()))?;
+        let mut cancel_guard = CancelOnDrop {
+            tx: &self.tx,
+            id,
+            armed: true,
+        };
+
+        let deadline = Instant::now() + timeout;
+        match reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(result) => {
+                cancel_guard.armed = false;
+                result
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(BackendError::Transport(
+                "WebSocket RPC request timed out".to_owned(),
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                cancel_guard.armed = false;
+                Err(BackendError::Transport(
+                    "WebSocket connection closed".to_owned(),
+                ))
+            }
         }
     }
 }
 
 impl RpcTransport for WebSocketTransport {
     fn call(&self, envelope: RequestEnvelope) -> Result<ResponseEnvelope, BackendError> {
-        if self.closed.load(Ordering::Acquire) {
-            return Err(BackendError::Transport(
-                "WebSocket connection closed".to_owned(),
-            ));
-        }
-        let expected_id = envelope.id;
-        let payload = encode_frame_with(&envelope, CompressionMode::Deflate)
-            .map_err(|e| BackendError::Transport(format!("ws encode failed: {e}")))?;
-
-        let mut ws = self
-            .socket
-            .lock()
-            .map_err(|_| BackendError::Transport("WebSocket transport lock poisoned".to_owned()))?;
-
-        if let Err(err) = ws.send(Message::Binary(payload.into())) {
-            let msg = format!("WebSocket write failed: {err}");
-            self.notify_closed(msg.clone());
-            return Err(BackendError::Transport(msg));
-        }
-
-        loop {
-            let msg = match ws.read() {
-                Ok(msg) => msg,
-                Err(err) => {
-                    let text = format!("WebSocket read failed: {err}");
-                    self.notify_closed(text.clone());
-                    return Err(BackendError::Transport(text));
-                }
-            };
-            match msg {
-                Message::Binary(bytes) => {
-                    let response: ResponseEnvelope = decode_frame(&bytes).map_err(|e| {
-                        let text = format!("WebSocket frame decode failed: {e}");
-                        self.notify_closed(text.clone());
-                        BackendError::Transport(text)
-                    })?;
-                    if response.id == 0 {
-                        // Server push notification (e.g. WatchEvent); continue waiting for our RPC reply.
-                        continue;
-                    }
-                    if response.id == expected_id {
-                        return Ok(response);
-                    }
-                }
-                Message::Ping(data) => {
-                    let _ = ws.send(Message::Pong(data));
-                }
-                Message::Pong(_) => {}
-                Message::Close(frame) => {
-                    let reason = frame
-                        .map(|f| format!("WebSocket closed ({}: {})", f.code, f.reason))
-                        .unwrap_or_else(|| "WebSocket closed by server".to_owned());
-                    self.notify_closed(reason.clone());
-                    return Err(BackendError::Transport(reason));
-                }
-                Message::Text(_) | Message::Frame(_) => {}
-            }
-        }
+        self.call_with_timeout(envelope, WS_CALL_TIMEOUT)
     }
 }
 
@@ -337,5 +631,107 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn make_req(id: u64) -> RequestEnvelope {
+        RequestEnvelope {
+            id,
+            request: githunk_plugin_remote_proto::RpcRequest::Ping,
+        }
+    }
+
+    fn make_resp(id: u64) -> ResponseEnvelope {
+        ResponseEnvelope {
+            id,
+            result: Ok(githunk_plugin_remote_proto::RpcResponse::Pong),
+        }
+    }
+
+    #[test]
+    fn ws_transport_multiplexes_out_of_order_cancels_timeouts_and_shuts_down() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ws test server");
+        let addr = listener.local_addr().unwrap();
+        let (server_done_tx, server_done_rx) = mpsc::channel::<()>();
+
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept ws client");
+            let mut ws = tungstenite::accept(stream).expect("ws handshake");
+            let mut held: Option<u64> = None;
+            let mut count = 0usize;
+            while let Ok(msg) = ws.read() {
+                match msg {
+                    Message::Binary(bytes) => {
+                        let req: RequestEnvelope = decode_frame(&bytes).expect("decode req");
+                        count += 1;
+                        // Hold id=1 until id=2 arrives to prove out-of-order multiplexing.
+                        if req.id == 1 {
+                            held = Some(1);
+                        } else if req.id == 2 {
+                            let r2 =
+                                encode_frame_with(&make_resp(2), CompressionMode::Deflate).unwrap();
+                            ws.send(Message::Binary(r2.into())).unwrap();
+                            if let Some(h) = held.take() {
+                                let r1 = encode_frame_with(&make_resp(h), CompressionMode::Deflate)
+                                    .unwrap();
+                                ws.send(Message::Binary(r1.into())).unwrap();
+                            }
+                        } else if req.id == 3 {
+                            // Delay response past client timeout, then still send it later.
+                            std::thread::sleep(Duration::from_millis(120));
+                            let r3 =
+                                encode_frame_with(&make_resp(3), CompressionMode::Deflate).unwrap();
+                            let _ = ws.send(Message::Binary(r3.into()));
+                        } else if req.id == 4 {
+                            let r4 =
+                                encode_frame_with(&make_resp(4), CompressionMode::Deflate).unwrap();
+                            ws.send(Message::Binary(r4.into())).unwrap();
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+            assert_eq!(count, 4);
+            let _ = server_done_tx.send(());
+        });
+
+        let endpoint = format!("ws://{addr}/ws");
+        let cfg = WebSocketConnectConfig::new(&endpoint, None).unwrap();
+        let close_flag = Arc::new(AtomicBool::new(false));
+        let close_flag_cb = Arc::clone(&close_flag);
+        let transport = Arc::new(
+            WebSocketTransport::connect_with_on_close(
+                &cfg,
+                Some(Arc::new(move |_| {
+                    close_flag_cb.store(true, Ordering::Release);
+                })),
+            )
+            .expect("connect ws"),
+        );
+
+        let t1 = Arc::clone(&transport);
+        let h1 = std::thread::spawn(move || t1.call(make_req(1)).unwrap().id);
+        std::thread::sleep(Duration::from_millis(20));
+        let t2 = Arc::clone(&transport);
+        let h2 = std::thread::spawn(move || t2.call(make_req(2)).unwrap().id);
+        assert_eq!(h2.join().unwrap(), 2);
+        assert_eq!(h1.join().unwrap(), 1);
+
+        // Timed-out call sends Cancel; stale response for id=3 is ignored and id=4 succeeds.
+        let timeout_err = transport
+            .call_with_timeout(make_req(3), Duration::from_millis(40))
+            .expect_err("expected timeout");
+        assert!(timeout_err.to_string().contains("timed out"));
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(transport.call(make_req(4)).unwrap().id, 4);
+
+        drop(transport);
+        server_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("server thread exited after transport drop");
+        server.join().unwrap();
+        assert!(close_flag.load(Ordering::Acquire));
     }
 }

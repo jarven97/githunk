@@ -238,11 +238,8 @@ pub(super) fn run_hub_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
             .is_none()
     }));
     cx.update(|window, cx| window.render_frame(cx));
-    let settings_tab_bounds = cx.update(|window, _| {
-        window
-            .find(("tool-tab", AppTabId::Settings.key()))
-            .bounds()
-    });
+    let settings_tab_bounds =
+        cx.update(|window, _| window.find(("tool-tab", AppTabId::Settings.key())).bounds());
     cx.simulate_mouse_move(
         settings_tab_bounds.center(),
         None,

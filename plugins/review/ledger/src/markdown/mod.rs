@@ -269,7 +269,11 @@ pub(super) fn format_target_plain(target: &ReviewTarget) -> String {
             target_oid,
             branch_name,
         } => match branch_name {
-            Some(branch) => format!("{branch}: {}..{}", short_oid(base_oid), short_oid(target_oid)),
+            Some(branch) => format!(
+                "{branch}: {}..{}",
+                short_oid(base_oid),
+                short_oid(target_oid)
+            ),
             None => format!("{}..{}", short_oid(base_oid), short_oid(target_oid)),
         },
         ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
@@ -455,7 +459,10 @@ fn format_review_compact(
     let mut out = String::new();
     let target_label = format_target_label(&record.target);
     let verdict = verdict_label(record.verdict, locale);
-    let _ = writeln!(out, "**`{repo_display_name}`** ({target_label}) — **{verdict}**");
+    let _ = writeln!(
+        out,
+        "**`{repo_display_name}`** ({target_label}) — **{verdict}**"
+    );
     if !record.summary.trim().is_empty() {
         let _ = writeln!(out, "{}", record.summary.trim());
     }
@@ -476,7 +483,11 @@ fn format_review_compact(
                 format_all_comment_locations_backticked(comment)
             };
             let resolved_suffix = if comment.resolved {
-                if locale.is_zh() { " [已解决]" } else { " [Resolved]" }
+                if locale.is_zh() {
+                    " [已解决]"
+                } else {
+                    " [Resolved]"
+                }
             } else {
                 ""
             };
@@ -488,7 +499,10 @@ fn format_review_compact(
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let _ = writeln!(out, "- [{sev}][{cat}] {loc}{resolved_suffix}: {body_one_line}");
+            let _ = writeln!(
+                out,
+                "- [{sev}][{cat}] {loc}{resolved_suffix}: {body_one_line}"
+            );
             let primary_excerpt =
                 resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
             out.push_str(&render_comment_code_blocks(
@@ -672,10 +686,11 @@ pub(super) fn build_comment_template_vars<'a>(
             .join("\n")
     };
     let include_code = excerpt.is_some()
-        || comment
-            .extra_snippets
-            .iter()
-            .any(|s| s.code_excerpt.as_deref().is_some_and(|e| !e.trim().is_empty()));
+        || comment.extra_snippets.iter().any(|s| {
+            s.code_excerpt
+                .as_deref()
+                .is_some_and(|e| !e.trim().is_empty())
+        });
     let excerpt_str = excerpt
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_default()
@@ -703,7 +718,10 @@ pub(super) fn build_comment_template_vars<'a>(
     vars.insert("snippet_count", comment.snippet_count().to_string());
     vars.insert("lines", lines);
     vars.insert("side", side);
-    vars.insert("severity", severity_label(comment.severity, locale).to_owned());
+    vars.insert(
+        "severity",
+        severity_label(comment.severity, locale).to_owned(),
+    );
     vars.insert("category", category_label(comment.category).to_owned());
     vars.insert("resolved", resolved);
     vars.insert("body", body);
@@ -730,7 +748,12 @@ pub(super) fn format_extra_snippet_refs(comment: &ReviewComment) -> Vec<String> 
     comment
         .extra_snippets
         .iter()
-        .map(|s| format!("`{}`", format_snippet_ref(&s.path, s.start_line, s.end_line)))
+        .map(|s| {
+            format!(
+                "`{}`",
+                format_snippet_ref(&s.path, s.start_line, s.end_line)
+            )
+        })
         .collect()
 }
 
@@ -747,7 +770,12 @@ pub(super) fn format_all_comment_locations_backticked(comment: &ReviewComment) -
     comment
         .all_snippets()
         .into_iter()
-        .map(|s| format!("`{}`", format_snippet_ref(&s.path, s.start_line, s.end_line)))
+        .map(|s| {
+            format!(
+                "`{}`",
+                format_snippet_ref(&s.path, s.start_line, s.end_line)
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -825,18 +853,17 @@ pub(super) fn format_comment_location(comment: &ReviewComment) -> String {
     }
 }
 
-
 mod export;
 mod helpers;
 mod template_editor;
 
-use helpers::*;
 pub use export::{
     format_multi_repo_review_markdown, format_multi_repo_review_markdown_with_locale,
     format_multi_repo_review_markdown_with_options, format_single_comment_markdown,
     format_single_comment_markdown_with_locale, format_single_comment_markdown_with_options,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
+use helpers::*;
 pub use template_editor::{
     COMMENT_TEMPLATE_VARS, NamedMarkdownTemplate, REPORT_TEMPLATE_VARS, TemplateDiagnostic,
     TemplateDiagnosticKind, parse_named_templates, sample_preview_review_record,

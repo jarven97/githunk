@@ -180,8 +180,12 @@ pub(super) fn render_diff_content(
                         DiffSide::Modified => "mod",
                     };
                     let id = ElementId::Name(
-                        format!("diff-gutter-marker:{}:{side_tag}:{}", pos.path(), pos.line())
-                            .into(),
+                        format!(
+                            "diff-gutter-marker:{}:{side_tag}:{}",
+                            pos.path(),
+                            pos.line()
+                        )
+                        .into(),
                     );
                     DiffGutterMarker::new(id, pos)
                 })

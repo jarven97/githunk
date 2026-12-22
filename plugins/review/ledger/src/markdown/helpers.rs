@@ -53,12 +53,7 @@ pub(super) fn short_oid(oid: &str) -> &str {
 }
 
 pub(super) fn format_line_range(start: Option<u32>, end: Option<u32>) -> String {
-    match (start, end) {
-        (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
-        (Some(s), _) => format!("L{s}"),
-        (None, Some(e)) => format!("L{e}"),
-        (None, None) => String::new(),
-    }
+    githunk_core::format_optional_line_range_label(start, end)
 }
 
 pub(super) fn verdict_label(verdict: ReviewVerdict, locale: MarkdownLocale) -> &'static str {

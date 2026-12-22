@@ -284,10 +284,7 @@ pub trait WorkspaceHost: 'static {
         });
     }
 
-    fn branch_context_menu_items(
-        &self,
-        _cx: &App,
-    ) -> Vec<githunk_plugin_api::UiItemContribution> {
+    fn branch_context_menu_items(&self, _cx: &App) -> Vec<githunk_plugin_api::UiItemContribution> {
         Vec::new()
     }
 

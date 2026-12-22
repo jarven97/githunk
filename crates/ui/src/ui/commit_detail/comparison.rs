@@ -367,39 +367,45 @@ fn render_decorated_line(
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .children(
-            segments
-                .into_iter()
-                .enumerate()
-                .map(|(idx, seg)| match seg {
-                    DecoratedSegment::Plain(plain) => div()
+        .children(segments.into_iter().enumerate().map(|(idx, seg)| {
+            match seg {
+                DecoratedSegment::Plain(plain) => div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(plain)
+                    .into_any_element(),
+                DecoratedSegment::Link { text, url, tooltip } => {
+                    let open_url = Rc::clone(on_open_url);
+                    let click_url = url.clone();
+                    let tip_text = match tooltip
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|label| !label.is_empty() && *label != url)
+                    {
+                        Some(label) => format!("{label}\n{url}"),
+                        None => url,
+                    };
+                    let link_color = colors.link;
+                    div()
+                        .id(gpui_kit::ElementId::Name(
+                            format!("{id_prefix}-link-{idx}").into(),
+                        ))
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .child(plain)
-                        .into_any_element(),
-                    DecoratedSegment::Link { text, url, tooltip } => {
-                        let open_url = Rc::clone(on_open_url);
-                        let click_url = url.clone();
-                        let tip_text = tooltip.unwrap_or_else(|| url.clone());
-                        div()
-                            .id(gpui_kit::ElementId::Name(
-                                format!("{id_prefix}-link-{idx}").into(),
-                            ))
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .cursor_pointer()
-                            .text_color(colors.primary)
-                            .underline()
-                            .hover(|s| s.opacity(0.8))
-                            .hoverable_tooltip(move |window, cx| {
-                                Tooltip::new(tip_text.clone()).build(window, cx)
-                            })
-                            .on_click(move |_, _, cx| open_url(click_url.clone(), cx))
-                            .child(text)
-                            .into_any_element()
-                    }
-                }),
-        )
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(link_color).underline())
+                        .hoverable_tooltip(move |window, cx| {
+                            Tooltip::new(tip_text.clone()).build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            open_url(click_url.clone(), cx);
+                        })
+                        .child(text)
+                        .into_any_element()
+                }
+            }
+        }))
         .into_any_element()
 }
 
@@ -519,7 +525,9 @@ pub(super) fn commit_card(
             .text_size(gpui_kit::rems(11.0 / 16.0))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(fg_color)
-            .hoverable_tooltip(move |window, cx| make_refs_tooltip(primary_tooltip.clone(), window, cx))
+            .hoverable_tooltip(move |window, cx| {
+                make_refs_tooltip(primary_tooltip.clone(), window, cx)
+            })
             .when_some(leading_icon, |row, icon| {
                 row.child(
                     Icon::new(icon)

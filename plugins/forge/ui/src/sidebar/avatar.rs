@@ -1,4 +1,6 @@
+#[cfg(not(target_family = "wasm"))]
 use std::collections::HashSet;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
 use githunk_plugin_forge_api::{ForgeRepoRef, ForgeUser};
@@ -6,54 +8,50 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Image, ImageFormat, Pixels, SharedString, div};
+use gpui_kit::{AnyElement, Context, FontWeight, Pixels, SharedString, div};
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::{Image, ImageFormat};
 
 use super::ForgeSidebarPanelView;
 
+#[cfg(not(target_family = "wasm"))]
 pub(super) const MAX_AVATAR_CACHE_ENTRIES: usize = 128;
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub(super) enum AvatarEntry {
     Loaded(Arc<Image>),
     Failed,
 }
 
-/// Bounded LRU cache for fetched Forge user avatar images, with in-flight
-/// request deduplication and negative caching for failed URLs.
+/// Bounded O(1) LRU cache for fetched Forge user avatar images, with
+/// in-flight request deduplication and negative caching for failed URLs.
+#[cfg(not(target_family = "wasm"))]
 pub(super) struct AvatarCache {
-    capacity: usize,
-    entries: Vec<(String, AvatarEntry)>,
+    entries: lru::LruCache<String, AvatarEntry>,
     in_flight: HashSet<String>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl AvatarCache {
     pub(super) fn new(capacity: usize) -> Self {
+        let cap = std::num::NonZeroUsize::new(capacity.max(1)).expect("non-zero capacity");
         Self {
-            capacity: capacity.max(1),
-            entries: Vec::new(),
+            entries: lru::LruCache::new(cap),
             in_flight: HashSet::new(),
         }
     }
 
     pub(super) fn get(&mut self, url: &str) -> Option<AvatarEntry> {
-        let idx = self.entries.iter().position(|(k, _)| k == url)?;
-        let entry = self.entries.remove(idx);
-        let cloned = entry.1.clone();
-        self.entries.push(entry);
-        Some(cloned)
+        self.entries.get(url).cloned()
     }
 
     pub(super) fn insert(&mut self, url: String, entry: AvatarEntry) {
-        if let Some(idx) = self.entries.iter().position(|(k, _)| k == &url) {
-            self.entries.remove(idx);
-        } else if self.entries.len() >= self.capacity {
-            self.entries.remove(0);
-        }
-        self.entries.push((url, entry));
+        self.entries.put(url, entry);
     }
 
     pub(super) fn start_fetch(&mut self, url: &str) -> bool {
-        if self.entries.iter().any(|(k, _)| k == url) || self.in_flight.contains(url) {
+        if self.entries.contains(url) || self.in_flight.contains(url) {
             return false;
         }
         self.in_flight.insert(url.to_owned());
@@ -67,6 +65,7 @@ impl AvatarCache {
 }
 
 /// Detects supported raster image formats from magic header bytes.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(ImageFormat::Png)
@@ -81,20 +80,6 @@ pub(super) fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
-fn percent_encode_path_segment(input: &str) -> String {
-    let mut encoded = String::with_capacity(input.len());
-    for byte in input.as_bytes() {
-        let is_unreserved =
-            byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.' | b'~');
-        if is_unreserved {
-            encoded.push(*byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
 /// Builds the browser profile URL for a Forge user on the repository's host.
 pub(super) fn forge_user_profile_url(repo: &ForgeRepoRef, login: &str) -> Option<String> {
     let login = login.trim().trim_start_matches('@').trim();
@@ -102,7 +87,7 @@ pub(super) fn forge_user_profile_url(repo: &ForgeRepoRef, login: &str) -> Option
     if login.is_empty() || host.is_empty() {
         return None;
     }
-    let encoded_login = percent_encode_path_segment(login);
+    let encoded_login = githunk_core::url_util::percent_encode_component(login);
     if host.starts_with("https://") || host.starts_with("http://") {
         Some(format!("{host}/{encoded_login}"))
     } else {
@@ -112,26 +97,12 @@ pub(super) fn forge_user_profile_url(repo: &ForgeRepoRef, login: &str) -> Option
 
 #[cfg(not(target_family = "wasm"))]
 fn fetch_avatar_image(url: &str) -> Option<Arc<Image>> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    let bytes = githunk_plugin_forge_api::http::fetch_binary_via_curl(url, 8, 524_288).ok()?;
+    if bytes.is_empty() {
         return None;
     }
-    let output = std::process::Command::new("curl")
-        .args([
-            "-fsSL",
-            "--max-time",
-            "8",
-            "--max-filesize",
-            "524288",
-            "--",
-            url,
-        ])
-        .output()
-        .ok()?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return None;
-    }
-    let format = detect_image_format(&output.stdout)?;
-    Some(Arc::new(Image::from_bytes(format, output.stdout)))
+    let format = detect_image_format(&bytes)?;
+    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 impl ForgeSidebarPanelView {
@@ -170,7 +141,9 @@ impl ForgeSidebarPanelView {
                     Some(img) => AvatarEntry::Loaded(img),
                     None => AvatarEntry::Failed,
                 };
-                view.avatar_cache.borrow_mut().finish_fetch(url_owned, entry);
+                view.avatar_cache
+                    .borrow_mut()
+                    .finish_fetch(url_owned, entry);
                 cx.notify();
             });
         })
@@ -256,7 +229,9 @@ impl ForgeSidebarPanelView {
             chip = chip
                 .cursor_pointer()
                 .hover(move |s| s.text_color(link_color).underline())
-                .hoverable_tooltip(move |window, cx| Tooltip::new(tip_text.clone()).build(window, cx))
+                .hoverable_tooltip(move |window, cx| {
+                    Tooltip::new(tip_text.clone()).build(window, cx)
+                })
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     if let Some(host) = host.as_ref() {

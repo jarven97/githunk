@@ -33,11 +33,11 @@ pub(super) fn validate_remote_name(name: &str) -> Result<String, BackendError> {
     if trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains("..")
-        || trimmed.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
     {
-        return Err(BackendError::Io(format!(
-            "invalid remote name '{trimmed}'"
-        )));
+        return Err(BackendError::Io(format!("invalid remote name '{trimmed}'")));
     }
     Ok(trimmed.to_owned())
 }
@@ -52,17 +52,17 @@ impl ForgeVirtualBackendService {
 
     pub(super) fn source_for_oid(&self, oid: [u8; 20]) -> CommitSource {
         self.commit_sources
-            .borrow()
+            .borrow_mut()
             .get(&oid)
             .cloned()
             .unwrap_or_else(|| self.primary_source())
     }
 
     pub(super) fn record_commit_source(&self, oid: [u8; 20], source: &CommitSource) {
-        self.commit_sources
-            .borrow_mut()
-            .entry(oid)
-            .or_insert_with(|| source.clone());
+        let mut sources = self.commit_sources.borrow_mut();
+        if sources.get(&oid).is_none() {
+            sources.put(oid, source.clone());
+        }
     }
 
     pub(super) fn invalidate_history_caches(&self) {
@@ -98,9 +98,7 @@ impl ForgeVirtualBackendService {
     ) -> Result<(), BackendError> {
         let name = validate_remote_name(&name)?;
         if name == "origin" || self.extra_remotes.borrow().iter().any(|r| r.name == name) {
-            return Err(BackendError::Io(format!(
-                "remote '{name}' already exists"
-            )));
+            return Err(BackendError::Io(format!("remote '{name}' already exists")));
         }
         let (provider, repo, normalized_url) = self.resolve_remote_url(&fetch_url)?;
         let branches = provider.list_branches(&repo).await.map_err(map_forge_err)?;
@@ -271,7 +269,7 @@ impl ForgeVirtualBackendService {
         let base_hex = oid_hex(&base_oid);
         let head_hex = oid_hex(&head_oid);
         if let Some(cached) = self.cache.get_compare(&base_hex, &head_hex) {
-            return Ok(cached);
+            return Ok((*cached).clone());
         }
 
         let base_src = self.source_for_oid(base_oid);
@@ -337,7 +335,7 @@ impl ForgeVirtualBackendService {
         path: &str,
     ) -> Result<String, BackendError> {
         if let Some(cached) = self.cache.get_blob(sha, path) {
-            return Ok(cached);
+            return Ok((*cached).clone());
         }
         let source = oid
             .map(|id| self.source_for_oid(id))
@@ -357,7 +355,7 @@ impl ForgeVirtualBackendService {
     }
 
     pub(super) async fn resolve_parent_oid(&self, oid: [u8; 20]) -> Option<[u8; 20]> {
-        if let Some(parents) = self.commit_parents.borrow().get(&oid) {
+        if let Some(parents) = self.commit_parents.borrow_mut().get(&oid) {
             return parents.first().copied();
         }
         let hex = oid_hex(&oid);
@@ -367,9 +365,8 @@ impl ForgeVirtualBackendService {
         {
             let parsed_parents: Vec<[u8; 20]> =
                 first.parents.iter().filter_map(|p| parse_oid(p)).collect();
-            self.commit_parents
-                .borrow_mut()
-                .insert(oid, parsed_parents.clone());
+            let mut parents_map = self.commit_parents.borrow_mut();
+            parents_map.put(oid, parsed_parents.clone());
             return parsed_parents.first().copied();
         }
         None

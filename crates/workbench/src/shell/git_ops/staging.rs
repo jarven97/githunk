@@ -51,14 +51,14 @@ impl AppShell {
         });
         let started = Instant::now();
         let action_path = path.clone();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if unstage {
                 bundle.write.unstage_file(context, path).await
             } else {
                 bundle.write.stage_file(context, path).await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -148,14 +148,14 @@ impl AppShell {
         });
         let started = Instant::now();
         let action_dir = dir.clone();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if unstage {
                 bundle.write.unstage_directory(context, dir).await
             } else {
                 bundle.write.stage_directory(context, dir).await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -258,14 +258,14 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if staged {
                 bundle.write.stage_all_changes(context).await
             } else {
                 bundle.write.unstage_all_changes(context).await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -344,10 +344,10 @@ impl AppShell {
         }) else {
             return;
         };
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.read.head_commit_message(context).await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -410,7 +410,7 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         let undo_message = message.clone();
         let commit_summary_for_event = message.lines().next().unwrap_or("").to_owned();
         cx.spawn(async move |_, cx| {
@@ -442,7 +442,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -509,7 +509,10 @@ impl AppShell {
                 } else if refresh_after_stale_success {
                     app.refresh_tab(current, cx);
                 } else {
-                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
+                    app.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::OperationFailed,
+                        cx,
+                    );
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
@@ -621,13 +624,13 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .write
                 .discard_file_changes(context, path.clone(), is_untracked)
                 .await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -734,10 +737,10 @@ impl AppShell {
             tab.begin_operation()
         });
         let started = Instant::now();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.write.discard_all_changes(context).await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

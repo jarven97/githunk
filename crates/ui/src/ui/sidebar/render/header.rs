@@ -373,12 +373,14 @@ pub(crate) fn render_header(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn highlighted_sidebar_text(
     text: &SharedString,
     full_search_text: Option<&str>,
     is_folder: bool,
     query: &str,
     options: githunk_core::SearchOptions,
+    compiled_query: Option<&githunk_core::CompiledSearchQuery>,
     selected_or_active: bool,
     colors: ThemeColor,
 ) -> gpui_kit::AnyElement {
@@ -390,7 +392,9 @@ pub(crate) fn highlighted_sidebar_text(
     let ranges = if options.is_default() {
         sidebar_highlight_ranges(text.as_ref(), full_search_text, is_folder, query)
     } else {
-        githunk_core::search_match_ranges(text.as_ref(), query, options).unwrap_or_default()
+        compiled_query
+            .map(|compiled| compiled.find_ranges(text.as_ref()))
+            .unwrap_or_default()
     };
     if ranges.is_empty() {
         return text.clone().into_any_element();

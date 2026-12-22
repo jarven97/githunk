@@ -403,9 +403,7 @@ pub fn render(
     let author_filter_active = tab.read(cx).commit_author_filter_active();
     let author_filter_matches = tab.read(cx).commit_author_match_oids();
     let loading = tab.read(cx).history_loading();
-    let history_truncated = history.as_ref().is_some_and(|h| h.truncated);
     let has_commits = history.as_ref().is_some_and(|h| !h.commits.is_empty());
-    let on_load_more = callbacks.body_host.on_load_more.clone();
     let tab_loading = tab.read(cx).loading && tab.read(cx).snapshot.is_none() && history.is_none();
     let colors = cx.theme().colors;
     let author_filter = props.author_filter;
@@ -882,8 +880,8 @@ pub fn render(
             .into_any_element()
     });
 
-    let loading_banner = (!tab_loading && has_commits && (loading || history_truncated)).then(|| {
-        let pill = div()
+    let loading_banner = (!tab_loading && has_commits && loading).then(|| {
+        div()
             .id("graph-loading-more-banner")
             .debug_selector(|| "graph-loading-more-banner".into())
             .test_support()
@@ -892,36 +890,20 @@ pub fn render(
             .items_center()
             .gap_1p5()
             .h_7()
+            .px_3()
             .rounded_full()
             .bg(colors.popover.opacity(0.96))
             .border_1()
             .border_color(colors.border.opacity(0.75))
             .shadow_lg()
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(colors.muted_foreground)
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()
-            });
-        if loading {
-            pill.px_3()
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(crate::t!("graph.loading_more").to_string())
-                .into_any_element()
-        } else {
-            pill.px_1p5()
-                .child(
-                    Button::new("commit-graph-load-more")
-                        .label(crate::t!("graph.load_more").to_string())
-                        .ghost()
-                        .xsmall()
-                        .rounded_full()
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            on_load_more(cx);
-                        }),
-                )
-                .into_any_element()
-        }
+            })
+            .child(crate::t!("graph.loading_more").to_string())
+            .into_any_element()
     });
 
     let bottom_banners = (solo_banner.is_some() || loading_banner.is_some()).then(|| {

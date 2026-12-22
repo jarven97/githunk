@@ -124,7 +124,7 @@ impl CliCommandRegistry {
 
     /// Registers a static CLI subcommand (survives disable/re-enable and
     /// supports [`crate::ActivationPolicy::OnCliCommand`] lazy activation).
-    pub fn register(
+    pub(crate) fn register(
         &self,
         owner: &'static str,
         spec: CliCommandSpec,
@@ -134,7 +134,7 @@ impl CliCommandRegistry {
     }
 
     /// Registers a runtime CLI subcommand (automatically reclaimed on deactivate).
-    pub fn register_runtime(
+    pub(crate) fn register_runtime(
         &self,
         owner: &'static str,
         spec: CliCommandSpec,
@@ -152,11 +152,29 @@ impl CliCommandRegistry {
     ) {
         let mut entries = self.entries.borrow_mut();
         if let Some(existing) = entries.iter_mut().find(|e| e.spec.name == spec.name) {
-            existing.owner = owner;
+            if existing.owner != owner {
+                log::warn!(
+                    "plugin '{owner}' attempted to overwrite CLI command '{}' owned by '{}'",
+                    spec.name,
+                    existing.owner
+                );
+                return;
+            }
             existing.is_runtime = is_runtime;
             existing.spec = spec;
             existing.handler = handler;
         } else {
+            if let Some(conflict) = entries.iter().find(|e| {
+                e.owner != owner && spec.aliases.iter().any(|alias| e.spec.matches(alias))
+            }) {
+                log::warn!(
+                    "plugin '{owner}' CLI command '{}' alias collides with '{}' owned by '{}'",
+                    spec.name,
+                    conflict.spec.name,
+                    conflict.owner
+                );
+                return;
+            }
             entries.push(CliCommandEntry {
                 owner,
                 is_runtime,
@@ -167,10 +185,18 @@ impl CliCommandRegistry {
     }
 
     /// Removes runtime CLI subcommands owned by `owner`.
-    pub fn unregister_runtime_by_owner(&self, owner: &str) -> usize {
+    pub(crate) fn unregister_runtime_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.entries.borrow_mut();
         let before = entries.len();
         entries.retain(|e| !(e.owner == owner && e.is_runtime));
+        before - entries.len()
+    }
+
+    /// Removes all CLI subcommands (static and runtime) owned by `owner`.
+    pub(crate) fn unregister_all_by_owner(&self, owner: &str) -> usize {
+        let mut entries = self.entries.borrow_mut();
+        let before = entries.len();
+        entries.retain(|e| e.owner != owner);
         before - entries.len()
     }
 
@@ -285,6 +311,9 @@ pub trait ShellNavigator {
 
     /// Opens the bottom panel Terminal tab and spawns a new terminal session.
     fn new_terminal_session(&self, _cx: &mut App) {}
+
+    /// Dispatches a plugin command ID via the host shell's deferred queue.
+    fn execute_command(&self, _command_id: &str, _cx: &mut App) {}
 
     /// Persists the current [`crate::PluginSettingsStore`] snapshot to disk and notifies the shell.
     fn persist_plugin_settings(&self, _cx: &mut App) {}

@@ -638,7 +638,12 @@ impl ListDelegate for ForgeSearchSuggestionDelegate {
         self.selected = ix;
     }
 
-    fn confirm(&mut self, _secondary: bool, window: &mut Window, cx: &mut Context<ListState<Self>>) {
+    fn confirm(
+        &mut self,
+        _secondary: bool,
+        window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) {
         let Some(item) = self.selected.and_then(|ix| self.items.get(ix.row)).cloned() else {
             return;
         };

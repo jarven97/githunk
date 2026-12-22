@@ -2,13 +2,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_plugin_api::PluginSettingsScope;
-use githunk_plugin_forge_api::{
-    DevicePollOutcome, ForgeAuthMethod, ForgeProvider, OAuthTokenSet,
-};
+use githunk_plugin_forge_api::{DevicePollOutcome, ForgeAuthMethod, ForgeProvider, OAuthTokenSet};
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::{Sizable as _, ThemeColor};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, div};
 
@@ -272,7 +270,10 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             .small()
             .disabled(ctx.st.busy)
             .label(if is_zh_locale() {
-                format!("使用 {} 浏览器登录 (OAuth PKCE)", ctx.provider.display_name())
+                format!(
+                    "使用 {} 浏览器登录 (OAuth PKCE)",
+                    ctx.provider.display_name()
+                )
             } else {
                 format!(
                     "Sign In with {} in Browser (OAuth PKCE)",
@@ -287,7 +288,16 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 let settings = settings_pkce.clone();
                 let ssh_hosts = parse_ssh_aliases_input(ssh_input_pkce.read(cx).value().as_ref());
                 let notify_pkce = Rc::clone(&notify_pkce);
-                let pkce = githunk_plugin_forge_api::PkceChallenge::generate();
+                let pkce = match githunk_plugin_forge_api::PkceChallenge::try_generate() {
+                    Ok(pkce) => pkce,
+                    Err(err) => {
+                        state.update(cx, |s, cx| {
+                            s.error = Some(err.to_string());
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
                 let listener = match githunk_plugin_forge_api::auth::LoopbackOAuthListener::bind() {
                     Ok(l) => l,
                     Err(err) => {
@@ -334,10 +344,8 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     let code_res = cx
                         .background_executor()
                         .spawn(async move {
-                            listener.wait_for_code(
-                                &expected_state,
-                                std::time::Duration::from_secs(180),
-                            )
+                            listener
+                                .wait_for_code(&expected_state, std::time::Duration::from_secs(180))
                         })
                         .await;
                     let token_res = match code_res {
@@ -428,9 +436,9 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 .items_center()
                 .gap_2()
                 .child(
-                    div().flex_1().child(
-                        Input::new(ctx.pat_input).aria_label("Personal Access Token"),
-                    ),
+                    div()
+                        .flex_1()
+                        .child(Input::new(ctx.pat_input).aria_label("Personal Access Token")),
                 )
                 .child(
                     Button::new("forge-pat-save")
@@ -441,8 +449,9 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             let token = pat_save.read(cx).value().trim().to_owned();
                             if token.is_empty() {
                                 state_save.update(cx, |s, cx| {
-                                    s.error =
-                                        Some(tr("Token 不能为空。", "Token cannot be empty.").into());
+                                    s.error = Some(
+                                        tr("Token 不能为空。", "Token cannot be empty.").into(),
+                                    );
                                     cx.notify();
                                 });
                                 return;

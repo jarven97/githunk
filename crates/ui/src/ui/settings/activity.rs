@@ -9,14 +9,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::*;
 use gpui_kit::div;
+use gpui_kit::prelude::*;
 
 pub(super) fn build_activity_page(
     props: &mut SettingsProps<'_>,
     callbacks: &mut SettingsCallbacks,
 ) -> SettingPage {
-
     // ── Page 3: Activity ──
     let act = props.activity_settings.clone();
     let activity_defaults_group = {

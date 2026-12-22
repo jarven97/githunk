@@ -746,7 +746,7 @@ pub struct GitTaskSlots {
 }
 
 pub fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
-    LruCache::new(NonZeroUsize::new(capacity).expect("nonzero cache capacity"))
+    LruCache::new(NonZeroUsize::new(capacity.max(1)).expect("nonzero cache capacity"))
 }
 
 pub fn retain_cached<K: std::hash::Hash + Eq + Clone, V>(

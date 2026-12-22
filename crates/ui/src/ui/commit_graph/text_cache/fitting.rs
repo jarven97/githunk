@@ -16,10 +16,12 @@ impl FittedText {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SubjectLinkSpan {
     pub(crate) x_start: gpui_kit::Pixels,
     pub(crate) x_end: gpui_kit::Pixels,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) label: String,
     pub(crate) url: String,
 }
 
@@ -57,6 +59,24 @@ pub(crate) struct SearchHighlightStyle {
     pub(crate) weight: gpui_kit::FontWeight,
 }
 
+fn match_ranges(
+    text: &str,
+    search_query: &str,
+    search_options: githunk_core::SearchOptions,
+    compiled_search: Option<&githunk_core::CompiledSearchQuery>,
+) -> Vec<std::ops::Range<usize>> {
+    if search_query.is_empty() {
+        return Vec::new();
+    }
+    if search_options.is_default() {
+        githunk_core::search_match_ranges(text, search_query, search_options).unwrap_or_default()
+    } else {
+        compiled_search
+            .map(|compiled| compiled.find_ranges(text))
+            .unwrap_or_default()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fitted_commit_text(
     commit: &githunk_core::CommitInfo,
@@ -72,6 +92,7 @@ pub(crate) fn fitted_commit_text(
     is_dimmed: bool,
     search_query: &str,
     search_options: githunk_core::SearchOptions,
+    compiled_search: Option<&githunk_core::CompiledSearchQuery>,
     on_decorate_text: Option<&crate::ui::commit_detail::TextDecoratorCallback>,
     window: &mut gpui_kit::Window,
     cx: &gpui_kit::App,
@@ -125,17 +146,13 @@ pub(crate) fn fitted_commit_text(
         }
     });
 
-    let subject_ranges = if !search_query.is_empty() {
-        githunk_core::search_match_ranges(subject, search_query, search_options).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let author_ranges = if !search_query.is_empty() {
-        githunk_core::search_match_ranges(commit.author_name(), search_query, search_options)
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let subject_ranges = match_ranges(subject, search_query, search_options, compiled_search);
+    let author_ranges = match_ranges(
+        commit.author_name(),
+        search_query,
+        search_options,
+        compiled_search,
+    );
     let oid_ranges = if !search_query.is_empty() {
         githunk_core::oid_prefix_match_range(&commit.oid, short_oid.len(), search_query)
             .into_iter()
@@ -162,7 +179,7 @@ pub(crate) fn fitted_commit_text(
     let link_color = if selected {
         colors.accent_foreground
     } else {
-        colors.primary.opacity(content_opacity)
+        colors.link.opacity(content_opacity)
     };
     let (subject_fitted, subject_links) = fit_text_styled(
         &display_description,
@@ -177,6 +194,7 @@ pub(crate) fn fitted_commit_text(
         &subject_ranges,
         search_highlight,
         &subject_decorations,
+        None,
         link_color,
         window,
     );
@@ -190,6 +208,7 @@ pub(crate) fn fitted_commit_text(
             colors.warning.opacity(content_opacity),
             search_query,
             search_options,
+            compiled_search,
             ref_highlight,
             window,
         ),
@@ -235,6 +254,89 @@ pub(crate) fn fitted_commit_text(
             window,
         ),
     }
+}
+
+/// Re-shapes a single commit's subject line with the hovered autolink range
+/// colored and underlined, without disturbing the shared [`CommitTextCache`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_hovered_subject_text(
+    commit: &githunk_core::CommitInfo,
+    column_widths: [f32; 6],
+    rem_size: gpui_kit::Pixels,
+    colors: ThemeColor,
+    selected: bool,
+    is_active_search_match: bool,
+    content_opacity: f32,
+    search_query: &str,
+    search_options: githunk_core::SearchOptions,
+    compiled_search: Option<&githunk_core::CompiledSearchQuery>,
+    hovered_link_range: &std::ops::Range<usize>,
+    window: &mut gpui_kit::Window,
+) -> FittedText {
+    let subject = display_subject(&commit.subject);
+    let search_query = search_query.trim();
+    let search_highlight = (!search_query.is_empty()).then(|| {
+        if is_active_search_match {
+            SearchHighlightStyle {
+                color: if selected {
+                    colors.accent_foreground
+                } else {
+                    colors.foreground
+                },
+                background: Some(colors.warning.opacity(0.32)),
+                weight: gpui_kit::FontWeight::SEMIBOLD,
+            }
+        } else {
+            SearchHighlightStyle {
+                color: colors.list_highlight_foreground.opacity(content_opacity),
+                background: Some(
+                    colors
+                        .list_highlight_foreground
+                        .opacity(0.18 * content_opacity),
+                ),
+                weight: gpui_kit::FontWeight::SEMIBOLD,
+            }
+        }
+    });
+    let subject_ranges = match_ranges(subject, search_query, search_options, compiled_search);
+    let body_trimmed = commit.body.trim();
+    let first_body_line = body_trimmed
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let display_description = match first_body_line {
+        Some(line) => std::borrow::Cow::Owned(format!("{subject} — {line}")),
+        None => std::borrow::Cow::Borrowed(subject),
+    };
+    let link_color = if selected {
+        colors.accent_foreground
+    } else {
+        colors.link.opacity(content_opacity)
+    };
+    let decoration = githunk_plugin_api::TextDecoration {
+        range: hovered_link_range.clone(),
+        label: String::new(),
+        url: Some(String::new()),
+        command_id: None,
+    };
+    fit_text_styled(
+        &display_description,
+        column_text_width(column_widths, CommitGraphColumn::Description, rem_size),
+        rem_size * 0.875,
+        if selected {
+            colors.accent_foreground
+        } else {
+            colors.foreground.opacity(content_opacity)
+        },
+        gpui_kit::FontWeight::MEDIUM,
+        &subject_ranges,
+        search_highlight,
+        std::slice::from_ref(&decoration),
+        Some(hovered_link_range),
+        link_color,
+        window,
+    )
+    .0
 }
 
 pub(crate) fn column_text_width(
@@ -359,16 +461,21 @@ pub(crate) fn build_styled_runs(
     base_run: &TextRun,
     highlights: &[std::ops::Range<usize>],
     highlight: Option<SearchHighlightStyle>,
-    decorations: &[githunk_plugin_api::TextDecoration],
+    hovered_link_range: Option<&std::ops::Range<usize>>,
     link_color: gpui_kit::Hsla,
 ) -> Vec<TextRun> {
-    if decorations.is_empty() {
+    let hovered_link_range = hovered_link_range.filter(|r| {
+        let start = r.start.min(text.len());
+        let end = r.end.min(text.len());
+        start < end && text.is_char_boundary(start) && text.is_char_boundary(end)
+    });
+    if hovered_link_range.is_none() {
         return build_highlighted_runs(text, base_run, highlights, highlight);
     }
     if text.is_empty() {
         return vec![base_run.clone()];
     }
-    let mut points = Vec::with_capacity((highlights.len() + decorations.len()) * 2 + 2);
+    let mut points = Vec::with_capacity(highlights.len() * 2 + 4);
     points.push(0usize);
     points.push(text.len());
     if highlight.is_some() {
@@ -381,16 +488,9 @@ pub(crate) fn build_styled_runs(
             }
         }
     }
-    for dec in decorations {
-        if dec.url.is_none() {
-            continue;
-        }
-        let start = dec.range.start.min(text.len());
-        let end = dec.range.end.min(text.len());
-        if text.is_char_boundary(start) && text.is_char_boundary(end) && start < end {
-            points.push(start);
-            points.push(end);
-        }
+    if let Some(range) = hovered_link_range {
+        points.push(range.start.min(text.len()));
+        points.push(range.end.min(text.len()));
     }
     points.sort_unstable();
     points.dedup();
@@ -402,16 +502,14 @@ pub(crate) fn build_styled_runs(
         if a >= b {
             continue;
         }
-        let is_highlighted = highlight.is_some()
-            && highlights.iter().any(|r| r.start <= a && r.end >= b);
-        let is_link = decorations
-            .iter()
-            .any(|d| d.url.is_some() && d.range.start <= a && d.range.end >= b);
+        let is_highlighted =
+            highlight.is_some() && highlights.iter().any(|r| r.start <= a && r.end >= b);
+        let is_hovered_link = hovered_link_range.is_some_and(|r| r.start <= a && r.end >= b);
         let mut run = TextRun {
             len: b - a,
             ..base_run.clone()
         };
-        if is_link {
+        if is_hovered_link {
             run.color = link_color;
             run.underline = Some(gpui_kit::UnderlineStyle {
                 thickness: px(1.0),
@@ -419,12 +517,10 @@ pub(crate) fn build_styled_runs(
                 wavy: false,
             });
         }
-        if is_highlighted
-            && let Some(hl) = highlight
-        {
+        if is_highlighted && let Some(hl) = highlight {
             run.font.weight = hl.weight;
             run.background_color = hl.background;
-            if !is_link {
+            if !is_hovered_link {
                 run.color = hl.color;
             }
         }
@@ -465,6 +561,8 @@ pub(crate) fn measure_subject_link_spans(
             spans.push(SubjectLinkSpan {
                 x_start,
                 x_end,
+                range: start..end,
+                label: dec.label.clone(),
                 url: url.clone(),
             });
         }
@@ -482,6 +580,7 @@ pub(crate) fn fit_text_styled(
     highlights: &[std::ops::Range<usize>],
     highlight_style: Option<SearchHighlightStyle>,
     decorations: &[githunk_plugin_api::TextDecoration],
+    hovered_link_range: Option<&std::ops::Range<usize>>,
     link_color: gpui_kit::Hsla,
     window: &mut gpui_kit::Window,
 ) -> (FittedText, Vec<SubjectLinkSpan>) {
@@ -513,7 +612,7 @@ pub(crate) fn fit_text_styled(
         &base_run,
         highlights,
         highlight_style,
-        decorations,
+        hovered_link_range,
         link_color,
     );
     let has_highlights = runs.iter().any(|run| run.background_color.is_some());

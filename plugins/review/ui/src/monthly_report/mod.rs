@@ -481,9 +481,8 @@ impl PluginMonthlyReportRenderer {
         }
 
         let on_select_member = Rc::new(RefCell::new(Rc::clone(&callbacks.on_select_member)));
-        let on_column_widths_changed = Rc::new(RefCell::new(Rc::clone(
-            &callbacks.on_column_widths_changed,
-        )));
+        let on_column_widths_changed =
+            Rc::new(RefCell::new(Rc::clone(&callbacks.on_column_widths_changed)));
 
         let mut delegate = MonthlyReportTableDelegate::new(props.column_widths);
         delegate.sync(
@@ -811,9 +810,7 @@ fn render_monthly_report(
                     .border_1()
                     .border_color(colors.border)
                     .overflow_hidden()
-                    .child(render_member_inline_detail(
-                        row, detail_tab, &callbacks, cx,
-                    )),
+                    .child(render_member_inline_detail(row, detail_tab, &callbacks, cx)),
             )
         })
         .into_any_element()

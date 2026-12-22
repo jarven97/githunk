@@ -580,7 +580,9 @@ mod tests {
             },
         );
         assert!(custom.starts_with("REPORT GitHunk (1)\n"));
-        assert!(custom.contains("#1 crates/pay/src/checkout.rs Blocker 扣款重试路径未做幂等键校验。"));
+        assert!(
+            custom.contains("#1 crates/pay/src/checkout.rs Blocker 扣款重试路径未做幂等键校验。")
+        );
 
         // Single comment respects Custom preset.
         let single_custom = format_single_comment_markdown_with_options(
@@ -663,11 +665,9 @@ mod tests {
                 ..MarkdownExportOptions::default()
             },
         );
-        assert!(
-            agent.contains(
-                "locations=\"crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15\""
-            )
-        );
+        assert!(agent.contains(
+            "locations=\"crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15\""
+        ));
         assert!(agent.contains("pub fn retry_charge(id: &str)"));
 
         let custom = format_review_markdown_with_options(
@@ -685,7 +685,11 @@ mod tests {
                 ),
             },
         );
-        assert!(custom.contains("[2] crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15"));
+        assert!(
+            custom.contains(
+                "[2] crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15"
+            )
+        );
         assert!(custom.contains("pub fn charge(req: Request)"));
         assert!(custom.contains("pub fn retry_charge(id: &str)"));
     }

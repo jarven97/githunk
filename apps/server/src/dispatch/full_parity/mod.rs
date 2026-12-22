@@ -323,6 +323,16 @@ impl ServerState {
             } => {
                 let ctx = self.validate_wire_context(&context)?;
                 let changes: Vec<FileChange> = decode_bytes(&changes_bytes, "FileChange list")?;
+                if changes.len() > super::MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "batch diff target count {} exceeds limit {}",
+                            changes.len(),
+                            super::MAX_BATCH_DIFF_TARGETS
+                        ),
+                    ));
+                }
                 let diffs = githunk_git_core::load_worktree_file_diffs(&ctx, &changes, staged)
                     .map_err(git_err)?;
                 encode_bytes(&diffs)
@@ -334,6 +344,16 @@ impl ServerState {
             } => {
                 let ctx = self.validate_wire_context(&context)?;
                 let changes: Vec<FileChange> = decode_bytes(&changes_bytes, "FileChange list")?;
+                if changes.len() > super::MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "batch diff target count {} exceeds limit {}",
+                            changes.len(),
+                            super::MAX_BATCH_DIFF_TARGETS
+                        ),
+                    ));
+                }
                 let diffs = githunk_git_core::load_commit_file_diffs(&ctx, &oid, &changes)
                     .map_err(git_err)?;
                 encode_bytes(&diffs)
@@ -346,6 +366,16 @@ impl ServerState {
             } => {
                 let ctx = self.validate_wire_context(&context)?;
                 let changes: Vec<FileChange> = decode_bytes(&changes_bytes, "FileChange list")?;
+                if changes.len() > super::MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "batch diff target count {} exceeds limit {}",
+                            changes.len(),
+                            super::MAX_BATCH_DIFF_TARGETS
+                        ),
+                    ));
+                }
                 let pair = CommitPair::new(base_oid, target_oid);
                 let diffs = githunk_git_core::load_commit_pair_file_diffs(&ctx, pair, &changes)
                     .map_err(git_err)?;
@@ -358,6 +388,16 @@ impl ServerState {
             } => {
                 let ctx = self.validate_wire_context(&context)?;
                 let changes: Vec<FileChange> = decode_bytes(&changes_bytes, "FileChange list")?;
+                if changes.len() > super::MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "batch diff target count {} exceeds limit {}",
+                            changes.len(),
+                            super::MAX_BATCH_DIFF_TARGETS
+                        ),
+                    ));
+                }
                 let diffs = githunk_git_core::load_commit_worktree_file_diffs(&ctx, &oid, &changes)
                     .map_err(git_err)?;
                 encode_bytes(&diffs)
@@ -408,8 +448,28 @@ impl ServerState {
                 Ok(RpcResponse::OptionalText(tpl))
             }
             RpcRequest::LoadMergeMessage { context } => {
-                let ctx = self.validate_wire_context(&context)?;
-                let msg = std::fs::read_to_string(ctx.git_dir.join("MERGE_MSG")).ok();
+                let ctx = self.resolve_allowed_repo(&context.work_dir)?;
+                let merge_msg_path = ctx.git_dir.join("MERGE_MSG");
+                let msg = match std::fs::symlink_metadata(&merge_msg_path) {
+                    Ok(meta) if meta.file_type().is_file() => {
+                        match githunk_plugin_remote_proto::canonicalize_within_root(
+                            &ctx.git_dir,
+                            &merge_msg_path,
+                        ) {
+                            Ok(resolved) => {
+                                use std::io::Read as _;
+                                const MAX_MERGE_MSG_BYTES: u64 = 256 * 1024;
+                                std::fs::File::open(&resolved).ok().and_then(|file| {
+                                    let mut buf = Vec::new();
+                                    file.take(MAX_MERGE_MSG_BYTES).read_to_end(&mut buf).ok()?;
+                                    String::from_utf8(buf).ok()
+                                })
+                            }
+                            Err(_) => None,
+                        }
+                    }
+                    _ => None,
+                };
                 Ok(RpcResponse::OptionalText(msg))
             }
             RpcRequest::ReadGitUserIdentity { context } => {

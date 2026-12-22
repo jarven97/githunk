@@ -169,28 +169,27 @@ impl Render for ForgeSidebarPanelView {
                     )
                     .when(self.target.is_some(), |actions| {
                         actions
-                            .child(
-                                {
-                                    let create_label = if self.creating {
-                                        tr("返回列表", "Back")
-                                    } else {
-                                        tr("新建", "New")
-                                    };
-                                    Button::new(SharedString::from(format!("{prefix}-create-toggle")))
-                                        .icon(
-                                            Icon::new(if self.creating {
-                                                AssetIconName::X
-                                            } else {
-                                                AssetIconName::Plus
-                                            })
-                                            .size_3p5(),
-                                        )
-                                        .ghost()
-                                        .xsmall()
-                                        .p_0p5()
-                                        .tooltip(create_label)
-                                        .accessibility_label(create_label)
-                                        .aria_expanded(self.creating)
+                            .child({
+                                let create_label = if self.creating {
+                                    tr("返回列表", "Back")
+                                } else {
+                                    tr("新建", "New")
+                                };
+                                Button::new(SharedString::from(format!("{prefix}-create-toggle")))
+                                    .icon(
+                                        Icon::new(if self.creating {
+                                            AssetIconName::X
+                                        } else {
+                                            AssetIconName::Plus
+                                        })
+                                        .size_3p5(),
+                                    )
+                                    .ghost()
+                                    .xsmall()
+                                    .p_0p5()
+                                    .tooltip(create_label)
+                                    .accessibility_label(create_label)
+                                    .aria_expanded(self.creating)
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.creating = !view.creating;
                                         view.error = None;
@@ -255,9 +254,8 @@ impl Render for ForgeSidebarPanelView {
                                             }
                                         }
                                         cx.notify();
-                                        }))
-                                }
-                            )
+                                    }))
+                            })
                             .child({
                                 let refresh_label = tr("刷新", "Refresh");
                                 Button::new(SharedString::from(format!("{prefix}-refresh")))
@@ -417,9 +415,7 @@ impl Render for ForgeSidebarPanelView {
             && self.selected_issue_detail.is_none();
         let search_bar = show_search_bar.then(|| {
             let search_aria_label = match self.mode {
-                ForgeSidebarMode::PullRequests => {
-                    tr("搜索 Pull Requests", "Search Pull Requests")
-                }
+                ForgeSidebarMode::PullRequests => tr("搜索 Pull Requests", "Search Pull Requests"),
                 ForgeSidebarMode::Issues => tr("搜索 Issues", "Search Issues"),
             };
             let token_colors = colors;

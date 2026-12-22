@@ -331,13 +331,14 @@ fn cancellation_interrupts_a_blocked_download() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/slow", listener.local_addr().unwrap());
     let (started_tx, started_rx) = mpsc::channel();
+    let (stop_tx, stop_rx) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")
             .unwrap();
         started_tx.send(()).unwrap();
-        std::thread::sleep(Duration::from_secs(10));
+        let _ = stop_rx.recv_timeout(Duration::from_secs(10));
     });
     let directory = work_dir("cancel").unwrap();
     let staging = directory.join("package.dmg");
@@ -354,8 +355,9 @@ fn cancellation_interrupts_a_blocked_download() {
     let error = worker.join().unwrap().unwrap_err();
     assert!(error.is::<Cancelled>());
     assert!(!staging.exists());
+    let _ = stop_tx.send(());
+    let _ = server.join();
     fs::remove_dir_all(directory).unwrap();
-    drop(server);
 }
 
 #[test]
@@ -363,10 +365,11 @@ fn cancellation_interrupts_before_first_byte() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/hang", listener.local_addr().unwrap());
     let (started_tx, started_rx) = mpsc::channel();
+    let (stop_tx, stop_rx) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let (_stream, _) = listener.accept().unwrap();
         started_tx.send(()).unwrap();
-        std::thread::sleep(Duration::from_secs(10));
+        let _ = stop_rx.recv_timeout(Duration::from_secs(10));
     });
     let directory = work_dir("cancel-before-byte").unwrap();
     let staging = directory.join("package.dmg");
@@ -389,8 +392,9 @@ fn cancellation_interrupts_before_first_byte() {
     );
     assert!(error.is::<Cancelled>());
     assert!(!staging.exists());
+    let _ = stop_tx.send(());
+    let _ = server.join();
     fs::remove_dir_all(directory).unwrap();
-    drop(server);
 }
 
 #[test]

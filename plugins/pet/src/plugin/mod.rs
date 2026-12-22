@@ -7,12 +7,11 @@ use std::rc::Rc;
 use chrono::{Local, NaiveDate};
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActivitySummaryScope, ActivitySummaryServiceKey,
-    ActivitySummarySnapshot, CommandMarker, CommandSpec, GitOperationKind, LocalizedText,
-    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
-    PluginSettingsRead, PluginSettingsScope, PluginSettingsView, ServiceKey, ServiceRegistry,
-    SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement,
-    SettingsSectionSpec, ShellNavigatorKey, ViewContribution, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin, WorkspaceAlertState,
+    ActivitySummarySnapshot, CommandMarker, GitOperationKind, LocalizedText, PluginContext,
+    PluginError, PluginManifest, PluginRegistrar, PluginSettingsRead, PluginSettingsScope,
+    PluginSettingsView, ServiceKey, ServiceRegistryView, SettingFieldKind, SettingFieldSpec,
+    SettingKey, SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey,
+    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin, WorkspaceAlertState,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -132,6 +131,7 @@ struct MountedPetState {
 /// settings page, commands, and Git/workbench event reactions.
 #[derive(Default)]
 pub struct PetPlugin {
+    #[cfg(test)]
     observed_events: RefCell<Vec<String>>,
     mounted: Rc<RefCell<Option<MountedPetState>>>,
 }
@@ -144,13 +144,17 @@ impl PetPlugin {
     }
 
     /// Returns the list of Git/workbench event names observed via `EventBus`.
+    #[cfg(test)]
     pub fn observed_events(&self) -> Vec<String> {
         self.observed_events.borrow().clone()
     }
 }
 
+mod commands;
+use commands::{PetActiveCommandProvider, PetStaticCommandProvider};
+
 fn request_pet_activity_summary(
-    services: &ServiceRegistry,
+    services: &ServiceRegistryView,
     scope: PetActivityScope,
     cx: &mut App,
 ) {
@@ -163,10 +167,9 @@ fn request_pet_activity_summary(
     }
 }
 
-
 mod settings;
-pub use settings::{load_pet_settings, save_pet_settings};
 use settings::*;
+pub use settings::{load_pet_settings, save_pet_settings};
 
 impl WorkbenchPlugin for PetPlugin {
     fn id(&self) -> &'static str {
@@ -198,7 +201,7 @@ impl WorkbenchPlugin for PetPlugin {
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         let store_for_header = registrar.settings();
-        let services_for_header = Rc::clone(registrar.services());
+        let services_for_header = registrar.services();
         registrar.register_view(ViewContribution {
             id: "pet.settings_header",
             plugin_id: Self::ID,
@@ -206,6 +209,7 @@ impl WorkbenchPlugin for PetPlugin {
                 page_id: PetPlugin::ID,
             },
             title: "Pet Preview".to_owned(),
+            localized_title: Some(LocalizedText::bilingual("Pet Preview", "桌宠预览")),
             icon: IconName::House,
             order: 0,
             is_visible: None,
@@ -221,8 +225,11 @@ impl WorkbenchPlugin for PetPlugin {
                     )
                 } else {
                     let saved = load_pet_settings(&store_for_header);
-                    let growth =
-                        compute_pet_growth(&PetActivitySummary::default(), &saved, Local::now().date_naive());
+                    let growth = compute_pet_growth(
+                        &PetActivitySummary::default(),
+                        &saved,
+                        Local::now().date_naive(),
+                    );
                     (saved.species, growth.stage, growth.mood, None)
                 };
                 let species_button = |species: PetSpecies| {
@@ -230,7 +237,7 @@ impl WorkbenchPlugin for PetPlugin {
                     let id = format!("settings-pet-species-{species:?}").to_lowercase();
                     let label = species.label().to_string();
                     let store = store_for_header.clone();
-                    let services = Rc::clone(&services_for_header);
+                    let services = services_for_header.clone();
                     Button::new(id)
                         .when(selected, |b| b.secondary())
                         .when(!selected, |b| b.ghost())
@@ -241,21 +248,19 @@ impl WorkbenchPlugin for PetPlugin {
                                 .items_center()
                                 .gap_1p5()
                                 .when(species != PetSpecies::None, |row| {
-                                    row.child(
-                                        div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
-                                            render_pet_canvas(PetSpriteParams {
-                                                species,
-                                                stage,
-                                                mood,
-                                                motion: PetMotion::Idle,
-                                                facing: PetFacing::Right,
-                                                accessory: None,
-                                                frame_tick: 0,
-                                                opacity: 1.0,
-                                                ..PetSpriteParams::default()
-                                            }),
-                                        ),
-                                    )
+                                    row.child(div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
+                                        render_pet_canvas(PetSpriteParams {
+                                            species,
+                                            stage,
+                                            mood,
+                                            motion: PetMotion::Idle,
+                                            facing: PetFacing::Right,
+                                            accessory: None,
+                                            frame_tick: 0,
+                                            opacity: 1.0,
+                                            ..PetSpriteParams::default()
+                                        }),
+                                    ))
                                 })
                                 .child(label),
                         )
@@ -314,60 +319,7 @@ impl WorkbenchPlugin for PetPlugin {
 
         register_pet_settings_sections(registrar);
 
-        registrar.register_dynamic_commands(Rc::new(|ctx| {
-            let settings = load_pet_settings(&ctx.settings);
-            if settings.species.is_visible() {
-                return Vec::new();
-            }
-            vec![
-                CommandSpec::for_marker::<PetWakeCommand>(
-                    crate::tr("pet.card.title").to_string(),
-                    LocalizedText::bilingual("Wake up desktop pet", "唤出桌面宠物")
-                        .resolve(&crate::locale()),
-                    IconName::Sparkles,
-                )
-                .with_keywords(vec![
-                    "pet".into(),
-                    "wake".into(),
-                    "show".into(),
-                    "cat".into(),
-                    "宠物".into(),
-                    "桌面宠物".into(),
-                    "唤出".into(),
-                ]),
-            ]
-        }));
-
-        registrar.register_command_handler(
-            PetWakeCommand::ID,
-            Rc::new(|ctx, _, cx| {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.species = PetSpecies::Cat;
-                save_pet_settings(&ctx.settings, &next);
-                ctx.nav.persist_plugin_settings(cx);
-                ctx.nav.set_plugin_enabled(PetPlugin::ID, true, cx);
-                request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
-            }),
-        );
-
-        registrar.register_command_handler(
-            PetToggleVisibleCommand::ID,
-            Rc::new(|ctx, _, cx| {
-                let mut next = load_pet_settings(&ctx.settings);
-                let was_none = !next.species.is_visible();
-                next.species = if was_none {
-                    PetSpecies::Cat
-                } else {
-                    PetSpecies::None
-                };
-                save_pet_settings(&ctx.settings, &next);
-                ctx.nav.persist_plugin_settings(cx);
-                ctx.nav.set_plugin_enabled(PetPlugin::ID, was_none, cx);
-                if was_none {
-                    request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
-                }
-            }),
-        );
+        registrar.register_command_provider(Rc::new(PetStaticCommandProvider));
 
         Ok(())
     }
@@ -378,7 +330,7 @@ impl WorkbenchPlugin for PetPlugin {
         cx: &mut App,
     ) -> Result<(), PluginError> {
         let settings_store = registrar.settings();
-        let services = Rc::clone(registrar.services());
+        let services = registrar.services();
         let mut initial_settings = load_pet_settings(&settings_store);
         if !initial_settings.species.is_visible() {
             // Re-enabled via the Plugins manager switch -> wake default species.
@@ -407,40 +359,41 @@ impl WorkbenchPlugin for PetPlugin {
         registrar.provide_service::<PetRuntimeServiceKey>(Rc::clone(&runtime));
 
         let store_for_sub = settings_store.clone();
-        let services_for_sub = Rc::clone(&services);
-        let controller_sub = cx.subscribe(&controller, move |ctrl, event: &PetControllerEvent, cx| {
-            let nav = services_for_sub.get::<ShellNavigatorKey>();
-            match event {
-                PetControllerEvent::SettingsChanged(next) => {
-                    save_pet_settings(&store_for_sub, next);
-                    let growth = compute_pet_growth(
-                        &ctrl.read(cx).activity_summary,
-                        next,
-                        Local::now().date_naive(),
-                    );
-                    ctrl.update(cx, |c, cx| c.set_growth(growth, cx));
-                    if let Some(nav) = nav.as_ref() {
-                        nav.0.persist_plugin_settings(cx);
+        let services_for_sub = services.clone();
+        let controller_sub =
+            cx.subscribe(&controller, move |ctrl, event: &PetControllerEvent, cx| {
+                let nav = services_for_sub.get::<ShellNavigatorKey>();
+                match event {
+                    PetControllerEvent::SettingsChanged(next) => {
+                        save_pet_settings(&store_for_sub, next);
+                        let growth = compute_pet_growth(
+                            &ctrl.read(cx).activity_summary,
+                            next,
+                            Local::now().date_naive(),
+                        );
+                        ctrl.update(cx, |c, cx| c.set_growth(growth, cx));
+                        if let Some(nav) = nav.as_ref() {
+                            nav.0.persist_plugin_settings(cx);
+                        }
                     }
-                }
-                PetControllerEvent::OpenGrowthCard => {
-                    if let Some(nav) = nav.as_ref() {
-                        nav.0.open_activity(cx);
+                    PetControllerEvent::OpenGrowthCard => {
+                        if let Some(nav) = nav.as_ref() {
+                            nav.0.open_activity(cx);
+                        }
                     }
-                }
-                PetControllerEvent::OpenSettings => {
-                    if let Some(nav) = nav.as_ref() {
-                        nav.0.open_settings_page(PetPlugin::ID, cx);
+                    PetControllerEvent::OpenSettings => {
+                        if let Some(nav) = nav.as_ref() {
+                            nav.0.open_settings_page(PetPlugin::ID, cx);
+                        }
                     }
-                }
-                PetControllerEvent::OpenTerminal => {
-                    if let Some(nav) = nav.as_ref() {
-                        nav.0.open_terminal(cx);
+                    PetControllerEvent::OpenTerminal => {
+                        if let Some(nav) = nav.as_ref() {
+                            nav.0.open_terminal(cx);
+                        }
                     }
+                    PetControllerEvent::FloatingPointerOverChanged(_) => {}
                 }
-                PetControllerEvent::FloatingPointerOverChanged(_) => {}
-            }
-        });
+            });
 
         *self.mounted.borrow_mut() = Some(MountedPetState {
             runtime: Rc::clone(&runtime),
@@ -457,6 +410,7 @@ impl WorkbenchPlugin for PetPlugin {
             plugin_id: Self::ID,
             slot: ViewSlot::StatusBarWidget,
             title: "Desktop Pet".to_owned(),
+            localized_title: Some(LocalizedText::bilingual("Desktop Pet", "桌面宠物")),
             icon: IconName::House,
             order: 0,
             is_visible: None,
@@ -470,109 +424,18 @@ impl WorkbenchPlugin for PetPlugin {
             plugin_id: Self::ID,
             slot: ViewSlot::ActivityExtraCard,
             title: "Pet Growth Card".to_owned(),
+            localized_title: Some(LocalizedText::bilingual("Pet Growth Card", "宠物成长卡")),
             icon: IconName::Sparkles,
             order: 0,
             is_visible: None,
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),
         });
 
-        // 3. Runtime commands & O(1) handlers
-        registrar.register_dynamic_commands(Rc::new(build_active_pet_commands));
-
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetFeedTreatCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetDoTrickCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.do_trick(cx));
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetRandomOutfitCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.randomize_outfit(cx));
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetPerimeterLapCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetThrowToyCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.throw_toy(cx));
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetToggleCursorChaseCommand::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| ctrl.toggle_cursor_chase(cx));
-            }),
-        );
-        let mounted_for_habitat = Rc::clone(&self.mounted);
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetToggleHabitatCommand::ID,
-            Rc::new(move |ctx, _, cx| {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.habitat = match next.habitat {
-                    PetHabitatMode::Docked => PetHabitatMode::FreeRoam,
-                    PetHabitatMode::FreeRoam => PetHabitatMode::Docked,
-                };
-                save_pet_settings(&ctx.settings, &next);
-                if let Some(m) = mounted_for_habitat.borrow_mut().as_mut() {
-                    m.settings = next.clone();
-                }
-                c.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-            }),
-        );
-        let mounted_for_quiet = Rc::clone(&self.mounted);
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetToggleQuietCommand::ID,
-            Rc::new(move |ctx, _, cx| {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.quiet_mode = !next.quiet_mode;
-                save_pet_settings(&ctx.settings, &next);
-                if let Some(m) = mounted_for_quiet.borrow_mut().as_mut() {
-                    m.settings = next.clone();
-                }
-                c.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-            }),
-        );
-        let c = controller.clone();
-        registrar.register_command_handler(
-            PetToggleFocus25Command::ID,
-            Rc::new(move |_, _, cx| {
-                c.update(cx, |ctrl, cx| {
-                    if ctrl.runtime.focus.is_active() {
-                        ctrl.stop_focus_session(cx);
-                    } else {
-                        ctrl.start_focus_session(25, cx);
-                    }
-                });
-            }),
-        );
-        registrar.register_command_handler(
-            PetOpenCardCommand::ID,
-            Rc::new(|ctx, _, cx| {
-                ctx.nav.open_activity(cx);
-            }),
-        );
+        // 3. Runtime command provider
+        registrar.register_command_provider(Rc::new(PetActiveCommandProvider {
+            controller: controller.clone(),
+            mounted: Rc::clone(&self.mounted),
+        }));
 
         let initial_scope = self
             .mounted
@@ -587,6 +450,8 @@ impl WorkbenchPlugin for PetPlugin {
 
     fn on_deactivate(&self, _cx: &mut App) {
         self.mounted.borrow_mut().take();
+        #[cfg(test)]
+        self.observed_events.borrow_mut().clear();
     }
 
     fn set_locale(&self, locale: &str) {
@@ -594,19 +459,24 @@ impl WorkbenchPlugin for PetPlugin {
     }
 
     fn on_event(&self, event: &WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
-        let tag = match event {
-            WorkbenchEvent::Committed { .. } => Some("committed"),
-            WorkbenchEvent::Pushed { .. } => Some("pushed"),
-            WorkbenchEvent::Pulled { .. } => Some("pulled"),
-            WorkbenchEvent::ConflictStateChanged { has_conflicts, .. } => Some(if *has_conflicts {
-                "conflict"
-            } else {
-                "conflict_resolved"
-            }),
-            _ => None,
-        };
-        if let Some(name) = tag {
-            self.observed_events.borrow_mut().push(name.to_owned());
+        #[cfg(test)]
+        {
+            let tag = match event {
+                WorkbenchEvent::Committed { .. } => Some("committed"),
+                WorkbenchEvent::Pushed { .. } => Some("pushed"),
+                WorkbenchEvent::Pulled { .. } => Some("pulled"),
+                WorkbenchEvent::ConflictStateChanged { has_conflicts, .. } => {
+                    Some(if *has_conflicts {
+                        "conflict"
+                    } else {
+                        "conflict_resolved"
+                    })
+                }
+                _ => None,
+            };
+            if let Some(name) = tag {
+                self.observed_events.borrow_mut().push(name.to_owned());
+            }
         }
 
         let mut mounted_guard = self.mounted.borrow_mut();
@@ -623,7 +493,11 @@ impl WorkbenchPlugin for PetPlugin {
             }
             WorkbenchEvent::TabActivated { .. } => {
                 if mounted.settings.activity_scope == PetActivityScope::CurrentRepository {
-                    request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
+                    request_pet_activity_summary(
+                        &ctx.services,
+                        mounted.settings.activity_scope,
+                        cx,
+                    );
                 }
             }
             WorkbenchEvent::Committed { summary, .. } => {
@@ -730,7 +604,11 @@ impl WorkbenchPlugin for PetPlugin {
                         | GitOperationKind::RevertSuccess
                         | GitOperationKind::HardResetCompleted
                 ) {
-                    request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
+                    request_pet_activity_summary(
+                        &ctx.services,
+                        mounted.settings.activity_scope,
+                        cx,
+                    );
                 }
             }
             WorkbenchEvent::TypingPulse => {
@@ -838,159 +716,6 @@ impl WorkbenchPlugin for PetPlugin {
             _ => {}
         }
     }
-
-}
-
-fn build_active_pet_commands(ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-    let settings = load_pet_settings(&ctx.settings);
-    if !settings.species.is_visible() {
-        return Vec::new();
-    }
-    let category = crate::tr("pet.card.title").to_string();
-    let toggle_habitat_label = match settings.habitat {
-        PetHabitatMode::FreeRoam => crate::tr("pet.action.dock").to_string(),
-        PetHabitatMode::Docked => crate::tr("pet.action.undock").to_string(),
-    };
-    vec![
-        CommandSpec::for_marker::<PetFeedTreatCommand>(
-            category.clone(),
-            crate::tr("pet.action.feed_treat").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "feed".into(),
-            "treat".into(),
-            "snack".into(),
-            "宠物".into(),
-            "喂食".into(),
-            "零食".into(),
-        ]),
-        CommandSpec::for_marker::<PetDoTrickCommand>(
-            category.clone(),
-            crate::tr("pet.action.do_trick").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "trick".into(),
-            "play".into(),
-            "宠物".into(),
-            "才艺".into(),
-            "表演".into(),
-        ]),
-        CommandSpec::for_marker::<PetRandomOutfitCommand>(
-            category.clone(),
-            crate::tr("pet.action.random_outfit").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "outfit".into(),
-            "accessory".into(),
-            "dress".into(),
-            "random".into(),
-            "宠物".into(),
-            "换装".into(),
-            "装扮".into(),
-        ]),
-        CommandSpec::for_marker::<PetPerimeterLapCommand>(
-            category.clone(),
-            crate::tr("pet.action.perimeter_lap").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "lap".into(),
-            "run".into(),
-            "zoomies".into(),
-            "宠物".into(),
-            "跑一圈".into(),
-        ]),
-        CommandSpec::for_marker::<PetThrowToyCommand>(
-            category.clone(),
-            crate::tr("pet.action.throw_toy").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "toy".into(),
-            "throw".into(),
-            "ball".into(),
-            "宠物".into(),
-            "玩具".into(),
-            "丢球".into(),
-        ]),
-        CommandSpec::for_marker::<PetToggleCursorChaseCommand>(
-            category.clone(),
-            crate::tr("pet.action.chase_cursor").to_string(),
-            IconName::Eye,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "cursor".into(),
-            "chase".into(),
-            "mouse".into(),
-            "宠物".into(),
-            "追鼠标".into(),
-        ]),
-        CommandSpec::for_marker::<PetToggleHabitatCommand>(
-            category.clone(),
-            toggle_habitat_label,
-            IconName::House,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "dock".into(),
-            "roam".into(),
-            "float".into(),
-            "宠物".into(),
-            "漫游".into(),
-            "状态栏".into(),
-        ]),
-        CommandSpec::for_marker::<PetToggleQuietCommand>(
-            category.clone(),
-            crate::tr("pet.action.quiet_mode").to_string(),
-            IconName::BellOff,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "quiet".into(),
-            "mute".into(),
-            "宠物".into(),
-            "安静模式".into(),
-            "静音".into(),
-        ]),
-        CommandSpec::for_marker::<PetToggleFocus25Command>(
-            category.clone(),
-            LocalizedText::bilingual("Toggle 25-min focus timer", "开启/停止 25 分钟专注计时")
-                .resolve(&crate::locale()),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "focus".into(),
-            "pomodoro".into(),
-            "timer".into(),
-            "宠物".into(),
-            "专注".into(),
-            "番茄钟".into(),
-        ]),
-        CommandSpec::for_marker::<PetOpenCardCommand>(
-            category,
-            crate::tr("pet.action.open_card").to_string(),
-            IconName::Activity,
-        )
-        .with_keywords(vec![
-            "pet".into(),
-            "card".into(),
-            "growth".into(),
-            "atlas".into(),
-            "宠物".into(),
-            "成长".into(),
-            "图鉴".into(),
-        ]),
-    ]
 }
 
 #[cfg(test)]

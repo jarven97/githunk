@@ -1,6 +1,7 @@
 use super::*;
 use githunk_plugin_forge_api::http::ForgeHttpRequest;
 use githunk_plugin_forge_api::{AtomicFileAction, CiState};
+use parking_lot::RwLock;
 use std::collections::VecDeque;
 
 struct MockTransport {
@@ -392,8 +393,8 @@ fn list_all_commits_uses_keyset_pagination_and_rejects_cross_host_cursor() {
         .match_remote(&format!("git@{gl_host}:acme/app.git"))
         .unwrap();
 
-    let page1 = futures::executor::block_on(provider.list_all_commits(&repo, None, 50))
-        .expect("page 1");
+    let page1 =
+        futures::executor::block_on(provider.list_all_commits(&repo, None, 50)).expect("page 1");
     assert_eq!(page1.commits.len(), 1);
     assert_eq!(page1.next_cursor.as_deref(), Some(next_url.as_str()));
 
@@ -407,12 +408,15 @@ fn list_all_commits_uses_keyset_pagination_and_rejects_cross_host_cursor() {
     assert!(page2.next_cursor.is_none());
 
     // Cross-host Link cursor must be rejected without sending a request.
-    let evil =
-        futures::executor::block_on(provider.list_all_commits(&repo, Some(&evil_url), 50));
+    let evil = futures::executor::block_on(provider.list_all_commits(&repo, Some(&evil_url), 50));
     assert!(matches!(evil, Err(ForgeError::Protocol(_))));
 
     let requests = transport.recorded.read();
     assert_eq!(requests.len(), 2);
-    assert!(requests[0].url.contains("all=true&pagination=keyset&per_page=50"));
+    assert!(
+        requests[0]
+            .url
+            .contains("all=true&pagination=keyset&per_page=50")
+    );
     assert_eq!(requests[1].url, next_url);
 }

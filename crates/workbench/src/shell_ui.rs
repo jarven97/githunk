@@ -49,10 +49,10 @@ pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_previ
 pub use githunk_file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeProps, FileTreeView,
     build_change_status_maps, build_commit_items, build_section_change_items_in_mode,
-    change_expansion_ids,
-    commit_expansion_ids, file_path_from_tree_id, file_selection_from_item_id,
-    render_change_section_body, render_change_section_header, render_changed_files_toolbar,
-    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
+    change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
+    file_selection_from_item_id, render_change_section_body, render_change_section_header,
+    render_changed_files_toolbar, selected_file_id_for_section, selected_item_id_for_section,
+    selected_tree_item_id,
 };
 pub use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub use hub::{
@@ -77,8 +77,8 @@ pub use settings::{
     BranchGroupingCallbacks, BranchGroupingRuleRowProps, CliInstallStatusView,
     CliSettingsCallbacks, CliSettingsProps, LogSettingsCallbacks, LogSettingsProps,
     PluginManagerItemProps, PluginManagerStatus, PluginSettingsPageHeaderRenderer,
-    SettingsCallbacks, SettingsProps, StartupSettingsCallbacks,
-    StartupSettingsProps, render as render_settings,
+    SettingsCallbacks, SettingsProps, StartupSettingsCallbacks, StartupSettingsProps,
+    render as render_settings,
 };
 pub use workspace_dialog::open_workspace_dialog;
 pub use workspace_dock::{

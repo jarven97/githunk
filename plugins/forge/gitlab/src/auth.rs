@@ -104,19 +104,10 @@ impl GitLabForgeProvider {
             percent_encode_query(redirect_uri),
             percent_encode_query(verifier)
         );
-        let request = ForgeHttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{}/oauth/token", Self::web_base_url(host)),
-            headers: vec![
-                ("Accept".into(), "application/json".into()),
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("User-Agent".into(), "GitHunk".into()),
-            ],
-            body: Some(body),
-        };
+        let request = githunk_plugin_forge_api::http::build_form_post_request(
+            format!("{}/oauth/token", Self::web_base_url(host)),
+            body,
+        );
         let host = host.to_owned();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
@@ -140,19 +131,10 @@ impl GitLabForgeProvider {
             percent_encode_query(&client_id),
             percent_encode_query(refresh_token)
         );
-        let request = ForgeHttpRequest {
-            method: HttpMethod::Post,
-            url: format!("{}/oauth/token", Self::web_base_url(host)),
-            headers: vec![
-                ("Accept".into(), "application/json".into()),
-                (
-                    "Content-Type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                ),
-                ("User-Agent".into(), "GitHunk".into()),
-            ],
-            body: Some(body),
-        };
+        let request = githunk_plugin_forge_api::http::build_form_post_request(
+            format!("{}/oauth/token", Self::web_base_url(host)),
+            body,
+        );
         let host = host.to_owned();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {

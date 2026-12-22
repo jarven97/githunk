@@ -13,13 +13,7 @@ pub(crate) use wasm_host::{WebPetCanvasHost, apply_dom_command};
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::base::POPUP_PRIORITY;
-use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::{
-    Anchor, Context, DismissEvent, Entity, Focusable, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, Rgba, Styled, Subscription, Window, anchored, deferred,
-    div, px,
-};
+use gpui_kit::{Hsla, Rgba};
 
 #[cfg(target_family = "wasm")]
 use std::cell::{Cell, RefCell};
@@ -81,78 +75,4 @@ pub(crate) fn web_pet_layer_visibility(
     (dom_layer_visible, handoff_to_overlay)
 }
 
-/// Main-window GPUI overlay hosting the right-click `PopupMenu` when the user
-/// right-clicks the independent DOM Canvas 2D pet.
-pub(crate) struct WebPetContextMenuHost {
-    controller: Entity<githunk_pet::PetController>,
-    active_menu: Option<(Point<Pixels>, Anchor, Entity<PopupMenu>)>,
-    _dismiss_sub: Option<Subscription>,
-}
-
-impl WebPetContextMenuHost {
-    pub(crate) fn new(controller: Entity<githunk_pet::PetController>) -> Self {
-        Self {
-            controller,
-            active_menu: None,
-            _dismiss_sub: None,
-        }
-    }
-
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
-    pub(crate) fn is_open(&self) -> bool {
-        self.active_menu.is_some()
-    }
-
-    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
-    pub(crate) fn open_at(
-        &mut self,
-        position: Point<Pixels>,
-        anchor: Anchor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let controller_weak = self.controller.downgrade();
-        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-            githunk_pet::build_pet_context_menu(menu, controller_weak.clone(), window, cx)
-        });
-        if menu.read(cx).is_empty() {
-            return;
-        }
-        menu.focus_handle(cx).focus(window, cx);
-        let sub = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
-            this.active_menu = None;
-            this._dismiss_sub = None;
-            cx.notify();
-        });
-        self.active_menu = Some((position, anchor, menu));
-        self._dismiss_sub = Some(sub);
-        cx.notify();
-    }
-}
-
-impl Render for WebPetContextMenuHost {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let Some((position, anchor, menu)) = self.active_menu.clone() else {
-            return div().hidden().into_any_element();
-        };
-        deferred(
-            anchored().child(
-                div()
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
-                    .on_scroll(|_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        anchored()
-                            .position(position)
-                            .snap_to_window_with_margin(px(8.))
-                            .anchor(anchor)
-                            .child(menu),
-                    ),
-            ),
-        )
-        .with_priority(POPUP_PRIORITY)
-        .into_any_element()
-    }
-}
+pub(crate) type WebPetContextMenuHost = githunk_pet::PetContextMenuHost;

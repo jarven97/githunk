@@ -474,24 +474,23 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
         PullMode::FastForwardOnly => "--ff-only",
         PullMode::Rebase => "--rebase",
     };
-    let pull_result = if let Some((remote, remote_branch)) =
-        current_branch_upstream_remote_and_branch(context)
-    {
-        run_merge_ort_command(
-            cli,
-            context,
-            &[
-                "pull",
-                mode_flag,
-                "--progress",
-                "--",
-                &remote,
-                &remote_branch,
-            ],
-        )
-    } else {
-        run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])
-    };
+    let pull_result =
+        if let Some((remote, remote_branch)) = current_branch_upstream_remote_and_branch(context) {
+            run_merge_ort_command(
+                cli,
+                context,
+                &[
+                    "pull",
+                    mode_flag,
+                    "--progress",
+                    "--",
+                    &remote,
+                    &remote_branch,
+                ],
+            )
+        } else {
+            run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])
+        };
     if let Err(err) = pull_result {
         if old_head.is_some() {
             sync_auto_merged_submodules_during_merge(cli, context);

@@ -129,3 +129,49 @@ fn frame_decoder_handles_chunked_and_coalesced_frames() {
         Err(FrameError::TooLarge { .. })
     ));
 }
+
+#[cfg(feature = "deflate")]
+#[test]
+fn framing_rejects_deflate_bomb_unsupported_flags_and_corrupt_streams() {
+    let huge = vec![0x42u8; 16 * 1024];
+    let deflated = encode_frame_with(&huge, CompressionMode::Deflate).unwrap();
+    assert_eq!(deflated[4], FLAG_DEFLATE);
+    assert!(deflated.len() < 1024);
+    assert!(matches!(
+        decode_frame_with_limit::<Vec<u8>>(&deflated, 1024),
+        Err(FrameError::TooLarge { .. })
+    ));
+
+    let mut bad_flag = encode_frame(&RpcRequest::Ping, false).unwrap();
+    bad_flag[4] = 0x80;
+    assert!(matches!(
+        decode_frame::<RpcRequest>(&bad_flag),
+        Err(FrameError::UnsupportedFlags { flags: 0x80 })
+    ));
+
+    let mut corrupt_deflate = Vec::new();
+    corrupt_deflate.extend_from_slice(&4u32.to_le_bytes());
+    corrupt_deflate.push(FLAG_DEFLATE);
+    corrupt_deflate.extend_from_slice(&[0xFF, 0xFF, 0x00, 0x01]);
+    assert!(matches!(
+        decode_frame::<Vec<u8>>(&corrupt_deflate),
+        Err(FrameError::Compression(_))
+    ));
+
+    let mut spoofed_header = Vec::new();
+    spoofed_header.extend_from_slice(&(1024u32 * 1024).to_le_bytes());
+    spoofed_header.push(0);
+    let mut cursor = std::io::Cursor::new(spoofed_header);
+    assert!(matches!(
+        read_frame_from_with_limit::<_, Vec<u8>>(&mut cursor, 4096),
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+#[test]
+fn path_safety_rejects_ntfs_trailing_dots_and_ads_colons() {
+    assert!(validate_repo_relative_path(".git./config").is_err());
+    assert!(validate_repo_relative_path(".git /config").is_err());
+    assert!(validate_repo_relative_path("foo:bar.txt").is_err());
+    assert!(validate_repo_relative_path("src/main.rs").is_ok());
+}

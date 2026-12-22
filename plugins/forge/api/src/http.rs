@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -26,12 +27,38 @@ impl HttpMethod {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ForgeHttpRequest {
     pub method: HttpMethod,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+}
+
+impl fmt::Debug for ForgeHttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(k, v)| {
+                let lower = k.to_ascii_lowercase();
+                let is_secret = matches!(
+                    lower.as_str(),
+                    "authorization" | "private-token" | "cookie" | "set-cookie" | "x-api-key"
+                );
+                (
+                    k.as_str(),
+                    if is_secret { "<redacted>" } else { v.as_str() },
+                )
+            })
+            .collect();
+        f.debug_struct("ForgeHttpRequest")
+            .field("method", &self.method)
+            .field("url", &crate::http_log::redact_url_for_log(&self.url))
+            .field("headers", &redacted_headers)
+            .field("body_len", &self.body.as_ref().map(String::len))
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,7 +101,10 @@ pub fn parse_link_header_rel(header_value: &str, target_rel: &str) -> Option<Str
                 continue;
             }
             let val = raw_val.trim().trim_matches('"');
-            if val.split_whitespace().any(|r| r.eq_ignore_ascii_case(target_rel)) {
+            if val
+                .split_whitespace()
+                .any(|r| r.eq_ignore_ascii_case(target_rel))
+            {
                 return Some(url.to_owned());
             }
         }
@@ -96,7 +126,7 @@ pub trait ForgeHttpTransport: Send + Sync + 'static {
 /// response body (parsing JSON `message` / `error_description` / `error`
 /// fields before falling back to raw text) and truncates safely on char
 /// boundaries.
-fn extract_error_detail(body: &str) -> String {
+pub(crate) fn extract_error_detail(body: &str) -> String {
     let trimmed = body.trim();
     let extracted = serde_json::from_str::<serde_json::Value>(trimmed)
         .ok()
@@ -119,6 +149,33 @@ fn extract_error_detail(body: &str) -> String {
         format!("{prefix}...")
     } else {
         extracted
+    }
+}
+
+/// Ensures an HTTP response has a 2xx status code, otherwise mapping it via
+/// [`map_http_error`].
+pub fn ensure_success(host: &str, response: &ForgeHttpResponse) -> Result<(), ForgeError> {
+    if (200..300).contains(&response.status) {
+        Ok(())
+    } else {
+        Err(map_http_error(host, response))
+    }
+}
+
+/// Builds a standard JSON-accepting form-urlencoded POST request for OAuth flows.
+pub fn build_form_post_request(url: String, body: String) -> ForgeHttpRequest {
+    ForgeHttpRequest {
+        method: HttpMethod::Post,
+        url,
+        headers: vec![
+            ("Accept".into(), "application/json".into()),
+            (
+                "Content-Type".into(),
+                "application/x-www-form-urlencoded".into(),
+            ),
+            ("User-Agent".into(), "GitHunk".into()),
+        ],
+        body: Some(body),
     }
 }
 
@@ -166,21 +223,199 @@ impl CurlHttpTransport {
 #[cfg(not(target_family = "wasm"))]
 fn curl_command() -> std::process::Command {
     #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("/usr/bin/curl")
-    }
+    let mut cmd = std::process::Command::new("/usr/bin/curl");
     #[cfg(windows)]
-    {
+    let mut cmd = {
+        use std::os::windows::process::CommandExt as _;
         let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
         let exe = system
             .map(|root| root.join("System32").join("curl.exe"))
             .unwrap_or_else(|| std::path::PathBuf::from("curl.exe"));
-        std::process::Command::new(exe)
-    }
+        let mut cmd = std::process::Command::new(exe);
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
     #[cfg(not(any(target_os = "macos", windows)))]
+    let cmd = std::process::Command::new("curl");
+    #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("curl")
+        for name in [
+            "MallocStackLogging",
+            "MallocStackLoggingNoCompact",
+            "MallocStackLoggingLite",
+            "MallocStackLoggingDirectory",
+        ] {
+            cmd.env_remove(name);
+        }
     }
+    cmd
+}
+
+#[cfg(not(target_family = "wasm"))]
+const MAX_CONCURRENT_FORGE_HTTP: usize = 8;
+
+#[cfg(not(target_family = "wasm"))]
+struct HttpSlotGuard {
+    active: &'static std::sync::Mutex<usize>,
+    cv: &'static std::sync::Condvar,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl HttpSlotGuard {
+    fn acquire(
+        active: &'static std::sync::Mutex<usize>,
+        cv: &'static std::sync::Condvar,
+        max: usize,
+    ) -> Self {
+        let mut count = active.lock().unwrap_or_else(|e| e.into_inner());
+        while *count >= max {
+            count = cv.wait(count).unwrap_or_else(|e| e.into_inner());
+        }
+        *count += 1;
+        Self { active, cv }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for HttpSlotGuard {
+    fn drop(&mut self) {
+        let mut count = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        *count = count.saturating_sub(1);
+        self.cv.notify_one();
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+static FORGE_HTTP_ACTIVE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+#[cfg(not(target_family = "wasm"))]
+static FORGE_HTTP_CV: std::sync::Condvar = std::sync::Condvar::new();
+
+#[cfg(not(target_family = "wasm"))]
+static FORGE_BINARY_ACTIVE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+#[cfg(not(target_family = "wasm"))]
+static FORGE_BINARY_CV: std::sync::Condvar = std::sync::Condvar::new();
+#[cfg(not(target_family = "wasm"))]
+const MAX_CONCURRENT_BINARY_HTTP: usize = 4;
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Default)]
+struct CurlCancelHandle {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    child_pid: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl CurlCancelHandle {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn set_pid(&self, pid: Option<u32>) {
+        let mut guard = self.child_pid.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = pid;
+    }
+
+    fn clear_before_wait(&self) {
+        let mut guard = self.child_pid.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+
+    fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+        // Hold the lock across kill so the worker thread cannot call `wait()`
+        // and allow the OS to recycle this PID while `kill` is executing.
+        let mut guard = self.child_pid.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pid) = guard.take() {
+            kill_pid(pid);
+        }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn kill_pid(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(0x0800_0000)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// Fetches a bounded binary payload (e.g. avatar image) via the hardened
+/// system `curl` binary with `--disable`, strict `--proto`/`--proto-redir`,
+/// redirect limit, timeout, max-filesize, and bounded concurrency.
+#[cfg(not(target_family = "wasm"))]
+pub fn fetch_binary_via_curl(
+    url: &str,
+    timeout_secs: u64,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ForgeError> {
+    use std::process::Stdio;
+
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err(ForgeError::Network(
+            "binary fetch requires an explicit https:// URL".into(),
+        ));
+    }
+    let _slot = HttpSlotGuard::acquire(
+        &FORGE_BINARY_ACTIVE,
+        &FORGE_BINARY_CV,
+        MAX_CONCURRENT_BINARY_HTTP,
+    );
+    let proto_args = ["--proto", "=https", "--proto-redir", "=https"];
+    let mut child = curl_command()
+        .arg("--disable")
+        .args(["-fsSL", "--max-redirs", "5"])
+        .args(proto_args)
+        .args([
+            "--max-time",
+            &timeout_secs.to_string(),
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "--",
+            trimmed,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| ForgeError::Network(format!("failed to spawn curl: {err}")))?;
+
+    let (bytes, truncated) = match child.stdout.take() {
+        Some(pipe) => read_capped(pipe, max_bytes)
+            .map_err(|err| ForgeError::Network(format!("failed to read curl stdout: {err}")))?,
+        None => (Vec::new(), false),
+    };
+    if truncated {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(ForgeError::Network("binary payload exceeded limit".into()));
+    }
+    let status = child
+        .wait()
+        .map_err(|err| ForgeError::Network(format!("curl execution failed: {err}")))?;
+    if !status.success() {
+        return Err(ForgeError::Network(format!(
+            "curl exited with status {status}"
+        )));
+    }
+    Ok(bytes)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -239,9 +474,22 @@ fn read_capped<R: std::io::Read>(reader: R, max_bytes: usize) -> std::io::Result
 fn send_via_curl_blocking(
     timeout_secs: u64,
     request: ForgeHttpRequest,
+    cancel: &CurlCancelHandle,
 ) -> Result<ForgeHttpResponse, ForgeError> {
     use std::io::Write as _;
     use std::process::Stdio;
+
+    if cancel.is_cancelled() {
+        return Err(ForgeError::Network("request cancelled".into()));
+    }
+    let _slot = HttpSlotGuard::acquire(
+        &FORGE_HTTP_ACTIVE,
+        &FORGE_HTTP_CV,
+        MAX_CONCURRENT_FORGE_HTTP,
+    );
+    if cancel.is_cancelled() {
+        return Err(ForgeError::Network("request cancelled".into()));
+    }
 
     let mut config = String::new();
     config.push_str("silent\nshow-error\ninclude\n");
@@ -265,6 +513,7 @@ fn send_via_curl_blocking(
 
     let proto_args = curl_proto_args(&request.url);
     let mut child = curl_command()
+        .arg("--disable")
         .args(proto_args)
         .args(["-K", "-", "-w", "\n%{http_code}"])
         .stdin(Stdio::piped())
@@ -273,10 +522,23 @@ fn send_via_curl_blocking(
         .spawn()
         .map_err(|err| ForgeError::Network(format!("failed to spawn curl: {err}")))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(config.as_bytes())
-            .map_err(|err| ForgeError::Network(format!("failed to write curl config: {err}")))?;
+    cancel.set_pid(Some(child.id()));
+    if cancel.is_cancelled() {
+        cancel.clear_before_wait();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(ForgeError::Network("request cancelled".into()));
+    }
+
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(err) = stdin.write_all(config.as_bytes())
+    {
+        cancel.clear_before_wait();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(ForgeError::Network(format!(
+            "failed to write curl config: {err}"
+        )));
     }
 
     let stdout_pipe = child.stdout.take();
@@ -287,11 +549,22 @@ fn send_via_curl_blocking(
             .transpose()
     });
     let (stdout_bytes, stdout_truncated) = match stdout_pipe {
-        Some(pipe) => read_capped(pipe, MAX_RESPONSE_BYTES)
-            .map_err(|err| ForgeError::Network(format!("failed to read curl stdout: {err}")))?,
+        Some(pipe) => match read_capped(pipe, MAX_RESPONSE_BYTES) {
+            Ok(res) => res,
+            Err(err) => {
+                cancel.clear_before_wait();
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                return Err(ForgeError::Network(format!(
+                    "failed to read curl stdout: {err}"
+                )));
+            }
+        },
         None => (Vec::new(), false),
     };
     if stdout_truncated {
+        cancel.clear_before_wait();
         let _ = child.kill();
         let _ = child.wait();
         let _ = stderr_handle.join();
@@ -299,6 +572,9 @@ fn send_via_curl_blocking(
             "response body exceeded maximum allowed size ({MAX_RESPONSE_BYTES} bytes)"
         )));
     }
+    // Clear PID while holding the cancel lock *before* reaping the child so
+    // `cancel()` can never signal a recycled OS PID.
+    cancel.clear_before_wait();
     let status_exit = child
         .wait()
         .map_err(|err| ForgeError::Network(format!("curl execution failed: {err}")))?;
@@ -381,25 +657,38 @@ fn parse_curl_included_response(raw: &str) -> Result<ForgeHttpResponse, ForgeErr
 #[cfg(not(target_family = "wasm"))]
 struct BlockingThreadFuture<T: Send + 'static> {
     state: std::sync::Arc<std::sync::Mutex<(Option<T>, Option<std::task::Waker>)>>,
+    cancel: Option<CurlCancelHandle>,
+    completed: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
+impl<T: Send + 'static> Drop for BlockingThreadFuture<T> {
+    fn drop(&mut self) {
+        if !self.completed
+            && let Some(cancel) = &self.cancel
+        {
+            cancel.cancel();
+        }
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
 impl<T: Send + 'static> BlockingThreadFuture<T> {
-    fn spawn<F>(thread_name: &str, f: F) -> Self
+    fn spawn<F>(
+        thread_name: &str,
+        cancel: Option<CurlCancelHandle>,
+        on_spawn_err: impl FnOnce(std::io::Error) -> T,
+        f: F,
+    ) -> Self
     where
         F: FnOnce() -> T + Send + 'static,
     {
         let state: std::sync::Arc<std::sync::Mutex<(Option<T>, Option<std::task::Waker>)>> =
             std::sync::Arc::new(std::sync::Mutex::new((None, None)));
-        let task = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
         let bg_state = std::sync::Arc::clone(&state);
-        let bg_task = std::sync::Arc::clone(&task);
         let spawn_res = std::thread::Builder::new()
             .name(thread_name.to_owned())
             .spawn(move || {
-                let Some(f) = bg_task.lock().ok().and_then(|mut g| g.take()) else {
-                    return;
-                };
                 let value = f();
                 let waker = if let Ok(mut guard) = bg_state.lock() {
                     guard.0 = Some(value);
@@ -411,15 +700,20 @@ impl<T: Send + 'static> BlockingThreadFuture<T> {
                     waker.wake();
                 }
             });
-        if spawn_res.is_err()
-            && let Some(f) = task.lock().ok().and_then(|mut g| g.take())
-        {
-            let value = f();
+        let completed = if let Err(err) = spawn_res {
+            let value = on_spawn_err(err);
             if let Ok(mut guard) = state.lock() {
                 guard.0 = Some(value);
             }
+            false
+        } else {
+            false
+        };
+        Self {
+            state,
+            cancel,
+            completed,
         }
-        Self { state }
     }
 }
 
@@ -428,13 +722,13 @@ impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
     type Output = T;
 
     fn poll(
-        self: std::pin::Pin<&mut Self>,
+        mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
-        let Ok(mut guard) = self.state.lock() else {
-            return std::task::Poll::Pending;
-        };
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = guard.0.take() {
+            drop(guard);
+            self.completed = true;
             return std::task::Poll::Ready(value);
         }
         guard.1 = Some(cx.waker().clone());
@@ -443,13 +737,77 @@ impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
 }
 
 #[cfg(not(target_family = "wasm"))]
+type ForgeHttpJob = Box<dyn FnOnce() + Send + 'static>;
+
+#[cfg(not(target_family = "wasm"))]
+fn forge_http_pool_sender() -> &'static std::sync::mpsc::Sender<ForgeHttpJob> {
+    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+
+    static SENDER: OnceLock<mpsc::Sender<ForgeHttpJob>> = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<ForgeHttpJob>();
+        let shared_rx = Arc::new(Mutex::new(rx));
+        for idx in 0..MAX_CONCURRENT_FORGE_HTTP {
+            let worker_rx = Arc::clone(&shared_rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("githunk-forge-http-{idx}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let guard = worker_rx.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.recv()
+                        };
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
+        tx
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+type CurlFutureState = std::sync::Arc<
+    std::sync::Mutex<(
+        Option<Result<ForgeHttpResponse, ForgeError>>,
+        Option<std::task::Waker>,
+    )>,
+>;
+
+#[cfg(not(target_family = "wasm"))]
 impl ForgeHttpTransport for CurlHttpTransport {
     fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
         let timeout_secs = self.timeout_secs;
-        Box::pin(BlockingThreadFuture::spawn(
-            "githunk-forge-http",
-            move || send_via_curl_blocking(timeout_secs, request),
-        ))
+        let cancel = CurlCancelHandle::default();
+        let bg_cancel = cancel.clone();
+        let state: CurlFutureState = std::sync::Arc::new(std::sync::Mutex::new((None, None)));
+        let bg_state = std::sync::Arc::clone(&state);
+        let send_res = forge_http_pool_sender().send(Box::new(move || {
+            let started = web_time::Instant::now();
+            let result = send_via_curl_blocking(timeout_secs, request.clone(), &bg_cancel);
+            crate::http_log::record_http_api_log(&request, started, &result);
+            let waker = {
+                let mut guard = bg_state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.0 = Some(result);
+                guard.1.take()
+            };
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }));
+        if let Err(err) = send_res {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.0 = Some(Err(ForgeError::Network(format!(
+                "forge HTTP worker pool closed: {err}"
+            ))));
+        }
+        Box::pin(BlockingThreadFuture {
+            state,
+            cancel: Some(cancel),
+            completed: false,
+        })
     }
 }
 
@@ -554,7 +912,12 @@ mod tests {
         }
 
         let caller_tid = std::thread::current().id();
-        let mut fut = BlockingThreadFuture::spawn("test-forge-bg", || std::thread::current().id());
+        let mut fut = BlockingThreadFuture::spawn(
+            "test-forge-bg",
+            None,
+            |_| std::thread::current().id(),
+            || std::thread::current().id(),
+        );
         let waker = Waker::from(Arc::new(NotifyWaker(std::thread::current())));
         let mut cx = Context::from_waker(&waker);
         let worker_tid = loop {
@@ -570,7 +933,8 @@ mod tests {
     fn parse_curl_included_response_extracts_final_headers_and_next_link() {
         let scheme = "https";
         let host = ["gitlab", "example"].join(".");
-        let next_url = format!("{scheme}://{host}/api/v4/projects/1/repository/commits?all=true&cursor=abc");
+        let next_url =
+            format!("{scheme}://{host}/api/v4/projects/1/repository/commits?all=true&cursor=abc");
         let first_url = format!("{scheme}://{host}/first");
         let raw = format!(
             "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: application/json\r\nLink: <{next_url}>; rel=\"next\", <{first_url}>; rel=\"first\"\r\n\r\n[{{\"id\":\"a1\"}}]\n200"

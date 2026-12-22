@@ -27,6 +27,8 @@ pub struct WebShellHost {
     _pet_canvas_host: Option<Rc<pet_canvas::WebPetCanvasHost>>,
     #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
     _pet_canvas_subs: Vec<gpui_kit::Subscription>,
+    #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
+    _pet_canvas_task: Option<gpui_kit::Task<()>>,
 }
 
 impl WebShellHost {
@@ -71,6 +73,7 @@ impl WebShellHost {
         {
             self._pet_canvas_host = None;
             self._pet_canvas_subs.clear();
+            self._pet_canvas_task = None;
         }
 
         if let Some((pet_controller, pet_overlay)) = next_pet {
@@ -101,26 +104,33 @@ impl WebShellHost {
                     let host_ctrl = Rc::clone(host);
                     let overlay_ctrl = pet_overlay.clone();
                     let menu_ctrl = context_menu_host.clone();
-                    self._pet_canvas_subs
-                        .push(cx.observe(&pet_controller, move |_, pet_ctrl, cx| {
+                    self._pet_canvas_subs.push(cx.observe(
+                        &pet_controller,
+                        move |_, pet_ctrl, cx| {
                             host_ctrl.sync(&pet_ctrl, &overlay_ctrl, &menu_ctrl, cx);
-                        }));
+                        },
+                    ));
 
                     let host_menu = Rc::clone(host);
                     let pet_for_menu = pet_controller.clone();
                     let overlay_menu = pet_overlay.clone();
-                    self._pet_canvas_subs
-                        .push(cx.observe(&context_menu_host, move |_, menu_host, cx| {
+                    self._pet_canvas_subs.push(cx.observe(
+                        &context_menu_host,
+                        move |_, menu_host, cx| {
                             host_menu.sync(&pet_for_menu, &overlay_menu, &menu_host, cx);
-                        }));
+                        },
+                    ));
 
-                    let host_cmds = Rc::clone(host);
+                    let host_cmds = Rc::downgrade(host);
                     let pet_for_cmds = pet_controller.clone();
                     let overlay_for_cmds = pet_overlay.clone();
                     let menu_for_cmds = context_menu_host.clone();
-                    cx.spawn(async move |_, cx| {
+                    self._pet_canvas_task = Some(cx.spawn(async move |_, cx| {
                         use futures::StreamExt as _;
                         while let Some(cmd) = cmd_rx.next().await {
+                            let Some(host_cmds) = host_cmds.upgrade() else {
+                                break;
+                            };
                             let updated = window_handle.update(cx, |_, window, cx| {
                                 pet_canvas::apply_dom_command(
                                     cmd,
@@ -136,8 +146,7 @@ impl WebShellHost {
                                 break;
                             }
                         }
-                    })
-                    .detach();
+                    }));
                 }
                 self._pet_canvas_host = canvas_host;
             }
@@ -180,6 +189,8 @@ impl WebShellHost {
                 _pet_canvas_host: None,
                 #[cfg(target_family = "wasm")]
                 _pet_canvas_subs: Vec::new(),
+                #[cfg(target_family = "wasm")]
+                _pet_canvas_task: None,
             };
             #[cfg(feature = "plugin-pet")]
             host.sync_pet_runtime(cx);
@@ -216,6 +227,8 @@ impl WebShellHost {
                 _pet_canvas_host: None,
                 #[cfg(target_family = "wasm")]
                 _pet_canvas_subs: Vec::new(),
+                #[cfg(target_family = "wasm")]
+                _pet_canvas_task: None,
             };
             #[cfg(feature = "plugin-pet")]
             host.sync_pet_runtime(cx);
@@ -237,46 +250,16 @@ impl WebShellHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pet_controller) = self.pet_controller.as_ref() else {
-            return;
-        };
-        let (cursor, win_size, should_track) = {
-            let ctrl = pet_controller.read(cx);
-            let cursor = ctrl.to_local_cursor(position);
-            let win_size = ctrl.effective_window_size(window);
-            let roaming = ctrl.settings.species.is_visible()
-                && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam;
-            let should_track = if ctrl.runtime.is_pointer_tracking() || ctrl.runtime.cursor_chase {
-                true
-            } else if roaming {
-                let rem_scale = ctrl.rem_scale.clamp(0.5, 4.0);
-                let pet_size = (
-                    (githunk_pet::ROAM_PET_BASE_W_PX * rem_scale)
-                        .round()
-                        .max(1.0),
-                    (githunk_pet::ROAM_PET_BASE_H_PX * rem_scale)
-                        .round()
-                        .max(1.0),
-                );
-                let (px_left, px_top) = ctrl.runtime.clamped_pixel_pos(win_size, pet_size);
-                let cx_pet = px_left + pet_size.0 * 0.5;
-                let cy_pet = px_top + pet_size.1 * 0.5;
-                let dx = cursor.0 - cx_pet;
-                let dy = cursor.1 - cy_pet;
-                let max_radius = githunk_pet::CURSOR_LOOK_RADIUS_PX * rem_scale;
-                dx * dx + dy * dy <= max_radius * max_radius
-                    || ctrl.runtime.physics.has_cursor_look_target()
-            } else {
-                false
-            };
-            (cursor, win_size, should_track)
-        };
-        if !should_track {
-            return;
+        if let Some(pet_controller) = self.pet_controller.clone() {
+            githunk_pet::PetController::dispatch_host_mouse_move(
+                &pet_controller,
+                position,
+                None,
+                false,
+                window,
+                cx,
+            );
         }
-        pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_move(cursor, win_size, cx);
-        });
     }
 
     #[cfg(feature = "plugin-pet")]
@@ -286,22 +269,14 @@ impl WebShellHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pet_controller) = self.pet_controller.as_ref() else {
-            return;
-        };
-        let (cursor, win_size) = {
-            let ctrl = pet_controller.read(cx);
-            if !ctrl.runtime.is_pointer_tracking() {
-                return;
-            }
-            (
-                ctrl.to_local_cursor(position),
-                ctrl.effective_window_size(window),
-            )
-        };
-        pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_up(cursor, win_size, cx);
-        });
+        if let Some(pet_controller) = self.pet_controller.clone() {
+            githunk_pet::PetController::dispatch_host_mouse_up(
+                &pet_controller,
+                position,
+                window,
+                cx,
+            );
+        }
     }
 }
 
@@ -386,8 +361,9 @@ pub fn launch_demo_workbench() {
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
                     #[cfg(feature = "plugin-review")]
-                    let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
-                        Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
+                    let review_store: Rc<
+                        dyn githunk_plugin_review_api::AsyncReviewStore,
+                    > = Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
                     let mut app = attach_web_plugins(
                         AppShell::new_with_services(
                             startup,
@@ -519,7 +495,8 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                             app.services.persistence = Rc::new(
                                                 githunk_plugin_remote_client::WebSocketAsyncPersistenceStore::new(
                                                     Rc::clone(&session.client),
-                                                    session.read_only,
+                                                    session.read_only
+                                                        || !session.workspaces_loaded_ok,
                                                 ),
                                             );
                                             app.set_terminal_executor(
@@ -532,40 +509,46 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                 cx,
                                             );
                                             if !session.read_only {
-                                                let client_settings = Rc::clone(&session.client);
-                                                app.platform_callbacks.on_save_settings_json =
-                                                    Some(Rc::new(move |json: String| {
-                                                        let client = Rc::clone(&client_settings);
-                                                        wasm_bindgen_futures::spawn_local(
-                                                            async move {
-                                                                if let Err(err) = client
-                                                                    .save_settings_json(json)
-                                                                    .await
-                                                                {
-                                                                    log::warn!(
-                                                                        "Could not save remote settings: {err}"
-                                                                    );
-                                                                }
-                                                            },
-                                                        );
-                                                    }));
-                                                let client_keymap = Rc::clone(&session.client);
-                                                app.platform_callbacks.on_save_keymap_json =
-                                                    Some(Rc::new(move |json: String| {
-                                                        let client = Rc::clone(&client_keymap);
-                                                        wasm_bindgen_futures::spawn_local(
-                                                            async move {
-                                                                if let Err(err) = client
-                                                                    .save_keymap_json(json)
-                                                                    .await
-                                                                {
-                                                                    log::warn!(
-                                                                        "Could not save remote keymap: {err}"
-                                                                    );
-                                                                }
-                                                            },
-                                                        );
-                                                    }));
+                                                if session.settings_loaded_ok {
+                                                    let client_settings =
+                                                        Rc::clone(&session.client);
+                                                    app.platform_callbacks.on_save_settings_json =
+                                                        Some(Rc::new(move |json: String| {
+                                                            let client =
+                                                                Rc::clone(&client_settings);
+                                                            wasm_bindgen_futures::spawn_local(
+                                                                async move {
+                                                                    if let Err(err) = client
+                                                                        .save_settings_json(json)
+                                                                        .await
+                                                                    {
+                                                                        log::warn!(
+                                                                            "Could not save remote settings: {err}"
+                                                                        );
+                                                                    }
+                                                                },
+                                                            );
+                                                        }));
+                                                }
+                                                if session.keymap_loaded_ok {
+                                                    let client_keymap = Rc::clone(&session.client);
+                                                    app.platform_callbacks.on_save_keymap_json =
+                                                        Some(Rc::new(move |json: String| {
+                                                            let client = Rc::clone(&client_keymap);
+                                                            wasm_bindgen_futures::spawn_local(
+                                                                async move {
+                                                                    if let Err(err) = client
+                                                                        .save_keymap_json(json)
+                                                                        .await
+                                                                    {
+                                                                        log::warn!(
+                                                                            "Could not save remote keymap: {err}"
+                                                                        );
+                                                                    }
+                                                                },
+                                                            );
+                                                        }));
+                                                }
                                             }
 
                                             if first_connect {
@@ -679,8 +662,11 @@ pub(crate) struct WebConnectedSession {
     client: Rc<githunk_plugin_remote_client::WebSocketRpcClient>,
     discovered_repos: Vec<githunk_core::RepoSummary>,
     settings_json: Option<String>,
+    settings_loaded_ok: bool,
     keymap_json: Option<String>,
+    keymap_loaded_ok: bool,
     workspaces_json: Option<String>,
+    workspaces_loaded_ok: bool,
     read_only: bool,
     protocol_version: u32,
 }
@@ -699,17 +685,48 @@ pub(crate) async fn connect_web_session(
         .handshake("githunk-web", auth_token)
         .await
         .map_err(|e| e.to_string())?;
-    let discovered_repos = client.discover_repos().await.unwrap_or_default();
-    let settings_json = client.load_settings_json().await.ok().flatten();
-    let keymap_json = client.load_keymap_json().await.ok().flatten();
-    let workspaces_json = client.load_workspaces_json().await.ok().flatten();
+    let discovered_repos = match client.discover_repos().await {
+        Ok(repos) => repos,
+        Err(err) => {
+            log::warn!("Could not discover remote repositories: {err}");
+            Vec::new()
+        }
+    };
+    let (settings_json, settings_loaded_ok) = match client.load_settings_json().await {
+        Ok(val) => (val, true),
+        Err(err) => {
+            log::warn!(
+                "Could not load remote settings; auto-save disabled for this session: {err}"
+            );
+            (None, false)
+        }
+    };
+    let (keymap_json, keymap_loaded_ok) = match client.load_keymap_json().await {
+        Ok(val) => (val, true),
+        Err(err) => {
+            log::warn!("Could not load remote keymap; auto-save disabled for this session: {err}");
+            (None, false)
+        }
+    };
+    let (workspaces_json, workspaces_loaded_ok) = match client.load_workspaces_json().await {
+        Ok(val) => (val, true),
+        Err(err) => {
+            log::warn!(
+                "Could not load remote workspaces; auto-save disabled for this session: {err}"
+            );
+            (None, false)
+        }
+    };
 
     Ok(WebConnectedSession {
         client,
         discovered_repos,
         settings_json,
+        settings_loaded_ok,
         keymap_json,
+        keymap_loaded_ok,
         workspaces_json,
+        workspaces_loaded_ok,
         read_only: caps.read_only,
         protocol_version: caps.protocol_version,
     })

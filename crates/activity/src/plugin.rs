@@ -1,16 +1,19 @@
 //! Microkernel [`WorkbenchPlugin`] adapter for the Activity statistics module.
 
+#[cfg(test)]
 use std::cell::RefCell;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
-    KeybindingSpec, PluginContext, PluginError, PluginManifest, ViewContribution, ViewSlot,
-    WorkbenchEvent, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
+    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, IntoElement as _, div};
+use gpui_kit::{App, IntoElement as _, Window, div};
 
 pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
 pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
@@ -25,10 +28,61 @@ impl CommandMarker for ActivityRefreshCommand {
     const ID: &'static str = "activity.refresh";
 }
 
+struct ActivityCommandProvider;
+
+impl CommandProvider for ActivityCommandProvider {
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        vec![
+            CommandSpec::for_marker::<ActivityOpenCommand>(
+                "Navigation",
+                "Open Activity Overview",
+                IconName::ChartPie,
+            )
+            .with_default_keybinding(
+                KeybindingSpec::new("cmd-shift-a", KeybindingContext::Global)
+                    .with_non_macos("ctrl-shift-a"),
+            )
+            .with_keywords(vec![
+                "activity".into(),
+                "stats".into(),
+                "insights".into(),
+                "统计".into(),
+            ]),
+            CommandSpec::for_marker::<ActivityRefreshCommand>(
+                "Navigation",
+                "Refresh Activity Statistics",
+                IconName::RefreshCw,
+            )
+            .with_keywords(vec![
+                "activity".into(),
+                "refresh".into(),
+                "刷新统计".into(),
+            ]),
+        ]
+    }
+
+    fn execute(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        match command_id {
+            ActivityOpenCommand::ID | ActivityRefreshCommand::ID => {
+                ctx.nav.open_activity(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Built-in [`WorkbenchPlugin`] for the Activity navigation page and commit
 /// cache invalidation listener.
 #[derive(Default)]
 pub struct ActivityPlugin {
+    #[cfg(test)]
     invalidated_repos: RefCell<Vec<PathBuf>>,
 }
 
@@ -39,6 +93,7 @@ impl ActivityPlugin {
         Self::default()
     }
 
+    #[cfg(test)]
     pub fn take_invalidated_repos(&self) -> Vec<PathBuf> {
         std::mem::take(&mut *self.invalidated_repos.borrow_mut())
     }
@@ -73,74 +128,56 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        registrar.register_view(ViewContribution {
-            id: ACTIVITY_ALL_REPOS_VIEW_ID,
-            plugin_id: Self::ID,
-            slot: ViewSlot::NavigationPage,
-            title: rust_i18n::t!("activity.nav.all_repos").into_owned(),
-            icon: IconName::FolderGit2,
-            order: 10,
-            render: Rc::new(|_, _, _| div().into_any_element()),
-            is_visible: None,
-        });
-        registrar.register_view(ViewContribution {
-            id: ACTIVITY_AUTHOR_VIEW_ID,
-            plugin_id: Self::ID,
-            slot: ViewSlot::NavigationPage,
-            title: rust_i18n::t!("activity.nav.author").into_owned(),
-            icon: IconName::Users,
-            order: 20,
-            render: Rc::new(|_, _, _| div().into_any_element()),
-            is_visible: None,
-        });
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ActivityOpenCommand>(
-                "Navigation",
-                "Open Activity Overview",
-                IconName::ChartPie,
+        registrar.register_view(
+            ViewContribution::new(
+                ACTIVITY_ALL_REPOS_VIEW_ID,
+                ViewSlot::NavigationPage,
+                rust_i18n::t!("activity.nav.all_repos").into_owned(),
+                IconName::FolderGit2,
+                Rc::new(|_, _, _| div().into_any_element()),
+            )
+            .with_localized_title(LocalizedText::bilingual("Repositories", "仓库"))
+            .with_order(10),
+        );
+        registrar.register_view(
+            ViewContribution::new(
+                ACTIVITY_AUTHOR_VIEW_ID,
+                ViewSlot::NavigationPage,
+                rust_i18n::t!("activity.nav.author").into_owned(),
+                IconName::Users,
+                Rc::new(|_, _, _| div().into_any_element()),
+            )
+            .with_localized_title(LocalizedText::bilingual("Author", "按作者"))
+            .with_order(20),
+        );
+        registrar.register_command_provider(Rc::new(ActivityCommandProvider));
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<ActivityOpenCommand>(
+                LocalizedText::bilingual("Navigation", "导航"),
+                LocalizedText::bilingual("Open Activity Overview", "打开活动统计"),
             )
             .with_default_keybinding(
                 KeybindingSpec::new("cmd-shift-a", KeybindingContext::Global)
                     .with_non_macos("ctrl-shift-a"),
-            )
-            .with_keywords(vec![
-                "activity".into(),
-                "stats".into(),
-                "insights".into(),
-                "统计".into(),
-            ]),
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.open_activity(cx);
-            }),
-        );
-        registrar.register_command_with_handler(
-            CommandSpec::for_marker::<ActivityRefreshCommand>(
-                "Navigation",
-                "Refresh Activity Statistics",
-                IconName::RefreshCw,
-            )
-            .with_keywords(vec![
-                "activity".into(),
-                "refresh".into(),
-                "刷新统计".into(),
-            ]),
-            Rc::new(|ctx, _window, cx| {
-                ctx.nav.open_activity(cx);
-            }),
+            ),
         );
         Ok(())
     }
 
     fn on_deactivate(&self, _cx: &mut App) {
+        #[cfg(test)]
         self.invalidated_repos.borrow_mut().clear();
     }
 
     fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+        #[cfg(test)]
         if let WorkbenchEvent::Committed { worktree_path, .. } = event {
             self.invalidated_repos
                 .borrow_mut()
                 .push(worktree_path.clone());
         }
+        #[cfg(not(test))]
+        let _ = event;
     }
 }
 

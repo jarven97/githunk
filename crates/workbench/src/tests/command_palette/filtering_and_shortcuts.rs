@@ -3,6 +3,7 @@ use super::*;
 
 #[test]
 fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
@@ -93,6 +94,7 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
 
 #[test]
 fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("zh-CN");
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
@@ -115,6 +117,7 @@ fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
 #[test]
 fn command_palette_opens_filters_and_executes_action_via_keyboard() {
     with_test_context("command_palette_keyboard_flow", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -168,6 +171,7 @@ fn command_palette_opens_filters_and_executes_action_via_keyboard() {
 #[test]
 fn command_palette_escape_clears_query_then_closes_dialog() {
     with_test_context("command_palette_escape_flow", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -212,6 +216,7 @@ fn command_palette_escape_clears_query_then_closes_dialog() {
 #[test]
 fn embedded_command_palette_escape_clears_query_then_closes_inside_shell() {
     with_test_context("embedded_command_palette_escape_flow", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -304,6 +309,7 @@ fn injected_host_callbacks_isolate_theme_and_locale_from_native_globals() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     with_test_context("injected_host_callbacks_isolation", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -361,6 +367,7 @@ fn injected_host_callbacks_isolate_theme_and_locale_from_native_globals() {
 #[test]
 fn command_palette_toggles_inspector_panel() {
     with_test_context("command_palette_toggle_inspector", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -403,6 +410,7 @@ fn command_palette_toggles_inspector_panel() {
 #[test]
 fn pet_workflow_signals_throttle_and_preserve_focus() {
     with_test_context("pet_workflow_signals_throttle_focus", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -447,7 +455,9 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
                 app.trigger_terminal_command_alert(cx);
             });
         });
-        let first_alert_at = with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_command_alert);
+        let first_alert_at = with_app(cx, |cx| {
+            app.read(cx).bottom_panel.last_terminal_command_alert
+        });
         assert!(first_alert_at.is_some());
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
 
@@ -457,7 +467,9 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
                 app.trigger_terminal_command_alert(cx);
             });
         });
-        let second_alert_at = with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_command_alert);
+        let second_alert_at = with_app(cx, |cx| {
+            app.read(cx).bottom_panel.last_terminal_command_alert
+        });
         assert_eq!(second_alert_at, first_alert_at);
 
         // Suppressed when terminal panel is visible and focused.
@@ -472,7 +484,11 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
             });
         });
         assert!(
-            with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_command_alert).is_none(),
+            with_app(cx, |cx| app
+                .read(cx)
+                .bottom_panel
+                .last_terminal_command_alert)
+            .is_none(),
             "terminal alert must be suppressed while terminal is visible and focused"
         );
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
@@ -557,6 +573,7 @@ fn command_palette_execute_open_workspace_file_opens_file_preview(
 
 #[test]
 fn command_palette_keeps_recent_repositories_without_switch_tab_entries() {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
@@ -572,6 +589,7 @@ fn command_palette_keeps_recent_repositories_without_switch_tab_entries() {
 
 #[test]
 fn command_palette_filters_large_workspace_files_accurately() {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let mut snapshot = sample_snapshot();
     let mut files = Vec::with_capacity(20_001);
@@ -604,6 +622,7 @@ fn command_palette_filters_large_workspace_files_accurately() {
 
 #[test]
 fn command_palette_removes_branch_and_file_display_caps() {
+    let _locale_guard = crate::lock_locale_for_test();
     rust_i18n::set_locale("en");
     let mut snapshot = sample_snapshot();
     let repo = snapshot.repo.as_mut().unwrap();
@@ -630,6 +649,7 @@ fn command_palette_removes_branch_and_file_display_caps() {
 #[test]
 fn command_palette_ctrl_p_opens_file_search_and_switches_modes() {
     with_test_context("command_palette_file_mode_switch", |cx| {
+        let _locale_guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         let repo = test_repo();
         let (app, cx) = mount_repo_with_root(cx, &repo);

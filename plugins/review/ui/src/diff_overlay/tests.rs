@@ -90,10 +90,7 @@ fn gutter_marker_classification_anchors_start_lines_and_connects_continuations()
     );
 
     // 3. Overlapping multi-line annotations (L10..=L15 and L12..=L14).
-    let overlap = vec![
-        make_item("a", 10, 15, false),
-        make_item("b", 12, 14, false),
-    ];
+    let overlap = vec![make_item("a", 10, 15, false), make_item("b", 12, 14, false)];
     let (_, overlap_groups) = build_diff_gutter_markers(&overlap, true, None);
     assert_eq!(
         classify_diff_gutter_marker(&pos(10), &overlap_groups[&pos(10)], None),

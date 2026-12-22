@@ -31,7 +31,6 @@ pub enum CloseTarget {
     QuitApp,
 }
 
-
 impl AppShell {
     pub(crate) fn review_repo_id_for_tab(&self, tab: &Entity<RepoTab>, cx: &App) -> String {
         let tab_ref = tab.read(cx);
@@ -226,12 +225,7 @@ impl AppShell {
         self.inspect_close_guard_for_tabs(&all_indices, true, cx)
     }
 
-    pub fn request_close_tab(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn request_close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.request_close_target(CloseTarget::SingleTab(index), window, cx);
     }
 
@@ -353,8 +347,7 @@ impl AppShell {
         }
 
         if cfg!(any(test, feature = "test-support")) {
-            let findings =
-                self.inspect_close_guard_for_tabs(&closing_indices, is_app_wide, cx);
+            let findings = self.inspect_close_guard_for_tabs(&closing_indices, is_app_wide, cx);
             if !findings.has_blockers() {
                 self.execute_close_target(target, window, cx);
             } else {
@@ -365,7 +358,8 @@ impl AppShell {
         }
 
         let shell_pids = self.terminal_shell_pids_for_tabs(&closing_indices, is_app_wide, cx);
-        let plugin_blockers = self.plugin_close_blockers_for_tabs(&closing_indices, is_app_wide, cx);
+        let plugin_blockers =
+            self.plugin_close_blockers_for_tabs(&closing_indices, is_app_wide, cx);
 
         if shell_pids.is_empty() {
             let findings = CloseGuardFindings {
@@ -381,13 +375,7 @@ impl AppShell {
             return;
         }
 
-        self.spawn_async_close_guard_check(
-            target,
-            shell_pids,
-            plugin_blockers,
-            window,
-            cx,
-        );
+        self.spawn_async_close_guard_check(target, shell_pids, plugin_blockers, window, cx);
     }
 
     fn spawn_async_close_guard_check(
@@ -524,9 +512,7 @@ impl AppShell {
             if is_zh {
                 lines.push(format!("• 有 {count} 个终端任务正在运行：{cmds}"));
             } else {
-                lines.push(format!(
-                    "• {count} terminal task(s) still running: {cmds}"
-                ));
+                lines.push(format!("• {count} terminal task(s) still running: {cmds}"));
             }
         }
         for blocker in &findings.plugin_blockers {

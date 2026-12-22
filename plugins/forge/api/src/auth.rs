@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fmt;
 
-#[cfg(not(target_family = "wasm"))]
 use crate::ForgeError;
 
 /// OAuth token pair returned by Device Flow or Authorization Code + PKCE.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthTokenSet {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -13,6 +13,21 @@ pub struct OAuthTokenSet {
     pub scope: Option<String>,
     /// Unix epoch seconds when `access_token` expires, if known.
     pub expires_at_unix: Option<i64>,
+}
+
+impl fmt::Debug for OAuthTokenSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokenSet")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("token_type", &self.token_type)
+            .field("scope", &self.scope)
+            .field("expires_at_unix", &self.expires_at_unix)
+            .finish()
+    }
 }
 
 impl OAuthTokenSet {
@@ -42,13 +57,25 @@ pub enum ForgeAuthMethod {
 }
 
 /// Response from initiating an OAuth 2.0 Device Flow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCodeChallenge {
     pub device_code: String,
     pub user_code: String,
     pub verification_uri: String,
     pub expires_in_secs: u64,
     pub interval_secs: u64,
+}
+
+impl fmt::Debug for DeviceCodeChallenge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceCodeChallenge")
+            .field("device_code", &"<redacted>")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in_secs", &self.expires_in_secs)
+            .field("interval_secs", &self.interval_secs)
+            .finish()
+    }
 }
 
 /// Single poll outcome during OAuth 2.0 Device Flow.
@@ -62,19 +89,34 @@ pub enum DevicePollOutcome {
 }
 
 /// PKCE S256 verifier, challenge, and CSRF state generated purely on the client.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PkceChallenge {
     pub verifier: String,
     pub challenge: String,
     pub state: String,
 }
 
+impl fmt::Debug for PkceChallenge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PkceChallenge")
+            .field("verifier", &"<redacted>")
+            .field("challenge", &self.challenge)
+            .field("state", &"<redacted>")
+            .finish()
+    }
+}
+
 impl PkceChallenge {
+    /// Generates a fresh PKCE S256 challenge and CSRF state token using the OS/browser CSPRNG.
+    pub fn try_generate() -> Result<Self, ForgeError> {
+        let verifier = generate_urlsafe_entropy(48)?;
+        let state = generate_urlsafe_entropy(24)?;
+        Ok(Self::from_verifier_and_state(verifier, state))
+    }
+
     /// Generates a fresh PKCE S256 challenge and CSRF state token.
     pub fn generate() -> Self {
-        let verifier = generate_urlsafe_entropy(48);
-        let state = generate_urlsafe_entropy(24);
-        Self::from_verifier_and_state(verifier, state)
+        Self::try_generate().expect("CSPRNG unavailable for OAuth PKCE entropy")
     }
 
     pub fn from_verifier_and_state(verifier: String, state: String) -> Self {
@@ -124,22 +166,33 @@ pub fn secret_key_for_account(provider_id: &str, host: &str, account_id: &str) -
     )
 }
 
-fn generate_urlsafe_entropy(num_bytes: usize) -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher as _, Hasher as _};
+#[cfg(not(target_family = "wasm"))]
+fn generate_urlsafe_entropy(num_bytes: usize) -> Result<String, ForgeError> {
+    let mut raw = vec![0u8; num_bytes];
+    getrandom::fill(&mut raw)
+        .map_err(|e| ForgeError::Network(format!("OS CSPRNG unavailable for OAuth PKCE: {e}")))?;
+    Ok(base64_url_nopad(&raw))
+}
 
-    let mut raw = Vec::with_capacity(num_bytes);
-    let mut counter: u64 = 0;
-    while raw.len() < num_bytes {
-        let state = RandomState::new();
-        let mut hasher = state.build_hasher();
-        hasher.write_u64(counter);
-        counter = counter.wrapping_add(1);
-        let word = hasher.finish().to_le_bytes();
-        let remain = num_bytes - raw.len();
-        raw.extend_from_slice(&word[..remain.min(8)]);
+#[cfg(target_family = "wasm")]
+fn generate_urlsafe_entropy(num_bytes: usize) -> Result<String, ForgeError> {
+    use js_sys::{Function, Reflect, Uint8Array};
+
+    let global = js_sys::global();
+    let crypto = Reflect::get(&global, &"crypto".into())
+        .map_err(|_| ForgeError::Network("browser crypto.getRandomValues unavailable".into()))?;
+    let get_random_values = Reflect::get(&crypto, &"getRandomValues".into())
+        .map_err(|_| ForgeError::Network("browser crypto.getRandomValues unavailable".into()))?;
+    if !get_random_values.is_function() {
+        return Err(ForgeError::Network(
+            "browser crypto.getRandomValues not callable".into(),
+        ));
     }
-    base64_url_nopad(&raw)
+    let func: Function = get_random_values.into();
+    let buf = Uint8Array::new_with_length(num_bytes as u32);
+    func.call1(&crypto, &buf)
+        .map_err(|_| ForgeError::Network("browser crypto.getRandomValues failed".into()))?;
+    Ok(base64_url_nopad(&buf.to_vec()))
 }
 
 fn base64_url_nopad(bytes: &[u8]) -> String {
@@ -317,17 +370,17 @@ fn parse_oauth_callback_request(
         }
     }
 
-    if let Some(err) = oauth_error {
-        (
-            "HTTP/1.1 400 Bad Request",
-            "<html><body><h3>Authorization cancelled</h3><p>You can close this tab and return to GitHunk.</p></body></html>",
-            Err(ForgeError::Unauthenticated(format!("OAuth denied: {err}"))),
-        )
-    } else if state.as_deref() != Some(expected_state) {
+    if state.as_deref() != Some(expected_state) {
         (
             "HTTP/1.1 400 Bad Request",
             "<html><body><h3>Invalid OAuth state</h3><p>Please retry sign-in from GitHunk.</p></body></html>",
             Err(ForgeError::Protocol("OAuth state mismatch".into())),
+        )
+    } else if let Some(err) = oauth_error {
+        (
+            "HTTP/1.1 400 Bad Request",
+            "<html><body><h3>Authorization cancelled</h3><p>You can close this tab and return to GitHunk.</p></body></html>",
+            Err(ForgeError::Unauthenticated(format!("OAuth denied: {err}"))),
         )
     } else if let Some(auth_code) = code.filter(|c| !c.is_empty()) {
         (
@@ -344,30 +397,33 @@ fn parse_oauth_callback_request(
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn percent_decode(input: &str) -> String {
+pub(crate) fn percent_decode_strict(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (from_hex(bytes[i + 1]), from_hex(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
-                i += 3;
-                continue;
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
             }
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
+            let hi = from_hex(bytes[i + 1])?;
+            let lo = from_hex(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
             i += 1;
-            continue;
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).ok()
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn percent_decode(input: &str) -> String {
+    let normalized = input.replace('+', " ");
+    percent_decode_strict(&normalized).unwrap_or(normalized)
+}
+
 fn from_hex(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),

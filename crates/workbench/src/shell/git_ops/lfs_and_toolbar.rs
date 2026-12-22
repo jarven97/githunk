@@ -439,8 +439,8 @@ impl AppShell {
             None
         };
         githunk_logger::oplog::repo_action(&worktree, "git-op", &log_detail);
-        let app = cx.entity();
-        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
+        let app = cx.weak_entity();
+        spawn_log_refresh_while_busy(id, generation, cx.weak_entity(), cx);
         cx.spawn(async move |_, cx| {
             let result = operation(Rc::clone(&bundle), context.clone()).await;
             let post_head = if result.is_ok() && needs_post_head {
@@ -448,7 +448,7 @@ impl AppShell {
             } else {
                 None
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -495,9 +495,15 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push)) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::PushSuccess, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::PushSuccess,
+                            cx,
+                        );
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pull)) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::PullUpdated, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::PullUpdated,
+                            cx,
+                        );
                     } else if matches!(
                         toolbar_op,
                         Some(
@@ -507,39 +513,63 @@ impl AppShell {
                                 | state::ActiveToolbarOperation::AbortRevert
                         )
                     ) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationAborted, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::OperationAborted,
+                            cx,
+                        );
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueMerge)
                     ) || log_detail.starts_with("merge")
                     {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::MergeSuccess, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::MergeSuccess,
+                            cx,
+                        );
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueCherryPick)
                     ) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::CherryPickSuccess, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::CherryPickSuccess,
+                            cx,
+                        );
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueRevert)
                     ) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RevertSuccess, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::RevertSuccess,
+                            cx,
+                        );
                     } else if log_detail.starts_with("checkout") {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::BranchSwitched, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::BranchSwitched,
+                            cx,
+                        );
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Stash))
                         || log_detail.starts_with("stash push")
                     {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::StashSaved,
+                            cx,
+                        );
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pop))
                         || log_detail.starts_with("stash pop")
                         || log_detail.starts_with("stash apply")
                     {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashPopped, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::StashPopped,
+                            cx,
+                        );
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::SaveResolved)
                     ) {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::ConflictResolved, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::ConflictResolved,
+                            cx,
+                        );
                     }
                     if matches!(
                         toolbar_op,
@@ -556,9 +586,15 @@ impl AppShell {
                     if let Err(error) = &result {
                         let lower = error.to_string().to_lowercase();
                         if lower.contains("conflict") || lower.contains("冲突") {
-                            app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
+                            app.emit_git_operation_event(
+                                githunk_plugin_api::GitOperationKind::MergeConflict,
+                                cx,
+                            );
                         } else {
-                            app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
+                            app.emit_git_operation_event(
+                                githunk_plugin_api::GitOperationKind::OperationFailed,
+                                cx,
+                            );
                         }
                         if log_detail == "push"
                             && githunk_core::is_push_rejected_non_fast_forward_stderr(
@@ -713,8 +749,8 @@ impl AppShell {
         let op_name = if is_undo { "undo" } else { "redo" };
         let log_detail = format!("{op_name} {}", entry.label);
         githunk_logger::oplog::repo_action(&worktree, op_name, &log_detail);
-        let app = cx.entity();
-        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
+        let app = cx.weak_entity();
+        spawn_log_refresh_while_busy(id, generation, cx.weak_entity(), cx);
         let action = entry.action.clone();
         let expected_head = is_undo
             .then(|| entry.expected_head_for_undo().map(str::to_owned))
@@ -729,7 +765,7 @@ impl AppShell {
             } else {
                 execute_undo_action(&bundle, &context, &action, is_undo).await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

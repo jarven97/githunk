@@ -4,8 +4,8 @@ use crate::heatmap::{
     HeatmapSelect, HeatmapUp, render_heatmap_hover_popover, render_heatmap_legend,
 };
 use crate::model::{ActivityDimension, AggregatedActivity};
-use githunk_plugin_review_api::{MonthlyReportCallbacks, MonthlyReportProps};
 use crate::scanner::ScanPhase;
+use githunk_plugin_review_api::{MonthlyReportCallbacks, MonthlyReportProps};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
@@ -151,8 +151,7 @@ impl ActivityView {
                                     let Some(store) = (v.host.ledger_store)(cx) else {
                                         return false;
                                     };
-                                    let ok =
-                                        store.delete_record(&id, created_at).unwrap_or(false);
+                                    let ok = store.delete_record(&id, created_at).unwrap_or(false);
                                     if ok {
                                         v.monthly_reviews.retain(|r| r.id != id);
                                         v.recompute_aggregation_async(false, false, cx);
@@ -201,10 +200,7 @@ impl ActivityView {
                     on_notify_toast: on_toast,
                     resolve_review_repo_name: Rc::clone(&self.host.resolve_review_repo_name),
                     format_review_markdown: Rc::clone(&self.host.format_review_markdown),
-                    format_review_markdown_async: self
-                        .host
-                        .format_review_markdown_async
-                        .clone(),
+                    format_review_markdown_async: self.host.format_review_markdown_async.clone(),
                 },
                 window,
                 cx,

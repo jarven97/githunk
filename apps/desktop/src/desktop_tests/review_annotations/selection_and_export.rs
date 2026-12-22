@@ -271,7 +271,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             let (first_id, first_created_at, record, bundle) = with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
+                let store =
+                    githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
                 let record = records[0].clone();
@@ -357,7 +358,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
+                let store =
+                    githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(
                     records.len(),
@@ -484,7 +486,9 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
                 let comments = svc.active_draft_comments(cx);
                 assert_eq!(comments[0].snippet_count(), 1);
                 svc.close_popover(cx);
-                let layer = svc.build_diff_overlay(window, cx).expect("review diff overlay");
+                let layer = svc
+                    .build_diff_overlay(window, cx)
+                    .expect("review diff overlay");
                 let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
                 assert_eq!(lines, vec![1, 2]);
             });
@@ -526,17 +530,19 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
                 })
             });
 
-            let (templates, active_id, report_tpl, comment_tpl, preview) = cx.update(|window, cx| {
-                editor.update(cx, |ed, cx| {
-                    ed.create_new_template(window, cx);
-                    ed.insert_variable("{{repo}}", window, cx);
-                    ed.duplicate_active_template(window, cx);
-                    ed.delete_active_template(window, cx);
+            let (templates, active_id, report_tpl, comment_tpl, preview) =
+                cx.update(|window, cx| {
+                    editor.update(cx, |ed, cx| {
+                        ed.create_new_template(window, cx);
+                        ed.insert_variable("{{repo}}", window, cx);
+                        ed.duplicate_active_template(window, cx);
+                        ed.delete_active_template(window, cx);
+                    });
+                    let preview = editor.read(cx).live_preview_markdown(cx);
+                    let (templates, active_id, report_tpl, comment_tpl) =
+                        editor.read(cx).snapshot(cx);
+                    (templates, active_id, report_tpl, comment_tpl, preview)
                 });
-                let preview = editor.read(cx).live_preview_markdown(cx);
-                let (templates, active_id, report_tpl, comment_tpl) = editor.read(cx).snapshot(cx);
-                (templates, active_id, report_tpl, comment_tpl, preview)
-            });
 
             assert_eq!(templates.len(), 2);
             assert!(
@@ -584,7 +590,10 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
                         opts.preset,
                         githunk_plugin_review_api::MarkdownTemplatePreset::Custom
                     );
-                    assert_eq!(opts.custom_report_template.as_deref(), Some(report_tpl.as_str()));
+                    assert_eq!(
+                        opts.custom_report_template.as_deref(),
+                        Some(report_tpl.as_str())
+                    );
                     assert_eq!(
                         opts.custom_comment_template.as_deref(),
                         Some(comment_tpl.as_str())

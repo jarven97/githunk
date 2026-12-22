@@ -279,6 +279,14 @@ impl ExpandedRefStack {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HoveredSubjectLink {
+    pub(crate) commit_index: usize,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) label: String,
+    pub(crate) url: String,
+}
+
 pub struct CommitGraphBodyView {
     pub(super) host: Option<CommitGraphBodyHost>,
     pub(super) tab: Option<Entity<RepoTab>>,
@@ -286,6 +294,7 @@ pub struct CommitGraphBodyView {
     pub(super) scroll_handle: ScrollHandle,
     pub(super) horizontal_scroll: ScrollHandle,
     pub(super) hover: CommitGraphHover,
+    pub(super) hovered_subject_link: Option<HoveredSubjectLink>,
     pub(super) tooltip_pending_target: Option<CommitGraphTooltipTarget>,
     pub(super) tooltip_visible_target: Option<CommitGraphTooltipTarget>,
     pub(super) tooltip_popup_hovered: bool,
@@ -315,6 +324,7 @@ impl CommitGraphBodyView {
             scroll_handle,
             horizontal_scroll,
             hover: CommitGraphHover::default(),
+            hovered_subject_link: None,
             tooltip_pending_target: None,
             tooltip_visible_target: None,
             tooltip_popup_hovered: false,
@@ -430,6 +440,7 @@ impl CommitGraphBodyView {
         self.tab = None;
         self.state = None;
         self.hover = CommitGraphHover::default();
+        self.hovered_subject_link = None;
         self.clear_tooltip_state();
         self.expanded_ref_stack = None;
         self.ref_stack_menu_open = false;
@@ -543,6 +554,60 @@ impl CommitGraphBodyView {
         self.expanded_ref_stack = Some(next);
         changed
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn update_hovered_subject_link(
+        &mut self,
+        position: Option<Point<Pixels>>,
+        commits: &githunk_core::CommitHistory,
+        wip_offset: usize,
+        viewport: Bounds<Pixels>,
+        offset_y: f32,
+        row_height: Pixels,
+        visible_columns: &[CommitGraphColumn],
+        column_widths: [f32; 6],
+    ) -> bool {
+        let can_open = self
+            .host
+            .as_ref()
+            .is_some_and(|host| host.on_open_url.is_some());
+        let next = if can_open {
+            position.and_then(|pos| {
+                let desc_left = column_text_left_for(
+                    viewport,
+                    visible_columns,
+                    column_widths,
+                    CommitGraphColumn::Description,
+                )?;
+                let x_in_col = pos.x - desc_left;
+                if x_in_col < px(0.0) {
+                    return None;
+                }
+                let visual_index = commit_at_position(
+                    pos,
+                    viewport,
+                    offset_y,
+                    row_height,
+                    commits.commits.len() + wip_offset,
+                )?;
+                let commit_index = visual_index.checked_sub(wip_offset)?;
+                let span = self.text_cache.subject_link_at_x(commit_index, x_in_col)?;
+                Some(HoveredSubjectLink {
+                    commit_index,
+                    range: span.range,
+                    label: span.label,
+                    url: span.url,
+                })
+            })
+        } else {
+            None
+        };
+        if self.hovered_subject_link == next {
+            return false;
+        }
+        self.hovered_subject_link = next;
+        true
+    }
 }
 
 pub(super) fn snapped_row_height(window: &gpui_kit::Window) -> Pixels {
@@ -612,6 +677,7 @@ pub(super) fn sync_body(
         });
         if context_changed {
             view.hover = CommitGraphHover::default();
+            view.hovered_subject_link = None;
             view.clear_tooltip_state();
             view.expanded_ref_stack = None;
             view.ref_stack_menu_open = false;

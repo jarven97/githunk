@@ -223,8 +223,8 @@ impl AppShell {
             format!("worktree remove {}", path.display())
         };
         githunk_logger::oplog::repo_action(&worktree, "git-op", &log_detail);
-        let app = cx.entity();
-        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
+        let app = cx.weak_entity();
+        spawn_log_refresh_while_busy(id, generation, cx.weak_entity(), cx);
         let op_path = path.clone();
         cx.spawn(async move |_, cx| {
             let result = if force {
@@ -232,7 +232,7 @@ impl AppShell {
             } else {
                 bundle.write.remove_worktree(context, op_path).await
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -289,7 +289,10 @@ impl AppShell {
                         });
                     }
                     Some(Err(None)) => {
-                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::OperationFailed,
+                            cx,
+                        );
                         app.refresh_tab_after_failure(current, cx);
                     }
                     None => {}
@@ -479,10 +482,10 @@ impl AppShell {
         };
         let started = Instant::now();
         githunk_logger::oplog::repo_action(&worktree, "remote-op", &log_detail);
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = operation(bundle, context).await;
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

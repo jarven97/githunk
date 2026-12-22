@@ -177,10 +177,21 @@ pub(crate) fn try_forward_request_to_unix_socket(
     socket_path: &Path,
     request: &IpcRequest,
 ) -> Option<IpcResponse> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
     use std::os::unix::net::UnixStream;
 
-    if let Some(parent) = socket_path.parent()
-        && verify_ipc_dir_owner(parent).is_err()
+    if let Some(parent) = socket_path.parent() {
+        let dir_meta = verify_ipc_dir_owner(parent).ok()?;
+        if (dir_meta.mode() & 0o077) != 0 {
+            return None;
+        }
+    }
+
+    let sock_meta = std::fs::symlink_metadata(socket_path).ok()?;
+    if !sock_meta.file_type().is_socket()
+        || sock_meta.file_type().is_symlink()
+        || sock_meta.uid() != rustix::process::getuid().as_raw()
+        || (sock_meta.mode() & 0o077) != 0
     {
         return None;
     }
@@ -242,7 +253,16 @@ pub(crate) fn start_unix_ipc_server(
             return None;
         }
     };
-    let _ = std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600));
+    if let Err(error) =
+        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))
+    {
+        log::warn!(
+            "failed to restrict permissions on single-instance IPC socket {}: {error}",
+            socket_path.display()
+        );
+        let _ = std::fs::remove_file(&socket_path);
+        return None;
+    }
 
     let spawn_result = std::thread::Builder::new()
         .name("githunk-ipc".to_owned())
@@ -345,7 +365,13 @@ pub(crate) fn start_ipc_server(
         token: token.clone(),
     })
     .ok()?;
-    std::fs::write(&endpoint_path, payload).ok()?;
+    if let Err(error) = std::fs::write(&endpoint_path, payload) {
+        log::warn!(
+            "failed to write Windows IPC endpoint {}: {error}",
+            endpoint_path.display()
+        );
+        return None;
+    }
 
     let spawn_result = std::thread::Builder::new()
         .name("githunk-ipc".to_owned())

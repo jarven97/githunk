@@ -110,7 +110,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         active_repo: None,
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -150,7 +150,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         }),
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };
@@ -292,9 +292,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     let repo_initial = active_repo.clone();
     let host_initial = Arc::clone(&host);
     cx.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            v.sync(repo_initial, host_initial, window, cx)
-        });
+        view.update(cx, |v, cx| v.sync(repo_initial, host_initial, window, cx));
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -311,7 +309,9 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
         "rate-limited unauthenticated sidebar must render the connect banner button"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-42").is_none()),
+        cx.update(|window, _| window
+            .try_find("forge-sidebar-issue-issue-card-42")
+            .is_none()),
         "no issue row should render before auth"
     );
 
@@ -354,7 +354,9 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
         "rate-limit banner must disappear after authentication"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-42").is_some()),
+        cx.update(|window, _| window
+            .try_find("forge-sidebar-issue-issue-card-42")
+            .is_some()),
         "authenticated sidebar must auto-refresh and render Issue #42"
     );
 }
@@ -582,9 +584,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     let view = built_view.expect("ForgeSidebarPanelView mounted");
 
     cx.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            v.sync(active_repo, host, window, cx)
-        });
+        view.update(cx, |v, cx| v.sync(active_repo, host, window, cx));
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -612,7 +612,9 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         "404 quick-switch button for @work must render"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-99").is_none()),
+        cx.update(|window, _| window
+            .try_find("forge-sidebar-issue-issue-card-99")
+            .is_none()),
         "private issue #99 should not load under @personal"
     );
 
@@ -631,7 +633,9 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     });
 
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-99").is_some()),
+        cx.update(|window, _| window
+            .try_find("forge-sidebar-issue-issue-card-99")
+            .is_some()),
         "switching to @work must reload and display private issue #99"
     );
     let persisted = load_forge_config(&settings);
@@ -659,7 +663,7 @@ fn forge_commands_are_localized_in_zh_cn_and_en() {
         active_repo: None,
         host: &host,
         router: &router,
-        services: &services,
+        services: services.read_view(),
         settings: settings.read_view(ForgePlugin::ID),
         menu_context: Default::default(),
     };

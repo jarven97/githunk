@@ -391,9 +391,18 @@ impl AppHost for DesktopAppHost {
             let target = path.parent().unwrap_or(path);
             std::process::Command::new("xdg-open").arg(target).spawn()
         };
-        spawn_result
-            .map(|_| ())
-            .map_err(|err| PlatformError::Failed(err.to_string()))
+        if let Ok(mut child) = spawn_result {
+            let _ = std::thread::Builder::new()
+                .name("githunk-reap-open".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+            Ok(())
+        } else {
+            spawn_result
+                .map(|_| ())
+                .map_err(|err| PlatformError::Failed(err.to_string()))
+        }
     }
 
     fn open_path_default(&self, path: &Path) -> Result<(), PlatformError> {
@@ -409,9 +418,18 @@ impl AppHost for DesktopAppHost {
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let spawn_result = std::process::Command::new("xdg-open").arg(path).spawn();
-        spawn_result
-            .map(|_| ())
-            .map_err(|err| PlatformError::Failed(err.to_string()))
+        if let Ok(mut child) = spawn_result {
+            let _ = std::thread::Builder::new()
+                .name("githunk-reap-open".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+            Ok(())
+        } else {
+            spawn_result
+                .map(|_| ())
+                .map_err(|err| PlatformError::Failed(err.to_string()))
+        }
     }
 
     fn open_in_external_app(&self, app_id: Option<&str>, path: &Path) -> Result<(), PlatformError> {
@@ -487,10 +505,14 @@ impl AppHost for DesktopAppHost {
         } else {
             githunk_external_apps::resolve_selected_app_nonblocking(preferred_id)
         };
-        let installed = githunk_external_apps::installed_apps()
-            .iter()
-            .map(to_descriptor)
-            .collect();
+        let installed = if allow_blocking {
+            githunk_external_apps::installed_apps()
+        } else {
+            githunk_external_apps::try_installed_apps().unwrap_or(&[])
+        }
+        .iter()
+        .map(to_descriptor)
+        .collect();
         ExternalAppsSnapshot {
             selected: Some(to_descriptor(&selected)),
             installed,
@@ -543,107 +565,30 @@ impl AppHost for DesktopAppHost {
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let spawn_result = std::process::Command::new("xdg-open").arg(safe_url).spawn();
-        spawn_result
-            .map(|_| ())
-            .map_err(|err| PlatformError::Failed(err.to_string()))
+        if let Ok(mut child) = spawn_result {
+            let _ = std::thread::Builder::new()
+                .name("githunk-reap-open".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+            Ok(())
+        } else {
+            spawn_result
+                .map(|_| ())
+                .map_err(|err| PlatformError::Failed(err.to_string()))
+        }
     }
 
     fn get_secret(&self, key: &str) -> Result<Option<String>, PlatformError> {
-        #[cfg(target_os = "macos")]
-        {
-            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
-            let output = std::process::Command::new("/usr/bin/security")
-                .args([
-                    "find-generic-password",
-                    "-s",
-                    KEYCHAIN_SERVICE,
-                    "-a",
-                    key,
-                    "-w",
-                ])
-                .output()
-                .map_err(|err| PlatformError::Failed(err.to_string()))?;
-            if output.status.success() {
-                let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                Ok((!value.is_empty()).then_some(value))
-            } else {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if stderr.contains("could not be found") || output.status.code() == Some(44) {
-                    Ok(None)
-                } else {
-                    Err(PlatformError::Failed(stderr.trim().to_owned()))
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = key;
-            Err(PlatformError::Unsupported)
-        }
+        crate::secrets::get_secret(key)
     }
 
     fn set_secret(&self, key: &str, value: &str) -> Result<(), PlatformError> {
-        #[cfg(target_os = "macos")]
-        {
-            use std::io::Write as _;
-            use std::process::Stdio;
-
-            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
-            let stdin_script = format_security_add_password_stdin(KEYCHAIN_SERVICE, key, value)?;
-            let mut child = std::process::Command::new("/usr/bin/security")
-                .arg("-i")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|err| PlatformError::Failed(err.to_string()))?;
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin
-                    .write_all(stdin_script.as_bytes())
-                    .map_err(|err| PlatformError::Failed(err.to_string()))?;
-            }
-            let output = child
-                .wait_with_output()
-                .map_err(|err| PlatformError::Failed(err.to_string()))?;
-            if output.status.success() {
-                Ok(())
-            } else {
-                Err(PlatformError::Failed(
-                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-                ))
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (key, value);
-            Err(PlatformError::Unsupported)
-        }
+        crate::secrets::set_secret(key, value)
     }
 
     fn delete_secret(&self, key: &str) -> Result<(), PlatformError> {
-        #[cfg(target_os = "macos")]
-        {
-            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
-            let output = std::process::Command::new("/usr/bin/security")
-                .args(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", key])
-                .output()
-                .map_err(|err| PlatformError::Failed(err.to_string()))?;
-            if output.status.success() || output.status.code() == Some(44) {
-                Ok(())
-            } else {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                if stderr.contains("could not be found") {
-                    Ok(())
-                } else {
-                    Err(PlatformError::Failed(stderr.trim().to_owned()))
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = key;
-            Err(PlatformError::Unsupported)
-        }
+        crate::secrets::delete_secret(key)
     }
 }
 
@@ -664,59 +609,17 @@ pub(crate) fn validate_external_url(raw: &str) -> Result<&str, PlatformError> {
             "external URL must not contain whitespace or control characters".into(),
         ));
     }
-    let Some((scheme, rest)) = url.split_once("://") else {
+    if !githunk_core::url_util::is_safe_http_url(url) {
         return Err(PlatformError::Failed(
-            "external URL must use an explicit http or https scheme".into(),
-        ));
-    };
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return Err(PlatformError::Failed(format!(
-            "unsupported external URL scheme '{scheme}'"
-        )));
-    }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() {
-        return Err(PlatformError::Failed(
-            "external URL must include a non-empty host".into(),
+            "external URL must use an explicit http or https scheme with a non-empty host".into(),
         ));
     }
     Ok(url)
 }
 
-/// Formats an interactive `/usr/bin/security -i` command line so secret values
-/// are passed over stdin rather than process argv.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn format_security_add_password_stdin(
-    service: &str,
-    key: &str,
-    value: &str,
-) -> Result<String, PlatformError> {
-    fn escape_security_arg(field: &str, s: &str) -> Result<String, PlatformError> {
-        if s.chars().any(|ch| ch == '\0' || ch == '\r' || ch == '\n') {
-            return Err(PlatformError::Failed(format!(
-                "keychain {field} must not contain NUL or newline characters"
-            )));
-        }
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
-        for ch in s.chars() {
-            match ch {
-                '\\' => out.push_str("\\\\"),
-                '"' => out.push_str("\\\""),
-                other => out.push(other),
-            }
-        }
-        out.push('"');
-        Ok(out)
-    }
-
-    let svc = escape_security_arg("service", service)?;
-    let acct = escape_security_arg("key", key)?;
-    let secret = escape_security_arg("value", value)?;
-    Ok(format!(
-        "add-generic-password -U -s {svc} -a {acct} -w {secret}\n"
-    ))
-}
+#[cfg(test)]
+pub(crate) use crate::secrets::format_security_add_password_stdin;
 
 #[cfg(test)]
 mod security_tests {

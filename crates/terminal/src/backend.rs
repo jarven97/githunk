@@ -38,7 +38,7 @@ pub struct RenderedCursor {
 }
 
 /// Single styled monospace cell emitted by a [`TerminalBackend`] for `TerminalElement`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct RenderedCell {
     pub c: char,
     pub fg: Hsla,
@@ -107,6 +107,10 @@ pub trait TerminalBackend: 'static {
         cell_size: Size<Pixels>,
         colors: ThemeColor,
     ) -> Option<TerminalRenderSnapshot>;
+
+    /// Optionally returns a previously produced snapshot grid buffer so
+    /// backends can reuse allocations across frames.
+    fn recycle_grid_rows(&mut self, _rows: Vec<Vec<RenderedCell>>) {}
 
     fn cursor_viewport_position(&self) -> (usize, usize) {
         (0, 0)

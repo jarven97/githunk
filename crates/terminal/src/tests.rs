@@ -20,10 +20,24 @@ fn terminal_locales_have_identical_keys_and_switch_locale() {
         keys(include_str!("../locales/en.yml")),
         keys(include_str!("../locales/zh-CN.yml"))
     );
+    let _locale_guard = lock_locale_for_test();
     super::set_locale("zh-CN");
     assert_eq!(rust_i18n::t!("terminal.restart"), "重启");
     super::set_locale("en");
     assert_eq!(rust_i18n::t!("terminal.restart"), "Restart");
+}
+
+struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        rust_i18n::set_locale("en");
+    }
+}
+
+fn lock_locale_for_test() -> LocaleTestGuard {
+    static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LocaleTestGuard(LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 #[test]

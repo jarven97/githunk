@@ -87,7 +87,7 @@ impl AppShell {
         let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.active_diff.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if cancel.is_cancelled() {
                 None
@@ -107,14 +107,14 @@ impl AppShell {
                 }
             };
             let Some(result) = result else {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
                     }
                 });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -261,7 +261,7 @@ impl AppShell {
             .insert(request_key.clone());
         let slot = self.git_slots.comparison_files.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = match target {
                 Comparison::Commits(pair) => {
@@ -272,7 +272,7 @@ impl AppShell {
                 }
             };
             if !slot.is_current(slot_gen) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     app.file_tree_diff
                         .comparison_file_requests
                         .remove(&request_key);
@@ -286,7 +286,7 @@ impl AppShell {
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 app.file_tree_diff
                     .comparison_file_requests
                     .remove(&request_key);
@@ -400,7 +400,7 @@ impl AppShell {
         let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.comparison_diff.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if cancel.is_cancelled() {
                 None
@@ -420,7 +420,7 @@ impl AppShell {
                 }
             };
             let Some(result) = result else {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, _| {
                             tab.finish_comparison_diff_load(target, &path, diff_generation);
@@ -429,7 +429,7 @@ impl AppShell {
                 });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -572,7 +572,7 @@ impl AppShell {
         let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.active_diff.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = if cancel.is_cancelled() {
                 None
@@ -592,14 +592,14 @@ impl AppShell {
                 }
             };
             let Some(result) = result else {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
                     }
                 });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
@@ -642,18 +642,18 @@ impl AppShell {
         };
         let slot = self.git_slots.commit_files.clone();
         let slot_gen = slot.next();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.read.load_commit_files(context, oid).await;
             if !slot.is_current(slot_gen) {
-                app.update(cx, |app, cx| {
+                let _ = app.update(cx, |app, cx| {
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, _| tab.finish_commit_files_load(oid));
                     }
                 });
                 return;
             }
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

@@ -14,11 +14,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsScope};
+#[cfg(not(target_family = "wasm"))]
+use githunk_plugin_forge_api::find_pr_template_path;
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
     ForgeRepoRef, ForgeStateFilter, IssueDetail, IssueSummary, PullRequestDetail,
-    PullRequestSummary, ResolvedForgeRemote, find_pr_template_path, read_git_user_email,
-    resolve_account_for_repo,
+    PullRequestSummary, ResolvedForgeRemote, read_git_user_email, resolve_account_for_repo,
 };
 use gpui_kit::component::input::{
     InlineToken, InlineTokenClickEvent, InputEvent, InputState, TextareaState,
@@ -206,6 +207,7 @@ pub(crate) struct ForgeSidebarPanelView {
     load_gen: u64,
     pr_cache: BoundedSidebarCache<PullRequestSummary>,
     issue_cache: BoundedSidebarCache<IssueSummary>,
+    #[cfg(not(target_family = "wasm"))]
     avatar_cache: RefCell<avatar::AvatarCache>,
     items_list: Entity<ListState<items_list::ForgeItemsListDelegate>>,
     search_input: Entity<InputState>,
@@ -274,9 +276,7 @@ impl ForgeSidebarPanelView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search_placeholder = match mode {
-            ForgeSidebarMode::PullRequests => {
-                "state:open author:@me label:bug branch:main ..."
-            }
+            ForgeSidebarMode::PullRequests => "state:open author:@me label:bug branch:main ...",
             ForgeSidebarMode::Issues => "state:open author:@me label:bug ...",
         };
         let search_input = cx.new(|cx| {
@@ -293,7 +293,9 @@ impl ForgeSidebarPanelView {
             )
             .searchable(false)
         });
-        let search_catalog = Rc::new(RefCell::new(search_query::SearchSuggestionCatalog::default()));
+        let search_catalog = Rc::new(RefCell::new(
+            search_query::SearchSuggestionCatalog::default(),
+        ));
         let search_suggestions = cx.new(|cx| {
             ListState::new(
                 search_query::ForgeSearchSuggestionDelegate::new(
@@ -379,6 +381,7 @@ impl ForgeSidebarPanelView {
             load_gen: 0,
             pr_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             issue_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
+            #[cfg(not(target_family = "wasm"))]
             avatar_cache: RefCell::new(avatar::AvatarCache::new(avatar::MAX_AVATAR_CACHE_ENTRIES)),
             items_list,
             search_input,
@@ -453,20 +456,22 @@ impl ForgeSidebarPanelView {
         let token_id = ev.token().id().as_ref();
         if let Some(next) = search_query::next_cycled_token(self.mode, token_id) {
             self.search_input.update(cx, |input, cx| {
-                let _ = input.replace_range_with_token(
-                    range,
-                    InlineToken::new(next, next),
-                    window,
-                    cx,
-                );
+                let _ =
+                    input.replace_range_with_token(range, InlineToken::new(next, next), window, cx);
             });
         } else {
             let raw = self.search_input.read(cx).value().to_string();
             let mut remove_end = range.end.min(raw.len());
+            while remove_end < raw.len() && !raw.is_char_boundary(remove_end) {
+                remove_end += 1;
+            }
             if raw.as_bytes().get(remove_end) == Some(&b' ') {
                 remove_end += 1;
             }
-            let remove_start = range.start.min(remove_end);
+            let mut remove_start = range.start.min(remove_end);
+            while remove_start > 0 && !raw.is_char_boundary(remove_start) {
+                remove_start -= 1;
+            }
             let mut next_raw = String::with_capacity(raw.len());
             next_raw.push_str(&raw[..remove_start]);
             next_raw.push_str(&raw[remove_end..]);
@@ -785,8 +790,7 @@ impl ForgeSidebarPanelView {
 
     fn reset_list_scroll(&self, cx: &mut Context<Self>) {
         self.items_list.update(cx, |list, _| {
-            list.scroll_handle()
-                .scroll_to_item(0, ScrollStrategy::Top);
+            list.scroll_handle().scroll_to_item(0, ScrollStrategy::Top);
         });
     }
 
