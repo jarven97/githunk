@@ -10,6 +10,7 @@ pub mod commands;
 pub mod diff_host;
 pub mod diff_overlay;
 pub mod events;
+pub mod extensions;
 pub mod file_icon;
 pub mod services;
 pub mod settings;
@@ -25,12 +26,15 @@ use gpui_kit::{App, Window};
 use thiserror::Error;
 
 pub use cli::{
-    CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator,
-    SharedShellNavigator, ShellNavigator, ShellNavigatorKey, WorkspaceSummary,
+    CliCommandHandler, CliCommandRegistry, CliCommandServiceKey, CliCommandSpec, CliInvocation,
+    CliOutcome, NoopShellNavigator, SharedShellNavigator, ShellNavigator, ShellNavigatorKey,
+    WorkspaceSummary,
 };
 pub use commands::{
-    CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
-    PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+    CommandBus, CommandHandler, CommandMarker, CommandRegistry, CommandServiceKey, CommandSpec,
+    DynamicCommandsFn, KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec,
+    QueryCommandProvider, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+    ViewVisibilityFn,
 };
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
@@ -40,6 +44,11 @@ pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
     DiffSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
     WorkbenchEvent, WorkspaceAlertState,
+};
+pub use extensions::{
+    CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,
+    OriginExtension, OriginExtensionRegistry, OriginExtensionServiceKey, TextDecorationRegistry,
+    TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use services::{
@@ -134,22 +143,11 @@ pub struct ActiveRepoInfo {
 }
 
 /// Context-menu metadata supplied to [`WorkbenchPlugin::ui_items`] and
-/// [`WorkbenchPlugin::execute_command`] without requiring plugin-specific host
-/// bridges.
+/// [`CommandHandler`] callbacks without requiring plugin-specific host bridges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginMenuContext {
     /// Target branch name when invoking a `MenuTarget::BranchItem` command.
     pub target_branch: Option<String>,
-    /// Human-readable line range label (e.g. `"L12"` or `"L12-L18"`) for a diff/blame context menu.
-    pub diff_selection_range_label: Option<String>,
-    /// Whether a concrete line/range selection is available for the active code context menu.
-    pub diff_selection_available: bool,
-    /// Whether the active code view is a merge conflict editor (suppressing normal diff review).
-    pub diff_is_conflict: bool,
-    /// Whether appending a snippet to an existing review comment is allowed in this surface (false in blame).
-    pub allow_append_snippet: bool,
-    /// Active diff target when opening a diff/blame context menu.
-    pub active_diff_target: Option<ActiveDiffTarget>,
 }
 
 
@@ -187,8 +185,8 @@ impl<'a> PluginReadContext<'a> {
     }
 }
 
-/// Controlled execution context supplied to [`WorkbenchPlugin::execute_command`]
-/// and [`WorkbenchPlugin::on_event`].
+/// Controlled execution context supplied to [`CommandHandler`],
+/// [`CliCommandHandler`], and [`WorkbenchPlugin::on_event`].
 #[allow(clippy::type_complexity)]
 #[derive(Clone)]
 pub struct PluginContext {
@@ -279,12 +277,10 @@ impl PluginContext {
 
 /// Registrar passed to [`WorkbenchPlugin::on_mount`] allowing a plugin to
 /// statically declare commands, keybindings, views, icon providers, settings
-/// schemas, origin backends, and cross-plugin services.
+/// schemas, CLI subcommands, origin extensions, and cross-plugin services.
 pub struct PluginRegistrar<'a> {
     plugin_id: &'static str,
-    commands: &'a mut CommandBus,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
-    cli_commands: &'a mut CliCommandRegistry,
     views: &'a mut Vec<ViewContribution>,
     origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
     file_icons: &'a mut FileIconRegistry,
@@ -306,8 +302,40 @@ impl<'a> PluginRegistrar<'a> {
         self.services
     }
 
+    /// Registers a static command spec (survives disable; useful for
+    /// `ActivationPolicy::OnCommand` wake-up entries or host-handled commands).
     pub fn register_command(&mut self, spec: CommandSpec) {
-        self.commands.register_owned(self.plugin_id, spec);
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_owned(self.plugin_id, spec);
+        }
+    }
+
+    /// Registers a static command spec together with its O(1) handler
+    /// (survives disable, e.g. `pet.wake`).
+    pub fn register_command_with_handler(&mut self, spec: CommandSpec, handler: CommandHandler) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            let id = spec.id.clone();
+            reg.register_owned(self.plugin_id, spec);
+            reg.register_handler(self.plugin_id, id, handler);
+        }
+    }
+
+    /// Registers a static O(1) handler for `command_id` (survives disable).
+    pub fn register_command_handler(
+        &mut self,
+        command_id: impl Into<String>,
+        handler: CommandHandler,
+    ) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_handler(self.plugin_id, command_id, handler);
+        }
+    }
+
+    /// Registers a static dynamic-commands provider (survives disable).
+    pub fn register_dynamic_commands(&mut self, provider: DynamicCommandsFn) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_dynamic_provider(self.plugin_id, provider);
+        }
     }
 
     pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
@@ -322,16 +350,29 @@ impl<'a> PluginRegistrar<'a> {
         }
     }
 
-    pub fn register_cli_command(&mut self, spec: CliCommandSpec) {
-        self.cli_commands.register(spec);
+    /// Registers a static CLI subcommand together with its handler (supports
+    /// `--help` discovery and `ActivationPolicy::OnCliCommand` lazy activation).
+    pub fn register_cli_command(&mut self, spec: CliCommandSpec, handler: CliCommandHandler) {
+        if let Some(reg) = self.services.get::<CliCommandServiceKey>() {
+            reg.register(self.plugin_id, spec, handler);
+        }
     }
 
     pub fn register_view(&mut self, view: ViewContribution) {
-        self.views.push(view);
+        if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
+            *existing = view;
+        } else {
+            self.views.push(view);
+        }
     }
 
-    pub fn register_origin_backend(&mut self, provider: Rc<dyn OriginBackendProvider>) {
-        self.origin_backends.push(provider);
+    pub fn register_origin_extension(&mut self, ext: Rc<dyn OriginExtension>) {
+        if let Some(provider) = ext.origin_backend() {
+            self.origin_backends.push(provider);
+        }
+        if let Some(registry) = self.services.get::<OriginExtensionServiceKey>() {
+            registry.register(self.plugin_id, ext);
+        }
     }
 
     pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
@@ -348,11 +389,11 @@ impl<'a> PluginRegistrar<'a> {
 }
 
 /// Registrar passed to [`WorkbenchPlugin::on_activate`]. Every command,
-/// shortcut, view, file icon provider, and service registered here is tagged
-/// with `plugin_id` and automatically reclaimed when the plugin deactivates.
+/// shortcut, view, file icon provider, extension, and service registered here
+/// is tagged with `plugin_id` and automatically reclaimed when the plugin
+/// deactivates.
 pub struct ActivePluginRegistrar<'a> {
     plugin_id: &'static str,
-    commands: &'a mut CommandBus,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
     views: &'a mut Vec<ViewContribution>,
     file_icons: &'a mut FileIconRegistry,
@@ -373,8 +414,53 @@ impl<'a> ActivePluginRegistrar<'a> {
         self.services
     }
 
+    /// Registers a runtime command spec (reclaimed on deactivate).
     pub fn register_command(&mut self, spec: CommandSpec) {
-        self.commands.register_runtime(self.plugin_id, spec);
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_runtime(self.plugin_id, spec);
+        }
+    }
+
+    /// Registers a runtime command spec together with its O(1) handler
+    /// (reclaimed on deactivate).
+    pub fn register_command_with_handler(&mut self, spec: CommandSpec, handler: CommandHandler) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            let id = spec.id.clone();
+            reg.register_runtime(self.plugin_id, spec);
+            reg.register_runtime_handler(self.plugin_id, id, handler);
+        }
+    }
+
+    /// Registers a runtime O(1) handler for `command_id` (reclaimed on deactivate).
+    pub fn register_command_handler(
+        &mut self,
+        command_id: impl Into<String>,
+        handler: CommandHandler,
+    ) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_runtime_handler(self.plugin_id, command_id, handler);
+        }
+    }
+
+    /// Registers a runtime dynamic-commands provider (reclaimed on deactivate).
+    pub fn register_dynamic_commands(&mut self, provider: DynamicCommandsFn) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_runtime_dynamic_provider(self.plugin_id, provider);
+        }
+    }
+
+    /// Registers a runtime [`QueryCommandProvider`] inside [`CommandRegistry`].
+    pub fn register_query_command_provider(&mut self, provider: Rc<dyn QueryCommandProvider>) {
+        if let Some(reg) = self.services.get::<CommandServiceKey>() {
+            reg.register_query_provider(self.plugin_id, provider);
+        }
+    }
+
+    /// Registers a runtime CLI subcommand together with its handler (reclaimed on deactivate).
+    pub fn register_cli_command(&mut self, spec: CliCommandSpec, handler: CliCommandHandler) {
+        if let Some(reg) = self.services.get::<CliCommandServiceKey>() {
+            reg.register_runtime(self.plugin_id, spec, handler);
+        }
     }
 
     pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
@@ -390,11 +476,38 @@ impl<'a> ActivePluginRegistrar<'a> {
     }
 
     pub fn register_view(&mut self, view: ViewContribution) {
-        self.views.push(view);
+        if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
+            *existing = view;
+        } else {
+            self.views.push(view);
+        }
     }
 
     pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
         self.file_icons.register_owned(self.plugin_id, provider);
+    }
+
+    pub fn register_code_view_extension(&mut self, ext: Rc<dyn CodeViewExtension>) {
+        if let Some(registry) = self.services.get::<CodeViewExtensionServiceKey>() {
+            registry.register(self.plugin_id, ext);
+        }
+    }
+
+    /// Registers a runtime [`OriginExtension`] (reclaimed on deactivate).
+    ///
+    /// Note: backend providers returned by [`OriginExtension::origin_backend`]
+    /// are only wired into [`BackendRouter`] when registered during
+    /// [`WorkbenchPlugin::on_mount`].
+    pub fn register_origin_extension(&mut self, ext: Rc<dyn OriginExtension>) {
+        if let Some(registry) = self.services.get::<OriginExtensionServiceKey>() {
+            registry.register_runtime(self.plugin_id, ext);
+        }
+    }
+
+    pub fn register_text_decorator(&mut self, decorator: Rc<dyn TextDecorator>) {
+        if let Some(registry) = self.services.get::<TextDecorationServiceKey>() {
+            registry.register(self.plugin_id, decorator);
+        }
     }
 
     pub fn provide_service<K: ServiceKey>(&mut self, service: Rc<K::Service>) {
@@ -417,7 +530,8 @@ pub trait WorkbenchPlugin: 'static {
     /// Static mount hook executed once in dependency topological order.
     ///
     /// Use this for lightweight declarations that must stay visible even when
-    /// the plugin is disabled (e.g. settings pages and wake-up commands).
+    /// the plugin is disabled (e.g. settings pages, origin extensions, CLI
+    /// subcommands, and wake-up commands).
     fn on_mount(
         &self,
         _registrar: &mut PluginRegistrar<'_>,
@@ -461,130 +575,8 @@ pub trait WorkbenchPlugin: 'static {
     /// React to read-only microkernel events (only invoked while active).
     fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {}
 
-    /// Optional repository origin backend automatically registered into the
-    /// shell's [`BackendRouter`].
-    fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
-        None
-    }
-
-    /// Optional SVG icon asset path and tooltip rendered in repository tabs for
-    /// a plugin-provided [`githunk_core::RepoOrigin`] (replacing the
-    /// generic origin text badge).
-    fn origin_tab_icon(
-        &self,
-        _origin: &githunk_core::RepoOrigin,
-    ) -> Option<(String, Option<String>)> {
-        None
-    }
-
-    /// Optional default workspace group `(name, color)` for repositories opened
-    /// with a plugin-provided [`githunk_core::RepoOrigin`].
-    fn origin_default_workspace(
-        &self,
-        _origin: &githunk_core::RepoOrigin,
-        _settings: &PluginSettingsView,
-    ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
-        None
-    }
-
-    /// Optional human-readable display path (for example a canonical HTTPS URL)
-    /// rendered in the Hub for a plugin-provided [`githunk_core::RepoOrigin`].
-    fn origin_display_path(&self, _origin: &githunk_core::RepoOrigin) -> Option<String> {
-        None
-    }
-
-    /// Dynamic commands evaluated against the current read-only snapshot.
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        Vec::new()
-    }
-
-    /// Dynamic commands synthesized in response to the user's live Command
-    /// Palette query string (e.g. opening a pasted GitHub/GitLab repository URL).
-    fn query_commands(&self, _query: &str, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        Vec::new()
-    }
-
-    /// Returns whether a plugin-contributed view (`view_id`) should currently
-    /// be visible for the given read context. Defaults to `true`.
-    fn is_view_visible(&self, _view_id: &str, _ctx: &PluginReadContext<'_>) -> bool {
-        true
-    }
-
     /// Action items contributed to a [`UiSlot`].
     fn ui_items(&self, _slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         Vec::new()
     }
-
-    /// Execute a command ID; return `true` if handled by this plugin.
-    fn execute_command(
-        &self,
-        _command_id: &str,
-        _ctx: PluginContext,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> bool {
-        false
-    }
-
-    /// Static CLI subcommands contributed by this plugin.
-    ///
-    /// Automatically registered into [`CliCommandRegistry`] when the plugin
-    /// mounts, and can also be inspected before GUI startup for `--help` and
-    /// CLI argument parsing.
-    fn cli_commands(&self) -> &'static [CliCommandSpec] {
-        &[]
-    }
-
-    /// Execute a CLI subcommand invocation. Return `Some(CliOutcome)` if this
-    /// plugin owns the subcommand, or `None` to fall through to other plugins.
-    fn execute_cli_command(
-        &self,
-        _invocation: &CliInvocation,
-        _ctx: PluginContext,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<CliOutcome> {
-        None
-    }
-
-    /// Inline text decorations (e.g. `#123` / `!45` autolinks).
-    fn decorate_text(&self, _text: &str, _ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
-        Vec::new()
-    }
-
-    /// Optional diff/blame overlay layer (gutter markers + line decorations)
-    /// contributed by this plugin for the active diff view.
-    fn diff_overlay(&self, _cx: &mut App) -> Option<DiffOverlayLayer> {
-        None
-    }
-
-    /// Handles an action triggered on a selected line range in the diff viewer.
-    fn on_diff_selection_action(
-        &self,
-        _action_id: &str,
-        _anchor: &DiffAnchor,
-        _code_excerpt: Option<&str>,
-        _ctx: PluginContext,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> bool {
-        false
-    }
-
-    /// Synchronizes any window-bound UI inputs or pending overlay jumps once
-    /// per workbench render frame (only invoked while active).
-    fn sync_render_frame(&self, _window: &mut Window, _cx: &mut App) {}
-
-    /// Returns `true` when this plugin currently displays a modal/inline code
-    /// overlay that should suspend keyboard line-cursor navigation.
-    fn blocks_code_cursor_navigation(&self, _cx: &App) -> bool {
-        false
-    }
-
-    /// Dismisses any active inline overlay owned by this plugin (e.g. on Escape).
-    /// Returns `true` if an overlay was dismissed and the key should be consumed.
-    fn dismiss_overlay(&self, _cx: &mut App) -> bool {
-        false
-    }
-
 }

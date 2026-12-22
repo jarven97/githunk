@@ -4,11 +4,12 @@
 //! logic stays decoupled from `AppShell` internals and desktop IPC transport.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use gpui_kit::{App, Window};
+use gpui_kit::App;
 
 use crate::plugin::{
-    ActivationPolicy, CliCommandSpec, CliInvocation, CliOutcome, PluginContext, PluginManifest,
+    ActivationPolicy, CliCommandSpec, CliOutcome, PluginError, PluginManifest, PluginRegistrar,
     ShellNavigator, WorkbenchPlugin, WorkspaceSummary,
 };
 
@@ -72,32 +73,34 @@ impl WorkbenchPlugin for GitCliPlugin {
         }
     }
 
-    fn cli_commands(&self) -> &'static [CliCommandSpec] {
-        GIT_CLI_COMMANDS
-    }
-
-    fn execute_cli_command(
+    fn on_mount(
         &self,
-        invocation: &CliInvocation,
-        ctx: PluginContext,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Option<CliOutcome> {
-        dispatch_git_cli(invocation, ctx.nav.as_ref(), cx)
-    }
-}
-
-fn dispatch_git_cli(
-    invocation: &CliInvocation,
-    nav: &dyn ShellNavigator,
-    cx: &mut App,
-) -> Option<CliOutcome> {
-    match invocation.command.as_str() {
-        "show" => Some(execute_show(&invocation.args, &invocation.cwd, nav, cx)),
-        "blame" | "annotate" => Some(execute_blame(&invocation.args, &invocation.cwd, nav, cx)),
-        "log" | "history" => Some(execute_log(&invocation.args, &invocation.cwd, nav, cx)),
-        "ws" | "workspace" => Some(execute_ws(&invocation.args, nav, cx)),
-        _ => None,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_cli_command(
+            GIT_CLI_COMMANDS[0],
+            Rc::new(|inv, ctx, _window, cx| {
+                execute_show(&inv.args, &inv.cwd, ctx.nav.as_ref(), cx)
+            }),
+        );
+        registrar.register_cli_command(
+            GIT_CLI_COMMANDS[1],
+            Rc::new(|inv, ctx, _window, cx| {
+                execute_blame(&inv.args, &inv.cwd, ctx.nav.as_ref(), cx)
+            }),
+        );
+        registrar.register_cli_command(
+            GIT_CLI_COMMANDS[2],
+            Rc::new(|inv, ctx, _window, cx| {
+                execute_log(&inv.args, &inv.cwd, ctx.nav.as_ref(), cx)
+            }),
+        );
+        registrar.register_cli_command(
+            GIT_CLI_COMMANDS[3],
+            Rc::new(|inv, ctx, _window, cx| execute_ws(&inv.args, ctx.nav.as_ref(), cx)),
+        );
+        Ok(())
     }
 }
 

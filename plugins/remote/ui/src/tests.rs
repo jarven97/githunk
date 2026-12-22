@@ -9,14 +9,18 @@ impl githunk_platform::AppHost for TestHost {
     }
 }
 
-#[test]
-fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
+#[gpui_kit::test]
+fn ssh_plugin_exposes_metadata_commands_and_hub_action(cx: &mut gpui_kit::TestAppContext) {
     rust_i18n::set_locale("en");
-    let plugin = SshRemotePlugin::new(None);
+    let plugin = Rc::new(SshRemotePlugin::new(None));
     assert_eq!(plugin.id(), SshRemotePlugin::ID);
     assert!(!plugin.display_name().trim().is_empty());
-    let backend = plugin.origin_backend().expect("origin backend registered");
-    assert!(backend.supports(&githunk_core::RepoOrigin::RemoteWeb {
+
+    let mut plugin_host = githunk_plugin_api::PluginHost::new();
+    plugin_host.register(Rc::clone(&plugin) as Rc<dyn WorkbenchPlugin>);
+    let backends = cx.update(|cx| plugin_host.mount_all(cx).expect("mount remote plugin"));
+    assert_eq!(backends.len(), 1);
+    assert!(backends[0].supports(&githunk_core::RepoOrigin::RemoteWeb {
         endpoint: format!("{}://localhost:7878/ws", "ws"),
     }));
 
@@ -34,7 +38,7 @@ fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
         settings: settings.read_view(SshRemotePlugin::ID),
         menu_context: Default::default(),
     };
-    let cmds = plugin.commands(&ctx);
+    let cmds = plugin_host.collect_commands(&ctx);
     assert_eq!(cmds.len(), 1);
     assert_eq!(cmds[0].id, SshRemotePlugin::CMD_CONNECT);
     assert_eq!(cmds[0].category, "Repo");
@@ -43,7 +47,7 @@ fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
 
     rust_i18n::set_locale("zh-CN");
     assert_eq!(plugin.display_name(), "远程 SSH");
-    assert_eq!(plugin.commands(&ctx)[0].category, "仓库");
+    assert_eq!(plugin_host.collect_commands(&ctx)[0].category, "仓库");
     rust_i18n::set_locale("en");
 
     let hub_items = plugin.ui_items(UiSlot::HubOpenRepoDropdown, &ctx);
@@ -61,10 +65,13 @@ fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
     );
 }
 
-#[test]
-fn empty_remote_plugin_has_no_backend_and_ignores_other_slots() {
-    let plugin = SshRemotePlugin::empty();
-    assert!(plugin.origin_backend().is_none());
+#[gpui_kit::test]
+fn empty_remote_plugin_has_no_backend_and_ignores_other_slots(cx: &mut gpui_kit::TestAppContext) {
+    let plugin = Rc::new(SshRemotePlugin::empty());
+    let mut plugin_host = githunk_plugin_api::PluginHost::new();
+    plugin_host.register(Rc::clone(&plugin) as Rc<dyn WorkbenchPlugin>);
+    let backends = cx.update(|cx| plugin_host.mount_all(cx).expect("mount empty remote"));
+    assert!(backends.is_empty());
     assert!(plugin.session_service().transport_names().is_empty());
 
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
@@ -82,7 +89,6 @@ fn empty_remote_plugin_has_no_backend_and_ignores_other_slots() {
         menu_context: Default::default(),
     };
     assert!(plugin.ui_items(UiSlot::RepoToolbar, &ctx).is_empty());
-    assert!(plugin.ui_items(UiSlot::StatusBarLeft, &ctx).is_empty());
     assert!(plugin.ui_items(UiSlot::HubHeader, &ctx).is_empty());
 }
 

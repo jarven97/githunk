@@ -7,9 +7,9 @@ use std::sync::Arc;
 use githunk_core::workspace::WorkspaceColor;
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActiveRepoInfo, CommandMarker, CommandSpec,
-    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginSettingsRead,
-    PluginSettingsView,
-    TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
+    OriginExtension, PluginContext, PluginError, PluginManifest, PluginReadContext,
+    PluginRegistrar, PluginSettingsRead, PluginSettingsView, QueryCommandProvider, TextDecoration,
+    TextDecorator, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
     AutolinkSpan, ForgeContextProvider, ForgeProvider, ForgeRegistry, ForgeRepoRef,
@@ -51,7 +51,9 @@ mod auth_dialog;
 pub mod remote_repo_dialog;
 mod remote_repo_parser;
 mod review_dialog;
+mod commands;
 mod sidebar;
+use commands::{build_forge_commands, has_active_forge_target};
 #[cfg(test)]
 mod tests;
 
@@ -244,102 +246,11 @@ impl ForgeContextProvider for ForgeContextService {
     }
 }
 
-impl WorkbenchPlugin for ForgePlugin {
-    fn id(&self) -> &'static str {
-        Self::ID
-    }
+struct ForgeOriginExtension {
+    registry: Rc<ForgeRegistry>,
+}
 
-    fn display_name(&self) -> String {
-        t!("forge.display_name").to_string()
-    }
-
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID,
-            display_name: "Forge (GitHub / GitLab)",
-            version: env!("CARGO_PKG_VERSION"),
-            dependencies: &[],
-            activation: ActivationPolicy::Startup,
-            toggleable: true,
-        }
-    }
-
-    fn on_activate(
-        &self,
-        registrar: &mut ActivePluginRegistrar<'_>,
-        _cx: &mut App,
-    ) -> Result<(), PluginError> {
-        registrar.provide_service::<ForgeContextKey>(self.context_service());
-
-        if !self.registry.is_empty() {
-            let pr_registry = Rc::clone(&self.registry);
-            let pr_auth_rev = Rc::clone(&self.auth_revision);
-            let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
-            let pr_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
-            let pr_slot = Rc::clone(&self.pr_sidebar_view);
-            let pr_settings = registrar.settings();
-            registrar.register_view(ViewContribution {
-                id: Self::VIEW_PULL_REQUESTS,
-                plugin_id: Self::ID,
-                slot: ViewSlot::SidebarSection,
-                title: t!("forge.sidebar.pull_requests").to_string(),
-                icon: AssetIconName::GitMerge,
-                order: 100,
-                render: Rc::new(move |ctx, window, cx| {
-                    render_or_create_sidebar_view(
-                        &pr_slot,
-                        ForgeSidebarMode::PullRequests,
-                        &pr_registry,
-                        &pr_auth_rev,
-                        &pr_ssh_aliases,
-                        &pr_selected_remote,
-                        &pr_settings,
-                        ctx,
-                        window,
-                        cx,
-                    )
-                }),
-            });
-
-            let issues_registry = Rc::clone(&self.registry);
-            let issues_auth_rev = Rc::clone(&self.auth_revision);
-            let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
-            let issues_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
-            let issues_slot = Rc::clone(&self.issues_sidebar_view);
-            let issues_settings = registrar.settings();
-            registrar.register_view(ViewContribution {
-                id: Self::VIEW_ISSUES,
-                plugin_id: Self::ID,
-                slot: ViewSlot::SidebarSection,
-                title: t!("forge.sidebar.issues").to_string(),
-                icon: AssetIconName::MessageSquare,
-                order: 110,
-                render: Rc::new(move |ctx, window, cx| {
-                    render_or_create_sidebar_view(
-                        &issues_slot,
-                        ForgeSidebarMode::Issues,
-                        &issues_registry,
-                        &issues_auth_rev,
-                        &issues_ssh_aliases,
-                        &issues_selected_remote,
-                        &issues_settings,
-                        ctx,
-                        window,
-                        cx,
-                    )
-                }),
-            });
-        }
-
-        Ok(())
-    }
-
-    fn on_deactivate(&self, _cx: &mut App) {
-        self.pr_sidebar_view.borrow_mut().take();
-        self.issues_sidebar_view.borrow_mut().take();
-        self.account_repos_cache.borrow_mut().clear();
-    }
-
+impl OriginExtension for ForgeOriginExtension {
     fn origin_backend(&self) -> Option<Rc<dyn githunk_backend::OriginBackendProvider>> {
         (!self.registry.is_empty()).then(|| {
             Rc::new(githunk_plugin_forge_vfs::ForgeOriginBackendProvider::new(
@@ -438,6 +349,475 @@ impl WorkbenchPlugin for ForgePlugin {
         let scheme = "https";
         Some(format!("{scheme}://{}/{}", repo.host, repo.full_name()))
     }
+}
+
+struct ForgeQueryCommandProvider {
+    registry: Rc<ForgeRegistry>,
+    ssh_aliases: Rc<BTreeMap<String, String>>,
+    account_repos_cache: AccountReposCache,
+}
+
+impl QueryCommandProvider for ForgeQueryCommandProvider {
+    fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        if self.registry.is_empty() {
+            return Vec::new();
+        }
+        let config = load_forge_config(&ctx.settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let cleaned = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
+        let Some((provider, repo_ref, _)) =
+            parse_remote_repo_url_query(&self.registry, cleaned, &self.ssh_aliases)
+        else {
+            return Vec::new();
+        };
+        let mut spec = CommandSpec::dynamic(
+            format!("{}{cleaned}", ForgePlugin::CMD_OPEN_REMOTE_URL_PREFIX),
+            t!("forge.category").to_string(),
+            t!(
+                "forge.cmd.open_remote_url",
+                provider = provider.display_name(),
+                repo = repo_ref.full_name()
+            )
+            .to_string(),
+            AssetIconName::GitBranch,
+        )
+        .with_detail(Some(repo_ref.host.clone()))
+        .with_keywords(vec![
+            cleaned.to_owned(),
+            repo_ref.full_name(),
+            repo_ref.host,
+            provider.id().to_owned(),
+            provider.display_name().to_owned(),
+        ])
+        .with_async_keep_open(true);
+        if let Some(icon_path) = provider_icon_path(provider.id()) {
+            spec = spec.with_icon_path(icon_path);
+        }
+        vec![spec]
+    }
+
+    fn execute_query_command(
+        &self,
+        command_id: &str,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(raw_url) = command_id.strip_prefix(ForgePlugin::CMD_OPEN_REMOTE_URL_PREFIX) else {
+            return false;
+        };
+        let config = load_forge_config(&ctx.settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let Some((provider, repo_ref, ssh_alias)) =
+            parse_remote_repo_url_query(&self.registry, raw_url, &self.ssh_aliases)
+        else {
+            return false;
+        };
+        open_forge_remote_repo_direct(
+            raw_url.to_owned(),
+            provider,
+            repo_ref,
+            ssh_alias,
+            Rc::clone(&self.registry),
+            Arc::clone(&ctx.host),
+            ctx.settings.clone(),
+            Rc::clone(&self.ssh_aliases),
+            Rc::clone(&self.account_repos_cache),
+            Rc::clone(&ctx.router),
+            Rc::clone(&ctx.open_repository),
+            ctx.finish_command_palette,
+            window,
+            cx,
+        );
+        true
+    }
+}
+
+struct ForgeTextDecorator {
+    registry: Rc<ForgeRegistry>,
+    ssh_aliases: Rc<BTreeMap<String, String>>,
+}
+
+impl TextDecorator for ForgeTextDecorator {
+    fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
+        let config = load_forge_config(&ctx.settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let active_target = ctx.active_repo.as_ref().and_then(|repo| {
+            self.registry
+                .resolve_remotes_with_ssh_aliases(
+                    repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+                    &self.ssh_aliases,
+                )
+                .map(|(provider, repo, _)| (provider, repo))
+        });
+
+        let scheme = "https";
+        let spans = parse_autolinks(text, &config.autolink_rules);
+        spans
+            .into_iter()
+            .filter_map(|span| {
+                let url = match span.target {
+                    githunk_plugin_forge_api::AutolinkTarget::GitLabMr {
+                        number,
+                        repo_override,
+                    } => {
+                        let (_, repo) = active_target.as_ref()?;
+                        let default_repo = repo.full_name();
+                        let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
+                        format!(
+                            "{scheme}://{}/{target_repo}/-/merge_requests/{number}",
+                            repo.host
+                        )
+                    }
+                    githunk_plugin_forge_api::AutolinkTarget::IssueOrPr {
+                        number,
+                        repo_override,
+                    } => {
+                        let (provider, repo) = active_target.as_ref()?;
+                        let default_repo = repo.full_name();
+                        let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
+                        if provider.id() == "gitlab" {
+                            format!("{scheme}://{}/{target_repo}/-/issues/{number}", repo.host)
+                        } else {
+                            format!("{scheme}://{}/{target_repo}/issues/{number}", repo.host)
+                        }
+                    }
+                    githunk_plugin_forge_api::AutolinkTarget::Custom { url, .. } => url,
+                };
+                Some(TextDecoration {
+                    range: span.start..span.end,
+                    label: span.text,
+                    url: Some(url),
+                    command_id: None,
+                })
+            })
+            .collect()
+    }
+}
+
+impl ForgePlugin {
+    #[cfg(test)]
+    pub(crate) fn origin_backend(&self) -> Option<Rc<dyn githunk_backend::OriginBackendProvider>> {
+        ForgeOriginExtension {
+            registry: Rc::clone(&self.registry),
+        }
+        .origin_backend()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn origin_tab_icon(
+        &self,
+        origin: &githunk_core::RepoOrigin,
+    ) -> Option<(String, Option<String>)> {
+        ForgeOriginExtension {
+            registry: Rc::clone(&self.registry),
+        }
+        .origin_tab_icon(origin)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn origin_default_workspace(
+        &self,
+        origin: &githunk_core::RepoOrigin,
+        settings: &PluginSettingsView,
+    ) -> Option<(String, WorkspaceColor)> {
+        ForgeOriginExtension {
+            registry: Rc::clone(&self.registry),
+        }
+        .origin_default_workspace(origin, settings)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn origin_display_path(&self, origin: &githunk_core::RepoOrigin) -> Option<String> {
+        ForgeOriginExtension {
+            registry: Rc::clone(&self.registry),
+        }
+        .origin_display_path(origin)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        ForgeQueryCommandProvider {
+            registry: Rc::clone(&self.registry),
+            ssh_aliases: Rc::clone(&self.ssh_aliases),
+            account_repos_cache: Rc::clone(&self.account_repos_cache),
+        }
+        .query_commands(query, ctx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
+        ForgeTextDecorator {
+            registry: Rc::clone(&self.registry),
+            ssh_aliases: Rc::clone(&self.ssh_aliases),
+        }
+        .decorate_text(text, ctx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_view_visible(&self, view_id: &str, ctx: &PluginReadContext<'_>) -> bool {
+        match view_id {
+            Self::VIEW_PULL_REQUESTS | Self::VIEW_ISSUES => self
+                .resolve_active_target_with_alias(ctx.active_repo.as_ref(), &ctx.settings)
+                .is_some(),
+            _ => true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        build_forge_commands(&self.registry, &self.ssh_aliases, ctx)
+    }
+}
+
+impl WorkbenchPlugin for ForgePlugin {
+    fn id(&self) -> &'static str {
+        Self::ID
+    }
+
+    fn display_name(&self) -> String {
+        t!("forge.display_name").to_string()
+    }
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: Self::ID,
+            display_name: "Forge (GitHub / GitLab)",
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_origin_extension(Rc::new(ForgeOriginExtension {
+            registry: Rc::clone(&self.registry),
+        }));
+        Ok(())
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut ActivePluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.provide_service::<ForgeContextKey>(self.context_service());
+        registrar.register_text_decorator(Rc::new(ForgeTextDecorator {
+            registry: Rc::clone(&self.registry),
+            ssh_aliases: Rc::clone(&self.ssh_aliases),
+        }));
+        registrar.register_query_command_provider(Rc::new(ForgeQueryCommandProvider {
+            registry: Rc::clone(&self.registry),
+            ssh_aliases: Rc::clone(&self.ssh_aliases),
+            account_repos_cache: Rc::clone(&self.account_repos_cache),
+        }));
+
+        let cmd_registry = Rc::clone(&self.registry);
+        let cmd_ssh = Rc::clone(&self.ssh_aliases);
+        registrar.register_dynamic_commands(Rc::new(move |ctx| {
+            build_forge_commands(&cmd_registry, &cmd_ssh, ctx)
+        }));
+
+        let auth_registry = Rc::clone(&self.registry);
+        let auth_ssh = Rc::clone(&self.ssh_aliases);
+        let auth_rev = Rc::clone(&self.auth_revision);
+        let auth_cache = Rc::clone(&self.account_repos_cache);
+        registrar.register_command_handler(
+            Self::CMD_AUTH,
+            Rc::new(move |ctx, window, cx| {
+                let repos_cache = Rc::clone(&auth_cache);
+                let notify = Rc::clone(&ctx.notify);
+                let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+                    repos_cache.borrow_mut().clear();
+                    notify(cx);
+                });
+                open_forge_auth_dialog(
+                    &auth_registry,
+                    &ctx.host,
+                    ctx.settings.clone(),
+                    &auth_ssh,
+                    ctx.active_repo.as_ref(),
+                    Rc::clone(&auth_rev),
+                    Some(on_changed),
+                    window,
+                    cx,
+                );
+            }),
+        );
+
+        let gh_registry = Rc::clone(&self.registry);
+        let gh_ssh = Rc::clone(&self.ssh_aliases);
+        let gh_cache = Rc::clone(&self.account_repos_cache);
+        registrar.register_command_handler(
+            Self::CMD_OPEN_GITHUB_REPO,
+            Rc::new(move |ctx, window, cx| {
+                open_forge_remote_repo_dialog(
+                    "github",
+                    &gh_registry,
+                    &ctx.host,
+                    ctx.settings.clone(),
+                    &gh_ssh,
+                    Rc::clone(&gh_cache),
+                    Rc::clone(&ctx.router),
+                    Rc::clone(&ctx.open_repository),
+                    window,
+                    cx,
+                );
+            }),
+        );
+
+        let gl_registry = Rc::clone(&self.registry);
+        let gl_ssh = Rc::clone(&self.ssh_aliases);
+        let gl_cache = Rc::clone(&self.account_repos_cache);
+        registrar.register_command_handler(
+            Self::CMD_OPEN_GITLAB_REPO,
+            Rc::new(move |ctx, window, cx| {
+                open_forge_remote_repo_dialog(
+                    "gitlab",
+                    &gl_registry,
+                    &ctx.host,
+                    ctx.settings.clone(),
+                    &gl_ssh,
+                    Rc::clone(&gl_cache),
+                    Rc::clone(&ctx.router),
+                    Rc::clone(&ctx.open_repository),
+                    window,
+                    cx,
+                );
+            }),
+        );
+
+        registrar.register_command_handler(
+            Self::CMD_PULL_REQUESTS,
+            Rc::new(|ctx, window, cx| {
+                (ctx.open_sidebar_view)(Self::VIEW_PULL_REQUESTS, window, cx);
+            }),
+        );
+
+        registrar.register_command_handler(
+            Self::CMD_ISSUES,
+            Rc::new(|ctx, window, cx| {
+                (ctx.open_sidebar_view)(Self::VIEW_ISSUES, window, cx);
+            }),
+        );
+
+        registrar.register_command_handler(
+            Self::CMD_CLONE_TO_LOCAL,
+            Rc::new(|ctx, window, cx| {
+                let clone_url = ctx.active_repo.as_ref().and_then(|repo| {
+                    let githunk_core::RepoOrigin::Virtual {
+                        provider_id,
+                        locator,
+                        ..
+                    } = &repo.origin
+                    else {
+                        return None;
+                    };
+                    if provider_id != githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID {
+                        return None;
+                    }
+                    let forge_repo =
+                        githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
+                    let scheme = "https";
+                    Some(format!(
+                        "{scheme}://{}/{}.git",
+                        forge_repo.host,
+                        forge_repo.full_name()
+                    ))
+                });
+                (ctx.open_clone_dialog)(clone_url, window, cx);
+            }),
+        );
+
+        if !self.registry.is_empty() {
+            let vis_registry_pr = Rc::clone(&self.registry);
+            let vis_ssh_pr = Rc::clone(&self.ssh_aliases);
+            let pr_registry = Rc::clone(&self.registry);
+            let pr_auth_rev = Rc::clone(&self.auth_revision);
+            let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
+            let pr_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
+            let pr_slot = Rc::clone(&self.pr_sidebar_view);
+            let pr_settings = registrar.settings();
+            registrar.register_view(
+                ViewContribution {
+                    id: Self::VIEW_PULL_REQUESTS,
+                    plugin_id: Self::ID,
+                    slot: ViewSlot::SidebarSection,
+                    title: t!("forge.sidebar.pull_requests").to_string(),
+                    icon: AssetIconName::GitMerge,
+                    order: 100,
+                    is_visible: None,
+                    render: Rc::new(move |ctx, window, cx| {
+                        render_or_create_sidebar_view(
+                            &pr_slot,
+                            ForgeSidebarMode::PullRequests,
+                            &pr_registry,
+                            &pr_auth_rev,
+                            &pr_ssh_aliases,
+                            &pr_selected_remote,
+                            &pr_settings,
+                            ctx,
+                            window,
+                            cx,
+                        )
+                    }),
+                }
+                .with_visibility(move |ctx| {
+                    has_active_forge_target(&vis_registry_pr, &vis_ssh_pr, ctx)
+                }),
+            );
+
+            let vis_registry_issues = Rc::clone(&self.registry);
+            let vis_ssh_issues = Rc::clone(&self.ssh_aliases);
+            let issues_registry = Rc::clone(&self.registry);
+            let issues_auth_rev = Rc::clone(&self.auth_revision);
+            let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
+            let issues_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
+            let issues_slot = Rc::clone(&self.issues_sidebar_view);
+            let issues_settings = registrar.settings();
+            registrar.register_view(
+                ViewContribution {
+                    id: Self::VIEW_ISSUES,
+                    plugin_id: Self::ID,
+                    slot: ViewSlot::SidebarSection,
+                    title: t!("forge.sidebar.issues").to_string(),
+                    icon: AssetIconName::MessageSquare,
+                    order: 110,
+                    is_visible: None,
+                    render: Rc::new(move |ctx, window, cx| {
+                        render_or_create_sidebar_view(
+                            &issues_slot,
+                            ForgeSidebarMode::Issues,
+                            &issues_registry,
+                            &issues_auth_rev,
+                            &issues_ssh_aliases,
+                            &issues_selected_remote,
+                            &issues_settings,
+                            ctx,
+                            window,
+                            cx,
+                        )
+                    }),
+                }
+                .with_visibility(move |ctx| {
+                    has_active_forge_target(&vis_registry_issues, &vis_ssh_issues, ctx)
+                }),
+            );
+        }
+
+        Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        self.pr_sidebar_view.borrow_mut().take();
+        self.issues_sidebar_view.borrow_mut().take();
+        self.account_repos_cache.borrow_mut().clear();
+    }
 
     fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if self.registry.is_empty() {
@@ -506,369 +886,7 @@ impl WorkbenchPlugin for ForgePlugin {
         }
     }
 
-    fn is_view_visible(&self, view_id: &str, ctx: &PluginReadContext<'_>) -> bool {
-        match view_id {
-            Self::VIEW_PULL_REQUESTS | Self::VIEW_ISSUES => self
-                .resolve_active_target_with_alias(ctx.active_repo.as_ref(), &ctx.settings)
-                .is_some(),
-            _ => true,
-        }
-    }
-
-    fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        if self.registry.is_empty() {
-            return Vec::new();
-        }
-        let config = load_forge_config(&ctx.settings);
-        sync_custom_hosts_from_config(&self.registry, &config);
-        let cleaned = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
-        let Some((provider, repo_ref, _)) =
-            parse_remote_repo_url_query(&self.registry, cleaned, &self.ssh_aliases)
-        else {
-            return Vec::new();
-        };
-        let mut spec = CommandSpec::dynamic(
-            format!("{}{cleaned}", Self::CMD_OPEN_REMOTE_URL_PREFIX),
-            t!("forge.category").to_string(),
-            t!(
-                "forge.cmd.open_remote_url",
-                provider = provider.display_name(),
-                repo = repo_ref.full_name()
-            )
-            .to_string(),
-            AssetIconName::GitBranch,
-        )
-        .with_detail(Some(repo_ref.host.clone()))
-        .with_keywords(vec![
-            cleaned.to_owned(),
-            repo_ref.full_name(),
-            repo_ref.host,
-            provider.id().to_owned(),
-            provider.display_name().to_owned(),
-        ])
-        .with_async_keep_open(true);
-        if let Some(icon_path) = provider_icon_path(provider.id()) {
-            spec = spec.with_icon_path(icon_path);
-        }
-        vec![spec]
-    }
-
-    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        if self.registry.is_empty() {
-            return Vec::new();
-        }
-        let provider_names: Vec<String> = self
-            .registry
-            .providers()
-            .iter()
-            .map(|p| p.display_name().to_owned())
-            .collect();
-        let active_target = self.resolve_active_target(ctx.active_repo.as_ref());
-        let has_target = active_target.is_some();
-        let detail_auth = (!provider_names.is_empty()).then(|| provider_names.join(" / "));
-        let target_detail = active_target.as_ref().map(|(_, repo)| repo.full_name());
-
-        let category = t!("forge.category").to_string();
-        let mut cmds = vec![
-            CommandSpec::for_marker::<ForgeAuthCommand>(
-                category.clone(),
-                t!("forge.cmd.auth").to_string(),
-                AssetIconName::Globe,
-            )
-            .with_detail(detail_auth)
-            .with_keywords(vec![
-                "forge".into(),
-                "github".into(),
-                "gitlab".into(),
-                "oauth".into(),
-                "login".into(),
-                "auth".into(),
-                "token".into(),
-                "授权".into(),
-                "登录".into(),
-                "账号".into(),
-                "代码托管".into(),
-            ]),
-        ];
-
-        if self.registry.provider("github").is_some() {
-            cmds.push(
-                CommandSpec::for_marker::<ForgeOpenGitHubRepoCommand>(
-                    category.clone(),
-                    t!("forge.cmd.open_github_repo").to_string(),
-                    AssetIconName::GitBranch,
-                )
-                .with_icon_path(GITHUB_ICON_PATH)
-                .with_detail(Some("GitHub".to_owned()))
-                .with_keywords(vec![
-                    "forge".into(),
-                    "github".into(),
-                    "remote".into(),
-                    "open".into(),
-                    "connect".into(),
-                    "virtual".into(),
-                    "vfs".into(),
-                    "远程".into(),
-                    "打开".into(),
-                    "连接".into(),
-                    "免克隆".into(),
-                    "仓库".into(),
-                ]),
-            );
-        }
-
-        if self.registry.provider("gitlab").is_some() {
-            cmds.push(
-                CommandSpec::for_marker::<ForgeOpenGitLabRepoCommand>(
-                    category.clone(),
-                    t!("forge.cmd.open_gitlab_repo").to_string(),
-                    AssetIconName::GitBranch,
-                )
-                .with_icon_path(GITLAB_ICON_PATH)
-                .with_detail(Some("GitLab".to_owned()))
-                .with_keywords(vec![
-                    "forge".into(),
-                    "gitlab".into(),
-                    "remote".into(),
-                    "open".into(),
-                    "connect".into(),
-                    "virtual".into(),
-                    "vfs".into(),
-                    "远程".into(),
-                    "打开".into(),
-                    "连接".into(),
-                    "免克隆".into(),
-                    "仓库".into(),
-                ]),
-            );
-        }
-
-        cmds.push(
-            CommandSpec::for_marker::<ForgePullRequestsCommand>(
-                category.clone(),
-                t!("forge.cmd.pull_requests").to_string(),
-                AssetIconName::GitMerge,
-            )
-            .with_detail(target_detail.clone())
-            .with_disabled(!has_target)
-            .with_keywords(vec![
-                "forge".into(),
-                "github".into(),
-                "gitlab".into(),
-                "pr".into(),
-                "mr".into(),
-                "pull".into(),
-                "merge".into(),
-                "request".into(),
-                "review".into(),
-                "拉取请求".into(),
-                "合并请求".into(),
-            ]),
-        );
-
-        cmds.push(
-            CommandSpec::for_marker::<ForgeIssuesCommand>(
-                category,
-                t!("forge.cmd.issues").to_string(),
-                AssetIconName::MessageSquare,
-            )
-            .with_detail(target_detail)
-            .with_disabled(!has_target)
-            .with_keywords(vec![
-                "forge".into(),
-                "github".into(),
-                "gitlab".into(),
-                "issue".into(),
-                "issues".into(),
-                "bug".into(),
-                "ticket".into(),
-                "问题".into(),
-                "议题".into(),
-            ]),
-        );
-
-        cmds
-    }
-
-    fn execute_command(
-        &self,
-        command_id: &str,
-        ctx: PluginContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        match command_id {
-            Self::CMD_AUTH => {
-                let repos_cache = Rc::clone(&self.account_repos_cache);
-                let notify = Rc::clone(&ctx.notify);
-                let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
-                    repos_cache.borrow_mut().clear();
-                    notify(cx);
-                });
-                open_forge_auth_dialog(
-                    &self.registry,
-                    &ctx.host,
-                    ctx.settings.clone(),
-                    &self.ssh_aliases,
-                    ctx.active_repo.as_ref(),
-                    Rc::clone(&self.auth_revision),
-                    Some(on_changed),
-                    window,
-                    cx,
-                );
-                true
-            }
-            Self::CMD_OPEN_GITHUB_REPO => {
-                open_forge_remote_repo_dialog(
-                    "github",
-                    &self.registry,
-                    &ctx.host,
-                    ctx.settings.clone(),
-                    &self.ssh_aliases,
-                    Rc::clone(&self.account_repos_cache),
-                    Rc::clone(&ctx.router),
-                    Rc::clone(&ctx.open_repository),
-                    window,
-                    cx,
-                );
-                true
-            }
-            Self::CMD_OPEN_GITLAB_REPO => {
-                open_forge_remote_repo_dialog(
-                    "gitlab",
-                    &self.registry,
-                    &ctx.host,
-                    ctx.settings.clone(),
-                    &self.ssh_aliases,
-                    Rc::clone(&self.account_repos_cache),
-                    Rc::clone(&ctx.router),
-                    Rc::clone(&ctx.open_repository),
-                    window,
-                    cx,
-                );
-                true
-            }
-            Self::CMD_PULL_REQUESTS => {
-                (ctx.open_sidebar_view)(Self::VIEW_PULL_REQUESTS, window, cx);
-                true
-            }
-            Self::CMD_ISSUES => {
-                (ctx.open_sidebar_view)(Self::VIEW_ISSUES, window, cx);
-                true
-            }
-            Self::CMD_CLONE_TO_LOCAL => {
-                let clone_url = ctx.active_repo.as_ref().and_then(|repo| {
-                    let githunk_core::RepoOrigin::Virtual {
-                        provider_id,
-                        locator,
-                        ..
-                    } = &repo.origin
-                    else {
-                        return None;
-                    };
-                    if provider_id != githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID {
-                        return None;
-                    }
-                    let forge_repo =
-                        githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
-                    let scheme = "https";
-                    Some(format!(
-                        "{scheme}://{}/{}.git",
-                        forge_repo.host,
-                        forge_repo.full_name()
-                    ))
-                });
-                (ctx.open_clone_dialog)(clone_url, window, cx);
-                true
-            }
-            other => {
-                let Some(raw_url) = other.strip_prefix(Self::CMD_OPEN_REMOTE_URL_PREFIX) else {
-                    return false;
-                };
-                let config = load_forge_config(&ctx.settings);
-                sync_custom_hosts_from_config(&self.registry, &config);
-                let Some((provider, repo_ref, ssh_alias)) =
-                    parse_remote_repo_url_query(&self.registry, raw_url, &self.ssh_aliases)
-                else {
-                    return false;
-                };
-                open_forge_remote_repo_direct(
-                    raw_url.to_owned(),
-                    provider,
-                    repo_ref,
-                    ssh_alias,
-                    Rc::clone(&self.registry),
-                    Arc::clone(&ctx.host),
-                    ctx.settings.clone(),
-                    Rc::clone(&self.ssh_aliases),
-                    Rc::clone(&self.account_repos_cache),
-                    Rc::clone(&ctx.router),
-                    Rc::clone(&ctx.open_repository),
-                    ctx.finish_command_palette,
-                    window,
-                    cx,
-                );
-                true
-            }
-        }
-    }
-
-    fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
-        let config = load_forge_config(&ctx.settings);
-        sync_custom_hosts_from_config(&self.registry, &config);
-        let active_target = ctx.active_repo.as_ref().and_then(|repo| {
-            self.registry
-                .resolve_remotes_with_ssh_aliases(
-                    repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                    &self.ssh_aliases,
-                )
-                .map(|(provider, repo, _)| (provider, repo))
-        });
-
-        let scheme = "https";
-        let spans = parse_autolinks(text, &config.autolink_rules);
-        spans
-            .into_iter()
-            .filter_map(|span| {
-                let url = match span.target {
-                    githunk_plugin_forge_api::AutolinkTarget::GitLabMr {
-                        number,
-                        repo_override,
-                    } => {
-                        let (_, repo) = active_target.as_ref()?;
-                        let default_repo = repo.full_name();
-                        let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
-                        format!(
-                            "{scheme}://{}/{target_repo}/-/merge_requests/{number}",
-                            repo.host
-                        )
-                    }
-                    githunk_plugin_forge_api::AutolinkTarget::IssueOrPr {
-                        number,
-                        repo_override,
-                    } => {
-                        let (provider, repo) = active_target.as_ref()?;
-                        let default_repo = repo.full_name();
-                        let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
-                        if provider.id() == "gitlab" {
-                            format!("{scheme}://{}/{target_repo}/-/issues/{number}", repo.host)
-                        } else {
-                            format!("{scheme}://{}/{target_repo}/issues/{number}", repo.host)
-                        }
-                    }
-                    githunk_plugin_forge_api::AutolinkTarget::Custom { url, .. } => url,
-                };
-                Some(TextDecoration {
-                    range: span.start..span.end,
-                    label: span.text,
-                    url: Some(url),
-                    command_id: None,
-                })
-            })
-            .collect()
-    }
 }
-
 
 #[cfg(test)]
 mod decorate_text_tests;

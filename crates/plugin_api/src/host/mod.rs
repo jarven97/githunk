@@ -18,10 +18,10 @@ pub(super) struct RegisteredPlugin {
 pub struct PluginHost {
     pub(super) entries: Vec<RegisteredPlugin>,
     disabled_plugins: HashSet<String>,
-    command_bus: CommandBus,
+    command_registry: Rc<CommandRegistry>,
+    cli_registry: Rc<CliCommandRegistry>,
     shortcuts: Vec<PluginShortcutSpec>,
     runtime_shortcut_ids: HashSet<String>,
-    cli_registry: CliCommandRegistry,
     pub(super) views: Vec<ViewContribution>,
     runtime_view_ids: HashSet<&'static str>,
     file_icons: FileIconRegistry,
@@ -41,14 +41,21 @@ impl Default for PluginHost {
 impl PluginHost {
     pub fn new() -> Self {
         let services = Rc::new(ServiceRegistry::new());
+        let command_registry = Rc::new(CommandRegistry::new());
+        let cli_registry = Rc::new(CliCommandRegistry::new());
+        services.provide::<CommandServiceKey>(Rc::clone(&command_registry));
+        services.provide::<CliCommandServiceKey>(Rc::clone(&cli_registry));
         services.provide::<CloseGuardServiceKey>(Rc::new(CloseGuardRegistry::new()));
+        services.provide::<CodeViewExtensionServiceKey>(Rc::new(CodeViewExtensionRegistry::new()));
+        services.provide::<OriginExtensionServiceKey>(Rc::new(OriginExtensionRegistry::new()));
+        services.provide::<TextDecorationServiceKey>(Rc::new(TextDecorationRegistry::new()));
         Self {
             entries: Vec::new(),
             disabled_plugins: HashSet::new(),
-            command_bus: CommandBus::new(),
+            command_registry,
+            cli_registry,
             shortcuts: Vec::new(),
             runtime_shortcut_ids: HashSet::new(),
-            cli_registry: CliCommandRegistry::new(),
             views: Vec::new(),
             runtime_view_ids: HashSet::new(),
             file_icons: FileIconRegistry::new(),
@@ -128,15 +135,15 @@ impl PluginHost {
             .map(|e| &e.status)
     }
 
-    pub fn command_bus(&self) -> &CommandBus {
-        &self.command_bus
+    pub fn command_bus(&self) -> &CommandRegistry {
+        &self.command_registry
     }
 
     pub fn shortcuts(&self) -> &[PluginShortcutSpec] {
         &self.shortcuts
     }
 
-    pub fn cli_commands(&self) -> &[CliCommandSpec] {
+    pub fn cli_commands(&self) -> Vec<CliCommandSpec> {
         self.cli_registry.all()
     }
 

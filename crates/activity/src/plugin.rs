@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
-    KeybindingSpec, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
+    KeybindingSpec, PluginContext, PluginError, PluginManifest, ViewContribution, ViewSlot,
+    WorkbenchEvent, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, IntoElement as _, div};
@@ -81,6 +81,7 @@ impl WorkbenchPlugin for ActivityPlugin {
             icon: IconName::FolderGit2,
             order: 10,
             render: Rc::new(|_, _, _| div().into_any_element()),
+            is_visible: None,
         });
         registrar.register_view(ViewContribution {
             id: ACTIVITY_AUTHOR_VIEW_ID,
@@ -90,8 +91,9 @@ impl WorkbenchPlugin for ActivityPlugin {
             icon: IconName::Users,
             order: 20,
             render: Rc::new(|_, _, _| div().into_any_element()),
+            is_visible: None,
         });
-        registrar.register_command(
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ActivityOpenCommand>(
                 "Navigation",
                 "Open Activity Overview",
@@ -107,6 +109,24 @@ impl WorkbenchPlugin for ActivityPlugin {
                 "insights".into(),
                 "统计".into(),
             ]),
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.open_activity(cx);
+            }),
+        );
+        registrar.register_command_with_handler(
+            CommandSpec::for_marker::<ActivityRefreshCommand>(
+                "Navigation",
+                "Refresh Activity Statistics",
+                IconName::RefreshCw,
+            )
+            .with_keywords(vec![
+                "activity".into(),
+                "refresh".into(),
+                "刷新统计".into(),
+            ]),
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.open_activity(cx);
+            }),
         );
         Ok(())
     }
@@ -121,21 +141,6 @@ impl WorkbenchPlugin for ActivityPlugin {
                 .borrow_mut()
                 .push(worktree_path.clone());
         }
-    }
-
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        vec![
-            CommandSpec::for_marker::<ActivityRefreshCommand>(
-                "Navigation",
-                "Refresh Activity Statistics",
-                IconName::RefreshCw,
-            )
-            .with_keywords(vec![
-                "activity".into(),
-                "refresh".into(),
-                "刷新统计".into(),
-            ]),
-        ]
     }
 }
 

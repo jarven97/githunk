@@ -47,13 +47,10 @@ impl AppShell {
         }
     }
 
-    /// Registers a [`crate::plugin::WorkbenchPlugin`]. If the plugin also
-    /// provides an [`githunk_backend::OriginBackendProvider`], it is
-    /// automatically registered into the shell's [`githunk_backend::BackendRouter`].
+    /// Registers a [`crate::plugin::WorkbenchPlugin`]. Origin backends
+    /// contributed by plugins are registered into [`githunk_backend::BackendRouter`]
+    /// during [`Self::mount_plugins`].
     pub fn with_plugin(mut self, plugin: Rc<dyn crate::plugin::WorkbenchPlugin>) -> Self {
-        if let Some(provider) = plugin.origin_backend() {
-            self.services.router.register_provider(provider);
-        }
         self.plugins.register(plugin);
         self
     }
@@ -99,13 +96,8 @@ impl AppShell {
     }
 
     pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
-        let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> = self
-            .plugins
-            .command_bus()
-            .keybindings()
-            .into_iter()
-            .map(|(id, spec)| (id.to_owned(), spec.clone()))
-            .collect();
+        let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> =
+            self.plugins.command_bus().keybindings();
         let plugin_shortcuts = self.plugins.shortcuts();
         if !plugin_keybindings.is_empty() || !plugin_shortcuts.is_empty() {
             githunk_ui::keymap::apply_plugin_keybindings(
@@ -405,17 +397,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut App,
     ) -> crate::plugin::CliOutcome {
-        let (normalized, candidates, ctx, settings_store) = app.update(cx, |app, cx| {
+        let (normalized, resolved, ctx, settings_store) = app.update(cx, |app, cx| {
             let ctx = app.build_plugin_context(cx);
             let settings_store = Rc::clone(app.plugins.settings_store());
-            let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation, cx);
-            (normalized, candidates, ctx, settings_store)
+            let (normalized, resolved) = app.plugins.prepare_cli_dispatch(invocation, cx);
+            (normalized, resolved, ctx, settings_store)
         });
-        for plugin in candidates {
-            let scoped_ctx = ctx.with_settings(settings_store.scoped(plugin.id()));
-            if let Some(outcome) = plugin.execute_cli_command(&normalized, scoped_ctx, window, cx) {
-                return outcome;
-            }
+        if let Some((owner, handler)) = resolved {
+            let scoped_ctx = ctx.with_settings(settings_store.scoped(owner));
+            return handler(&normalized, scoped_ctx, window, cx);
         }
         crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
     }
@@ -428,44 +418,7 @@ impl AppShell {
     ) {
         let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
-        if self.plugins.dispatch_command(command_id, ctx, window, cx) {
-            return;
-        }
-        // Fallback dispatch for built-in workbench plugin commands whose
-        // execution mutates AppShell state directly.
-        match command_id {
-            "log_panel.open_app_log" => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::AppLog, window, cx);
-            }
-            "log_panel.open_repo_log" => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::RepoLog, window, cx);
-            }
-            "log_panel.open_reflog" => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::Reflog, window, cx);
-            }
-            "activity.open" | "activity.refresh" => {
-                self.open_activity(None, window, cx);
-            }
-            "terminal.toggle" => {
-                if self.is_active_log_panel_open()
-                    && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
-                {
-                    self.set_log_panel_open(false, window, cx);
-                } else {
-                    self.set_log_panel_open(true, window, cx);
-                    self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                }
-            }
-            "terminal.new_session" => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                self.add_terminal_session(window, cx);
-            }
-            _ => {}
-        }
+        self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 
     pub fn execute_branch_plugin_command(
@@ -537,16 +490,15 @@ impl AppShell {
         )
     }
 
-    pub fn plugin_context_menu_items_with_context(
+    /// Returns code-surface contextual menu items contributed by registered
+    /// [`crate::plugin::CodeViewExtension`]s.
+    pub fn code_context_menu_items(
         &self,
-        target: crate::plugin::MenuTarget,
-        menu_context: crate::plugin::PluginMenuContext,
+        menu_context: &crate::plugin::CodeMenuContext,
         cx: &App,
     ) -> Vec<crate::plugin::UiItemContribution> {
-        self.plugins.collect_ui_items(
-            crate::plugin::UiSlot::ContextMenu(target),
-            &self.plugin_read_context_with_menu(menu_context, cx),
-        )
+        self.plugins
+            .collect_code_menu_items(menu_context, &self.plugin_read_context(cx))
     }
 
     /// Returns all declarative [`crate::plugin::SettingsSectionSpec`] schemas

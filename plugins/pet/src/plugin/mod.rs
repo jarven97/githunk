@@ -133,7 +133,7 @@ struct MountedPetState {
 #[derive(Default)]
 pub struct PetPlugin {
     observed_events: RefCell<Vec<String>>,
-    mounted: RefCell<Option<MountedPetState>>,
+    mounted: Rc<RefCell<Option<MountedPetState>>>,
 }
 
 impl PetPlugin {
@@ -208,6 +208,7 @@ impl WorkbenchPlugin for PetPlugin {
             title: "Pet Preview".to_owned(),
             icon: IconName::House,
             order: 0,
+            is_visible: None,
             render: Rc::new(move |ctx, _, cx| {
                 let runtime = ctx.service::<PetRuntimeServiceKey>();
                 let (current_species, stage, mood, preview_stage) = if let Some(rt) = runtime {
@@ -312,6 +313,62 @@ impl WorkbenchPlugin for PetPlugin {
         });
 
         register_pet_settings_sections(registrar);
+
+        registrar.register_dynamic_commands(Rc::new(|ctx| {
+            let settings = load_pet_settings(&ctx.settings);
+            if settings.species.is_visible() {
+                return Vec::new();
+            }
+            vec![
+                CommandSpec::for_marker::<PetWakeCommand>(
+                    crate::tr("pet.card.title").to_string(),
+                    LocalizedText::bilingual("Wake up desktop pet", "唤出桌面宠物")
+                        .resolve(&crate::locale()),
+                    IconName::Sparkles,
+                )
+                .with_keywords(vec![
+                    "pet".into(),
+                    "wake".into(),
+                    "show".into(),
+                    "cat".into(),
+                    "宠物".into(),
+                    "桌面宠物".into(),
+                    "唤出".into(),
+                ]),
+            ]
+        }));
+
+        registrar.register_command_handler(
+            PetWakeCommand::ID,
+            Rc::new(|ctx, _, cx| {
+                let mut next = load_pet_settings(&ctx.settings);
+                next.species = PetSpecies::Cat;
+                save_pet_settings(&ctx.settings, &next);
+                ctx.nav.persist_plugin_settings(cx);
+                ctx.nav.set_plugin_enabled(PetPlugin::ID, true, cx);
+                request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
+            }),
+        );
+
+        registrar.register_command_handler(
+            PetToggleVisibleCommand::ID,
+            Rc::new(|ctx, _, cx| {
+                let mut next = load_pet_settings(&ctx.settings);
+                let was_none = !next.species.is_visible();
+                next.species = if was_none {
+                    PetSpecies::Cat
+                } else {
+                    PetSpecies::None
+                };
+                save_pet_settings(&ctx.settings, &next);
+                ctx.nav.persist_plugin_settings(cx);
+                ctx.nav.set_plugin_enabled(PetPlugin::ID, was_none, cx);
+                if was_none {
+                    request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
+                }
+            }),
+        );
+
         Ok(())
     }
 
@@ -402,6 +459,7 @@ impl WorkbenchPlugin for PetPlugin {
             title: "Desktop Pet".to_owned(),
             icon: IconName::House,
             order: 0,
+            is_visible: None,
             render: Rc::new(move |_, _, _| sb.clone().into_any_element()),
         });
 
@@ -414,8 +472,107 @@ impl WorkbenchPlugin for PetPlugin {
             title: "Pet Growth Card".to_owned(),
             icon: IconName::Sparkles,
             order: 0,
+            is_visible: None,
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),
         });
+
+        // 3. Runtime commands & O(1) handlers
+        registrar.register_dynamic_commands(Rc::new(build_active_pet_commands));
+
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetFeedTreatCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetDoTrickCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.do_trick(cx));
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetRandomOutfitCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.randomize_outfit(cx));
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetPerimeterLapCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetThrowToyCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.throw_toy(cx));
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetToggleCursorChaseCommand::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| ctrl.toggle_cursor_chase(cx));
+            }),
+        );
+        let mounted_for_habitat = Rc::clone(&self.mounted);
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetToggleHabitatCommand::ID,
+            Rc::new(move |ctx, _, cx| {
+                let mut next = load_pet_settings(&ctx.settings);
+                next.habitat = match next.habitat {
+                    PetHabitatMode::Docked => PetHabitatMode::FreeRoam,
+                    PetHabitatMode::FreeRoam => PetHabitatMode::Docked,
+                };
+                save_pet_settings(&ctx.settings, &next);
+                if let Some(m) = mounted_for_habitat.borrow_mut().as_mut() {
+                    m.settings = next.clone();
+                }
+                c.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
+                ctx.nav.persist_plugin_settings(cx);
+            }),
+        );
+        let mounted_for_quiet = Rc::clone(&self.mounted);
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetToggleQuietCommand::ID,
+            Rc::new(move |ctx, _, cx| {
+                let mut next = load_pet_settings(&ctx.settings);
+                next.quiet_mode = !next.quiet_mode;
+                save_pet_settings(&ctx.settings, &next);
+                if let Some(m) = mounted_for_quiet.borrow_mut().as_mut() {
+                    m.settings = next.clone();
+                }
+                c.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
+                ctx.nav.persist_plugin_settings(cx);
+            }),
+        );
+        let c = controller.clone();
+        registrar.register_command_handler(
+            PetToggleFocus25Command::ID,
+            Rc::new(move |_, _, cx| {
+                c.update(cx, |ctrl, cx| {
+                    if ctrl.runtime.focus.is_active() {
+                        ctrl.stop_focus_session(cx);
+                    } else {
+                        ctrl.start_focus_session(25, cx);
+                    }
+                });
+            }),
+        );
+        registrar.register_command_handler(
+            PetOpenCardCommand::ID,
+            Rc::new(|ctx, _, cx| {
+                ctx.nav.open_activity(cx);
+            }),
+        );
 
         let initial_scope = self
             .mounted
@@ -682,276 +839,159 @@ impl WorkbenchPlugin for PetPlugin {
         }
     }
 
-    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        let settings = load_pet_settings(&ctx.settings);
-        let category = crate::tr("pet.card.title").to_string();
-        if !settings.species.is_visible() {
-            return vec![
-                CommandSpec::for_marker::<PetWakeCommand>(
-                    category,
-                    LocalizedText::bilingual("Wake up desktop pet", "唤出桌面宠物")
-                        .resolve(&crate::locale()),
-                    IconName::Sparkles,
-                )
-                .with_keywords(vec![
-                    "pet".into(),
-                    "wake".into(),
-                    "show".into(),
-                    "cat".into(),
-                    "宠物".into(),
-                    "桌面宠物".into(),
-                    "唤出".into(),
-                ]),
-            ];
-        }
-        let toggle_habitat_label = match settings.habitat {
-            PetHabitatMode::FreeRoam => crate::tr("pet.action.dock").to_string(),
-            PetHabitatMode::Docked => crate::tr("pet.action.undock").to_string(),
-        };
-        vec![
-            CommandSpec::for_marker::<PetFeedTreatCommand>(
-                category.clone(),
-                crate::tr("pet.action.feed_treat").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "feed".into(),
-                "treat".into(),
-                "snack".into(),
-                "宠物".into(),
-                "喂食".into(),
-                "零食".into(),
-            ]),
-            CommandSpec::for_marker::<PetDoTrickCommand>(
-                category.clone(),
-                crate::tr("pet.action.do_trick").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "trick".into(),
-                "play".into(),
-                "宠物".into(),
-                "才艺".into(),
-                "表演".into(),
-            ]),
-            CommandSpec::for_marker::<PetRandomOutfitCommand>(
-                category.clone(),
-                crate::tr("pet.action.random_outfit").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "outfit".into(),
-                "accessory".into(),
-                "dress".into(),
-                "random".into(),
-                "宠物".into(),
-                "换装".into(),
-                "装扮".into(),
-            ]),
-            CommandSpec::for_marker::<PetPerimeterLapCommand>(
-                category.clone(),
-                crate::tr("pet.action.perimeter_lap").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "lap".into(),
-                "run".into(),
-                "zoomies".into(),
-                "宠物".into(),
-                "跑一圈".into(),
-            ]),
-            CommandSpec::for_marker::<PetThrowToyCommand>(
-                category.clone(),
-                crate::tr("pet.action.throw_toy").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "toy".into(),
-                "throw".into(),
-                "ball".into(),
-                "宠物".into(),
-                "玩具".into(),
-                "丢球".into(),
-            ]),
-            CommandSpec::for_marker::<PetToggleCursorChaseCommand>(
-                category.clone(),
-                crate::tr("pet.action.chase_cursor").to_string(),
-                IconName::Eye,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "cursor".into(),
-                "chase".into(),
-                "mouse".into(),
-                "宠物".into(),
-                "追鼠标".into(),
-            ]),
-            CommandSpec::for_marker::<PetToggleHabitatCommand>(
-                category.clone(),
-                toggle_habitat_label,
-                IconName::House,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "dock".into(),
-                "roam".into(),
-                "float".into(),
-                "宠物".into(),
-                "漫游".into(),
-                "状态栏".into(),
-            ]),
-            CommandSpec::for_marker::<PetToggleQuietCommand>(
-                category.clone(),
-                crate::tr("pet.action.quiet_mode").to_string(),
-                IconName::BellOff,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "quiet".into(),
-                "mute".into(),
-                "宠物".into(),
-                "安静模式".into(),
-                "静音".into(),
-            ]),
-            CommandSpec::for_marker::<PetToggleFocus25Command>(
-                category.clone(),
-                LocalizedText::bilingual("Toggle 25-min focus timer", "开启/停止 25 分钟专注计时")
-                    .resolve(&crate::locale()),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "focus".into(),
-                "pomodoro".into(),
-                "timer".into(),
-                "宠物".into(),
-                "专注".into(),
-                "番茄钟".into(),
-            ]),
-            CommandSpec::for_marker::<PetOpenCardCommand>(
-                category,
-                crate::tr("pet.action.open_card").to_string(),
-                IconName::Activity,
-            )
-            .with_keywords(vec![
-                "pet".into(),
-                "card".into(),
-                "growth".into(),
-                "atlas".into(),
-                "宠物".into(),
-                "成长".into(),
-                "图鉴".into(),
-            ]),
-        ]
-    }
-
-    fn execute_command(
-        &self,
-        command_id: &str,
-        ctx: PluginContext,
-        _window: &mut gpui_kit::Window,
-        cx: &mut App,
-    ) -> bool {
-        if command_id == PetWakeCommand::ID {
-            let mut next = load_pet_settings(&ctx.settings);
-            next.species = PetSpecies::Cat;
-            save_pet_settings(&ctx.settings, &next);
-            ctx.nav.persist_plugin_settings(cx);
-            ctx.nav.set_plugin_enabled(PetPlugin::ID, true, cx);
-            request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
-            return true;
-        }
-        if command_id == PetToggleVisibleCommand::ID {
-            let mut next = load_pet_settings(&ctx.settings);
-            let was_none = !next.species.is_visible();
-            next.species = if was_none {
-                PetSpecies::Cat
-            } else {
-                PetSpecies::None
-            };
-            save_pet_settings(&ctx.settings, &next);
-            ctx.nav.persist_plugin_settings(cx);
-            ctx.nav.set_plugin_enabled(PetPlugin::ID, was_none, cx);
-            if was_none {
-                request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
-            }
-            return true;
-        }
-        let mut mounted_guard = self.mounted.borrow_mut();
-        let Some(mounted) = mounted_guard.as_mut() else {
-            return false;
-        };
-        let controller = mounted.runtime.controller.clone();
-        match command_id {
-            id if id == PetFeedTreatCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
-                true
-            }
-            id if id == PetDoTrickCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
-                true
-            }
-            id if id == PetRandomOutfitCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.randomize_outfit(cx));
-                true
-            }
-            id if id == PetPerimeterLapCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
-                true
-            }
-            id if id == PetThrowToyCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.throw_toy(cx));
-                true
-            }
-            id if id == PetToggleCursorChaseCommand::ID => {
-                controller.update(cx, |ctrl, cx| ctrl.toggle_cursor_chase(cx));
-                true
-            }
-            id if id == PetToggleHabitatCommand::ID => {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.habitat = match next.habitat {
-                    PetHabitatMode::Docked => PetHabitatMode::FreeRoam,
-                    PetHabitatMode::FreeRoam => PetHabitatMode::Docked,
-                };
-                save_pet_settings(&ctx.settings, &next);
-                mounted.settings = next.clone();
-                controller.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-                true
-            }
-            id if id == PetToggleQuietCommand::ID => {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.quiet_mode = !next.quiet_mode;
-                save_pet_settings(&ctx.settings, &next);
-                mounted.settings = next.clone();
-                controller.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-                true
-            }
-            id if id == PetToggleFocus25Command::ID => {
-                controller.update(cx, |ctrl, cx| {
-                    if ctrl.runtime.focus.is_active() {
-                        ctrl.stop_focus_session(cx);
-                    } else {
-                        ctrl.start_focus_session(25, cx);
-                    }
-                });
-                true
-            }
-            id if id == PetOpenCardCommand::ID => {
-                ctx.nav.open_activity(cx);
-                true
-            }
-            _ => false,
-        }
-    }
 }
 
+fn build_active_pet_commands(ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+    let settings = load_pet_settings(&ctx.settings);
+    if !settings.species.is_visible() {
+        return Vec::new();
+    }
+    let category = crate::tr("pet.card.title").to_string();
+    let toggle_habitat_label = match settings.habitat {
+        PetHabitatMode::FreeRoam => crate::tr("pet.action.dock").to_string(),
+        PetHabitatMode::Docked => crate::tr("pet.action.undock").to_string(),
+    };
+    vec![
+        CommandSpec::for_marker::<PetFeedTreatCommand>(
+            category.clone(),
+            crate::tr("pet.action.feed_treat").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "feed".into(),
+            "treat".into(),
+            "snack".into(),
+            "宠物".into(),
+            "喂食".into(),
+            "零食".into(),
+        ]),
+        CommandSpec::for_marker::<PetDoTrickCommand>(
+            category.clone(),
+            crate::tr("pet.action.do_trick").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "trick".into(),
+            "play".into(),
+            "宠物".into(),
+            "才艺".into(),
+            "表演".into(),
+        ]),
+        CommandSpec::for_marker::<PetRandomOutfitCommand>(
+            category.clone(),
+            crate::tr("pet.action.random_outfit").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "outfit".into(),
+            "accessory".into(),
+            "dress".into(),
+            "random".into(),
+            "宠物".into(),
+            "换装".into(),
+            "装扮".into(),
+        ]),
+        CommandSpec::for_marker::<PetPerimeterLapCommand>(
+            category.clone(),
+            crate::tr("pet.action.perimeter_lap").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "lap".into(),
+            "run".into(),
+            "zoomies".into(),
+            "宠物".into(),
+            "跑一圈".into(),
+        ]),
+        CommandSpec::for_marker::<PetThrowToyCommand>(
+            category.clone(),
+            crate::tr("pet.action.throw_toy").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "toy".into(),
+            "throw".into(),
+            "ball".into(),
+            "宠物".into(),
+            "玩具".into(),
+            "丢球".into(),
+        ]),
+        CommandSpec::for_marker::<PetToggleCursorChaseCommand>(
+            category.clone(),
+            crate::tr("pet.action.chase_cursor").to_string(),
+            IconName::Eye,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "cursor".into(),
+            "chase".into(),
+            "mouse".into(),
+            "宠物".into(),
+            "追鼠标".into(),
+        ]),
+        CommandSpec::for_marker::<PetToggleHabitatCommand>(
+            category.clone(),
+            toggle_habitat_label,
+            IconName::House,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "dock".into(),
+            "roam".into(),
+            "float".into(),
+            "宠物".into(),
+            "漫游".into(),
+            "状态栏".into(),
+        ]),
+        CommandSpec::for_marker::<PetToggleQuietCommand>(
+            category.clone(),
+            crate::tr("pet.action.quiet_mode").to_string(),
+            IconName::BellOff,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "quiet".into(),
+            "mute".into(),
+            "宠物".into(),
+            "安静模式".into(),
+            "静音".into(),
+        ]),
+        CommandSpec::for_marker::<PetToggleFocus25Command>(
+            category.clone(),
+            LocalizedText::bilingual("Toggle 25-min focus timer", "开启/停止 25 分钟专注计时")
+                .resolve(&crate::locale()),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "focus".into(),
+            "pomodoro".into(),
+            "timer".into(),
+            "宠物".into(),
+            "专注".into(),
+            "番茄钟".into(),
+        ]),
+        CommandSpec::for_marker::<PetOpenCardCommand>(
+            category,
+            crate::tr("pet.action.open_card").to_string(),
+            IconName::Activity,
+        )
+        .with_keywords(vec![
+            "pet".into(),
+            "card".into(),
+            "growth".into(),
+            "atlas".into(),
+            "宠物".into(),
+            "成长".into(),
+            "图鉴".into(),
+        ]),
+    ]
+}
 
 #[cfg(test)]
 mod tests;

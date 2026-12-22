@@ -7,15 +7,15 @@ use std::rc::Rc;
 
 use githunk_backend::{AsyncDeliveryRunner, OriginBackendProvider};
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, PluginContext,
-    PluginError, PluginManifest, PluginReadContext, UiItemContribution, UiSlot, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, PluginError,
+    PluginManifest, PluginReadContext, UiItemContribution, UiSlot, WorkbenchPlugin,
 };
 use githunk_plugin_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Window};
+use gpui_kit::App;
 
 pub use githunk_plugin_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
@@ -108,6 +108,20 @@ impl SshRemotePlugin {
     }
 }
 
+struct RemoteOriginExtension {
+    registry: RemoteRegistry,
+}
+
+impl githunk_plugin_api::OriginExtension for RemoteOriginExtension {
+    fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
+        if self.registry.is_empty() {
+            None
+        } else {
+            Some(Rc::new(self.registry.clone()) as Rc<dyn OriginBackendProvider>)
+        }
+    }
+}
+
 impl WorkbenchPlugin for SshRemotePlugin {
     fn id(&self) -> &'static str {
         Self::ID
@@ -128,24 +142,53 @@ impl WorkbenchPlugin for SshRemotePlugin {
         }
     }
 
+    fn on_mount(
+        &self,
+        registrar: &mut githunk_plugin_api::PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_origin_extension(Rc::new(RemoteOriginExtension {
+            registry: self.registry.clone(),
+        }));
+        Ok(())
+    }
+
     fn on_activate(
         &self,
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<RemoteSessionKey>(self.session_service());
+        registrar.register_dynamic_commands(Rc::new(|_ctx| Self::build_commands()));
+        #[cfg(not(target_family = "wasm"))]
+        let ws_provider = self.ws_provider.clone();
+        registrar.register_command_handler(
+            Self::CMD_CONNECT,
+            Rc::new(move |ctx, window, cx| {
+                #[cfg(not(target_family = "wasm"))]
+                open_connect_dialog(ctx, ws_provider.clone(), window, cx);
+                #[cfg(target_family = "wasm")]
+                open_connect_dialog(ctx, window, cx);
+            }),
+        );
         Ok(())
     }
 
-    fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
-        if self.registry.is_empty() {
-            None
+    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
+        if slot == UiSlot::HubOpenRepoDropdown {
+            vec![UiItemContribution::new(
+                Self::CMD_CONNECT,
+                t!("remote_ssh.display_name").to_string(),
+                AssetIconName::Globe,
+            )]
         } else {
-            Some(Rc::new(self.registry.clone()) as Rc<dyn OriginBackendProvider>)
+            Vec::new()
         }
     }
+}
 
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+impl SshRemotePlugin {
+    pub(crate) fn build_commands() -> Vec<CommandSpec> {
         vec![
             CommandSpec::for_marker::<RemoteSshConnectCommand>(
                 t!("remote_ssh.category").to_string(),
@@ -164,37 +207,6 @@ impl WorkbenchPlugin for SshRemotePlugin {
                 "连接".into(),
             ]),
         ]
-    }
-
-    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
-        if slot == UiSlot::HubOpenRepoDropdown {
-            vec![UiItemContribution::new(
-                Self::CMD_CONNECT,
-                t!("remote_ssh.display_name").to_string(),
-                AssetIconName::Globe,
-            )]
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn execute_command(
-        &self,
-        command_id: &str,
-        ctx: PluginContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        if command_id != Self::CMD_CONNECT {
-            return false;
-        }
-        #[cfg(not(target_family = "wasm"))]
-        let ws_provider = self.ws_provider.clone();
-        #[cfg(not(target_family = "wasm"))]
-        open_connect_dialog(ctx, ws_provider, window, cx);
-        #[cfg(target_family = "wasm")]
-        open_connect_dialog(ctx, window, cx);
-        true
     }
 }
 

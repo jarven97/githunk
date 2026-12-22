@@ -185,14 +185,14 @@ fn review_disabled_in_working_tree_and_enabled_on_commit() {
             cx.update(|window, cx| window.render_frame(cx));
 
             // In Working Tree view, review context & panel state must be disabled.
-            cx.update(|_, cx| {
+            cx.update(|window, cx| {
                 let svc = review_runtime(&app, cx);
                 assert!(
                     !svc.has_active_context(cx),
                     "Working Tree must not provide a ReviewContext"
                 );
                 assert!(
-                    svc.render_inspector_pane_parts(cx).is_none(),
+                    svc.render_inspector_pane_parts(window, cx).is_none(),
                     "Working Tree must not render ReviewBar state"
                 );
             });
@@ -206,14 +206,14 @@ fn review_disabled_in_working_tree_and_enabled_on_commit() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            cx.update(|_, cx| {
+            cx.update(|window, cx| {
                 let svc = review_runtime(&app, cx);
                 assert!(
                     svc.has_active_context(cx),
                     "Commit view must provide a ReviewContext"
                 );
                 assert!(
-                    svc.render_inspector_pane_parts(cx).is_some(),
+                    svc.render_inspector_pane_parts(window, cx).is_some(),
                     "Commit view must provide ReviewBar state"
                 );
             });
@@ -445,7 +445,7 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             });
             cx.run_until_parked();
 
-            cx.update(|_window, cx| {
+            cx.update(|window, cx| {
                 let svc = review_runtime(&app, cx);
                 let comments = svc.active_draft_comments(cx);
                 assert_eq!(comments.len(), 1);
@@ -457,7 +457,7 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
                 assert!(comment.covers_line("src/app.rs", "modified", 1));
                 assert!(comment.covers_line("src/app.rs", "modified", 4));
 
-                let layer = svc.build_diff_overlay(cx).expect("review diff overlay");
+                let layer = svc.build_diff_overlay(window, cx).expect("review diff overlay");
                 let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
                 assert_eq!(
                     lines,
@@ -479,12 +479,12 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             cx.simulate_click(remove_btn.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
 
-            cx.update(|_window, cx| {
+            cx.update(|window, cx| {
                 let svc = review_runtime(&app, cx);
                 let comments = svc.active_draft_comments(cx);
                 assert_eq!(comments[0].snippet_count(), 1);
                 svc.close_popover(cx);
-                let layer = svc.build_diff_overlay(cx).expect("review diff overlay");
+                let layer = svc.build_diff_overlay(window, cx).expect("review diff overlay");
                 let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
                 assert_eq!(lines, vec![1, 2]);
             });

@@ -22,14 +22,18 @@ impl PluginReviewRuntimeService {
 }
 
 impl ReviewRuntimeService for PluginReviewRuntimeService {
-    fn build_diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer> {
+    fn build_diff_overlay(&self, window: &mut Window, cx: &mut App) -> Option<DiffOverlayLayer> {
         self.controller
-            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(cx))
+            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(window, cx))
     }
 
-    fn render_inspector_pane_parts(&self, cx: &mut App) -> Option<(AnyElement, AnyElement)> {
+    fn render_inspector_pane_parts(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(AnyElement, AnyElement)> {
         self.controller
-            .update(cx, |ctrl, cx| ctrl.render_inspector_pane_parts(cx))
+            .update(cx, |ctrl, cx| ctrl.render_inspector_pane_parts(window, cx))
     }
 
     fn is_panel_collapsed(&self, cx: &App) -> bool {

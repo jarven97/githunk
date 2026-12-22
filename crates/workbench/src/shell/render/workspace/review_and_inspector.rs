@@ -11,13 +11,18 @@ impl AppShell {
         })
     }
 
-    pub fn diff_annotation_layer(&self, cx: &mut Context<Self>) -> Option<ui::DiffOverlayLayer> {
+    pub fn diff_annotation_layer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ui::DiffOverlayLayer> {
         let _diff_host_lease = self.lease_diff_host(cx);
-        self.plugins.collect_diff_overlay(cx)
+        self.plugins.collect_diff_overlay(window, cx)
     }
 
     pub(crate) fn render_review_bar_pane_parts(
         &self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, AnyElement)> {
         let _diff_host_lease = self.lease_diff_host(cx);
@@ -25,7 +30,7 @@ impl AppShell {
             .plugins
             .services()
             .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()?;
-        runtime.render_inspector_pane_parts(cx)
+        runtime.render_inspector_pane_parts(window, cx)
     }
 
     pub(crate) fn render_working_tree_inspector(&self, cx: &mut Context<Self>) -> AnyElement {

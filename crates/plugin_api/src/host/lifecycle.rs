@@ -95,18 +95,10 @@ impl PluginHost {
 
             let plugin = Rc::clone(&self.entries[idx].plugin);
             plugin.set_locale(&self.current_locale);
-            if let Some(provider) = plugin.origin_backend() {
-                new_backends.push(provider);
-            }
 
-            for &spec in plugin.cli_commands() {
-                self.cli_registry.register(spec);
-            }
             let mut registrar = PluginRegistrar {
                 plugin_id: id,
-                commands: &mut self.command_bus,
                 shortcuts: &mut self.shortcuts,
-                cli_commands: &mut self.cli_registry,
                 views: &mut self.views,
                 origin_backends: &mut new_backends,
                 file_icons: &mut self.file_icons,
@@ -170,17 +162,9 @@ impl PluginHost {
         plugin.set_locale(&self.current_locale);
         let activation = self.entries[idx].manifest.activation;
         let toggleable = self.entries[idx].manifest.toggleable;
-        if let Some(provider) = plugin.origin_backend() {
-            new_backends.push(provider);
-        }
-        for &spec in plugin.cli_commands() {
-            self.cli_registry.register(spec);
-        }
         let mut registrar = PluginRegistrar {
             plugin_id: id,
-            commands: &mut self.command_bus,
             shortcuts: &mut self.shortcuts,
-            cli_commands: &mut self.cli_registry,
             views: &mut self.views,
             origin_backends: &mut new_backends,
             file_icons: &mut self.file_icons,
@@ -249,7 +233,6 @@ impl PluginHost {
 
         let mut registrar = ActivePluginRegistrar {
             plugin_id: id,
-            commands: &mut self.command_bus,
             shortcuts: &mut self.shortcuts,
             views: &mut self.views,
             file_icons: &mut self.file_icons,
@@ -277,6 +260,15 @@ impl PluginHost {
                 Ok(())
             }
             Err(err) => {
+                for shortcut in &self.shortcuts {
+                    if shortcut.plugin_id == id && !prev_shortcut_ids.contains(&shortcut.command_id)
+                    {
+                        self.runtime_shortcut_ids.insert(shortcut.command_id.clone());
+                    }
+                }
+                self.reclaim_runtime_resources(id);
+                self.views
+                    .retain(|v| !(v.plugin_id == id && !prev_view_ids.contains(v.id)));
                 self.entries[idx].status = PluginStatus::Failed(err.to_string());
                 Err(err)
             }
@@ -361,10 +353,20 @@ impl PluginHost {
     }
 
     fn reclaim_runtime_resources(&mut self, plugin_id: &'static str) {
-        self.command_bus.remove_runtime_by_owner(plugin_id);
+        self.command_registry.remove_runtime_by_owner(plugin_id);
+        self.cli_registry.unregister_runtime_by_owner(plugin_id);
         self.services.remove_by_owner(plugin_id);
         if let Some(close_guards) = self.services.get::<CloseGuardServiceKey>() {
             close_guards.unregister_by_owner(plugin_id);
+        }
+        if let Some(code_views) = self.services.get::<CodeViewExtensionServiceKey>() {
+            code_views.unregister_by_owner(plugin_id);
+        }
+        if let Some(origins) = self.services.get::<OriginExtensionServiceKey>() {
+            origins.unregister_runtime_by_owner(plugin_id);
+        }
+        if let Some(decorators) = self.services.get::<TextDecorationServiceKey>() {
+            decorators.unregister_by_owner(plugin_id);
         }
         self.file_icons.unregister_by_owner(plugin_id);
 

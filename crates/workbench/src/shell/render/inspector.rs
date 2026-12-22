@@ -267,7 +267,7 @@ impl AppShell {
 
     pub fn render_workspace_inspector(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let _diff_host_lease = self.lease_diff_host(cx);
@@ -279,11 +279,11 @@ impl AppShell {
                 .active_tab()
                 .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
             {
-                self.render_active_commit_detail(cx)
+                self.render_active_commit_detail(window, cx)
             }
             Some(ActiveDiff::Worktree { .. }) | None => self.render_working_tree_inspector(cx),
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
-                self.render_active_commit_detail(cx)
+                self.render_active_commit_detail(window, cx)
             }
         }
     }

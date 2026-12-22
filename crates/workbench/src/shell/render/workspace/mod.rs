@@ -377,7 +377,11 @@ impl AppShell {
         )
     }
 
-    pub(crate) fn render_active_commit_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_active_commit_detail(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
@@ -431,7 +435,7 @@ impl AppShell {
             .plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection)
             .into_iter()
             .any(|v| v.id == githunk_plugin_review_api::REVIEW_INSPECTOR_VIEW_ID)
-            .then(|| self.render_review_bar_pane_parts(cx))
+            .then(|| self.render_review_bar_pane_parts(window, cx))
             .flatten();
         ui::render_commit_detail(
             ui::CommitDetailProps {
@@ -781,7 +785,7 @@ impl AppShell {
                 selected_range,
                 search_overlays,
                 image_view,
-                annotations: (!is_worktree).then(|| self.diff_annotation_layer(cx)).flatten(),
+                annotations: (!is_worktree).then(|| self.diff_annotation_layer(window, cx)).flatten(),
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
                 conflict: conflict_layer,

@@ -11,14 +11,6 @@ impl AppShell {
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let is_activity_tab = active == Some(AppTabId::Activity);
-        let status_left_items = self.plugins.collect_ui_items(
-            crate::plugin::UiSlot::StatusBarLeft,
-            &self.plugin_read_context(cx),
-        );
-        let status_right_items = self.plugins.collect_ui_items(
-            crate::plugin::UiSlot::StatusBarRight,
-            &self.plugin_read_context(cx),
-        );
         let status_widget_views = self.plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget);
         let status_widgets: Vec<AnyElement> = status_widget_views
             .into_iter()
@@ -27,26 +19,6 @@ impl AppShell {
                 (view.render)(&read_ctx, window, cx)
             })
             .collect();
-        let render_status_plugin_item =
-            |slot_prefix: &'static str,
-             item: crate::plugin::UiItemContribution,
-             cx: &mut Context<Self>| {
-                let cmd_id = item.id.clone();
-                let tooltip = item.tooltip.clone().unwrap_or_else(|| item.label.clone());
-                let mut btn = Button::new(SharedString::from(format!("{slot_prefix}-{}", item.id)))
-                    .small()
-                    .ghost()
-                    .icon(Icon::new(item.icon).size_3p5())
-                    .tooltip(tooltip.clone())
-                    .accessibility_label(tooltip)
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.execute_plugin_command(&cmd_id, window, cx);
-                    }));
-                if !item.label.is_empty() {
-                    btn = btn.label(item.label);
-                }
-                btn.into_any_element()
-            };
         div()
             .debug_selector(|| "app-status-bar".into())
             .py_0p5()
@@ -142,12 +114,7 @@ impl AppShell {
                                         cx.notify();
                                     })),
                             )
-                    })
-                    .children(
-                        status_left_items.into_iter().map(|item| {
-                            render_status_plugin_item("status-bar-left-plugin", item, cx)
-                        }),
-                    ),
+                    }),
             )
             .child(
                 div()
@@ -155,11 +122,6 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .children(
-                        status_right_items.into_iter().map(|item| {
-                            render_status_plugin_item("status-bar-right-plugin", item, cx)
-                        }),
-                    )
                     .children(status_widgets)
                     .child({
                         let zoom = self.ui_zoom();

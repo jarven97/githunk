@@ -1,6 +1,8 @@
 //! Built-in [`WorkbenchPlugin`] for the bottom Log Panel (`AppLog`, `RepoLog`,
 //! and `Reflog` tabs).
 
+use std::rc::Rc;
+
 use githunk_plugin_api::{
     ActivationPolicy, CommandMarker, CommandSpec, PluginError, PluginManifest, PluginReadContext,
     PluginRegistrar, WorkbenchPlugin,
@@ -34,37 +36,8 @@ impl LogPanelPlugin {
     pub fn new() -> Self {
         Self
     }
-}
 
-impl WorkbenchPlugin for LogPanelPlugin {
-    fn id(&self) -> &'static str {
-        Self::ID
-    }
-
-    fn display_name(&self) -> String {
-        "Bottom Panel & Logs".to_owned()
-    }
-
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID,
-            display_name: "Bottom Panel & Logs",
-            version: env!("CARGO_PKG_VERSION"),
-            dependencies: &[],
-            activation: ActivationPolicy::Startup,
-            toggleable: false,
-        }
-    }
-
-    fn on_mount(
-        &self,
-        _registrar: &mut PluginRegistrar<'_>,
-        _cx: &mut App,
-    ) -> Result<(), PluginError> {
-        Ok(())
-    }
-
-    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+    pub(crate) fn build_commands(ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let has_repo = ctx.active_repo.is_some();
         let cat_logs = crate::t!("command_palette.category.logs").to_string();
         vec![
@@ -109,10 +82,57 @@ impl WorkbenchPlugin for LogPanelPlugin {
     }
 }
 
+impl WorkbenchPlugin for LogPanelPlugin {
+    fn id(&self) -> &'static str {
+        Self::ID
+    }
+
+    fn display_name(&self) -> String {
+        "Bottom Panel & Logs".to_owned()
+    }
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: Self::ID,
+            display_name: "Bottom Panel & Logs",
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+            toggleable: false,
+        }
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_dynamic_commands(Rc::new(Self::build_commands));
+        registrar.register_command_handler(
+            LogOpenAppCommand::ID,
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.open_bottom_panel_tab("app_log", cx);
+            }),
+        );
+        registrar.register_command_handler(
+            LogOpenRepoCommand::ID,
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.open_bottom_panel_tab("repo_log", cx);
+            }),
+        );
+        registrar.register_command_handler(
+            LogOpenReflogCommand::ID,
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.open_bottom_panel_tab("reflog", cx);
+            }),
+        );
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
     use std::sync::Arc;
 
     struct DummyHost;
@@ -134,7 +154,6 @@ mod tests {
     #[test]
     fn log_panel_plugin_commands_respect_locale() {
         githunk_ui::i18n::apply_locale("zh-CN");
-        let plugin = LogPanelPlugin::new();
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(DummyHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
             githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
@@ -149,7 +168,7 @@ mod tests {
             settings: settings.read_view(LogPanelPlugin::ID),
             menu_context: Default::default(),
         };
-        let cmds = plugin.commands(&ctx);
+        let cmds = LogPanelPlugin::build_commands(&ctx);
         assert_eq!(cmds.len(), 3);
         assert_eq!(cmds[0].category, "日志");
         assert_eq!(cmds[0].label, "打开应用日志");

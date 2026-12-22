@@ -7,22 +7,31 @@ use super::*;
 
 #[test]
 fn cli_command_registry_deduplicates_and_resolves_aliases() {
-    let mut reg = CliCommandRegistry::new();
+    let reg = CliCommandRegistry::new();
+    let noop: CliCommandHandler = Rc::new(|_, _, _, _| CliOutcome::ok());
     assert!(reg.is_empty());
-    reg.register(CliCommandSpec {
-        name: "ws",
-        aliases: &["workspace"],
-        summary: "Old summary",
-        usage: "githunk ws [name]",
-        examples: &[],
-    });
-    reg.register(CliCommandSpec {
-        name: "ws",
-        aliases: &["workspace"],
-        summary: "Updated summary",
-        usage: "githunk ws [name]",
-        examples: &["githunk ws work"],
-    });
+    reg.register(
+        "test",
+        CliCommandSpec {
+            name: "ws",
+            aliases: &["workspace"],
+            summary: "Old summary",
+            usage: "githunk ws [name]",
+            examples: &[],
+        },
+        Rc::clone(&noop),
+    );
+    reg.register(
+        "test",
+        CliCommandSpec {
+            name: "ws",
+            aliases: &["workspace"],
+            summary: "Updated summary",
+            usage: "githunk ws [name]",
+            examples: &["githunk ws work"],
+        },
+        noop,
+    );
     assert_eq!(reg.len(), 1);
     assert_eq!(reg.resolve("ws").unwrap().summary, "Updated summary");
     assert_eq!(reg.resolve("workspace").unwrap().name, "ws");
@@ -32,13 +41,13 @@ fn cli_command_registry_deduplicates_and_resolves_aliases() {
 
 struct EchoCliPlugin;
 
-const ECHO_SPECS: &[CliCommandSpec] = &[CliCommandSpec {
+const ECHO_SPEC: CliCommandSpec = CliCommandSpec {
     name: "echo",
     aliases: &["ec"],
     summary: "Echo arguments",
     usage: "githunk echo <args...>",
     examples: &["githunk echo hello"],
-}];
+};
 
 impl WorkbenchPlugin for EchoCliPlugin {
     fn id(&self) -> &'static str {
@@ -57,23 +66,21 @@ impl WorkbenchPlugin for EchoCliPlugin {
             toggleable: false,
         }
     }
-    fn cli_commands(&self) -> &'static [CliCommandSpec] {
-        ECHO_SPECS
-    }
-    fn execute_cli_command(
+    fn on_mount(
         &self,
-        invocation: &CliInvocation,
-        _ctx: PluginContext,
-        _window: &mut Window,
+        registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
-    ) -> Option<CliOutcome> {
-        if invocation.command != "echo" {
-            return None;
-        }
-        if invocation.args.is_empty() {
-            return Some(CliOutcome::error("missing argument"));
-        }
-        Some(CliOutcome::ok_with_stdout(invocation.args.join(" ")))
+    ) -> Result<(), PluginError> {
+        registrar.register_cli_command(
+            ECHO_SPEC,
+            Rc::new(|invocation, _ctx, _window, _cx| {
+                if invocation.args.is_empty() {
+                    return CliOutcome::error("missing argument");
+                }
+                CliOutcome::ok_with_stdout(invocation.args.join(" "))
+            }),
+        );
+        Ok(())
     }
 }
 
@@ -137,18 +144,12 @@ fn plugin_host_dispatches_cli_commands_and_lazily_activates_on_alias(
 
 type RecordedDiffAction = (String, String, Option<String>);
 
-struct DiffHookPlugin {
+struct DiffHookExtension {
     actions_seen: Rc<std::cell::RefCell<Vec<RecordedDiffAction>>>,
 }
 
-impl WorkbenchPlugin for DiffHookPlugin {
-    fn id(&self) -> &'static str {
-        "test.diff-hooks"
-    }
-    fn display_name(&self) -> String {
-        "Diff Hooks".into()
-    }
-    fn diff_overlay(&self, _cx: &mut App) -> Option<DiffOverlayLayer> {
+impl CodeViewExtension for DiffHookExtension {
+    fn diff_overlay(&self, _window: &mut Window, _cx: &mut App) -> Option<DiffOverlayLayer> {
         let pos = gpui_kit::component::diff::DiffLinePosition::new(
             "src/lib.rs",
             gpui_kit::component::diff::DiffSide::Modified,
@@ -163,6 +164,7 @@ impl WorkbenchPlugin for DiffHookPlugin {
             }),
         })
     }
+
     fn on_diff_selection_action(
         &self,
         action_id: &str,
@@ -184,6 +186,29 @@ impl WorkbenchPlugin for DiffHookPlugin {
     }
 }
 
+struct DiffHookPlugin {
+    actions_seen: Rc<std::cell::RefCell<Vec<RecordedDiffAction>>>,
+}
+
+impl WorkbenchPlugin for DiffHookPlugin {
+    fn id(&self) -> &'static str {
+        "test.diff-hooks"
+    }
+    fn display_name(&self) -> String {
+        "Diff Hooks".into()
+    }
+    fn on_activate(
+        &self,
+        registrar: &mut ActivePluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_code_view_extension(Rc::new(DiffHookExtension {
+            actions_seen: Rc::clone(&self.actions_seen),
+        }));
+        Ok(())
+    }
+}
+
 #[gpui_kit::test]
 fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_kit::TestAppContext) {
     let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -196,14 +221,15 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
     });
 
     let ctx = dummy_plugin_context(&host);
-    let overlay = cx
-        .update(|cx| host.collect_diff_overlay(cx))
+    let window = cx.add_empty_window();
+    let overlay = window
+        .update(|window, cx| host.collect_diff_overlay(window, cx))
         .expect("plugin diff overlay");
     assert_eq!(overlay.marker_positions.len(), 1);
     assert_eq!(overlay.marker_positions[0].path().as_str(), "src/lib.rs");
     assert_eq!(overlay.marker_positions[0].line(), 10);
 
-    let rendered = cx.update(|cx| {
+    let rendered = window.update(|_, cx| {
         let hit = (overlay.render_gutter_marker)(
             &overlay.marker_positions[0],
             gpui_kit::px(20.0),
@@ -224,7 +250,6 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
     });
     assert_eq!(rendered, (true, true));
 
-    let window = cx.add_empty_window();
     let anchor = DiffAnchor {
         file_path: "src/lib.rs".to_owned(),
         side: DiffSide::Modified,
@@ -406,6 +431,7 @@ impl WorkbenchPlugin for ToggleablePlugin {
             title: "Toggle".to_owned(),
             icon: IconName::Activity,
             order: 0,
+            is_visible: None,
             render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
         });
         registrar.register_view(ViewContribution {
@@ -415,6 +441,7 @@ impl WorkbenchPlugin for ToggleablePlugin {
             title: "Toggle Header".to_owned(),
             icon: IconName::Activity,
             order: 0,
+            is_visible: None,
             render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
         });
         Ok(())
@@ -495,6 +522,7 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         assert!(host.services().has::<ToggleServiceKey>());
         assert!(host.command_bus().get(ToggleTestCommand::ID).is_some());
         assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
+        assert_eq!(host.settings_page_header_views().len(), 1);
         assert_eq!(host.file_icons().providers().len(), 1);
 
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
@@ -504,6 +532,70 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         *log.borrow(),
         vec!["mount", "activate", "deactivate", "activate"]
     );
+}
+
+#[gpui_kit::test]
+fn failed_on_activate_rolls_back_partial_runtime_resources(cx: &mut gpui_kit::TestAppContext) {
+    struct FailingActivatePlugin;
+
+    impl WorkbenchPlugin for FailingActivatePlugin {
+        fn id(&self) -> &'static str {
+            "p.fail_activate"
+        }
+
+        fn display_name(&self) -> String {
+            "Failing Activate".to_owned()
+        }
+
+        fn on_activate(
+            &self,
+            registrar: &mut ActivePluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            registrar.provide_service::<ToggleServiceKey>(Rc::new(ToggleService));
+            registrar.register_command(CommandSpec::for_marker::<ToggleTestCommand>(
+                "Fail",
+                "Partial Cmd",
+                IconName::Activity,
+            ));
+            registrar.register_view(ViewContribution {
+                id: "fail.status_bar",
+                plugin_id: self.id(),
+                slot: ViewSlot::StatusBarWidget,
+                title: "Fail".to_owned(),
+                icon: IconName::Activity,
+                order: 0,
+                is_visible: None,
+                render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+            });
+            registrar.register_view(ViewContribution {
+                id: "fail.settings_header",
+                plugin_id: self.id(),
+                slot: ViewSlot::SettingsPageHeader { page_id: self.id() },
+                title: "Fail Header".to_owned(),
+                icon: IconName::Activity,
+                order: 0,
+                is_visible: None,
+                render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+            });
+            Err(PluginError::ActivateFailed("boom".to_owned()))
+        }
+    }
+
+    let mut host = PluginHost::new();
+    host.register(Rc::new(FailingActivatePlugin));
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+
+    assert!(matches!(
+        host.status("p.fail_activate"),
+        Some(PluginStatus::Failed(_))
+    ));
+    assert!(!host.services().has::<ToggleServiceKey>());
+    assert!(host.command_bus().get(ToggleTestCommand::ID).is_none());
+    assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
+    assert!(host.settings_page_header_views().is_empty());
 }
 
 #[gpui_kit::test]
@@ -532,7 +624,7 @@ fn lazy_view_and_cli_activation_invoke_on_activate(cx: &mut gpui_kit::TestAppCon
     struct LazySpy {
         id: &'static str,
         activation: ActivationPolicy,
-        cli: &'static [CliCommandSpec],
+        cli: Option<CliCommandSpec>,
         hits: Rc<Cell<usize>>,
     }
     impl WorkbenchPlugin for LazySpy {
@@ -544,7 +636,12 @@ fn lazy_view_and_cli_activation_invoke_on_activate(cx: &mut gpui_kit::TestAppCon
                 dependencies: &[], activation: self.activation, toggleable: false,
             }
         }
-        fn cli_commands(&self) -> &'static [CliCommandSpec] { self.cli }
+        fn on_mount(&self, registrar: &mut PluginRegistrar<'_>, _: &mut App) -> Result<(), PluginError> {
+            if let Some(spec) = self.cli {
+                registrar.register_cli_command(spec, Rc::new(|_, _, _, _| CliOutcome::ok()));
+            }
+            Ok(())
+        }
         fn on_activate(&self, _: &mut ActivePluginRegistrar<'_>, _: &mut App) -> Result<(), PluginError> {
             self.hits.set(self.hits.get() + 1);
             Ok(())
@@ -552,17 +649,17 @@ fn lazy_view_and_cli_activation_invoke_on_activate(cx: &mut gpui_kit::TestAppCon
     }
     let (v_hits, c_hits) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let mut host = PluginHost::new();
-    host.register(Rc::new(LazySpy { id: "p.lv", activation: ActivationPolicy::OnViewOpen("lazy.panel"), cli: &[], hits: Rc::clone(&v_hits) }));
-    host.register(Rc::new(LazySpy { id: "p.lc", activation: ActivationPolicy::OnCliCommand("echo"), cli: ECHO_SPECS, hits: Rc::clone(&c_hits) }));
+    host.register(Rc::new(LazySpy { id: "p.lv", activation: ActivationPolicy::OnViewOpen("lazy.panel"), cli: None, hits: Rc::clone(&v_hits) }));
+    host.register(Rc::new(LazySpy { id: "p.lc", activation: ActivationPolicy::OnCliCommand("echo"), cli: Some(ECHO_SPEC), hits: Rc::clone(&c_hits) }));
     cx.update(|cx| {
         host.mount_all(cx).unwrap();
         assert_eq!((v_hits.get(), c_hits.get()), (0, 0));
         host.notify_view_opened_with_cx("lazy.panel", cx);
         assert_eq!((host.status("p.lv"), v_hits.get()), (Some(&PluginStatus::Active), 1));
         let inv = CliInvocation { command: "ec".into(), args: vec!["hi".into()], cwd: PathBuf::from("/tmp") };
-        let (canonical, plugins) = host.prepare_cli_dispatch(&inv, cx);
+        let (canonical, handler) = host.prepare_cli_dispatch(&inv, cx);
         assert_eq!(canonical.command, "echo");
-        assert!(plugins.iter().any(|p| p.id() == "p.lc"));
+        assert_eq!(handler.as_ref().map(|(owner, _)| *owner), Some("p.lc"));
         assert_eq!((host.status("p.lc"), c_hits.get()), (Some(&PluginStatus::Active), 1));
     });
 }

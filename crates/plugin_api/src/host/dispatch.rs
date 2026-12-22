@@ -1,5 +1,4 @@
 use gpui_kit::{App, Window};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::PluginHost;
@@ -42,31 +41,18 @@ impl PluginHost {
         }
     }
 
-    /// Collects static + dynamic commands across all callable (non-failed,
-    /// non-unmounted, non-disabled) plugins in O(N).
+    /// Collects static + dynamic commands from [`CommandRegistry`] across all
+    /// callable plugins (static wake commands remain visible while disabled).
     pub fn collect_commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        let mut out: Vec<CommandSpec> = self.command_bus.all().to_vec();
-        let mut index_by_id: HashMap<String, usize> = out
-            .iter()
-            .enumerate()
-            .map(|(idx, c)| (c.id.clone(), idx))
-            .collect();
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
+        self.command_registry.collect_commands(ctx, &self.settings_store, |owner, is_runtime| {
+            let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == owner) else {
+                return true;
+            };
+            if !is_runtime {
+                return !matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted);
             }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            for cmd in entry.plugin.commands(&scoped_ctx) {
-                if let Some(&idx) = index_by_id.get(&cmd.id) {
-                    out[idx] = cmd;
-                } else {
-                    let idx = out.len();
-                    index_by_id.insert(cmd.id.clone(), idx);
-                    out.push(cmd);
-                }
-            }
-        }
-        out
+            Self::is_entry_callable(&entry.status)
+        })
     }
 
     /// Collects UI action items for a [`UiSlot`].
@@ -135,11 +121,11 @@ impl PluginHost {
         }
     }
 
-    /// Dispatches a command ID to plugins, activating any lazy `OnCommand`
-    /// plugin matching `command_id`.
+    /// Dispatches a command ID in O(1) via [`CommandRegistry`], activating any
+    /// lazy `OnCommand` plugin matching `command_id` first.
     ///
-    /// Note: Disabled plugins still receive command dispatch if the command is
-    /// a static wake command registered during `on_mount` (e.g. `pet.wake`).
+    /// Note: Disabled plugins still receive dispatch for static wake commands
+    /// registered during `on_mount` (e.g. `pet.wake`).
     pub fn dispatch_command(
         &mut self,
         command_id: &str,
@@ -160,19 +146,21 @@ impl PluginHost {
         for id in to_activate {
             let _ = self.activate_plugin_internal(id, cx);
         }
-        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
-            .entries
-            .iter()
-            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
-            .map(|e| Rc::clone(&e.plugin))
-            .collect();
-        for plugin in candidates {
-            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
-            if plugin.execute_command(command_id, scoped_ctx, window, cx) {
-                return true;
-            }
-        }
-        false
+        self.command_registry.dispatch(
+            command_id,
+            ctx,
+            &self.settings_store,
+            |owner| {
+                self.entries
+                    .iter()
+                    .find(|e| e.plugin.id() == owner)
+                    .is_none_or(|e| {
+                        !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted)
+                    })
+            },
+            window,
+            cx,
+        )
     }
 
     /// Strongly-typed dispatch helper guaranteeing at compile time that the
@@ -187,15 +175,15 @@ impl PluginHost {
     }
 
     /// Resolves alias -> canonical command name, lazily activates any matching
-    /// [`ActivationPolicy::OnCliCommand`] plugin, and snapshots candidate
-    /// plugins so callers holding a GPUI entity lease can release it before
-    /// executing plugin code (avoiding re-entrant borrow panics via
+    /// [`ActivationPolicy::OnCliCommand`] plugin, and snapshots the registered
+    /// `(owner, handler)` so callers holding a GPUI entity lease can release it
+    /// before executing plugin code (avoiding re-entrant borrow panics via
     /// [`ShellNavigator`]).
     pub fn prepare_cli_dispatch(
         &mut self,
         invocation: &CliInvocation,
         cx: &mut App,
-    ) -> (CliInvocation, Vec<Rc<dyn WorkbenchPlugin>>) {
+    ) -> (CliInvocation, Option<(&'static str, CliCommandHandler)>) {
         let canonical = self
             .cli_registry
             .canonical_name(&invocation.command)
@@ -228,18 +216,23 @@ impl PluginHost {
                 cwd: invocation.cwd.clone(),
             }
         };
-        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
-            .entries
-            .iter()
-            .filter(|e| Self::is_entry_callable(&e.status))
-            .map(|e| Rc::clone(&e.plugin))
-            .collect();
-        (normalized, candidates)
+        let resolved = self
+            .cli_registry
+            .resolve_handler(&normalized.command)
+            .and_then(|(owner, _, handler)| {
+                let callable = self
+                    .entries
+                    .iter()
+                    .find(|e| e.plugin.id() == owner)
+                    .is_none_or(|e| Self::is_entry_callable(&e.status));
+                callable.then_some((owner, handler))
+            });
+        (normalized, resolved)
     }
 
-    /// Dispatches a CLI subcommand invocation to plugins, resolving aliases to
-    /// their canonical subcommand name and lazily activating any
-    /// [`ActivationPolicy::OnCliCommand`] plugin matching the subcommand.
+    /// Dispatches a CLI subcommand invocation via [`CliCommandRegistry`],
+    /// resolving aliases to their canonical subcommand name and lazily
+    /// activating any matching [`ActivationPolicy::OnCliCommand`] plugin.
     pub fn dispatch_cli_command(
         &mut self,
         invocation: &CliInvocation,
@@ -247,81 +240,52 @@ impl PluginHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<CliOutcome> {
-        let (normalized, candidates) = self.prepare_cli_dispatch(invocation, cx);
-        for plugin in candidates {
-            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
-            if let Some(outcome) = plugin.execute_cli_command(&normalized, scoped_ctx, window, cx) {
-                return Some(outcome);
-            }
-        }
-        None
+        let (normalized, resolved) = self.prepare_cli_dispatch(invocation, cx);
+        let (owner, handler) = resolved?;
+        let scoped_ctx = ctx.with_settings(self.settings_store.scoped(owner));
+        Some(handler(&normalized, scoped_ctx, window, cx))
     }
 
-    /// Queries active plugins for a repository tab SVG icon `(asset_path, tooltip)`
-    /// for the given [`githunk_core::RepoOrigin`].
+    /// Queries registered [`OriginExtension`]s for a repository tab SVG icon
+    /// `(asset_path, tooltip)` for the given [`githunk_core::RepoOrigin`].
     pub fn origin_tab_icon(
         &self,
         origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            if let Some(icon) = entry.plugin.origin_tab_icon(origin) {
-                return Some(icon);
-            }
-        }
-        None
+        self.services
+            .get::<OriginExtensionServiceKey>()
+            .and_then(|reg| reg.origin_tab_icon(origin))
     }
 
-    /// Queries active plugins for a default workspace group `(name, color)` for
-    /// a newly opened [`githunk_core::RepoOrigin`].
+    /// Queries registered [`OriginExtension`]s for a default workspace group
+    /// `(name, color)` for a newly opened [`githunk_core::RepoOrigin`].
     pub fn origin_default_workspace(
         &self,
         origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            let settings_view = self.settings_store.read_view(entry.plugin.id());
-            if let Some(ws) = entry.plugin.origin_default_workspace(origin, &settings_view) {
-                return Some(ws);
-            }
-        }
-        None
+        self.services
+            .get::<OriginExtensionServiceKey>()
+            .and_then(|reg| reg.origin_default_workspace(origin, &self.settings_store))
     }
 
-    /// Queries active plugins for a display path (e.g. HTTPS URL) for
-    /// [`githunk_core::RepoOrigin`].
+    /// Queries registered [`OriginExtension`]s for a display path (e.g. HTTPS URL)
+    /// for [`githunk_core::RepoOrigin`].
     pub fn origin_display_path(&self, origin: &githunk_core::RepoOrigin) -> Option<String> {
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            if let Some(path) = entry.plugin.origin_display_path(origin) {
-                return Some(path);
-            }
-        }
-        None
+        self.services
+            .get::<OriginExtensionServiceKey>()
+            .and_then(|reg| reg.origin_display_path(origin))
     }
 
-    /// Collects and sorts inline text decorations across all active plugins.
+    /// Collects and sorts inline text decorations across all registered [`TextDecorator`]s.
     pub fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
-        let mut out = Vec::new();
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            out.extend(entry.plugin.decorate_text(text, &scoped_ctx));
-        }
-        out.sort_by_key(|d| (d.range.start, d.range.end));
-        out
+        self.services
+            .get::<TextDecorationServiceKey>()
+            .map(|reg| reg.decorate_text(text, ctx, &self.settings_store))
+            .unwrap_or_default()
     }
 
     /// Dispatches an action triggered on a selected line range in the diff
-    /// viewer to active plugins, returning `true` if any plugin handled it.
+    /// viewer across registered [`CodeViewExtension`]s, returning `true` if handled.
     pub fn dispatch_diff_selection_action(
         &mut self,
         action_id: &str,
@@ -331,25 +295,18 @@ impl PluginHost {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
-            .entries
-            .iter()
-            .filter(|e| Self::is_entry_callable(&e.status))
-            .map(|e| Rc::clone(&e.plugin))
-            .collect();
-        for plugin in candidates {
-            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
-            if plugin.on_diff_selection_action(
-                action_id,
-                anchor,
-                code_excerpt,
-                scoped_ctx,
-                window,
-                cx,
-            ) {
-                return true;
-            }
-        }
-        false
+        self.services
+            .get::<CodeViewExtensionServiceKey>()
+            .is_some_and(|reg| {
+                reg.dispatch_diff_selection_action(
+                    action_id,
+                    anchor,
+                    code_excerpt,
+                    ctx,
+                    &self.settings_store,
+                    window,
+                    cx,
+                )
+            })
     }
 }

@@ -297,19 +297,14 @@ impl AppShell {
             .get::<crate::plugin::WorkbenchDiffHostKey>()
             .and_then(|host| host.active_diff_context(cx))
             .map(|ctx| ctx.target);
-        let menu_context = crate::plugin::PluginMenuContext {
-            target_branch: None,
+        let menu_context = crate::plugin::CodeMenuContext {
             diff_selection_range_label: Some(range_label.clone()),
             diff_selection_available: true,
             diff_is_conflict: false,
             allow_append_snippet: false,
             active_diff_target,
         };
-        let plugin_items = self.plugin_context_menu_items_with_context(
-            crate::plugin::MenuTarget::DiffSelection,
-            menu_context,
-            cx,
-        );
+        let plugin_items = self.code_context_menu_items(&menu_context, cx);
         let can_review = plugin_items.iter().any(|item| {
             item.id == <githunk_plugin_review_api::ReviewAddCommentCommand as crate::plugin::CommandMarker>::ID
         });
@@ -495,15 +490,11 @@ impl AppShell {
             .conflict_model
             .as_ref()
             .is_some_and(|m| m.resolved_conflicts() < m.total_conflicts());
-        let menu_context = crate::plugin::PluginMenuContext {
+        let menu_context = crate::plugin::CodeMenuContext {
             diff_is_conflict: true,
             ..Default::default()
         };
-        let plugin_items = self.plugin_context_menu_items_with_context(
-            crate::plugin::MenuTarget::DiffSelection,
-            menu_context,
-            cx,
-        );
+        let plugin_items = self.code_context_menu_items(&menu_context, cx);
         Some(ConflictContextMenuSnapshot {
             path: path.clone(),
             line_no: target.line_no,

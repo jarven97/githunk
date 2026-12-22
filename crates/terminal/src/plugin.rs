@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
-    KeybindingSpec, LocalizedText, PluginError, PluginManifest, PluginReadContext,
-    PluginShortcutSpec, WorkbenchPlugin,
+    KeybindingSpec, LocalizedText, PluginError, PluginManifest, PluginShortcutSpec,
+    WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -84,7 +84,7 @@ impl WorkbenchPlugin for TerminalPlugin {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
-        registrar.register_command(
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<TerminalToggleCommand>(
                 "Terminal",
                 "Toggle Integrated Terminal",
@@ -97,20 +97,11 @@ impl WorkbenchPlugin for TerminalPlugin {
                 "pty".into(),
                 "终端".into(),
             ]),
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.toggle_terminal(cx);
+            }),
         );
-        registrar.register_shortcut(
-            PluginShortcutSpec::for_marker::<TerminalToggleCommand>(
-                Self::ID,
-                LocalizedText::bilingual("Terminal", "终端"),
-                LocalizedText::bilingual("Toggle Integrated Terminal", "切换集成终端"),
-            )
-            .with_default_keybinding(toggle_kb),
-        );
-        Ok(())
-    }
-
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        vec![
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<TerminalNewSessionCommand>(
                 "Terminal",
                 "New Terminal Session",
@@ -122,7 +113,19 @@ impl WorkbenchPlugin for TerminalPlugin {
                 "session".into(),
                 "新建终端".into(),
             ]),
-        ]
+            Rc::new(|ctx, _window, cx| {
+                ctx.nav.new_terminal_session(cx);
+            }),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalToggleCommand>(
+                Self::ID,
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("Toggle Integrated Terminal", "切换集成终端"),
+            )
+            .with_default_keybinding(toggle_kb),
+        );
+        Ok(())
     }
 }
 

@@ -239,7 +239,6 @@ impl Render for AppShell {
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
-        self.plugins.sync_render_frame(window, cx);
         let sidebar_host = self.sidebar_host.clone();
         ui::sidebar::sync(
             &self.sidebar_view,
@@ -555,17 +554,6 @@ impl Render for AppShell {
             .when_some(command_toolbar, |this, bar| this.child(bar))
             .child(main_body)
             .child(status_bar)
-            .children({
-                let overlays = self.plugin_views_for_slot(crate::plugin::ViewSlot::WindowOverlay);
-                let mut elements = Vec::with_capacity(overlays.len());
-                if !overlays.is_empty() {
-                    for overlay in overlays {
-                        let read_ctx = self.plugin_read_context_for(overlay.plugin_id, cx);
-                        elements.push((overlay.render)(&read_ctx, window, cx));
-                    }
-                }
-                elements
-            })
             .when_some(embedded_palette, |this, palette_view| {
                 this.child(
                     div()

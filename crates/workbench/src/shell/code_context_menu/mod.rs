@@ -343,19 +343,14 @@ impl AppShell {
             .get::<crate::plugin::WorkbenchDiffHostKey>()
             .and_then(|host| host.active_diff_context(cx))
             .map(|ctx| ctx.target);
-        let menu_context = crate::plugin::PluginMenuContext {
-            target_branch: None,
+        let menu_context = crate::plugin::CodeMenuContext {
             diff_selection_range_label: range_label.clone(),
             diff_selection_available: normalized_range.is_some(),
             diff_is_conflict: change_is_conflict,
             allow_append_snippet: true,
             active_diff_target,
         };
-        let plugin_items = self.plugin_context_menu_items_with_context(
-            crate::plugin::MenuTarget::DiffSelection,
-            menu_context,
-            cx,
-        );
+        let plugin_items = self.code_context_menu_items(&menu_context, cx);
         let can_review = plugin_items
             .iter()
             .any(|item| item.id == githunk_plugin_review_api::ReviewAddCommentCommand::ID);

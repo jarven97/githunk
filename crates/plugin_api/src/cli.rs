@@ -1,7 +1,11 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use gpui_kit::App;
+use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
+
+use crate::{PluginContext, ServiceKey};
 
 /// Static metadata describing a CLI subcommand contributed by a plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +41,7 @@ pub struct CliInvocation {
     pub cwd: PathBuf,
 }
 
-/// Outcome returned by [`crate::WorkbenchPlugin::execute_cli_command`].
+/// Outcome returned by a [`CliCommandHandler`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CliOutcome {
     Handled {
@@ -95,10 +99,22 @@ impl CliOutcome {
     }
 }
 
-/// Registry holding CLI subcommands registered by plugins.
+/// Handler callback invoked when a registered CLI subcommand is dispatched.
+pub type CliCommandHandler =
+    Rc<dyn Fn(&CliInvocation, PluginContext, &mut Window, &mut App) -> CliOutcome>;
+
+struct CliCommandEntry {
+    owner: &'static str,
+    is_runtime: bool,
+    spec: CliCommandSpec,
+    handler: CliCommandHandler,
+}
+
+/// Host-provided 1-to-many registry of CLI subcommands and their handlers,
+/// exposed through [`crate::ServiceRegistry`] via [`CliCommandServiceKey`].
 #[derive(Default)]
 pub struct CliCommandRegistry {
-    commands: Vec<CliCommandSpec>,
+    entries: RefCell<Vec<CliCommandEntry>>,
 }
 
 impl CliCommandRegistry {
@@ -106,36 +122,101 @@ impl CliCommandRegistry {
         Self::default()
     }
 
-    /// Registers a CLI subcommand spec, replacing any existing spec with the same `name`.
-    pub fn register(&mut self, spec: CliCommandSpec) {
-        if let Some(existing) = self.commands.iter_mut().find(|c| c.name == spec.name) {
-            *existing = spec;
+    /// Registers a static CLI subcommand (survives disable/re-enable and
+    /// supports [`crate::ActivationPolicy::OnCliCommand`] lazy activation).
+    pub fn register(
+        &self,
+        owner: &'static str,
+        spec: CliCommandSpec,
+        handler: CliCommandHandler,
+    ) {
+        self.insert(owner, false, spec, handler);
+    }
+
+    /// Registers a runtime CLI subcommand (automatically reclaimed on deactivate).
+    pub fn register_runtime(
+        &self,
+        owner: &'static str,
+        spec: CliCommandSpec,
+        handler: CliCommandHandler,
+    ) {
+        self.insert(owner, true, spec, handler);
+    }
+
+    fn insert(
+        &self,
+        owner: &'static str,
+        is_runtime: bool,
+        spec: CliCommandSpec,
+        handler: CliCommandHandler,
+    ) {
+        let mut entries = self.entries.borrow_mut();
+        if let Some(existing) = entries.iter_mut().find(|e| e.spec.name == spec.name) {
+            existing.owner = owner;
+            existing.is_runtime = is_runtime;
+            existing.spec = spec;
+            existing.handler = handler;
         } else {
-            self.commands.push(spec);
+            entries.push(CliCommandEntry {
+                owner,
+                is_runtime,
+                spec,
+                handler,
+            });
         }
     }
 
-    pub fn all(&self) -> &[CliCommandSpec] {
-        &self.commands
+    /// Removes runtime CLI subcommands owned by `owner`.
+    pub fn unregister_runtime_by_owner(&self, owner: &str) -> usize {
+        let mut entries = self.entries.borrow_mut();
+        let before = entries.len();
+        entries.retain(|e| !(e.owner == owner && e.is_runtime));
+        before - entries.len()
+    }
+
+    pub fn all(&self) -> Vec<CliCommandSpec> {
+        self.entries.borrow().iter().map(|e| e.spec).collect()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty()
+        self.entries.borrow().is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.commands.len()
+        self.entries.borrow().len()
     }
 
     /// Resolves a subcommand name or alias to its registered [`CliCommandSpec`].
-    pub fn resolve(&self, token: &str) -> Option<&CliCommandSpec> {
-        self.commands.iter().find(|spec| spec.matches(token))
+    pub fn resolve(&self, token: &str) -> Option<CliCommandSpec> {
+        self.entries
+            .borrow()
+            .iter()
+            .find(|e| e.spec.matches(token))
+            .map(|e| e.spec)
     }
 
     /// Resolves a subcommand name or alias to its canonical name.
     pub fn canonical_name(&self, token: &str) -> Option<&'static str> {
         self.resolve(token).map(|spec| spec.name)
     }
+
+    /// Resolves a subcommand name or alias to `(owner, spec, handler)`.
+    pub fn resolve_handler(
+        &self,
+        token: &str,
+    ) -> Option<(&'static str, CliCommandSpec, CliCommandHandler)> {
+        self.entries
+            .borrow()
+            .iter()
+            .find(|e| e.spec.matches(token))
+            .map(|e| (e.owner, e.spec, Rc::clone(&e.handler)))
+    }
+}
+
+/// [`ServiceKey`] for discovering the host's [`CliCommandRegistry`].
+pub struct CliCommandServiceKey;
+impl ServiceKey for CliCommandServiceKey {
+    type Service = CliCommandRegistry;
 }
 
 /// Read-only workspace descriptor returned by [`ShellNavigator::list_workspaces`].
@@ -194,6 +275,16 @@ pub trait ShellNavigator {
 
     /// Opens the bottom panel focused on the Terminal tab.
     fn open_terminal(&self, _cx: &mut App) {}
+
+    /// Opens the bottom panel focused on a named tab (`"app_log"`, `"repo_log"`,
+    /// `"reflog"`, or `"terminal"`).
+    fn open_bottom_panel_tab(&self, _tab_id: &str, _cx: &mut App) {}
+
+    /// Toggles the bottom panel Terminal tab open or closed.
+    fn toggle_terminal(&self, _cx: &mut App) {}
+
+    /// Opens the bottom panel Terminal tab and spawns a new terminal session.
+    fn new_terminal_session(&self, _cx: &mut App) {}
 
     /// Persists the current [`crate::PluginSettingsStore`] snapshot to disk and notifies the shell.
     fn persist_plugin_settings(&self, _cx: &mut App) {}

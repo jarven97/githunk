@@ -94,12 +94,13 @@ pub fn markdown_export_options_from_settings(
 pub trait ReviewRuntimeService {
     /// Builds the generic diff gutter/popover overlay layer for the currently
     /// active diff target.
-    fn build_diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer>;
+    fn build_diff_overlay(&self, window: &mut Window, cx: &mut App) -> Option<DiffOverlayLayer>;
 
     /// Renders the Code Review inspector pane `(header, body)` for the active
     /// commit/comparison target.
     fn render_inspector_pane_parts(
         &self,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<(gpui_kit::AnyElement, gpui_kit::AnyElement)>;
 

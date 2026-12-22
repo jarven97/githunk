@@ -604,12 +604,6 @@ impl ReviewController {
         }
     }
 
-    pub fn sync_render_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_summary(window, cx);
-        self.sync_pending_popover(window, cx);
-        self.sync_can_append_flag(cx);
-    }
-
     pub fn sync_summary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_inputs(window, cx);
         let Some(context) = self.review_context(cx) else {

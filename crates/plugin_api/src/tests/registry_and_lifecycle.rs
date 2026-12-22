@@ -269,7 +269,7 @@ fn event_bus_records_bounded_history_and_typed_command_markers() {
         CommandSpec::for_marker::<DemoCmd>("Demo", "Run Demo", gpui_kit::assets::IconName::Globe)
             .with_default_keybinding(KeybindingSpec::new("cmd-k", KeybindingContext::Global));
 
-    let mut bus = CommandBus::new();
+    let bus = CommandBus::new();
     bus.register(spec);
     assert_eq!(bus.get(DemoCmd::ID).unwrap().label, "Run Demo");
     assert_eq!(bus.keybindings().len(), 1);
@@ -322,12 +322,19 @@ impl WorkbenchPlugin for LifecycleSpyPlugin {
         impl CommandMarker for SharedCmd {
             const ID: &'static str = "shared.cmd";
         }
-        if self.dynamic_label.is_some() {
+        if let Some(label) = self.dynamic_label {
             registrar.register_command(CommandSpec::for_marker::<SharedCmd>(
                 "Test",
                 "Static Label",
                 gpui_kit::assets::IconName::Globe,
             ));
+            registrar.register_dynamic_commands(Rc::new(move |_| {
+                vec![CommandSpec::for_marker::<SharedCmd>(
+                    "Test",
+                    label,
+                    gpui_kit::assets::IconName::Globe,
+                )]
+            }));
         }
         Ok(())
     }
@@ -336,20 +343,6 @@ impl WorkbenchPlugin for LifecycleSpyPlugin {
     }
     fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
         self.events.borrow_mut().push(self.id);
-    }
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        struct SharedCmd;
-        impl CommandMarker for SharedCmd {
-            const ID: &'static str = "shared.cmd";
-        }
-        match self.dynamic_label {
-            Some(label) => vec![CommandSpec::for_marker::<SharedCmd>(
-                "Test",
-                label,
-                gpui_kit::assets::IconName::Globe,
-            )],
-            None => Vec::new(),
-        }
     }
 }
 

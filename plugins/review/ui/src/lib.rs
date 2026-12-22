@@ -25,12 +25,12 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardScope,
-    CloseGuardServiceKey, CommandMarker, CommandSpec, DiffAnchor, DiffOverlayLayer,
-    KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec, SettingFieldKind,
-    SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey,
-    UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent,
-    WorkbenchPlugin,
+    CloseGuardServiceKey, CodeMenuContext, CodeViewExtension,
+    CommandMarker, CommandSpec, DiffAnchor, DiffOverlayLayer, KeybindingContext, LocalizedText,
+    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
+    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
@@ -116,6 +116,106 @@ impl CloseGuard for ReviewCloseGuard {
     }
 }
 
+struct ReviewCodeViewExtension {
+    controller: Entity<ReviewController>,
+    can_append_flag: Rc<Cell<bool>>,
+}
+
+impl CodeViewExtension for ReviewCodeViewExtension {
+    fn diff_overlay(&self, window: &mut Window, cx: &mut App) -> Option<DiffOverlayLayer> {
+        self.controller
+            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(window, cx))
+    }
+
+    fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
+        self.controller.read(cx).active_popover.is_some()
+    }
+
+    fn dismiss_overlay(&self, cx: &mut App) -> bool {
+        let has_overlay = {
+            let state = self.controller.read(cx);
+            state.active_popover.is_some() || state.pending.is_some()
+        };
+        if has_overlay {
+            self.controller
+                .update(cx, |ctrl, cx| ctrl.close_popover(cx));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn context_menu_items(
+        &self,
+        menu: &CodeMenuContext,
+        _ctx: &PluginReadContext<'_>,
+    ) -> Vec<UiItemContribution> {
+        if !menu.diff_selection_available || menu.diff_is_conflict {
+            return Vec::new();
+        }
+        let can_review = matches!(
+            menu.active_diff_target,
+            Some(
+                githunk_plugin_api::ActiveDiffTarget::Commit { .. }
+                    | githunk_plugin_api::ActiveDiffTarget::CommitRange { .. }
+            )
+        );
+        if !can_review {
+            return Vec::new();
+        }
+        let range_label = menu.diff_selection_range_label.as_deref();
+        let add_label = match range_label {
+            Some(range) => rust_i18n::t!("menu.add_comment_range", range = range).into_owned(),
+            None => rust_i18n::t!("menu.add_comment").into_owned(),
+        };
+        let mut items = vec![UiItemContribution::new(
+            ReviewAddCommentCommand::ID,
+            add_label,
+            IconName::MessageSquare,
+        )];
+        if menu.allow_append_snippet && self.can_append_flag.get() {
+            let append_label = match range_label {
+                Some(range) => {
+                    rust_i18n::t!("menu.append_comment_range", range = range).into_owned()
+                }
+                None => rust_i18n::t!("menu.append_comment").into_owned(),
+            };
+            items.push(UiItemContribution::new(
+                ReviewAppendCommentCommand::ID,
+                append_label,
+                IconName::Plus,
+            ));
+        }
+        items
+    }
+
+    fn on_diff_selection_action(
+        &self,
+        action_id: &str,
+        anchor: &DiffAnchor,
+        _code_excerpt: Option<&str>,
+        _ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        match action_id {
+            ReviewAddCommentCommand::ID => {
+                self.controller.update(cx, |ctrl, cx| {
+                    ctrl.begin_comment_for_anchor(anchor, window, cx)
+                });
+                true
+            }
+            ReviewAppendCommentCommand::ID => {
+                self.controller.update(cx, |ctrl, cx| {
+                    ctrl.append_snippet_for_anchor(anchor, window, cx)
+                });
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl WorkbenchPlugin for ReviewPlugin {
     fn id(&self) -> &'static str {
         REVIEW_PLUGIN_ID
@@ -154,15 +254,21 @@ impl WorkbenchPlugin for ReviewPlugin {
         let settings = registrar.settings();
         let store = Rc::clone(&self.store);
         let can_append_flag = Rc::clone(&self.can_append_flag);
-        let ctrl = cx.new(|_| ReviewController::new(store, diff_host, settings, nav, can_append_flag));
+        let ctrl = cx.new(|_| {
+            ReviewController::new(store, diff_host, settings, nav, Rc::clone(&can_append_flag))
+        });
         *self.controller.borrow_mut() = Some(ctrl.clone());
         if let Some(close_guards) = registrar.services().get::<CloseGuardServiceKey>() {
             close_guards.register(REVIEW_PLUGIN_ID, Rc::new(ReviewCloseGuard(ctrl.clone())));
         }
+        registrar.register_code_view_extension(Rc::new(ReviewCodeViewExtension {
+            controller: ctrl.clone(),
+            can_append_flag,
+        }));
 
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
         registrar.provide_service::<ReviewRuntimeServiceKey>(Rc::new(
-            controller::PluginReviewRuntimeService::new(ctrl),
+            controller::PluginReviewRuntimeService::new(ctrl.clone()),
         ));
         registrar.provide_service::<ReviewFacadeServiceKey>(Rc::new(
             controller::PluginReviewFacade,
@@ -182,6 +288,7 @@ impl WorkbenchPlugin for ReviewPlugin {
             icon: IconName::FileText,
             order: 0,
             render: Rc::new(|_, _, _| div().into_any_element()),
+            is_visible: None,
         });
         registrar.register_view(ViewContribution {
             id: REVIEW_REPORT_VIEW_ID,
@@ -191,9 +298,11 @@ impl WorkbenchPlugin for ReviewPlugin {
             icon: IconName::FileText,
             order: 30,
             render: Rc::new(|_, _, _| div().into_any_element()),
+            is_visible: None,
         });
 
-        registrar.register_command(
+        let c_add = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewAddCommentCommand>(
                 "Review",
                 "Add Review Comment",
@@ -205,8 +314,12 @@ impl WorkbenchPlugin for ReviewPlugin {
                 "annotate".into(),
                 "diff".into(),
             ]),
+            Rc::new(move |_ctx, window, cx| {
+                c_add.update(cx, |ctrl, cx| ctrl.begin_comment_for_active_file(window, cx));
+            }),
         );
-        registrar.register_command(
+        let c_inc = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewStartBranchIncrementalCommand>(
                 "Review",
                 "Review Unreviewed Branch Changes",
@@ -217,32 +330,77 @@ impl WorkbenchPlugin for ReviewPlugin {
                 "branch".into(),
                 "incremental".into(),
             ]),
+            Rc::new(move |ctx, _window, cx| {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    c_inc.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Incremental, cx);
+                    });
+                }
+            }),
         );
-        registrar.register_command(
+        let c_base = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewStartBranchBaseCommand>(
                 "Review",
                 "Review Branch Against Base",
                 IconName::GitCompare,
             )
             .with_keywords(vec!["review".into(), "branch".into(), "base".into()]),
+            Rc::new(move |ctx, _window, cx| {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    c_base.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Base, cx);
+                    });
+                }
+            }),
         );
-        registrar.register_command(
+        let c_clear = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewClearBookmarkCommand>(
                 "Review",
                 "Clear Branch Review Bookmark",
                 IconName::Trash,
             )
             .with_keywords(vec!["review".into(), "bookmark".into(), "clear".into()]),
+            Rc::new(move |ctx, _window, cx| {
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
+                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
+                {
+                    c_clear.update(cx, |ctrl, cx| ctrl.clear_branch_bookmark(branch, cx));
+                }
+            }),
         );
-        registrar.register_command(
+        let c_export = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewExportMultiRepoCommand>(
                 "Review",
                 "Export Multi-Repo Review Markdown",
                 IconName::FileText,
             )
             .with_keywords(vec!["review".into(), "export".into(), "markdown".into()]),
+            Rc::new(move |_ctx, window, cx| {
+                c_export.update(cx, |ctrl, cx| {
+                    let ws_id = ctrl
+                        .diff_host
+                        .as_ref()
+                        .and_then(|host| host.active_workspace_info(cx))
+                        .map(|(id, _)| id);
+                    ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
+                });
+            }),
         );
-        registrar.register_command(
+        let c_toggle = ctrl.clone();
+        registrar.register_command_with_handler(
             CommandSpec::for_marker::<ReviewToggleAnnotationsCommand>(
                 "Review",
                 "Toggle Review Gutter Annotations",
@@ -253,6 +411,9 @@ impl WorkbenchPlugin for ReviewPlugin {
                 "annotations".into(),
                 "toggle".into(),
             ]),
+            Rc::new(move |_ctx, _window, cx| {
+                c_toggle.update(cx, |ctrl, cx| ctrl.toggle_annotations_visible(cx));
+            }),
         );
 
         registrar.register_shortcut(
@@ -306,97 +467,11 @@ impl WorkbenchPlugin for ReviewPlugin {
         }
     }
 
-    fn diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer> {
-        if !self.active.get() {
-            return None;
-        }
-        self.controller()?
-            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(cx))
-    }
-
-    fn sync_render_frame(&self, window: &mut Window, cx: &mut App) {
-        if !self.active.get() {
-            return;
-        }
-        if let Some(ctrl) = self.controller() {
-            ctrl.update(cx, |ctrl, cx| ctrl.sync_render_frame(window, cx));
-        }
-    }
-
-    fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
-        if !self.active.get() {
-            return false;
-        }
-        self.controller()
-            .is_some_and(|ctrl| ctrl.read(cx).active_popover.is_some())
-    }
-
-    fn dismiss_overlay(&self, cx: &mut App) -> bool {
-        if !self.active.get() {
-            return false;
-        }
-        let Some(ctrl) = self.controller() else {
-            return false;
-        };
-        let has_overlay = {
-            let state = ctrl.read(cx);
-            state.active_popover.is_some() || state.pending.is_some()
-        };
-        if has_overlay {
-            ctrl.update(cx, |ctrl, cx| ctrl.close_popover(cx));
-            true
-        } else {
-            false
-        }
-    }
-
-
-    fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
+    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if !self.active.get() {
             return Vec::new();
         }
         match slot {
-            UiSlot::ContextMenu(MenuTarget::DiffSelection) => {
-                if !ctx.menu_context.diff_selection_available || ctx.menu_context.diff_is_conflict {
-                    return Vec::new();
-                }
-                let can_review = matches!(
-                    ctx.menu_context.active_diff_target,
-                    Some(
-                        githunk_plugin_api::ActiveDiffTarget::Commit { .. }
-                            | githunk_plugin_api::ActiveDiffTarget::CommitRange { .. }
-                    )
-                );
-                if !can_review {
-                    return Vec::new();
-                }
-                let range_label = ctx.menu_context.diff_selection_range_label.as_deref();
-                let add_label = match range_label {
-                    Some(range) => {
-                        rust_i18n::t!("menu.add_comment_range", range = range).into_owned()
-                    }
-                    None => rust_i18n::t!("menu.add_comment").into_owned(),
-                };
-                let mut items = vec![UiItemContribution::new(
-                    ReviewAddCommentCommand::ID,
-                    add_label,
-                    IconName::MessageSquare,
-                )];
-                if ctx.menu_context.allow_append_snippet && self.can_append_flag.get() {
-                    let append_label = match range_label {
-                        Some(range) => {
-                            rust_i18n::t!("menu.append_comment_range", range = range).into_owned()
-                        }
-                        None => rust_i18n::t!("menu.append_comment").into_owned(),
-                    };
-                    items.push(UiItemContribution::new(
-                        ReviewAppendCommentCommand::ID,
-                        append_label,
-                        IconName::Plus,
-                    ));
-                }
-                items
-            }
             UiSlot::ContextMenu(MenuTarget::BranchItem) => vec![
                 UiItemContribution::new(
                     ReviewStartBranchIncrementalCommand::ID,
@@ -418,108 +493,6 @@ impl WorkbenchPlugin for ReviewPlugin {
         }
     }
 
-    fn on_diff_selection_action(
-        &self,
-        action_id: &str,
-        anchor: &DiffAnchor,
-        _code_excerpt: Option<&str>,
-        _ctx: PluginContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        if !self.active.get() {
-            return false;
-        }
-        let Some(ctrl) = self.controller() else {
-            return false;
-        };
-        match action_id {
-            ReviewAddCommentCommand::ID => {
-                ctrl.update(cx, |ctrl, cx| {
-                    ctrl.begin_comment_for_anchor(anchor, window, cx)
-                });
-                true
-            }
-            ReviewAppendCommentCommand::ID => {
-                ctrl.update(cx, |ctrl, cx| {
-                    ctrl.append_snippet_for_anchor(anchor, window, cx)
-                });
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn execute_command(
-        &self,
-        command_id: &str,
-        ctx: PluginContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        if !self.active.get() {
-            return false;
-        }
-        let Some(ctrl) = self.controller() else {
-            return false;
-        };
-        match command_id {
-            ReviewAddCommentCommand::ID => {
-                ctrl.update(cx, |ctrl, cx| ctrl.begin_comment_for_active_file(window, cx));
-                true
-            }
-            ReviewStartBranchIncrementalCommand::ID => {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    ctrl.update(cx, |ctrl, cx| {
-                        ctrl.start_branch_review(branch, BranchReviewMode::Incremental, cx);
-                    });
-                }
-                true
-            }
-            ReviewStartBranchBaseCommand::ID => {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    ctrl.update(cx, |ctrl, cx| {
-                        ctrl.start_branch_review(branch, BranchReviewMode::Base, cx);
-                    });
-                }
-                true
-            }
-            ReviewClearBookmarkCommand::ID => {
-                if let Some(branch) = ctx
-                    .menu_context
-                    .target_branch
-                    .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
-                {
-                    ctrl.update(cx, |ctrl, cx| ctrl.clear_branch_bookmark(branch, cx));
-                }
-                true
-            }
-            ReviewExportMultiRepoCommand::ID => {
-                ctrl.update(cx, |ctrl, cx| {
-                    let ws_id = ctrl
-                        .diff_host
-                        .as_ref()
-                        .and_then(|host| host.active_workspace_info(cx))
-                        .map(|(id, _)| id);
-                    ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
-                });
-                true
-            }
-            ReviewToggleAnnotationsCommand::ID => {
-                ctrl.update(cx, |ctrl, cx| ctrl.toggle_annotations_visible(cx));
-                true
-            }
-            _ => false,
-        }
-    }
 
     fn on_mount(
         &self,
@@ -621,6 +594,7 @@ impl WorkbenchPlugin for ReviewPlugin {
                     cx,
                 )
             }),
+            is_visible: None,
         });
 
         Ok(())
@@ -630,7 +604,7 @@ impl WorkbenchPlugin for ReviewPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_plugin_api::{CommandMarker, PluginHost, PluginStatus};
+    use githunk_plugin_api::{CodeViewExtensionServiceKey, CommandMarker, PluginHost, PluginStatus};
     use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
         SwappableAsyncReviewStore,
@@ -658,6 +632,12 @@ mod tests {
             host.services()
                 .get::<CloseGuardServiceKey>()
                 .map(|g| g.len()),
+            Some(1)
+        );
+        assert_eq!(
+            host.services()
+                .get::<CodeViewExtensionServiceKey>()
+                .map(|r| r.len()),
             Some(1)
         );
         assert!(
@@ -735,6 +715,12 @@ mod tests {
                 .map(|g| g.len()),
             Some(0)
         );
+        assert_eq!(
+            host.services()
+                .get::<CodeViewExtensionServiceKey>()
+                .map(|r| r.len()),
+            Some(0)
+        );
         assert!(host.views_for_slot(ViewSlot::InspectorSection).is_empty());
         assert!(host.views_for_slot(ViewSlot::NavigationPage).is_empty());
         assert!(
@@ -758,6 +744,12 @@ mod tests {
             host.services()
                 .get::<CloseGuardServiceKey>()
                 .map(|g| g.len()),
+            Some(1)
+        );
+        assert_eq!(
+            host.services()
+                .get::<CodeViewExtensionServiceKey>()
+                .map(|r| r.len()),
             Some(1)
         );
         assert!(

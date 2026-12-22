@@ -8,12 +8,17 @@ use githunk_plugin_review_api::{
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{DiffLineRange, DiffSide};
-use gpui_kit::{AnyElement, Context};
+use gpui_kit::{AnyElement, Context, Window};
 
 use super::{CommentSelection, ReviewController};
 
 impl ReviewController {
-    pub fn build_diff_overlay(&self, cx: &mut Context<Self>) -> Option<DiffOverlayLayer> {
+    pub fn build_diff_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<DiffOverlayLayer> {
+        self.sync_pending_popover(window, cx);
         let context = self.review_context(cx)?;
         let colors = cx.theme().colors;
         let comments = self
@@ -337,9 +342,11 @@ impl ReviewController {
     }
 
     pub fn render_inspector_pane_parts(
-        &self,
+        &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, AnyElement)> {
+        self.sync_summary(window, cx);
         let state = self.panel_state(cx)?;
         let ctrl_weak = cx.weak_entity();
         let props = ReviewBarProps {
