@@ -38,9 +38,8 @@ pub use diff_host::{
 pub use diff_overlay::{DiffOverlayLayer, GutterMarkerRenderFn};
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
-    DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
-    GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration, WorkbenchEvent,
-    WorkspaceAlertState,
+    DiffLineSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
+    WorkbenchEvent, WorkspaceAlertState,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use services::{
@@ -570,35 +569,6 @@ pub trait WorkbenchPlugin: 'static {
     /// Optional diff/blame overlay layer (gutter markers + line decorations)
     /// contributed by this plugin for the active diff view.
     fn diff_overlay(&self, _cx: &mut App) -> Option<DiffOverlayLayer> {
-        None
-    }
-
-    /// Line-level diff gutter annotations for `file_path`.
-    fn diff_annotations(
-        &self,
-        _file_path: &str,
-        _ctx: &PluginReadContext<'_>,
-    ) -> Vec<DiffGutterAnnotation> {
-        Vec::new()
-    }
-
-    /// Optional inline popover currently anchored inside `file_path`.
-    fn active_diff_popover(
-        &self,
-        _file_path: &str,
-        _ctx: &PluginReadContext<'_>,
-    ) -> Option<DiffInlinePopoverSpec> {
-        None
-    }
-
-    /// Renders an inline diff popover identified by `popover_key`.
-    fn render_diff_popover(
-        &self,
-        _popover_key: &str,
-        _ctx: &PluginReadContext<'_>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
         None
     }
 

@@ -7,9 +7,9 @@
 pub use githunk_plugin_api::{
     ActivationPolicy, ActiveDiffTarget, ActiveRepoInfo, ActivitySummaryScope,
     ActivitySummaryService, ActivitySummaryServiceKey, CliCommandRegistry, CliCommandSpec,
-    CliInvocation, CliOutcome, CommandBus, CommandMarker, CommandSpec, DiffAnchor,
-    DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
-    FileIconProvider, FileIconQuery, FileIconRegistry, KeybindingContext,
+    CliInvocation, CliOutcome, CommandBus, CommandMarker, CommandSpec, DiffAnchor, DiffLineSide,
+    DiffOverlayLayer, EventBus, FileIconProvider, FileIconQuery, FileIconRegistry,
+    GutterMarkerRenderFn, KeybindingContext,
     KeybindingSpec, LocalizedText, MenuTarget, NoopShellNavigator, PluginCloseGuardReport,
     PluginCloseGuardScope, PluginContext, PluginError, PluginHost, PluginManifest,
     PluginMenuContext, PluginReadContext, PluginRegistrar, PluginSettingsRead,

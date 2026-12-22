@@ -555,41 +555,6 @@ impl AppShell {
         self.plugins.settings_sections()
     }
 
-    /// Collects read-only [`crate::plugin::DiffGutterAnnotation`] items from
-    /// active plugins for the given file path in the active repository.
-    pub fn collect_diff_gutter_annotations(
-        &self,
-        path: &Path,
-        cx: &App,
-    ) -> Vec<crate::plugin::DiffGutterAnnotation> {
-        let rel = path.to_string_lossy();
-        self.plugins
-            .collect_diff_annotations(rel.as_ref(), &self.plugin_read_context(cx))
-    }
-
-    /// Queries active plugins for an inline diff popover anchored in `path`.
-    pub fn active_plugin_diff_popover(
-        &self,
-        path: &Path,
-        cx: &App,
-    ) -> Option<crate::plugin::DiffInlinePopoverSpec> {
-        let rel = path.to_string_lossy();
-        self.plugins
-            .active_diff_popover(rel.as_ref(), &self.plugin_read_context(cx))
-    }
-
-    /// Renders a plugin-provided inline diff popover by `popover_key`.
-    pub fn render_plugin_diff_popover(
-        &self,
-        popover_key: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
-        let read_ctx = self.plugin_read_context(cx);
-        self.plugins
-            .render_diff_popover(popover_key, &read_ctx, window, cx)
-    }
-
     /// Dispatches a diff selection action to active plugins, returning `true`
     /// if a plugin handled it.
     pub fn dispatch_plugin_diff_selection_action(

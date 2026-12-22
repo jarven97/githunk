@@ -21,14 +21,6 @@ pub struct DiffAnchor {
     pub end_line: u32,
 }
 
-/// Specification for an inline popover anchored to a diff line range.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiffInlinePopoverSpec {
-    pub plugin_id: String,
-    pub popover_key: String,
-    pub anchor: DiffAnchor,
-}
-
 /// High-level summary of the diff target currently inspected in the active tab.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -228,35 +220,6 @@ pub struct TextDecoration {
     pub label: String,
     pub url: Option<String>,
     pub command_id: Option<String>,
-}
-
-/// Severity badge for plugin-contributed diff gutter annotations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DiffAnnotationSeverity {
-    Info,
-    Hint,
-    Warning,
-    Error,
-}
-
-/// Line-level diff gutter annotation contributed by a plugin (e.g. Review
-/// comments, AI Review, CI failure hints, Blame metadata, or test coverage).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiffGutterAnnotation {
-    pub plugin_id: String,
-    pub file_path: String,
-    pub line: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_line: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub side: Option<DiffLineSide>,
-    pub severity: DiffAnnotationSeverity,
-    pub badge: String,
-    pub tooltip: String,
-    pub command_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub popover_key: Option<String>,
 }
 
 /// Lightweight ring buffer / bus recording recent workbench events for

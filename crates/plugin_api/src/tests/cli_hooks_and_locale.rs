@@ -148,31 +148,20 @@ impl WorkbenchPlugin for DiffHookPlugin {
     fn display_name(&self) -> String {
         "Diff Hooks".into()
     }
-    fn active_diff_popover(
-        &self,
-        file_path: &str,
-        _ctx: &PluginReadContext<'_>,
-    ) -> Option<DiffInlinePopoverSpec> {
-        (file_path == "src/lib.rs").then(|| DiffInlinePopoverSpec {
-            plugin_id: "test.diff-hooks".to_owned(),
-            anchor: DiffAnchor {
-                file_path: file_path.to_owned(),
-                side: DiffLineSide::Modified,
-                start_line: 10,
-                end_line: 12,
-            },
-            popover_key: "review.comment.1".to_owned(),
+    fn diff_overlay(&self, _cx: &mut App) -> Option<DiffOverlayLayer> {
+        let pos = gpui_kit::component::diff::DiffLinePosition::new(
+            "src/lib.rs",
+            gpui_kit::component::diff::DiffSide::Modified,
+            10,
+        );
+        let expected = pos.clone();
+        Some(DiffOverlayLayer {
+            marker_positions: vec![pos],
+            decorations: Vec::new(),
+            render_gutter_marker: Rc::new(move |query, _, _| {
+                (query == &expected).then(|| gpui_kit::div().into_any_element())
+            }),
         })
-    }
-    fn render_diff_popover(
-        &self,
-        popover_key: &str,
-        _ctx: &PluginReadContext<'_>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::IntoElement as _;
-        (popover_key == "review.comment.1").then(|| gpui_kit::div().into_any_element())
     }
     fn on_diff_selection_action(
         &self,
@@ -196,7 +185,7 @@ impl WorkbenchPlugin for DiffHookPlugin {
 }
 
 #[gpui_kit::test]
-fn plugin_host_forwards_diff_popover_and_selection_action_hooks(cx: &mut gpui_kit::TestAppContext) {
+fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_kit::TestAppContext) {
     let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut host = PluginHost::new();
     host.register(Rc::new(DiffHookPlugin {
@@ -207,25 +196,35 @@ fn plugin_host_forwards_diff_popover_and_selection_action_hooks(cx: &mut gpui_ki
     });
 
     let ctx = dummy_plugin_context(&host);
-    let read_ctx = ctx.read();
-    let spec = host
-        .active_diff_popover("src/lib.rs", &read_ctx)
-        .expect("matching popover");
-    assert_eq!(spec.popover_key, "review.comment.1");
-    assert!(host.active_diff_popover("other.rs", &read_ctx).is_none());
+    let overlay = cx
+        .update(|cx| host.collect_diff_overlay(cx))
+        .expect("plugin diff overlay");
+    assert_eq!(overlay.marker_positions.len(), 1);
+    assert_eq!(overlay.marker_positions[0].path().as_str(), "src/lib.rs");
+    assert_eq!(overlay.marker_positions[0].line(), 10);
 
-    let window = cx.add_empty_window();
-    let rendered = window.update(|window, cx| {
-        let some = host
-            .render_diff_popover("review.comment.1", &read_ctx, window, cx)
-            .is_some();
-        let none = host
-            .render_diff_popover("unknown", &read_ctx, window, cx)
-            .is_none();
-        (some, none)
+    let rendered = cx.update(|cx| {
+        let hit = (overlay.render_gutter_marker)(
+            &overlay.marker_positions[0],
+            gpui_kit::px(20.0),
+            cx,
+        )
+        .is_some();
+        let miss = (overlay.render_gutter_marker)(
+            &gpui_kit::component::diff::DiffLinePosition::new(
+                "other.rs",
+                gpui_kit::component::diff::DiffSide::Modified,
+                1,
+            ),
+            gpui_kit::px(20.0),
+            cx,
+        )
+        .is_none();
+        (hit, miss)
     });
     assert_eq!(rendered, (true, true));
 
+    let window = cx.add_empty_window();
     let anchor = DiffAnchor {
         file_path: "src/lib.rs".to_owned(),
         side: DiffLineSide::Modified,

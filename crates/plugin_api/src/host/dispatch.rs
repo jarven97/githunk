@@ -320,66 +320,6 @@ impl PluginHost {
         out
     }
 
-    /// Collects line-level diff gutter annotations across all active plugins.
-    pub fn collect_diff_annotations(
-        &self,
-        file_path: &str,
-        ctx: &PluginReadContext<'_>,
-    ) -> Vec<DiffGutterAnnotation> {
-        let mut out = Vec::new();
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            out.extend(entry.plugin.diff_annotations(file_path, &scoped_ctx));
-        }
-        out.sort_by_key(|a| a.line);
-        out
-    }
-
-    /// Queries active plugins for an inline diff popover anchored in `file_path`.
-    pub fn active_diff_popover(
-        &self,
-        file_path: &str,
-        ctx: &PluginReadContext<'_>,
-    ) -> Option<DiffInlinePopoverSpec> {
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            if let Some(spec) = entry.plugin.active_diff_popover(file_path, &scoped_ctx) {
-                return Some(spec);
-            }
-        }
-        None
-    }
-
-    /// Renders an inline diff popover identified by `popover_key` from the
-    /// first active plugin that recognizes it.
-    pub fn render_diff_popover(
-        &self,
-        popover_key: &str,
-        ctx: &PluginReadContext<'_>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui_kit::AnyElement> {
-        for entry in &self.entries {
-            if !Self::is_entry_callable(&entry.status) {
-                continue;
-            }
-            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
-            if let Some(element) = entry
-                .plugin
-                .render_diff_popover(popover_key, &scoped_ctx, window, cx)
-            {
-                return Some(element);
-            }
-        }
-        None
-    }
-
     /// Dispatches an action triggered on a selected line range in the diff
     /// viewer to active plugins, returning `true` if any plugin handled it.
     pub fn dispatch_diff_selection_action(
