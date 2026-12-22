@@ -390,10 +390,7 @@ impl AppShell {
         if !snap.plugin_items.is_empty() {
             let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
                 file_path: range.path().to_string(),
-                side: match range.side() {
-                    DiffSide::Original => crate::plugin::DiffLineSide::Original,
-                    DiffSide::Modified => crate::plugin::DiffLineSide::Modified,
-                },
+                side: range.side(),
                 start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
                 end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
             });

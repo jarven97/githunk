@@ -21,15 +21,14 @@ use std::rc::Rc;
 
 use githunk_core::{CommitPair, oid_hex};
 use githunk_plugin_api::{
-    ActiveDiffContext, ActiveDiffTarget, DiffLineSide, PluginCloseGuardReport,
-    PluginCloseGuardScope, PluginSettingsScope, ShellNavigator, WorkbenchDiffHost,
+    ActiveDiffContext, ActiveDiffTarget, PluginCloseGuardReport, PluginCloseGuardScope,
+    PluginSettingsScope, ShellNavigator, WorkbenchDiffHost,
 };
 use githunk_plugin_review_api::{
     ActiveDiffPopover, AsyncReviewStore, ReviewCategory, ReviewCodeSnippet, ReviewComment,
     ReviewCommentFilter, ReviewDraft, ReviewSeverity, ReviewTarget, ReviewVerdict,
     draft_key_for_commit, draft_key_for_range,
 };
-use gpui_kit::component::diff::DiffSide;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 
@@ -168,19 +167,6 @@ pub fn join_safe_submodule_dir(root: &Path, submodule_path: Option<&str>) -> Opt
     }
 }
 
-pub(crate) fn to_plugin_side(side: DiffSide) -> DiffLineSide {
-    match side {
-        DiffSide::Original => DiffLineSide::Original,
-        DiffSide::Modified => DiffLineSide::Modified,
-    }
-}
-
-pub(crate) fn from_plugin_side(side: DiffLineSide) -> DiffSide {
-    match side {
-        DiffLineSide::Original => DiffSide::Original,
-        DiffLineSide::Modified => DiffSide::Modified,
-    }
-}
 
 impl ReviewController {
     pub fn new(

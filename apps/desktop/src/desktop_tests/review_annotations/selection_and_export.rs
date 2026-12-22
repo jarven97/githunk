@@ -419,7 +419,7 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             // 2. Append a second code block L4..=L5 to the saved comment via the plugin action.
             let anchor2 = githunk_workbench::plugin::DiffAnchor {
                 file_path: "src/app.rs".to_owned(),
-                side: githunk_workbench::plugin::DiffLineSide::Modified,
+                side: DiffSide::Modified,
                 start_line: 4,
                 end_line: 5,
             };

@@ -38,7 +38,7 @@ pub use diff_host::{
 pub use diff_overlay::{DiffOverlayLayer, GutterMarkerRenderFn};
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
-    DiffLineSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
+    DiffSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
     WorkbenchEvent, WorkspaceAlertState,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};

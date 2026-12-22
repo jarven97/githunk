@@ -227,7 +227,7 @@ fn plugin_host_forwards_diff_overlay_and_selection_action_hooks(cx: &mut gpui_ki
     let window = cx.add_empty_window();
     let anchor = DiffAnchor {
         file_path: "src/lib.rs".to_owned(),
-        side: DiffLineSide::Modified,
+        side: DiffSide::Modified,
         start_line: 3,
         end_line: 5,
     };

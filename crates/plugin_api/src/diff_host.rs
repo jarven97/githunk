@@ -7,7 +7,7 @@ use githunk_core::{RepoContext, RepoOrigin};
 use githunk_platform::AppHost;
 use gpui_kit::App;
 
-use crate::{ActiveDiffTarget, DiffLineSide, ServiceKey, WorkbenchEvent};
+use crate::{ActiveDiffTarget, DiffSide, ServiceKey, WorkbenchEvent};
 
 /// Generic read-only snapshot of an open repository tab's active diff target.
 #[derive(Clone, Debug)]
@@ -74,11 +74,11 @@ pub trait WorkbenchDiffHost {
     fn normalize_diff_range(
         &self,
         path: &str,
-        side: DiffLineSide,
+        side: DiffSide,
         start_line: usize,
         end_line: usize,
         cx: &App,
-    ) -> (DiffLineSide, usize, usize);
+    ) -> (DiffSide, usize, usize);
 
     fn capture_active_diff_excerpt(
         &self,
@@ -98,12 +98,12 @@ pub trait WorkbenchDiffHost {
     fn scroll_and_focus_code_line(
         &self,
         path: &str,
-        side: DiffLineSide,
+        side: DiffSide,
         line: usize,
         cx: &mut App,
     ) -> bool;
 
-    fn set_code_cursor(&self, path: &str, side: DiffLineSide, line: usize, cx: &mut App);
+    fn set_code_cursor(&self, path: &str, side: DiffSide, line: usize, cx: &mut App);
 
     fn clear_diff_selection(&self, cx: &mut App);
 

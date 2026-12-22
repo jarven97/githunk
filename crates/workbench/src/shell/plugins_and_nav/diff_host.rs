@@ -7,8 +7,8 @@ use githunk_backend::BackendRouter;
 use githunk_core::{CommitPair, FileBlame, oid_hex};
 use githunk_platform::AppHost;
 use githunk_plugin_api::{
-    ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, DiffLineSide, ResolvedRepoInfo,
-    WorkbenchDiffHost, WorkbenchEvent,
+    ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost,
+    WorkbenchEvent,
 };
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide, DiffState};
 use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
@@ -21,19 +21,6 @@ use crate::shell::tabs::{
 use crate::shell::{AppShell, BlameCacheEntry, RepoTab};
 use githunk_ui::state::repo_tab::{ActiveDiff, Comparison};
 
-fn to_diff_side(side: DiffLineSide) -> DiffSide {
-    match side {
-        DiffLineSide::Original => DiffSide::Original,
-        DiffLineSide::Modified => DiffSide::Modified,
-    }
-}
-
-fn from_diff_side(side: DiffSide) -> DiffLineSide {
-    match side {
-        DiffSide::Original => DiffLineSide::Original,
-        DiffSide::Modified => DiffLineSide::Modified,
-    }
-}
 
 /// Snapshot captured while `AppShell` is mutably leased by GPUI (e.g. during
 /// `AppShell::render` or `app.update(cx, ...)`). Reading from this snapshot
@@ -433,11 +420,11 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     fn normalize_diff_range(
         &self,
         path: &str,
-        side: DiffLineSide,
+        side: DiffSide,
         start_line: usize,
         end_line: usize,
         cx: &App,
-    ) -> (DiffLineSide, usize, usize) {
+    ) -> (DiffSide, usize, usize) {
         let diff_state = if let Some(snap) = self.leased.borrow().as_ref() {
             snap.active_diff_state.clone()
         } else {
@@ -448,9 +435,8 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         let files = diff_state
             .map(|state| state.read(cx).files().to_vec())
             .unwrap_or_default();
-        let range = DiffLineRange::new(path.to_owned(), to_diff_side(side), start_line, end_line);
-        let (norm_side, lo, hi) = normalize_diff_line_range(&range, &files);
-        (from_diff_side(norm_side), lo, hi)
+        let range = DiffLineRange::new(path.to_owned(), side, start_line, end_line);
+        normalize_diff_line_range(&range, &files)
     }
 
     fn capture_active_diff_excerpt(
@@ -541,12 +527,12 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     fn scroll_and_focus_code_line(
         &self,
         path: &str,
-        side: DiffLineSide,
+        side: DiffSide,
         line: usize,
         cx: &mut App,
     ) -> bool {
         let path_owned = path.to_owned();
-        let diff_side = to_diff_side(side);
+        let diff_side = side;
         if self.is_leased() {
             let app = self.app.clone();
             cx.defer(move |cx| {
@@ -601,8 +587,8 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             .unwrap_or(false)
     }
 
-    fn set_code_cursor(&self, path: &str, side: DiffLineSide, line: usize, cx: &mut App) {
-        let pos = DiffLinePosition::new(path.to_owned(), to_diff_side(side), line);
+    fn set_code_cursor(&self, path: &str, side: DiffSide, line: usize, cx: &mut App) {
+        let pos = DiffLinePosition::new(path.to_owned(), side, line);
         let app = self.app.clone();
         let run = move |cx: &mut App| {
             let _ = app.update(cx, |app, cx| app.set_code_cursor(pos, cx));

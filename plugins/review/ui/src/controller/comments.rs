@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_plugin_api::{DiffAnchor, DiffLineSide};
+use githunk_plugin_api::DiffAnchor;
 use githunk_plugin_review_api::{
     ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewCategory,
     ReviewCodeSnippet, ReviewComment, ReviewSeverity, format_review_markdown_with_options,
@@ -13,8 +13,8 @@ use gpui_kit::{App, Context, Focusable, Window};
 
 use super::{
     CommentSelection, ReviewController, build_review_record_async,
-    export_markdown_bytes_to_downloads, extract_excerpts_async, from_plugin_side, new_draft,
-    now_ts, open_markdown_preview_dialog, to_plugin_side,
+    export_markdown_bytes_to_downloads, extract_excerpts_async, new_draft, now_ts,
+    open_markdown_preview_dialog,
 };
 
 impl ReviewController {
@@ -43,7 +43,7 @@ impl ReviewController {
             && host.active_code_file_path(cx).as_deref() == Some(jump.anchor.path().as_str())
             && host.scroll_and_focus_code_line(
                 jump.anchor.path().as_str(),
-                to_plugin_side(jump.anchor.side()),
+                jump.anchor.side(),
                 jump.anchor.line(),
                 cx,
             )
@@ -92,12 +92,7 @@ impl ReviewController {
     ) {
         if open {
             if let Some(host) = self.diff_host.as_ref() {
-                host.set_code_cursor(
-                    pos.path().as_str(),
-                    to_plugin_side(pos.side()),
-                    pos.line(),
-                    cx,
-                );
+                host.set_code_cursor(pos.path().as_str(), pos.side(), pos.line(), cx);
             }
             if let Some(comment_id) = self.first_comment_covering(&pos, cx) {
                 self.begin_edit_comment_at(comment_id, Some(pos), window, cx);
@@ -162,8 +157,8 @@ impl ReviewController {
             None => (raw_side, raw_start.min(raw_end), raw_start.max(raw_end)),
         };
         let side_str = match side {
-            DiffLineSide::Original => "original",
-            DiffLineSide::Modified => "modified",
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
         };
         self.begin_comment(
             CommentSelection {
@@ -234,12 +229,7 @@ impl ReviewController {
         if let Some(pop) = popover
             && let Some(host) = self.diff_host.as_ref()
         {
-            host.set_code_cursor(
-                pop.anchor.path().as_str(),
-                to_plugin_side(pop.anchor.side()),
-                pop.anchor.line(),
-                cx,
-            );
+            host.set_code_cursor(pop.anchor.path().as_str(), pop.anchor.side(), pop.anchor.line(), cx);
         }
         if let Some(input) = self.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -446,8 +436,8 @@ impl ReviewController {
             None => (raw_side, raw_start.min(raw_end), raw_start.max(raw_end)),
         };
         let side_str = match side {
-            DiffLineSide::Original => "original",
-            DiffLineSide::Modified => "modified",
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
         };
         let path = anchor.file_path.clone();
         let start_u32 = start as u32;
@@ -494,7 +484,7 @@ impl ReviewController {
                 if !already_present {
                     self.pending_extra_snippets.push(snippet);
                 }
-                let anchor_pos = DiffLinePosition::new(path, from_plugin_side(side), start.max(1));
+                let anchor_pos = DiffLinePosition::new(path, side, start.max(1));
                 self.active_popover = Some(ActiveDiffPopover {
                     anchor: anchor_pos,
                     mode: DiffPopoverMode::Compose,
@@ -517,7 +507,7 @@ impl ReviewController {
                         draft.updated_at = now_ts();
                     }
                 }
-                let anchor_pos = DiffLinePosition::new(path, from_plugin_side(side), start.max(1));
+                let anchor_pos = DiffLinePosition::new(path, side, start.max(1));
                 self.begin_edit_comment_at(cid, Some(anchor_pos), window, cx);
             }
             None => {}
@@ -573,7 +563,7 @@ impl ReviewController {
             if let Some(host) = self.diff_host.as_ref() {
                 host.scroll_and_focus_code_line(
                     popover.anchor.path().as_str(),
-                    to_plugin_side(popover.anchor.side()),
+                    popover.anchor.side(),
                     popover.anchor.line(),
                     cx,
                 );

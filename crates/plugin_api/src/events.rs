@@ -4,19 +4,39 @@ use std::path::PathBuf;
 use githunk_core::RepoOrigin;
 use serde::{Deserialize, Serialize};
 
-/// Side of a diff hunk referenced by a line anchor or gutter annotation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DiffLineSide {
-    Original,
-    Modified,
+pub use gpui_kit::component::diff::DiffSide;
+
+mod diff_side_serde {
+    use gpui_kit::component::diff::DiffSide;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(side: &DiffSide, serializer: S) -> Result<S::Ok, S::Error> {
+        let s = match side {
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
+        };
+        serializer.serialize_str(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DiffSide, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        match s.as_str() {
+            "original" => Ok(DiffSide::Original),
+            "modified" => Ok(DiffSide::Modified),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["original", "modified"],
+            )),
+        }
+    }
 }
 
 /// Line-range anchor within a diff file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DiffAnchor {
     pub file_path: String,
-    pub side: DiffLineSide,
+    #[serde(with = "diff_side_serde")]
+    pub side: DiffSide,
     pub start_line: u32,
     pub end_line: u32,
 }
