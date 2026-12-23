@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "githunk",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./docs/.vitepress/dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/playground",
+      "/playground/*",
+      "/zh/playground",
+      "/zh/playground/*",
+      "/api/*",
+      "/download/*"
+    ]
+  },
+  "vars": {
+    // Optional: set to a public releases manifest URL (e.g. from a public githunk-releases repo)
+    // when not using an R2 bucket binding.
+    "RELEASES_MANIFEST_URL": ""
+  },
+  // Bind the independently deployed Playground Worker (`githunk-playground`).
+  // Create/deploy `githunk-playground` first, or comment this out during initial site-only tests.
+  "services": [
+    {
+      "binding": "PLAYGROUND",
+      "service": "githunk-playground"
+    }
+  ]
+  // Optional: uncomment after creating a Cloudflare R2 bucket (`wrangler r2 bucket create githunk-releases`)
+  // to host Desktop installers and `releases/latest.json` directly on Cloudflare with zero egress fees.
+  // "r2_buckets": [
+  //   {
+  //     "binding": "RELEASES",
+  //     "bucket_name": "githunk-releases"
+  //   }
+  // ]
+}

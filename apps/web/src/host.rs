@@ -264,3 +264,51 @@ pub(crate) fn percent_decode(input: &str) -> String {
     let normalized = input.replace('+', " ");
     githunk_core::url_util::percent_decode(&normalized).unwrap_or(normalized)
 }
+
+fn parse_language_tag(value: &str) -> Option<LanguagePreference> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh_cn" | "zh-hans" => Some(LanguagePreference::SimplifiedChinese),
+        "en" | "en-us" | "en_us" | "en-gb" | "en_gb" => Some(LanguagePreference::English),
+        "auto" => Some(LanguagePreference::Auto),
+        _ => None,
+    }
+}
+
+/// Resolves the initial UI language preference from browser URL path and query string.
+///
+/// Priority:
+/// 1. Explicit `?lang=<tag>` query parameter (`zh`, `zh-CN`, `en`, `auto`)
+/// 2. Path locale prefix (`/zh/...`, `/zh-cn/...`, `/en/...`)
+/// 3. Root-locale playground route (`/playground` or `/playground/...`) -> English
+/// 4. Fallback to `LanguagePreference::Auto` for standalone `githunk-server web`
+pub fn resolve_language_preference(pathname: &str, search: &str) -> LanguagePreference {
+    if let Some(lang) = parse_query_param(search, "lang").and_then(|v| parse_language_tag(&v)) {
+        return lang;
+    }
+
+    let first_segment = pathname
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match first_segment.as_str() {
+        "zh" | "zh-cn" | "zh-hans" => LanguagePreference::SimplifiedChinese,
+        "en" | "playground" => LanguagePreference::English,
+        _ => LanguagePreference::Auto,
+    }
+}
+
+pub(crate) fn initial_web_language_preference() -> LanguagePreference {
+    #[cfg(target_family = "wasm")]
+    {
+        if let Some(window) = web_sys::window() {
+            let location = window.location();
+            let pathname = location.pathname().unwrap_or_default();
+            let search = location.search().unwrap_or_default();
+            return resolve_language_preference(&pathname, &search);
+        }
+    }
+    LanguagePreference::Auto
+}

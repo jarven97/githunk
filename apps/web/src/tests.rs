@@ -143,3 +143,47 @@ fn demo_terminal_executor_runs_git_and_shell_commands() {
     assert_eq!(unknown.exit_code, 127);
     assert!(unknown.stderr.contains("not available"));
 }
+
+#[test]
+fn resolves_language_preference_from_pathname_and_query() {
+    assert_eq!(
+        resolve_language_preference("/zh/playground/", ""),
+        LanguagePreference::SimplifiedChinese
+    );
+    assert_eq!(
+        resolve_language_preference("/zh/playground", ""),
+        LanguagePreference::SimplifiedChinese
+    );
+    assert_eq!(
+        resolve_language_preference("/zh-cn/playground/", ""),
+        LanguagePreference::SimplifiedChinese
+    );
+    assert_eq!(
+        resolve_language_preference("/playground/", ""),
+        LanguagePreference::English
+    );
+    assert_eq!(
+        resolve_language_preference("/en/playground/", ""),
+        LanguagePreference::English
+    );
+    assert_eq!(
+        resolve_language_preference("/playground/", "?lang=zh-CN"),
+        LanguagePreference::SimplifiedChinese
+    );
+    assert_eq!(
+        resolve_language_preference("/zh/playground/", "?lang=en"),
+        LanguagePreference::English
+    );
+    assert_eq!(
+        resolve_language_preference("/zh/playground/", "?lang=auto"),
+        LanguagePreference::Auto
+    );
+    assert_eq!(
+        resolve_language_preference("/", ""),
+        LanguagePreference::Auto
+    );
+    assert_eq!(
+        resolve_language_preference("/workspace", ""),
+        LanguagePreference::Auto
+    );
+}

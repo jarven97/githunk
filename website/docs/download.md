@@ -1,0 +1,22 @@
+# Download GitHunk
+
+<DownloadSection />
+
+## Packaging & Release Verification
+
+Every desktop release publishes a signed checksum file (`SHA256SUMS.txt`) alongside `latest.json` so both manual downloads and the built-in auto-updater (`githunk-updater`) verify integrity before installation.
+
+### macOS
+
+1. Download the `.dmg` matching your Mac architecture (`aarch64` for Apple Silicon, `x86_64` for Intel).
+2. Drag **GitHunk.app** into `/Applications`.
+3. Launch GitHunk and open any local repository or workspace folder.
+
+### Windows
+
+1. Download the NSIS installer (`-setup.exe`) for `x86_64` or `aarch64`.
+2. Run the installer to register GitHunk and its CLI helper.
+
+## Prefer Zero Install?
+
+Launch the standalone [WebAssembly Playground](/playground/){target="_self" rel="external"} directly in your browser to explore the full `AppShell` with an in-memory demo repository.

@@ -1,0 +1,54 @@
+:root {
+  --vp-c-brand-1: #c084fc;
+  --vp-c-brand-2: #a855f7;
+  --vp-c-brand-3: #9333ea;
+  --vp-c-brand-soft: rgba(168, 85, 247, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #e879f9 10%, #a855f7 48%, #2dd4bf 92%);
+
+  --vp-home-hero-image-background-image: linear-gradient(
+    -45deg,
+    rgba(232, 121, 249, 0.35) 35%,
+    rgba(45, 212, 191, 0.35) 65%
+  );
+  --vp-home-hero-image-filter: blur(56px);
+}
+
+.dark {
+  --vp-c-bg: #0d1017;
+  --vp-c-bg-alt: #111520;
+  --vp-c-bg-elv: #161b28;
+  --vp-c-bg-soft: #141925;
+  --vp-c-border: rgba(148, 163, 184, 0.16);
+  --vp-c-divider: rgba(148, 163, 184, 0.14);
+}
+
+.VPButton.brand {
+  background: linear-gradient(135deg, #a855f7 0%, #0ea5e9 100%);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.VPButton.brand:hover {
+  background: linear-gradient(135deg, #c084fc 0%, #38bdf8 100%);
+  border-color: transparent;
+}
+
+.gh-section {
+  max-width: 1152px;
+  margin: 48px auto 0;
+  padding: 0 24px;
+}
+
+@media (min-width: 640px) {
+  .gh-section {
+    padding: 0 48px;
+  }
+}
+
+@media (min-width: 960px) {
+  .gh-section {
+    padding: 0 64px;
+  }
+}

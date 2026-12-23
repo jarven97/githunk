@@ -84,6 +84,7 @@ pub(crate) fn web_bootstrap_paths() -> AppBootstrapPaths {
 pub(crate) fn web_startup_config() -> StartupConfig {
     let settings = AppSettings {
         theme: ThemePreference::TokyoNight,
+        language: initial_web_language_preference(),
         ..Default::default()
     };
     StartupConfig {
@@ -101,7 +102,7 @@ pub fn init_embedded_runtime(cx: &mut App) {
         githunk_ui::keymap::set_macos_platform(browser_is_macos());
     }
     githunk_workbench::shell::register_extra_languages();
-    githunk_ui::i18n::apply(LanguagePreference::Auto);
+    githunk_ui::i18n::apply(initial_web_language_preference());
     githunk_ui::keymap::bind_default_context_keys(cx);
     githunk_ui::keymap::apply_keybindings(&KeymapStore::default(), cx);
 }

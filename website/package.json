@@ -1,0 +1,22 @@
+{
+  "name": "githunk-website",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev docs",
+    "build": "vitepress build docs",
+    "preview": "vitepress preview docs",
+    "typecheck": "tsc --noEmit",
+    "test:worker": "node --test worker/index.test.mjs",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "typescript": "^5.8.2",
+    "vitepress": "^1.6.3",
+    "vue": "^3.5.13",
+    "wrangler": "^4.10.0"
+  }
+}
