@@ -12,9 +12,24 @@ use super::*;
 pub(super) struct CachedSideHighlighter {
     model_id: u64,
     side_id: u8,
+    lang: String,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
     line_ranges: Arc<HashMap<usize, Range<usize>>>,
     max_line_no: usize,
+}
+
+pub(super) struct CachedBaseHighlighter {
+    model_id: u64,
+    lang: String,
+    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    line_ranges: Arc<HashMap<(usize, usize), Range<usize>>>,
+}
+
+pub(super) struct CachedSideIndent {
+    model_id: u64,
+    side_id: u8,
+    indent: Arc<crate::indent_guides::SideIndentMeta>,
+    folds: Arc<crate::folding::CodeFoldRanges>,
 }
 
 #[derive(Clone)]
@@ -33,6 +48,7 @@ pub(super) enum SideDisplayRow {
     BaseLine {
         line_no: usize,
         text: SharedString,
+        byte_range: Option<Range<usize>>,
     },
     HunkEmpty {
         hunk_index: usize,
@@ -50,6 +66,9 @@ pub(super) struct CachedSideRows {
     model_id: u64,
     side_id: u8,
     show_base: bool,
+    ranges_len: usize,
+    base_ranges_len: usize,
+    folded_hash: u64,
     rows: Arc<Vec<SideDisplayRow>>,
     max_line_chars: usize,
     line_to_row: Arc<HashMap<usize, usize>>,
@@ -71,10 +90,15 @@ pub(super) struct InlineRowsCacheKey {
     choices_hash: u64,
     current_ranges_len: usize,
     incoming_ranges_len: usize,
+    base_ranges_len: usize,
+    current_folded_hash: u64,
+    incoming_folded_hash: u64,
 }
 
 thread_local! {
     static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
+    static CONFLICT_BASE_HL_CACHE: RefCell<Vec<CachedBaseHighlighter>> = const { RefCell::new(Vec::new()) };
+    static CONFLICT_INDENT_CACHE: RefCell<Vec<CachedSideIndent>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_ROWS_CACHE: RefCell<Vec<CachedSideRows>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_INLINE_ROWS_CACHE: RefCell<lru::LruCache<InlineRowsCacheKey, CachedInlineRows>> =
         RefCell::new(lru::LruCache::new(NonZeroUsize::new(4).expect("non-zero capacity")));
@@ -82,8 +106,83 @@ thread_local! {
 
 pub fn clear_conflict_editor_caches() {
     CONFLICT_HL_CACHE.with(|cache| cache.borrow_mut().clear());
+    CONFLICT_BASE_HL_CACHE.with(|cache| cache.borrow_mut().clear());
+    CONFLICT_INDENT_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_INLINE_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
+pub(super) fn side_indent_meta_for(
+    side: ConflictSide,
+    model: &ThreeWayConflictModel,
+) -> (
+    Arc<crate::indent_guides::SideIndentMeta>,
+    Arc<crate::folding::CodeFoldRanges>,
+) {
+    let side_id: u8 = match side {
+        ConflictSide::Current => 0,
+        ConflictSide::Incoming => 1,
+    };
+    if model.id != 0 {
+        let hit = CONFLICT_INDENT_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|e| e.model_id == model.id && e.side_id == side_id)
+                .map(|e| (Arc::clone(&e.indent), Arc::clone(&e.folds)))
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+    let mut numbered: Vec<(usize, &str)> = Vec::new();
+    for seg in &model.segments {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                incoming_start_line,
+            } => {
+                let start_no = match side {
+                    ConflictSide::Current => *current_start_line,
+                    ConflictSide::Incoming => *incoming_start_line,
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    numbered.push((start_no + offset, line.as_str()));
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                let (lines, start_no) = match side {
+                    ConflictSide::Current => (&hunk.current_lines, hunk.current_start_line),
+                    ConflictSide::Incoming => (&hunk.incoming_lines, hunk.incoming_start_line),
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    numbered.push((start_no + offset, line.as_str()));
+                }
+            }
+        }
+    }
+    let indent = Arc::new(crate::indent_guides::SideIndentMeta::from_numbered_lines(
+        numbered.iter().copied(),
+    ));
+    let folds = Arc::new(crate::folding::CodeFoldRanges::from_numbered_lines(
+        numbered,
+    ));
+    if model.id != 0 {
+        CONFLICT_INDENT_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push(CachedSideIndent {
+                model_id: model.id,
+                side_id,
+                indent: Arc::clone(&indent),
+                folds: Arc::clone(&folds),
+            });
+        });
+    }
+    (indent, folds)
 }
 
 pub(super) type SideHighlighterResult = (
@@ -101,12 +200,15 @@ pub(super) fn side_highlighter_for(
         ConflictSide::Current => 0,
         ConflictSide::Incoming => 1,
     };
-    if model.id != 0 {
+    let lang = path.and_then(crate::language::detect_language);
+    if model.id != 0
+        && let Some(lang_str) = lang.as_deref()
+    {
         let hit = CONFLICT_HL_CACHE.with(|cache| {
             cache
                 .borrow()
                 .iter()
-                .find(|e| e.model_id == model.id && e.side_id == side_id)
+                .find(|e| e.model_id == model.id && e.side_id == side_id && e.lang == lang_str)
                 .map(|e| {
                     (
                         e.highlighter.clone(),
@@ -120,7 +222,6 @@ pub(super) fn side_highlighter_for(
         }
     }
 
-    let lang = path.and_then(crate::language::detect_language);
     let mut full_text = String::new();
     let mut line_ranges = HashMap::new();
     let mut max_line_no = 1usize;
@@ -168,11 +269,11 @@ pub(super) fn side_highlighter_for(
     }
     // Skip tree-sitter parsing on huge files (> 1 MB) to keep conflict opening instant.
     let hl = if full_text.len() <= 1024 * 1024 {
-        lang.map(|lang| {
+        lang.as_deref().map(|lang| {
             if lang == "vue" || lang == "scss" {
                 crate::language::register_extra_languages();
             }
-            let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
+            let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(lang);
             let rope = gpui_kit::component::Rope::from_str(&full_text);
             hl.update(None, &rope, None);
             Arc::new(hl)
@@ -181,15 +282,20 @@ pub(super) fn side_highlighter_for(
         None
     };
     let line_ranges = Arc::new(line_ranges);
-    if model.id != 0 {
+    // Only cache when a language was actually provided so pathless lookup calls
+    // (e.g. `conflict_row_index_for_hunk`) can never poison real syntax highlights.
+    if model.id != 0
+        && let Some(lang) = lang
+    {
         CONFLICT_HL_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
-            if cache.len() >= 4 {
+            if cache.len() >= 8 {
                 cache.remove(0);
             }
             cache.push(CachedSideHighlighter {
                 model_id: model.id,
                 side_id,
+                lang,
                 highlighter: hl.clone(),
                 line_ranges: Arc::clone(&line_ranges),
                 max_line_no,
@@ -197,6 +303,75 @@ pub(super) fn side_highlighter_for(
         });
     }
     (hl, line_ranges, max_line_no)
+}
+
+pub(super) type BaseHighlighterResult = (
+    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    Arc<HashMap<(usize, usize), Range<usize>>>,
+);
+
+pub(super) fn base_highlighter_for(
+    path: Option<&Path>,
+    model: &ThreeWayConflictModel,
+) -> BaseHighlighterResult {
+    let Some(lang) = path.and_then(crate::language::detect_language) else {
+        return (None, Arc::new(HashMap::new()));
+    };
+    if model.id != 0 {
+        let hit = CONFLICT_BASE_HL_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|e| e.model_id == model.id && e.lang == lang)
+                .map(|e| (e.highlighter.clone(), Arc::clone(&e.line_ranges)))
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
+    let mut full_text = String::new();
+    let mut line_ranges = HashMap::new();
+    for seg in &model.segments {
+        if let ConflictSegment::Conflict(hunk) = seg
+            && let Some(base_lines) = hunk.base_lines.as_deref()
+        {
+            for (b_ix, line) in base_lines.iter().enumerate() {
+                let start = full_text.len();
+                full_text.push_str(line);
+                let end = full_text.len();
+                full_text.push('\n');
+                line_ranges.insert((hunk.index, b_ix), start..end);
+            }
+        }
+    }
+    let hl = if !full_text.is_empty() && full_text.len() <= 1024 * 1024 {
+        if lang == "vue" || lang == "scss" {
+            crate::language::register_extra_languages();
+        }
+        let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
+        let rope = gpui_kit::component::Rope::from_str(&full_text);
+        hl.update(None, &rope, None);
+        Some(Arc::new(hl))
+    } else {
+        None
+    };
+    let line_ranges = Arc::new(line_ranges);
+    if model.id != 0 {
+        CONFLICT_BASE_HL_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 4 {
+                cache.remove(0);
+            }
+            cache.push(CachedBaseHighlighter {
+                model_id: model.id,
+                lang,
+                highlighter: hl.clone(),
+                line_ranges: Arc::clone(&line_ranges),
+            });
+        });
+    }
+    (hl, line_ranges)
 }
 
 pub(super) type SideDisplayRowsResult = (
@@ -211,18 +386,28 @@ pub(super) fn side_display_rows_for(
     show_base: bool,
     model: &ThreeWayConflictModel,
     line_ranges: &HashMap<usize, Range<usize>>,
+    base_ranges: &HashMap<(usize, usize), Range<usize>>,
+    hidden_lines: &HashSet<usize>,
 ) -> SideDisplayRowsResult {
     let side_id: u8 = match side {
         ConflictSide::Current => 0,
         ConflictSide::Incoming => 1,
     };
+    let ranges_len = line_ranges.len();
+    let base_ranges_len = if show_base { base_ranges.len() } else { 0 };
+    let folded_hash = crate::folding::folded_lines_hash(hidden_lines);
     if model.id != 0 {
         let hit = CONFLICT_ROWS_CACHE.with(|cache| {
             cache
                 .borrow()
                 .iter()
                 .find(|e| {
-                    e.model_id == model.id && e.side_id == side_id && e.show_base == show_base
+                    e.model_id == model.id
+                        && e.side_id == side_id
+                        && e.show_base == show_base
+                        && e.ranges_len == ranges_len
+                        && e.base_ranges_len == base_ranges_len
+                        && e.folded_hash == folded_hash
                 })
                 .map(|e| {
                     (
@@ -256,6 +441,9 @@ pub(super) fn side_display_rows_for(
                 };
                 for (offset, line) in lines.iter().enumerate() {
                     let line_no = start_no + offset;
+                    if hidden_lines.contains(&line_no) {
+                        continue;
+                    }
                     max_line_chars = max_line_chars.max(line.chars().count());
                     line_to_row.insert(line_no, rows.len());
                     rows.push(SideDisplayRow::CommonLine {
@@ -294,6 +482,7 @@ pub(super) fn side_display_rows_for(
                             rows.push(SideDisplayRow::BaseLine {
                                 line_no: b_ix + 1,
                                 text: SharedString::from(b_line.clone()),
+                                byte_range: base_ranges.get(&(hunk.index, b_ix)).cloned(),
                             });
                         }
                     }
@@ -310,6 +499,9 @@ pub(super) fn side_display_rows_for(
                         .map(|base| changed_relative_to_base(base, hunk_lines));
                     for (l_ix, line) in hunk_lines.iter().enumerate() {
                         let line_no = start_no + l_ix;
+                        if hidden_lines.contains(&line_no) {
+                            continue;
+                        }
                         max_line_chars = max_line_chars.max(line.chars().count());
                         line_to_row.insert(line_no, rows.len());
                         let changed_from_base = base_diff
@@ -342,6 +534,9 @@ pub(super) fn side_display_rows_for(
                 model_id: model.id,
                 side_id,
                 show_base,
+                ranges_len,
+                base_ranges_len,
+                folded_hash,
                 rows: Arc::clone(&rows),
                 max_line_chars,
                 line_to_row: Arc::clone(&line_to_row),
@@ -358,8 +553,11 @@ pub fn conflict_row_index_for_line(
     show_base: bool,
     line_no: usize,
 ) -> Option<usize> {
-    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
-    let (_, _, line_to_row, _) = side_display_rows_for(side, show_base, model, &line_ranges);
+    let empty = HashMap::new();
+    let empty_base = HashMap::new();
+    let empty_hidden = HashSet::new();
+    let (_, _, line_to_row, _) =
+        side_display_rows_for(side, show_base, model, &empty, &empty_base, &empty_hidden);
     line_to_row.get(&line_no).copied()
 }
 
@@ -369,8 +567,11 @@ pub fn conflict_row_index_for_hunk(
     show_base: bool,
     hunk_index: usize,
 ) -> Option<usize> {
-    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
-    let (_, _, _, hunk_to_row) = side_display_rows_for(side, show_base, model, &line_ranges);
+    let empty = HashMap::new();
+    let empty_base = HashMap::new();
+    let empty_hidden = HashSet::new();
+    let (_, _, _, hunk_to_row) =
+        side_display_rows_for(side, show_base, model, &empty, &empty_base, &empty_hidden);
     hunk_to_row.get(&hunk_index).copied()
 }
 
@@ -400,6 +601,7 @@ pub(super) enum InlineDisplayRow {
     BaseLine {
         line_no: usize,
         text: SharedString,
+        byte_range: Option<Range<usize>>,
     },
     IncomingLine {
         hunk_index: usize,
@@ -441,13 +643,22 @@ pub(super) fn inline_display_rows_for(
     model: &ThreeWayConflictModel,
     current_ranges: &HashMap<usize, Range<usize>>,
     incoming_ranges: &HashMap<usize, Range<usize>>,
+    base_ranges: &HashMap<(usize, usize), Range<usize>>,
+    current_hidden: &HashSet<usize>,
+    incoming_hidden: &HashSet<usize>,
 ) -> InlineDisplayRowsResult {
+    let base_ranges_len = if show_base { base_ranges.len() } else { 0 };
+    let current_folded_hash = crate::folding::folded_lines_hash(current_hidden);
+    let incoming_folded_hash = crate::folding::folded_lines_hash(incoming_hidden);
     let cache_key = (model.id != 0).then(|| InlineRowsCacheKey {
         model_id: model.id,
         show_base,
         choices_hash: inline_choices_hash(model),
         current_ranges_len: current_ranges.len(),
         incoming_ranges_len: incoming_ranges.len(),
+        base_ranges_len,
+        current_folded_hash,
+        incoming_folded_hash,
     });
     if let Some(key) = cache_key {
         let hit = CONFLICT_INLINE_ROWS_CACHE.with(|cache| {
@@ -478,6 +689,9 @@ pub(super) fn inline_display_rows_for(
             } => {
                 for (ix, line) in lines.iter().enumerate() {
                     let line_no = current_start_line + ix;
+                    if current_hidden.contains(&line_no) {
+                        continue;
+                    }
                     max_line_chars = max_line_chars.max(line.chars().count());
                     rows.push(InlineDisplayRow::CommonLine {
                         line_no,
@@ -506,6 +720,9 @@ pub(super) fn inline_display_rows_for(
                         } else {
                             for (ix, line) in hunk.current_lines.iter().enumerate() {
                                 let line_no = hunk.current_start_line + ix;
+                                if current_hidden.contains(&line_no) {
+                                    continue;
+                                }
                                 max_line_chars = max_line_chars.max(line.chars().count());
                                 rows.push(InlineDisplayRow::CurrentLine {
                                     hunk_index: hunk.index,
@@ -529,6 +746,7 @@ pub(super) fn inline_display_rows_for(
                                     rows.push(InlineDisplayRow::BaseLine {
                                         line_no: ix + 1,
                                         text: SharedString::from(line.clone()),
+                                        byte_range: base_ranges.get(&(hunk.index, ix)).cloned(),
                                     });
                                 }
                             }
@@ -543,6 +761,9 @@ pub(super) fn inline_display_rows_for(
                         } else {
                             for (ix, line) in hunk.incoming_lines.iter().enumerate() {
                                 let line_no = hunk.incoming_start_line + ix;
+                                if incoming_hidden.contains(&line_no) {
+                                    continue;
+                                }
                                 max_line_chars = max_line_chars.max(line.chars().count());
                                 rows.push(InlineDisplayRow::IncomingLine {
                                     hunk_index: hunk.index,
@@ -559,6 +780,9 @@ pub(super) fn inline_display_rows_for(
                         } else {
                             for (ix, line) in hunk.current_lines.iter().enumerate() {
                                 let line_no = hunk.current_start_line + ix;
+                                if current_hidden.contains(&line_no) {
+                                    continue;
+                                }
                                 max_line_chars = max_line_chars.max(line.chars().count());
                                 rows.push(InlineDisplayRow::ResolvedLine {
                                     hunk_index: hunk.index,
@@ -576,6 +800,9 @@ pub(super) fn inline_display_rows_for(
                         } else {
                             for (ix, line) in hunk.incoming_lines.iter().enumerate() {
                                 let line_no = hunk.incoming_start_line + ix;
+                                if incoming_hidden.contains(&line_no) {
+                                    continue;
+                                }
                                 max_line_chars = max_line_chars.max(line.chars().count());
                                 rows.push(InlineDisplayRow::ResolvedLine {
                                     hunk_index: hunk.index,
@@ -590,6 +817,9 @@ pub(super) fn inline_display_rows_for(
                     ConflictHunkChoice::BothCurrentFirst => {
                         for (ix, line) in hunk.current_lines.iter().enumerate() {
                             let line_no = hunk.current_start_line + ix;
+                            if current_hidden.contains(&line_no) {
+                                continue;
+                            }
                             max_line_chars = max_line_chars.max(line.chars().count());
                             rows.push(InlineDisplayRow::ResolvedLine {
                                 hunk_index: hunk.index,
@@ -601,6 +831,9 @@ pub(super) fn inline_display_rows_for(
                         }
                         for (ix, line) in hunk.incoming_lines.iter().enumerate() {
                             let line_no = hunk.incoming_start_line + ix;
+                            if incoming_hidden.contains(&line_no) {
+                                continue;
+                            }
                             max_line_chars = max_line_chars.max(line.chars().count());
                             rows.push(InlineDisplayRow::ResolvedLine {
                                 hunk_index: hunk.index,
@@ -614,6 +847,9 @@ pub(super) fn inline_display_rows_for(
                     ConflictHunkChoice::BothIncomingFirst => {
                         for (ix, line) in hunk.incoming_lines.iter().enumerate() {
                             let line_no = hunk.incoming_start_line + ix;
+                            if incoming_hidden.contains(&line_no) {
+                                continue;
+                            }
                             max_line_chars = max_line_chars.max(line.chars().count());
                             rows.push(InlineDisplayRow::ResolvedLine {
                                 hunk_index: hunk.index,
@@ -625,6 +861,9 @@ pub(super) fn inline_display_rows_for(
                         }
                         for (ix, line) in hunk.current_lines.iter().enumerate() {
                             let line_no = hunk.current_start_line + ix;
+                            if current_hidden.contains(&line_no) {
+                                continue;
+                            }
                             max_line_chars = max_line_chars.max(line.chars().count());
                             rows.push(InlineDisplayRow::ResolvedLine {
                                 hunk_index: hunk.index,
@@ -664,10 +903,18 @@ pub fn conflict_inline_row_index_for_hunk(
     show_base: bool,
     hunk_index: usize,
 ) -> Option<usize> {
-    let (_, current_ranges, _) = side_highlighter_for(None, ConflictSide::Current, model);
-    let (_, incoming_ranges, _) = side_highlighter_for(None, ConflictSide::Incoming, model);
-    let (_, _, hunk_to_row, _) =
-        inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
+    let empty = HashMap::new();
+    let empty_base = HashMap::new();
+    let empty_hidden = HashSet::new();
+    let (_, _, hunk_to_row, _) = inline_display_rows_for(
+        show_base,
+        model,
+        &empty,
+        &empty,
+        &empty_base,
+        &empty_hidden,
+        &empty_hidden,
+    );
     hunk_to_row.get(&hunk_index).copied()
 }
 
@@ -676,8 +923,11 @@ pub fn conflict_side_line_numbers(
     side: ConflictSide,
     show_base: bool,
 ) -> Vec<usize> {
-    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
-    let (display_rows, _, _, _) = side_display_rows_for(side, show_base, model, &line_ranges);
+    let empty = HashMap::new();
+    let empty_base = HashMap::new();
+    let empty_hidden = HashSet::new();
+    let (display_rows, _, _, _) =
+        side_display_rows_for(side, show_base, model, &empty, &empty_base, &empty_hidden);
     display_rows
         .iter()
         .filter_map(|row| match row {

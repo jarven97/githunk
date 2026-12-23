@@ -2,10 +2,12 @@ mod diff_overlay;
 mod inspector;
 mod monthly_report;
 mod monthly_report_export;
+mod monthly_report_merge;
 pub use diff_overlay::*;
 pub use inspector::*;
 pub use monthly_report::*;
 pub use monthly_report_export::*;
+pub use monthly_report_merge::*;
 
 use githunk_plugin_api::{CommandMarker, ServiceKey};
 use gpui_kit::{App, Window};
@@ -175,12 +177,6 @@ pub trait ReviewRuntimeService {
     /// Toggles the active review's verdict.
     fn set_verdict(&self, verdict: ReviewVerdict, cx: &mut App);
 
-    /// Toggles pending comment severity.
-    fn set_pending_severity(&self, severity: ReviewSeverity, cx: &mut App);
-
-    /// Toggles pending comment category.
-    fn set_pending_category(&self, category: ReviewCategory, cx: &mut App);
-
     /// Deletes a comment from the active draft by ID.
     fn delete_comment(&self, id: String, cx: &mut App);
 
@@ -230,11 +226,6 @@ impl ServiceKey for ReviewStoreServiceKey {
 pub struct ReviewAddCommentCommand;
 impl CommandMarker for ReviewAddCommentCommand {
     const ID: &'static str = "review.add_comment";
-}
-
-pub struct ReviewAppendCommentCommand;
-impl CommandMarker for ReviewAppendCommentCommand {
-    const ID: &'static str = "review.append_comment";
 }
 
 pub struct ReviewStartBranchIncrementalCommand;
@@ -384,7 +375,6 @@ mod tests {
     fn command_marker_ids_are_unique_and_prefixed() {
         let ids = [
             ReviewAddCommentCommand::ID,
-            ReviewAppendCommentCommand::ID,
             ReviewStartBranchIncrementalCommand::ID,
             ReviewStartBranchBaseCommand::ID,
             ReviewClearBookmarkCommand::ID,

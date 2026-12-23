@@ -2,6 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use githunk_diff::{
+    DiffDocument, DiffInlineUnit, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffSourceLine, ExpandDirection, LineKind, NativeDiffEvent, NativeDiffState,
+};
 use githunk_file_tree::{
     FileEntry, FileTreeView, build_file_entry_items, file_expansion_ids, paths_all_expanded,
     selected_tree_item_id,
@@ -10,11 +14,7 @@ use githunk_plugin_forge_api::{
     ForgeProvider, ForgeRepoRef, InlineReviewComment, PrChangedFile, PrReviewThread,
     PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
-use gpui_diff::{
-    DiffDocument, DiffInlineUnit, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-    DiffSourceLine, ExpandDirection, LineKind, NativeDiffEvent, NativeDiffState,
-};
-use gpui_kit::component::input::TextareaState;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
@@ -45,6 +45,7 @@ pub struct PrReviewWorkspaceView {
     pub(super) on_open_auth: OnOpenAuthFn,
     pub(super) on_submitted: OnPrReviewSubmittedFn,
     pub(super) on_close: Option<OnClosePrReviewFn>,
+    pub(super) diff_host: Option<Rc<dyn githunk_plugin_api::WorkbenchDiffHost>>,
 
     pub(super) files: Vec<PrChangedFile>,
     pub(super) active_file_path: Option<String>,
@@ -58,6 +59,11 @@ pub struct PrReviewWorkspaceView {
     pub(super) multi_file: bool,
     pub(super) full_context: bool,
     pub(super) inline_unit: Option<DiffInlineUnit>,
+    pub(super) diff_search: githunk_diff::DiffSearchState,
+    pub(super) search_left_input: Entity<InputState>,
+    pub(super) search_right_input: Entity<InputState>,
+    _search_left_sub: Subscription,
+    _search_right_sub: Subscription,
     _file_tree_sub: Subscription,
     _diff_scroll_sub: Subscription,
 
@@ -142,6 +148,34 @@ impl PrReviewWorkspaceView {
                 }
             }
         });
+        let search_left_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(githunk_diff::diff_search_placeholder())
+        });
+        let search_right_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(githunk_diff::diff_search_placeholder())
+        });
+        let _search_left_sub =
+            cx.subscribe(&search_left_input, |view, input, event, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    view.handle_search_input_change(DiffSide::Original, query, cx);
+                }
+                InputEvent::PressEnter { shift, .. } => {
+                    view.step_search(DiffSide::Original, !shift, cx);
+                }
+                _ => {}
+            });
+        let _search_right_sub =
+            cx.subscribe(&search_right_input, |view, input, event, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    view.handle_search_input_change(DiffSide::Modified, query, cx);
+                }
+                InputEvent::PressEnter { shift, .. } => {
+                    view.step_search(DiffSide::Modified, !shift, cx);
+                }
+                _ => {}
+            });
         let summary_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(tr(
@@ -161,6 +195,7 @@ impl PrReviewWorkspaceView {
             on_open_auth,
             on_submitted,
             on_close,
+            diff_host: None,
             files: Vec::new(),
             active_file_path: None,
             threads: Vec::new(),
@@ -173,6 +208,11 @@ impl PrReviewWorkspaceView {
             multi_file: true,
             full_context: false,
             inline_unit: Some(DiffInlineUnit::Word),
+            diff_search: githunk_diff::DiffSearchState::default(),
+            search_left_input,
+            search_right_input,
+            _search_left_sub,
+            _search_right_sub,
             _file_tree_sub,
             _diff_scroll_sub,
             active_composer: None,
@@ -244,6 +284,7 @@ impl PrReviewWorkspaceView {
 
     pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.diff_state.update(cx, |ds, cx| ds.set_mode(mode, cx));
+        self.sync_search_for_current_diff(cx);
         cx.notify();
     }
 
@@ -293,6 +334,7 @@ impl PrReviewWorkspaceView {
                 ds.expand_unchanged(cx);
             }
         });
+        self.sync_search_for_current_diff(cx);
     }
 
     pub fn toggle_multi_file(&mut self, cx: &mut Context<Self>) {

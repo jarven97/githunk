@@ -334,7 +334,7 @@ impl RemoteTransportProvider for WebSocketOriginBackendProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_backend::DemoAsyncGitService;
+    use githunk_demo_backend::DemoAsyncGitService;
     use githunk_plugin_remote_client::proto::{MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION};
 
     fn fake_caps() -> ServerCapabilities {

@@ -224,6 +224,41 @@ fn native_diff_state_step_cursor_navigates_and_clamps_on_split_and_unified(
     assert_eq!(next_orig.line(), 2);
 }
 
+#[gpui_kit::test]
+fn native_diff_gutter_drag_range_and_cancel_and_zero_column_layout(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let state = cx.new(|cx| NativeDiffState::from_patch(SAMPLE_MULTI_PATCH, cx));
+    let anchor = DiffLinePosition::new("src/a.rs", DiffSide::Modified, 1);
+    let end = DiffLinePosition::new("src/a.rs", DiffSide::Modified, 3);
+
+    // Shift+Click range extension sets dragging + selection across anchor..=end.
+    state.update(cx, |s, cx| {
+        s.begin_gutter_drag_range(anchor.clone(), end.clone(), cx)
+    });
+    assert!(state.read_with(cx, |s, _| s.is_gutter_dragging()));
+    assert_eq!(
+        state.read_with(cx, |s, _| s.selected_lines()),
+        Some(DiffLineRange::new("src/a.rs", DiffSide::Modified, 1, 3))
+    );
+
+    // Escape / cancel_gutter_drag clears drag state and line selection.
+    state.update(cx, |s, cx| s.cancel_gutter_drag(cx));
+    assert!(!state.read_with(cx, |s, _| s.is_gutter_dragging()));
+    assert!(state.read_with(cx, |s, _| s.selected_lines().is_none()));
+
+    // Verify floating gutter reserves zero column width (line-number width only).
+    let expected_ln = crate::viewport::line_number_column_width(10, gpui_kit::px(12.0));
+    let expected_unified =
+        crate::viewport::unified_line_number_column_width(10, gpui_kit::px(12.0));
+    assert!(expected_ln > gpui_kit::px(0.0));
+    assert!(expected_unified > gpui_kit::px(0.0));
+    assert!(
+        expected_ln < gpui_kit::px(80.0),
+        "split line-number gutter should stay compact without a reserved marker lane"
+    );
+}
+
 struct TestHost {
     state: gpui_kit::Entity<NativeDiffState>,
     overlay: DiffOverlayLayer,

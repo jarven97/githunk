@@ -5,17 +5,23 @@ mod tests;
 
 pub use self::host::PluginHost;
 
+pub mod activity_host;
+pub mod activity_report;
 pub mod cli;
 pub mod commands;
 pub mod diff_host;
 pub mod diff_overlay;
+pub mod diff_renderer;
 pub mod events;
 pub mod export_preview;
 pub mod extensions;
 pub mod file_icon;
 pub mod handle;
+pub mod inspector;
+pub mod log_panel;
 pub mod services;
 pub mod settings;
+pub mod terminal;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -28,6 +34,8 @@ use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
 
+pub use activity_host::*;
+pub use activity_report::*;
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
     CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
@@ -45,6 +53,7 @@ pub use diff_overlay::{
     DiffDecoration, DiffGutterLane, DiffOverlayLayer, DiffSpanHighlight, FileHeaderActionRenderFn,
     GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn,
 };
+pub use diff_renderer::{DiffRendererRegistryService, DiffRendererRegistryServiceKey};
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
     DiffSide, EventBus, GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration,
@@ -62,11 +71,23 @@ pub use extensions::{
     TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
-pub use gpui_diff::{
+pub use githunk_diff::{
     DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffLinePosition, DiffLineRange, DiffMode,
     DiffTextPosition,
 };
 pub use handle::PluginHandle;
+pub use inspector::{InspectorRuntimeService, InspectorRuntimeServiceKey};
+pub use log_panel::{
+    LOG_PANEL_PLUGIN_ID, LogPanelAppLogFilter, LogPanelClearAppLogCallback,
+    LogPanelClearRepoLogCallback, LogPanelDragSide, LogPanelHostCallbacks, LogPanelOpenDirCallback,
+    LogPanelReflogAction, LogPanelReflogActionCallback, LogPanelReflogRefreshCallback,
+    LogPanelRenderInput, LogPanelRuntimeService, LogPanelRuntimeServiceKey,
+    LogPanelSelectAppLogFilterCallback, LogPanelSelectTabCallback, LogPanelTabKind,
+    LogPanelTerminalDragAutoScrollCallback, LogPanelTerminalDragIndicatorCallback,
+    LogPanelTerminalDropCallback, LogPanelTerminalDropIndicatorCallback,
+    LogPanelTerminalIndexCallback, LogPanelTerminalTab, LogPanelToggleEntryCallback,
+    LogPanelToggleFilterCallback, LogPanelWindowCallback,
+};
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, ServiceKey,
@@ -76,6 +97,10 @@ pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
     PluginSettingsView, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
+};
+pub use terminal::{
+    TERMINAL_PLUGIN_ID, TerminalAlertCallback, TerminalPidInspector, TerminalRuntimeService,
+    TerminalRuntimeServiceKey, TerminalScope,
 };
 
 /// Determines when a plugin becomes active after being mounted.
@@ -549,6 +574,12 @@ impl<'a> ActivePluginRegistrar<'a> {
     pub fn register_code_view_extension(&mut self, ext: Rc<dyn CodeViewExtension>) {
         if let Some(registry) = self.services.get::<CodeViewExtensionServiceKey>() {
             registry.register(self.plugin_id, ext);
+        }
+    }
+
+    pub fn register_diff_renderer(&mut self, renderer: Arc<dyn githunk_diff::DiffRenderer>) {
+        if let Some(registry) = self.services.get::<DiffRendererRegistryServiceKey>() {
+            registry.register(self.plugin_id, renderer);
         }
     }
 

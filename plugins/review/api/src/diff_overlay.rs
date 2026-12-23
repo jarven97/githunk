@@ -1,15 +1,11 @@
 use std::rc::Rc;
 
 use githunk_plugin_api::{DiffLinePosition, DiffLineRange, DiffSide};
-use gpui_kit::component::ThemeColor;
-use gpui_kit::component::input::TextareaState;
-use gpui_kit::{App, Entity, Hsla, Window};
+use gpui_kit::{App, Entity, Window};
 
 pub use githunk_plugin_api::{
     DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn, InlineWidgetRenderFn,
 };
-
-use crate::{ReviewCategory, ReviewSeverity};
 
 /// Mode of an inline review gutter popover anchored to a diff line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,34 +29,21 @@ pub struct ReviewAnnotationData {
     pub side: DiffSide,
     pub line: usize,
     pub end_line: usize,
-    pub severity: ReviewSeverity,
-    pub category: ReviewCategory,
     pub resolved: bool,
     pub body: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReviewSnippetChipData {
-    pub path: String,
-    pub side: DiffSide,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub label: String,
-    pub is_primary: bool,
+    pub original_lines: Vec<String>,
 }
 
 #[derive(Clone)]
 pub struct ReviewPopoverComposerData {
     pub target_label: String,
-    pub comment_input: Entity<TextareaState>,
-    pub severity: ReviewSeverity,
-    pub category: ReviewCategory,
+    pub comment_input: Entity<gpui_kit::component::input::TextareaState>,
     pub is_editing: bool,
     pub editing_comment_id: Option<String>,
     pub resolved: bool,
     pub sibling_comments: Vec<ReviewAnnotationData>,
-    pub snippets: Vec<ReviewSnippetChipData>,
     pub pending_range: Option<DiffLineRange>,
+    pub original_lines: Vec<String>,
 }
 
 pub type ToggleReviewPopoverCallback = Rc<dyn Fn(DiffLinePosition, bool, &mut Window, &mut App)>;
@@ -69,13 +52,9 @@ pub type CopyAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type EditAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type ToggleResolvedAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type SetReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut Window, &mut App)>;
-pub type SetReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut Window, &mut App)>;
+pub type ApplySuggestionCallback = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 pub type SaveReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type CancelReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type StartAppendSnippetCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type RemoveSnippetCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-pub type JumpSnippetCallback = Rc<dyn Fn(String, DiffSide, usize, &mut Window, &mut App)>;
 
 /// Review-specific overlay context captured by the Code Review plugin's
 /// diff gutter marker renderer closure.
@@ -83,35 +62,14 @@ pub type JumpSnippetCallback = Rc<dyn Fn(String, DiffSide, usize, &mut Window, &
 pub struct ReviewOverlayContext {
     pub review_comments: Vec<ReviewAnnotationData>,
     pub composer: Option<ReviewPopoverComposerData>,
+    pub can_apply_suggestion: bool,
     pub on_toggle_popover: ToggleReviewPopoverCallback,
     pub on_begin_line_comment: BeginLineCommentCallback,
     pub on_copy: CopyAnnotationCallback,
     pub on_edit: EditAnnotationCallback,
     pub on_toggle_resolved: ToggleResolvedAnnotationCallback,
     pub on_delete: DeleteAnnotationCallback,
-    pub on_set_severity: SetReviewSeverityCallback,
-    pub on_set_category: SetReviewCategoryCallback,
+    pub on_apply_suggestion: Option<ApplySuggestionCallback>,
     pub on_save_comment: SaveReviewCommentCallback,
     pub on_cancel_comment: CancelReviewCommentCallback,
-    pub on_start_append_snippet: StartAppendSnippetCallback,
-    pub on_remove_snippet: RemoveSnippetCallback,
-    pub on_jump_snippet: JumpSnippetCallback,
-}
-
-pub fn review_severity_rank(severity: ReviewSeverity) -> u8 {
-    match severity {
-        ReviewSeverity::Blocker => 4,
-        ReviewSeverity::Major => 3,
-        ReviewSeverity::Suggestion => 2,
-        ReviewSeverity::Note => 1,
-    }
-}
-
-pub fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> Hsla {
-    match severity {
-        ReviewSeverity::Blocker => colors.danger,
-        ReviewSeverity::Major => colors.warning,
-        ReviewSeverity::Suggestion => colors.info,
-        ReviewSeverity::Note => colors.muted_foreground,
-    }
 }

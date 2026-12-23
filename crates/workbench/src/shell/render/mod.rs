@@ -41,6 +41,7 @@ pub struct DiffCenterView {
     conflict_editor_obs: Option<(gpui_kit::EntityId, Subscription)>,
     search_left_obs: Option<(gpui_kit::EntityId, Subscription)>,
     search_right_obs: Option<(gpui_kit::EntityId, Subscription)>,
+    editor_search_obs: Option<(gpui_kit::EntityId, Subscription)>,
     review_comment_obs: Option<(gpui_kit::EntityId, Subscription)>,
 }
 
@@ -53,6 +54,7 @@ impl DiffCenterView {
             conflict_editor_obs: None,
             search_left_obs: None,
             search_right_obs: None,
+            editor_search_obs: None,
             review_comment_obs: None,
         }
     }
@@ -65,6 +67,7 @@ impl DiffCenterView {
         conflict_editor: Option<Entity<EditorState>>,
         search_left: Entity<InputState>,
         search_right: Entity<InputState>,
+        editor_search: Entity<InputState>,
         review_comment: Option<Entity<TextareaState>>,
         cx: &mut Context<Self>,
     ) {
@@ -73,6 +76,7 @@ impl DiffCenterView {
         sync_cached_observer(&mut self.conflict_editor_obs, conflict_editor, cx);
         sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
         sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
+        sync_cached_observer(&mut self.editor_search_obs, Some(editor_search), cx);
         sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
     }
 
@@ -82,6 +86,7 @@ impl DiffCenterView {
         self.conflict_editor_obs = None;
         self.search_left_obs = None;
         self.search_right_obs = None;
+        self.editor_search_obs = None;
         self.review_comment_obs = None;
     }
 
@@ -294,10 +299,7 @@ impl Render for AppShell {
         let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
-                Some(AppTabId::Activity) => div()
-                    .size_full()
-                    .child(self.ensure_activity_view(window, cx))
-                    .into_any_element(),
+                Some(AppTabId::Activity) => self.render_activity_page(window, cx),
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
@@ -482,6 +484,26 @@ impl Render for AppShell {
             .on_action(cx.listener(|app, _: &CloseDiffSearch, window, cx| {
                 app.close_focused_diff_search(window, cx);
             }))
+            .on_action(
+                cx.listener(|app, _: &gpui_kit::component::input::Search, window, cx| {
+                    if app.focused_editor_search(window, cx) {
+                        let input = app.search_inputs.editor_search_input.clone();
+                        AppShell::focus_and_select_all_input(input, window, cx);
+                    } else if app.is_showing_file_preview_editor(cx) {
+                        app.open_editor_search(EditorSearchTarget::FilePreview, window, cx);
+                    } else if app.is_showing_structured_conflict(cx)
+                        && app
+                            .file_tree_diff
+                            .conflict_result_textarea
+                            .as_ref()
+                            .is_some_and(|e| e.read(cx).focus_handle(cx).is_focused(window))
+                    {
+                        app.open_editor_search(EditorSearchTarget::ConflictResult, window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }),
+            )
             .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
                 app.diff_select_next_occurrence(cx);
             }))

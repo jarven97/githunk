@@ -1,80 +1,28 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_backend::ActivityBackend;
-use githunk_core::ActivityBranchScope;
-use githunk_plugin_review_api::ReviewLedgerStore;
-use githunk_plugin_review_api::ReviewRecord;
+pub use githunk_core::{ActivityBranchScope, ActivityPreferences};
+pub use githunk_plugin_api::{
+    ACTIVITY_REPORT_COLUMN_COUNT as REPORT_COLUMN_COUNT,
+    ACTIVITY_REPORT_COLUMN_MAX_WIDTHS as REPORT_COLUMN_MAX_WIDTHS,
+    ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS, ActivityLaunchTarget,
+    ActivityRepoSnapshotInput,
+    DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS as DEFAULT_REPORT_COLUMN_WIDTHS, RenderActivityReportFn,
+};
 use gpui_kit::{AnyElement, App, SharedString, Window};
 
-use crate::model::{
-    ActivityDateBasis, ActivityMetric, ActivityTimeRange, ActivityWeekStart, AuthorAliasGroupConfig,
-};
-
-pub use githunk_plugin_review_api::{
-    DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
-    REPORT_COLUMN_MIN_WIDTHS,
-};
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ActivityPreferences {
-    pub branch_scope: ActivityBranchScope,
-    pub include_merges: bool,
-    pub week_start: ActivityWeekStart,
-    pub date_basis: ActivityDateBasis,
-    pub use_mailmap: bool,
-    pub large_commit_threshold: u64,
-    pub author_alias_groups: Vec<AuthorAliasGroupConfig>,
-    pub report_column_widths: Option<[f32; REPORT_COLUMN_COUNT]>,
-    pub sidebar_width: Option<f32>,
-    pub sidebar_collapsed: bool,
-}
-
-impl Default for ActivityPreferences {
-    fn default() -> Self {
-        Self {
-            branch_scope: ActivityBranchScope::LocalBranchesAndHead,
-            include_merges: false,
-            week_start: ActivityWeekStart::Sunday,
-            date_basis: ActivityDateBasis::AuthorDate,
-            use_mailmap: true,
-            large_commit_threshold: 500,
-            author_alias_groups: Vec::new(),
-            report_column_widths: None,
-            sidebar_width: None,
-            sidebar_collapsed: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ActivityLaunchTarget {
-    AllRepositories,
-    Repository(PathBuf),
-    Author { email: String, name: String },
-    MonthlyReport { year: i32, month: u32 },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ActivityRepoSnapshotInput {
-    pub open_paths: Vec<PathBuf>,
-    pub recent_paths: Vec<PathBuf>,
-}
+use crate::model::{ActivityMetric, ActivityTimeRange};
 
 pub use githunk_backend::{AsyncActivityBackend, BoxFuture};
 
 pub type RepoSourcesFn = Rc<dyn Fn(&App) -> ActivityRepoSnapshotInput>;
 pub type ActivityBackendFn = Rc<dyn Fn(&App) -> Arc<dyn ActivityBackend>>;
 pub type AsyncActivityBackendFn = Rc<dyn Fn(&App) -> Option<Rc<dyn AsyncActivityBackend>>>;
-pub type LedgerStoreFn = Rc<dyn Fn(&App) -> Option<Arc<dyn ReviewLedgerStore>>>;
-pub type AsyncReviewStoreFn =
-    Rc<dyn Fn(&App) -> Option<Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>>;
 pub type OpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type RevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
-pub type OpenReviewTargetFn = Rc<dyn Fn(ReviewRecord, Option<PathBuf>, &mut Window, &mut App)>;
-pub type DeleteReviewRecordFn = Rc<dyn Fn(String, i64, &mut Window, &mut App)>;
 pub type FilterAuthorInRepoFn = Rc<dyn Fn(PathBuf, Vec<String>, &mut Window, &mut App)>;
 pub type WindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type CreateAliasGroupFn = Rc<dyn Fn(String, Vec<String>, &mut Window, &mut App)>;
@@ -84,36 +32,16 @@ pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type ActivityExtraCardRendererFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 pub type ActivitySummaryFn = Rc<dyn Fn(githunk_plugin_api::ActivitySummarySnapshot, &mut App)>;
-pub type ResolveReviewRepoNameFn = Rc<dyn Fn(&ReviewRecord, &App) -> String>;
-pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
-pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
-pub type AsyncFormatReviewMarkdownFn =
-    Rc<dyn Fn(ReviewRecord, &App) -> BoxFuture<'static, (String, String, String)>>;
 pub type EnabledNavDimensionsFn = Rc<dyn Fn(&App) -> Vec<crate::model::ActivityDimension>>;
-pub type RenderMonthlyReportFn = Rc<
-    dyn Fn(
-        githunk_plugin_review_api::MonthlyReportProps<'_>,
-        githunk_plugin_review_api::MonthlyReportCallbacks,
-        &mut Window,
-        &mut App,
-    ) -> Option<AnyElement>,
->;
 
 #[derive(Clone)]
 pub struct ActivityHost {
     pub repo_sources: RepoSourcesFn,
     pub activity_backend: ActivityBackendFn,
     pub async_activity_backend: Option<AsyncActivityBackendFn>,
-    pub ledger_store: LedgerStoreFn,
-    pub async_review_store: Option<AsyncReviewStoreFn>,
-    pub resolve_review_repo_name: ResolveReviewRepoNameFn,
-    pub resolve_repo_id_for_path: ResolveRepoIdForPathFn,
-    pub format_review_markdown: FormatReviewMarkdownFn,
-    pub format_review_markdown_async: Option<AsyncFormatReviewMarkdownFn>,
     pub on_open_hub: WindowActionFn,
     pub on_open_repo: OpenRepoFn,
     pub on_reveal_commit: RevealCommitFn,
-    pub on_open_review_target: OpenReviewTargetFn,
     pub on_filter_author_in_repo: FilterAuthorInRepoFn,
     pub on_open_alias_settings: WindowActionFn,
     pub on_create_alias_group: CreateAliasGroupFn,
@@ -124,7 +52,7 @@ pub struct ActivityHost {
     pub extra_card_renderers: Vec<ActivityExtraCardRendererFn>,
     pub on_activity_summary: Option<ActivitySummaryFn>,
     pub enabled_nav_dimensions: Option<EnabledNavDimensionsFn>,
-    pub render_monthly_report: Option<RenderMonthlyReportFn>,
+    pub render_monthly_report: Option<RenderActivityReportFn>,
 }
 
 #[derive(Clone)]
@@ -206,51 +134,12 @@ pub struct ActivityLabels {
     pub line_stats_partial_hint: SharedString,
     pub month_names: [SharedString; 12],
     pub weekday_short: [SharedString; 7],
-    pub monthly_title: SharedString,
-    pub monthly_local_source_hint: SharedString,
-    pub monthly_export: SharedString,
-    pub monthly_preview_markdown: SharedString,
-    pub monthly_copy_markdown: SharedString,
-    pub monthly_export_markdown: SharedString,
-    pub monthly_delete_review: SharedString,
-    pub monthly_review_deleted: SharedString,
-    pub monthly_export_csv: SharedString,
-    pub monthly_copied: SharedString,
-    pub monthly_kpi_members: SharedString,
-    pub monthly_kpi_output: SharedString,
-    pub monthly_kpi_reviews: SharedString,
-    pub monthly_kpi_issues: SharedString,
-    pub monthly_col_member: SharedString,
-    pub monthly_col_commits: SharedString,
-    pub monthly_col_lines: SharedString,
-    pub monthly_col_active_days: SharedString,
-    pub monthly_col_large_commits: SharedString,
-    pub monthly_col_reviewed: SharedString,
-    pub monthly_col_approval_rate: SharedString,
-    pub monthly_col_issues: SharedString,
-    pub monthly_col_reviews_given: SharedString,
-    pub monthly_detail_output: SharedString,
-    pub monthly_detail_received: SharedString,
-    pub monthly_detail_given: SharedString,
-    pub monthly_large_commits_title: SharedString,
-    pub monthly_empty: SharedString,
-    pub monthly_no_reviews: SharedString,
-    pub monthly_no_large_commits: SharedString,
-    pub verdict_approved: SharedString,
-    pub verdict_commented: SharedString,
-    pub verdict_changes_requested: SharedString,
-    pub severity_blocker: SharedString,
-    pub severity_major: SharedString,
-    pub severity_suggestion: SharedString,
-    pub severity_note: SharedString,
     pub scan_headers_progress: Rc<dyn Fn(usize, usize) -> String>,
     pub scan_stats_progress: Rc<dyn Fn(usize, usize) -> String>,
     pub format_commits_count: Rc<dyn Fn(u64) -> String>,
     pub format_streak_days: Rc<dyn Fn(u32) -> String>,
     pub format_repos_count: Rc<dyn Fn(usize) -> String>,
-    pub format_review_counts: Rc<dyn Fn(u32, u32, u32) -> String>,
     pub format_year_label: Rc<dyn Fn(i32) -> String>,
-    pub format_files_covered: Rc<dyn Fn(u32, u64, u64) -> String>,
 }
 
 impl ActivityLabels {
@@ -392,109 +281,6 @@ impl ActivityLabels {
                 rust_i18n::t!("activity.weekday.sat").to_string().into(),
                 rust_i18n::t!("activity.weekday.sun").to_string().into(),
             ],
-            monthly_title: rust_i18n::t!("activity.monthly.title").to_string().into(),
-            monthly_local_source_hint: rust_i18n::t!("activity.monthly.local_source_hint")
-                .to_string()
-                .into(),
-            monthly_export: rust_i18n::t!("activity.monthly.export").to_string().into(),
-            monthly_preview_markdown: rust_i18n::t!("activity.monthly.preview_markdown")
-                .to_string()
-                .into(),
-            monthly_copy_markdown: rust_i18n::t!("activity.monthly.copy_markdown")
-                .to_string()
-                .into(),
-            monthly_export_markdown: rust_i18n::t!("activity.monthly.export_markdown")
-                .to_string()
-                .into(),
-            monthly_delete_review: rust_i18n::t!("activity.monthly.delete_review")
-                .to_string()
-                .into(),
-            monthly_review_deleted: rust_i18n::t!("activity.monthly.review_deleted")
-                .to_string()
-                .into(),
-            monthly_export_csv: rust_i18n::t!("activity.monthly.export_csv")
-                .to_string()
-                .into(),
-            monthly_copied: rust_i18n::t!("activity.monthly.copied").to_string().into(),
-            monthly_kpi_members: rust_i18n::t!("activity.monthly.kpi_members")
-                .to_string()
-                .into(),
-            monthly_kpi_output: rust_i18n::t!("activity.monthly.kpi_output")
-                .to_string()
-                .into(),
-            monthly_kpi_reviews: rust_i18n::t!("activity.monthly.kpi_reviews")
-                .to_string()
-                .into(),
-            monthly_kpi_issues: rust_i18n::t!("activity.monthly.kpi_issues")
-                .to_string()
-                .into(),
-            monthly_col_member: rust_i18n::t!("activity.monthly.col_member")
-                .to_string()
-                .into(),
-            monthly_col_commits: rust_i18n::t!("activity.monthly.col_commits")
-                .to_string()
-                .into(),
-            monthly_col_lines: rust_i18n::t!("activity.monthly.col_lines")
-                .to_string()
-                .into(),
-            monthly_col_active_days: rust_i18n::t!("activity.monthly.col_active_days")
-                .to_string()
-                .into(),
-            monthly_col_large_commits: rust_i18n::t!("activity.monthly.col_large_commits")
-                .to_string()
-                .into(),
-            monthly_col_reviewed: rust_i18n::t!("activity.monthly.col_reviewed")
-                .to_string()
-                .into(),
-            monthly_col_approval_rate: rust_i18n::t!("activity.monthly.col_approval_rate")
-                .to_string()
-                .into(),
-            monthly_col_issues: rust_i18n::t!("activity.monthly.col_issues")
-                .to_string()
-                .into(),
-            monthly_col_reviews_given: rust_i18n::t!("activity.monthly.col_reviews_given")
-                .to_string()
-                .into(),
-            monthly_detail_output: rust_i18n::t!("activity.monthly.detail_output")
-                .to_string()
-                .into(),
-            monthly_detail_received: rust_i18n::t!("activity.monthly.detail_received")
-                .to_string()
-                .into(),
-            monthly_detail_given: rust_i18n::t!("activity.monthly.detail_given")
-                .to_string()
-                .into(),
-            monthly_large_commits_title: rust_i18n::t!("activity.monthly.large_commits_title")
-                .to_string()
-                .into(),
-            monthly_empty: rust_i18n::t!("activity.monthly.empty").to_string().into(),
-            monthly_no_reviews: rust_i18n::t!("activity.monthly.no_reviews")
-                .to_string()
-                .into(),
-            monthly_no_large_commits: rust_i18n::t!("activity.monthly.no_large_commits")
-                .to_string()
-                .into(),
-            verdict_approved: rust_i18n::t!("activity.review.verdict_approved")
-                .to_string()
-                .into(),
-            verdict_commented: rust_i18n::t!("activity.review.verdict_commented")
-                .to_string()
-                .into(),
-            verdict_changes_requested: rust_i18n::t!("activity.review.verdict_changes_requested")
-                .to_string()
-                .into(),
-            severity_blocker: rust_i18n::t!("activity.review.severity_blocker")
-                .to_string()
-                .into(),
-            severity_major: rust_i18n::t!("activity.review.severity_major")
-                .to_string()
-                .into(),
-            severity_suggestion: rust_i18n::t!("activity.review.severity_suggestion")
-                .to_string()
-                .into(),
-            severity_note: rust_i18n::t!("activity.review.severity_note")
-                .to_string()
-                .into(),
             scan_headers_progress: Rc::new(|done, total| {
                 rust_i18n::t!("activity.progress.headers", done = done, total = total).to_string()
             }),
@@ -511,17 +297,7 @@ impl ActivityLabels {
             format_repos_count: Rc::new(|count| {
                 rust_i18n::t!("activity.repos_count", count = count).to_string()
             }),
-            format_review_counts: Rc::new(|b, m, s| format!("{b} / {m} / {s}")),
             format_year_label: Rc::new(|year| year.to_string()),
-            format_files_covered: Rc::new(|total, ins, del| {
-                rust_i18n::t!(
-                    "activity.monthly.files_reviewed",
-                    total = total,
-                    ins = ins,
-                    del = del
-                )
-                .to_string()
-            }),
         }
     }
 
@@ -563,6 +339,7 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
+    use crate::model::{ActivityDateBasis, ActivityWeekStart};
 
     #[test]
     fn activity_preferences_defaults_are_stable() {

@@ -1,0 +1,29 @@
+comment:
+  write: 撰写
+  preview: 预览
+  placeholder: 添加批注（支持 Markdown）…
+  empty_preview: 暂无预览内容
+  suggested_change: 建议修改
+  copy_suggestion: 复制
+  copied_suggestion: 已复制
+  apply_suggestion: 应用建议
+  insert_suggestion: 插入建议修改
+  submit: 提交批注
+  cancel: 取消
+  toolbar:
+    heading: 标题
+    bold: 加粗
+    italic: 斜体
+    quote: 引用
+    code: 代码
+    link: 链接
+    bullet_list: 无序列表
+    ordered_list: 有序列表
+    task_list: 任务列表
+    suggestion: 插入建议修改
+  alert:
+    note: 说明
+    tip: 提示
+    important: 重要
+    warning: 警告
+    caution: 警告（高危）

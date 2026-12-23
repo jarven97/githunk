@@ -23,6 +23,10 @@ pub(super) fn render_inline_pane(
     model: &ThreeWayConflictModel,
     cursor: Option<(ConflictSide, usize)>,
     scroll: &ConflictPaneScroll,
+    shared_caret: Rc<std::cell::RefCell<ConflictCaretState>>,
+    shared_selection: Rc<std::cell::RefCell<ConflictSelectionState>>,
+    shared_folds: Rc<std::cell::RefCell<HashSet<(ConflictSide, usize)>>>,
+    focus_handle: Option<gpui_kit::FocusHandle>,
     span_highlights: &[DiffSpanHighlight],
     font_size: Pixels,
     labels: &ConflictEditorLabels,
@@ -30,21 +34,66 @@ pub(super) fn render_inline_pane(
     colors: ThemeColor,
     _cx: &App,
 ) -> AnyElement {
-    let row_height = px((f32::from(font_size) * 1.65).round().max(20.0));
+    let row_height = (font_size * 1.6).max(px(18.0));
     let labels = labels.clone();
 
     let (current_hl, current_ranges, max_curr_line) =
         side_highlighter_for(path, ConflictSide::Current, model);
     let (incoming_hl, incoming_ranges, max_inc_line) =
         side_highlighter_for(path, ConflictSide::Incoming, model);
-    let (display_rows, max_line_chars, _, inline_overview_markers) =
-        inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
+    let (base_hl, base_ranges) = if show_base {
+        base_highlighter_for(path, model)
+    } else {
+        (None, Arc::new(HashMap::new()))
+    };
+    let (current_indent, current_folds) = side_indent_meta_for(ConflictSide::Current, model);
+    let (incoming_indent, incoming_folds) = side_indent_meta_for(ConflictSide::Incoming, model);
+    let (curr_folded, inc_folded): (HashSet<usize>, HashSet<usize>) = {
+        let set = shared_folds.borrow();
+        let mut c = HashSet::new();
+        let mut inc = HashSet::new();
+        for &(s, ln) in set.iter() {
+            match s {
+                ConflictSide::Current => {
+                    c.insert(ln);
+                }
+                ConflictSide::Incoming => {
+                    inc.insert(ln);
+                }
+            }
+        }
+        (c, inc)
+    };
+    let current_hidden = current_folds.hidden_lines(&curr_folded);
+    let incoming_hidden = incoming_folds.hidden_lines(&inc_folded);
+    let active_current_block = cursor.and_then(|(side, line)| {
+        (side == ConflictSide::Current)
+            .then(|| current_indent.active_block_for_line(line))
+            .flatten()
+    });
+    let active_incoming_block = cursor.and_then(|(side, line)| {
+        (side == ConflictSide::Incoming)
+            .then(|| incoming_indent.active_block_for_line(line))
+            .flatten()
+    });
+    let (display_rows, max_line_chars, _, inline_overview_markers) = inline_display_rows_for(
+        show_base,
+        model,
+        &current_ranges,
+        &incoming_ranges,
+        &base_ranges,
+        &current_hidden,
+        &incoming_hidden,
+    );
+    shared_selection
+        .borrow_mut()
+        .sync_inline_rows(model.id, &display_rows);
     let total_rows = display_rows.len();
     let max_line_no = max_curr_line.max(max_inc_line);
-    let digits = max_line_no.max(1).to_string().len().max(2);
     let char_width = f32::from(font_size) * 0.62;
-    let line_number_width = px((digits as f32 * char_width + 18.0).ceil());
+    let line_number_width = crate::viewport::line_number_column_width(max_line_no, font_size);
     let content_min_width = px((f32::from(line_number_width)
+        + f32::from(crate::viewport::FOLD_LANE_WIDTH)
         + max_line_chars as f32 * char_width
         + 48.0)
         .ceil()
@@ -74,9 +123,22 @@ pub(super) fn render_inline_pane(
 
     let vertical_scroll = scroll.vertical.clone();
     let horizontal_scroll = scroll.horizontal.clone();
-    let horizontal_for_rows = horizontal_scroll.clone();
+    let horizontal_for_rows = scroll.horizontal.clone();
+    let ongoing_scroll_for_canvas = Rc::clone(&scroll.ongoing_scroll);
+    let gutter_hovered_for_canvas = Rc::clone(&scroll.gutter_hovered);
+    let gutter_hovered_for_rows = Rc::clone(&scroll.gutter_hovered);
+    let horizontal_for_canvas = scroll.horizontal.clone();
+    let on_redraw_for_canvas = callbacks.on_request_redraw.clone();
+    let on_redraw_for_hover = callbacks.on_request_redraw.clone();
+    let on_redraw_for_exit = callbacks.on_request_redraw.clone();
     let pane_origin_x = Rc::new(std::cell::Cell::new(px(0.0)));
     let pane_origin_for_canvas = Rc::clone(&pane_origin_x);
+    let on_redraw_for_caret = callbacks.on_request_redraw.clone();
+    let on_redraw_for_rows = callbacks.on_request_redraw.clone();
+    let shared_caret_for_rows = Rc::clone(&shared_caret);
+    let shared_selection_for_rows = Rc::clone(&shared_selection);
+    let shared_folds_for_rows = Rc::clone(&shared_folds);
+    let focus_for_rows = focus_handle;
     let active_hunk = model.active_hunk;
     let on_set_choice = callbacks.on_set_choice.clone();
     let on_toggle_inline_editing = callbacks.on_toggle_inline_editing.clone();
@@ -97,82 +159,132 @@ pub(super) fn render_inline_pane(
             callbacks.on_request_redraw.clone(),
         ))
         .child(
-            gpui_kit::canvas(
-                |_, _, _| {},
-                move |bounds, _, _, _| {
-                    pane_origin_for_canvas.set(bounds.origin.x);
-                },
-            )
-            .absolute()
-            .size_full(),
-        )
-        .child(
             div()
                 .id("conflict-pane-inline-scroll")
                 .debug_selector(|| "conflict-pane-inline-scroll".into())
                 .size_full()
                 .overflow_x_hidden()
                 .track_scroll(&horizontal_scroll)
-                .on_scroll({
-                    let horizontal_scroll = horizontal_scroll.clone();
-                    let vertical_scroll = vertical_scroll.clone();
-                    let on_request_redraw = callbacks.on_request_redraw.clone();
-                    move |event, window, cx| {
-                        let delta = event.delta.pixel_delta(px(16.0));
-                        if delta.x != px(0.0) {
-                            if delta.y == px(0.0) {
-                                let inner = vertical_scroll.0.borrow();
-                                let v_off = inner.base_handle.offset();
-                                let max_y = inner.base_handle.max_offset().y;
-                                inner.base_handle.set_offset(gpui_kit::point(
-                                    v_off.x,
-                                    (v_off.y - delta.x).clamp(-max_y, px(0.0)),
-                                ));
-                            }
-                            let max_x = horizontal_scroll.max_offset().x;
-                            let current = horizontal_scroll.offset();
-                            let next_x = (current.x + delta.x).clamp(-max_x, px(0.0));
-                            if next_x != current.x {
-                                horizontal_scroll.set_offset(gpui_kit::point(next_x, current.y));
-                                if let Some(cb) = on_request_redraw.as_ref() {
-                                    cb(cx);
-                                } else {
-                                    window.refresh();
-                                }
-                            }
-                        }
-                    }
-                })
                 .child(
                     gpui_kit::uniform_list(
                         "conflict-pane-inline-list",
                         total_rows,
-                        move |range, _, cx| {
+                        move |range, window, cx| {
+                            let focused = focus_for_rows
+                                .as_ref()
+                                .map(|fh| fh.is_focused(window))
+                                .unwrap_or(false);
+                            ConflictCaretState::sync_focus_and_cursor(
+                                &shared_caret_for_rows,
+                                focused,
+                                focus_for_rows.as_ref(),
+                                window,
+                                cursor,
+                                on_redraw_for_caret.as_ref(),
+                                cx,
+                            );
+                            let (caret_position, caret_visible) = {
+                                let st = shared_caret_for_rows.borrow();
+                                (st.position(), focused && st.visible())
+                            };
                             let theme = cx.theme();
                             let colors = theme.colors;
                             let scroll_x = (-horizontal_for_rows.offset().x).max(px(0.0));
+                            let space_width = window
+                                .text_system()
+                                .shape_line(
+                                    gpui_kit::SharedString::from(" "),
+                                    font_size,
+                                    &[gpui_kit::TextRun {
+                                        len: 1,
+                                        font: gpui_kit::Font {
+                                            family: theme.mono_font_family.clone(),
+                                            ..Default::default()
+                                        },
+                                        color: colors.foreground,
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    }],
+                                    None,
+                                )
+                                .width;
                             let current_style = CodeLineStyle {
                                 font_family: theme.mono_font_family.clone(),
                                 font_size,
                                 row_height,
                                 line_number_width,
+                                space_width,
+                                indent_tab_size: current_indent.tab_size,
+                                fold_ranges: Some(current_folds.as_ref()),
+                                folded_lines: Rc::clone(&shared_folds_for_rows),
+                                gutter_hovered: gutter_hovered_for_rows.get(),
                                 pane_origin_x: Rc::clone(&pane_origin_x),
                                 horizontal_scroll: horizontal_for_rows.clone(),
                                 highlighter: current_hl.as_deref(),
                                 highlight_theme: theme.highlight_theme.as_ref(),
                                 colors,
+                                caret_state: Rc::clone(&shared_caret_for_rows),
+                                caret_position,
+                                caret_visible,
+                                selection_pane: ConflictSelectionPane::Inline,
+                                selection: Rc::clone(&shared_selection_for_rows),
+                                focus_handle: focus_for_rows.as_ref(),
+                                on_redraw: on_redraw_for_rows.as_ref(),
+                                window,
                             };
                             let incoming_style = CodeLineStyle {
                                 font_family: theme.mono_font_family.clone(),
                                 font_size,
                                 row_height,
                                 line_number_width,
+                                space_width,
+                                indent_tab_size: incoming_indent.tab_size,
+                                fold_ranges: Some(incoming_folds.as_ref()),
+                                folded_lines: Rc::clone(&shared_folds_for_rows),
+                                gutter_hovered: gutter_hovered_for_rows.get(),
                                 pane_origin_x: Rc::clone(&pane_origin_x),
                                 horizontal_scroll: horizontal_for_rows.clone(),
                                 highlighter: incoming_hl.as_deref(),
                                 highlight_theme: theme.highlight_theme.as_ref(),
                                 colors,
+                                caret_state: Rc::clone(&shared_caret_for_rows),
+                                caret_position,
+                                caret_visible,
+                                selection_pane: ConflictSelectionPane::Inline,
+                                selection: Rc::clone(&shared_selection_for_rows),
+                                focus_handle: focus_for_rows.as_ref(),
+                                on_redraw: on_redraw_for_rows.as_ref(),
+                                window,
                             };
+                            let base_style = CodeLineStyle {
+                                font_family: theme.mono_font_family.clone(),
+                                font_size,
+                                row_height,
+                                line_number_width,
+                                space_width,
+                                indent_tab_size: current_indent.tab_size,
+                                fold_ranges: None,
+                                folded_lines: Rc::clone(&shared_folds_for_rows),
+                                gutter_hovered: false,
+                                pane_origin_x: Rc::clone(&pane_origin_x),
+                                horizontal_scroll: horizontal_for_rows.clone(),
+                                highlighter: base_hl.as_deref(),
+                                highlight_theme: theme.highlight_theme.as_ref(),
+                                colors,
+                                caret_state: Rc::clone(&shared_caret_for_rows),
+                                caret_position: None,
+                                caret_visible: false,
+                                selection_pane: ConflictSelectionPane::Inline,
+                                selection: Rc::clone(&shared_selection_for_rows),
+                                focus_handle: None,
+                                on_redraw: None,
+                                window,
+                            };
+                            let active_curr_ref =
+                                active_current_block.as_ref().map(|(lvl, rng)| (*lvl, rng));
+                            let active_inc_ref =
+                                active_incoming_block.as_ref().map(|(lvl, rng)| (*lvl, rng));
                             range
                                 .map(|ix| {
                                     let el = match &display_rows[ix] {
@@ -187,6 +299,8 @@ pub(super) fn render_inline_pane(
                                             None,
                                             text,
                                             byte_range.as_ref(),
+                                            current_indent
+                                                .guides_for_line(*line_no, active_curr_ref),
                                             cursor == Some((ConflictSide::Current, *line_no)),
                                             None,
                                             None,
@@ -380,6 +494,8 @@ pub(super) fn render_inline_pane(
                                             Some(*hunk_index),
                                             text,
                                             byte_range.as_ref(),
+                                            current_indent
+                                                .guides_for_line(*line_no, active_curr_ref),
                                             cursor == Some((ConflictSide::Current, *line_no)),
                                             Some(colors.success.opacity(0.11)),
                                             Some(colors.success),
@@ -389,24 +505,27 @@ pub(super) fn render_inline_pane(
                                             on_line_context_menu.as_ref(),
                                             &current_style,
                                         ),
-                                        InlineDisplayRow::BaseLine { line_no, text } => {
-                                            render_code_line(
-                                                ("conflict-inline-base", ix),
-                                                ConflictSide::Current,
-                                                *line_no,
-                                                None,
-                                                text,
-                                                None,
-                                                false,
-                                                Some(colors.muted.opacity(0.28)),
-                                                Some(colors.muted_foreground.opacity(0.5)),
-                                                None,
-                                                None,
-                                                None,
-                                                None,
-                                                &current_style,
-                                            )
-                                        }
+                                        InlineDisplayRow::BaseLine {
+                                            line_no,
+                                            text,
+                                            byte_range,
+                                        } => render_code_line(
+                                            ("conflict-inline-base", ix),
+                                            ConflictSide::Current,
+                                            *line_no,
+                                            None,
+                                            text,
+                                            byte_range.as_ref(),
+                                            crate::indent_guides::RowGuides::default(),
+                                            false,
+                                            Some(colors.muted.opacity(0.28)),
+                                            Some(colors.muted_foreground.opacity(0.5)),
+                                            None,
+                                            None,
+                                            None,
+                                            None,
+                                            &base_style,
+                                        ),
                                         InlineDisplayRow::IncomingLine {
                                             hunk_index,
                                             line_no,
@@ -419,6 +538,8 @@ pub(super) fn render_inline_pane(
                                             Some(*hunk_index),
                                             text,
                                             byte_range.as_ref(),
+                                            incoming_indent
+                                                .guides_for_line(*line_no, active_inc_ref),
                                             cursor == Some((ConflictSide::Incoming, *line_no)),
                                             Some(colors.info.opacity(0.11)),
                                             Some(colors.info),
@@ -435,13 +556,19 @@ pub(super) fn render_inline_pane(
                                             text,
                                             byte_range,
                                         } => {
-                                            let (style, search_map) = match side {
-                                                ConflictSide::Current => {
-                                                    (&current_style, &current_search)
-                                                }
-                                                ConflictSide::Incoming => {
-                                                    (&incoming_style, &incoming_search)
-                                                }
+                                            let (style, search_map, guides) = match side {
+                                                ConflictSide::Current => (
+                                                    &current_style,
+                                                    &current_search,
+                                                    current_indent
+                                                        .guides_for_line(*line_no, active_curr_ref),
+                                                ),
+                                                ConflictSide::Incoming => (
+                                                    &incoming_style,
+                                                    &incoming_search,
+                                                    incoming_indent
+                                                        .guides_for_line(*line_no, active_inc_ref),
+                                                ),
                                             };
                                             render_code_line(
                                                 ("conflict-inline-resolved", ix),
@@ -450,6 +577,7 @@ pub(super) fn render_inline_pane(
                                                 Some(*hunk_index),
                                                 text,
                                                 byte_range.as_ref(),
+                                                guides,
                                                 cursor == Some((*side, *line_no)),
                                                 Some(colors.success.opacity(0.06)),
                                                 Some(colors.success.opacity(0.6)),
@@ -463,7 +591,10 @@ pub(super) fn render_inline_pane(
                                         InlineDisplayRow::EmptyNote { is_base } => div()
                                             .h(row_height)
                                             .w_full()
-                                            .pl(scroll_x + line_number_width + px(8.0))
+                                            .pl(scroll_x
+                                                + line_number_width
+                                                + crate::viewport::FOLD_LANE_WIDTH
+                                                + crate::viewport::CONFLICT_CODE_LEFT_PAD)
                                             .flex()
                                             .items_center()
                                             .text_xs()
@@ -485,6 +616,101 @@ pub(super) fn render_inline_pane(
                     .track_scroll(&vertical_scroll),
                 ),
         )
+        .child(
+            gpui_kit::canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
+                move |bounds, hitbox, window, _| {
+                    pane_origin_for_canvas.set(bounds.origin.x);
+                    let ongoing_scroll = Rc::clone(&ongoing_scroll_for_canvas);
+                    let h_scroll = horizontal_for_canvas.clone();
+                    let h_scroll_hover = horizontal_for_canvas.clone();
+                    let on_redraw = on_redraw_for_canvas.clone();
+                    let on_redraw_hover = on_redraw_for_hover.clone();
+                    let on_redraw_exit = on_redraw_for_exit.clone();
+                    let gutter_hovered = Rc::clone(&gutter_hovered_for_canvas);
+                    let gutter_hovered_exit = Rc::clone(&gutter_hovered_for_canvas);
+                    let hitbox_id = hitbox.id;
+                    let hitbox_hover = hitbox.clone();
+                    window.on_mouse_event(
+                        move |event: &gpui_kit::ScrollEvent, phase, window, cx| {
+                            use gpui_kit::base::OngoingScrollExt as _;
+                            if phase != gpui_kit::DispatchPhase::Capture
+                                || !hitbox_id.should_handle_scroll(window)
+                            {
+                                return;
+                            }
+                            let mut delta = event.delta.pixel_delta(row_height);
+                            if event.modifiers.shift && delta.x == px(0.0) && delta.y != px(0.0) {
+                                delta = gpui_kit::point(delta.y, px(0.0));
+                            }
+                            if event.delta.precise() {
+                                ongoing_scroll
+                                    .borrow_mut()
+                                    .lock_axis(&mut delta, event.touch_phase);
+                            }
+                            let abs_x = f32::from(delta.x).abs();
+                            let abs_y = f32::from(delta.y).abs();
+                            if abs_x > abs_y {
+                                let max_x = h_scroll.max_offset().x;
+                                if max_x > px(0.5) {
+                                    let current = h_scroll.offset();
+                                    let next_x = (current.x + delta.x).clamp(-max_x, px(0.0));
+                                    if next_x != current.x {
+                                        h_scroll.set_offset(gpui_kit::point(next_x, current.y));
+                                        if let Some(cb) = on_redraw.as_ref() {
+                                            cb(cx);
+                                        } else {
+                                            window.refresh();
+                                        }
+                                    }
+                                }
+                                cx.stop_propagation();
+                            }
+                        },
+                    );
+                    window.on_mouse_event(
+                        move |event: &gpui_kit::MouseMoveEvent, phase, window, cx| {
+                            if phase != gpui_kit::DispatchPhase::Bubble {
+                                return;
+                            }
+                            let scroll_x = (-h_scroll_hover.offset().x).max(px(0.0));
+                            let gutter_right = bounds.origin.x
+                                + line_number_width
+                                + crate::viewport::FOLD_LANE_WIDTH
+                                - scroll_x;
+                            let next = hitbox_hover.is_hovered(window)
+                                && event.position.x >= bounds.origin.x
+                                && event.position.x <= gutter_right;
+                            if next != gutter_hovered.get() {
+                                gutter_hovered.set(next);
+                                if let Some(cb) = on_redraw_hover.as_ref() {
+                                    cb(cx);
+                                } else {
+                                    window.refresh();
+                                }
+                            }
+                        },
+                    );
+                    window.on_mouse_event(
+                        move |_: &gpui_kit::MouseExitEvent, phase, window, cx| {
+                            if phase == gpui_kit::DispatchPhase::Capture
+                                && gutter_hovered_exit.replace(false)
+                            {
+                                if let Some(cb) = on_redraw_exit.as_ref() {
+                                    cb(cx);
+                                } else {
+                                    window.refresh();
+                                }
+                            }
+                        },
+                    );
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .children(render_conflict_overview_strip(
             "conflict-overview-ruler-inline",
             total_rows,
@@ -503,6 +729,7 @@ pub(super) fn render_result_pane(
     busy: bool,
     model: &ThreeWayConflictModel,
     result_textarea: &Entity<EditorState>,
+    result_search_overlay: Option<AnyElement>,
     font_size: Pixels,
     labels: &ConflictEditorLabels,
     callbacks: &ConflictWorkspaceCallbacks,
@@ -618,9 +845,15 @@ pub(super) fn render_result_pane(
                                 .w_full()
                                 .flex_1()
                                 .font_family(theme.mono_font_family.clone())
-                                .text_size(font_size),
+                                .text_size(font_size)
+                                .gutter_style(crate::viewport::editor_gutter_style(
+                                    theme.mono_font_family.clone(),
+                                    font_size,
+                                    &colors,
+                                )),
                         ),
                 )
+                .children(result_search_overlay)
         })
         .into_any_element()
 }

@@ -268,6 +268,25 @@ impl AppShell {
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let _focus_lost_subscription = cx.on_focus_lost(window, |app, window, cx| {
+            let has_modal = window
+                .root::<gpui_kit::component::Root>()
+                .flatten()
+                .is_some()
+                && (window.has_active_dialog(cx) || window.has_active_sheet(cx));
+            if has_modal || !app.focus_handle.is_rendered(window) {
+                return;
+            }
+            let target = window
+                .focus_lost_restore_target(cx)
+                .filter(|target| app.focus_handle.contains(target, window))
+                .unwrap_or_else(|| app.focus_handle.clone());
+            window.focus(&target, cx);
+            // GPUI does not schedule a redraw for focus moved inside a focus-lost
+            // listener, so refresh on the next tick to keep `rendered_frame.focus`
+            // synchronized with `window.focus`.
+            window.defer(cx, |window, _| window.refresh());
+        });
         let appearance_app_weak = cx.weak_entity();
         let _appearance_subscription = window.observe_window_appearance(move |window, cx| {
             let follows_system = appearance_app_weak.upgrade().is_some_and(|entity| {
@@ -412,8 +431,6 @@ impl AppShell {
         }
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
-            review_store: None,
-            plugin_settings: std::rc::Rc::clone(plugins.settings_store()),
             enabled_nav_dimensions: Vec::new(),
             host: Arc::clone(&host),
             open_repo_tabs: Vec::new(),
@@ -422,7 +439,6 @@ impl AppShell {
         let mut app = Self {
             tab_state: TabState::new_with(workspaces, workspaces_path),
             embedded_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            activity_summary_cache: plugin_runtime::ActivityHeaderCache::default(),
             activity_summary_scan_gen: 0,
             activity_summary_scan_task: None,
             last_plugin_runtime_sync: None,
@@ -448,13 +464,12 @@ impl AppShell {
             activity_bar_drag_indicator: None,
             sidebar_panel_overrides: HashMap::new(),
             focus_handle,
+            _focus_lost_subscription,
             _appearance_subscription,
             _activation_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
-            activity_view: None,
             activity_host_state,
-            activity_view_last_active_at: None,
             activity_cache_dir,
             reviews_dir,
             remote_connection_badge: None,

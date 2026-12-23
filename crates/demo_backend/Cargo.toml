@@ -1,0 +1,14 @@
+[package]
+name = "githunk-demo-backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "In-memory WASM-safe demo Git repository backend for GitHunk"
+
+[dependencies]
+githunk-backend.workspace = true
+githunk-core.workspace = true
+
+[lints]
+workspace = true

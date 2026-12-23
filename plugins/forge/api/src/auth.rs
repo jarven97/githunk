@@ -132,16 +132,7 @@ impl PkceChallenge {
 
 /// Percent-encodes a single URL query parameter value.
 pub fn percent_encode_query(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
+    githunk_util::url::percent_encode_component(input)
 }
 
 /// Builds a canonical secret-store key for a specific `(provider_id, host, account_id)` account.
@@ -397,40 +388,11 @@ fn parse_oauth_callback_request(
     }
 }
 
-pub(crate) fn percent_decode_strict(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = from_hex(bytes[i + 1])?;
-            let lo = from_hex(bytes[i + 2])?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
+pub(crate) use githunk_util::url::percent_decode as percent_decode_strict;
 
 #[cfg(not(target_family = "wasm"))]
 fn percent_decode(input: &str) -> String {
-    let normalized = input.replace('+', " ");
-    percent_decode_strict(&normalized).unwrap_or(normalized)
-}
-
-fn from_hex(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    githunk_util::url::percent_decode_form_lossy(input)
 }
 
 #[cfg(test)]

@@ -142,26 +142,7 @@ pub fn parse_line_porcelain(raw: &str) -> FileBlame {
 }
 
 fn parse_hex_oid(hex: &str) -> Result<[u8; 20], ()> {
-    if hex.len() != 40 {
-        return Err(());
-    }
-    let bytes = hex.as_bytes();
-    let mut oid = [0u8; 20];
-    for i in 0..20 {
-        let hi = hex_nibble(bytes[i * 2])?;
-        let lo = hex_nibble(bytes[i * 2 + 1])?;
-        oid[i] = (hi << 4) | lo;
-    }
-    Ok(oid)
-}
-
-fn hex_nibble(byte: u8) -> Result<u8, ()> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => Err(()),
-    }
+    githunk_core::parse_oid(hex).ok_or(())
 }
 
 #[cfg(test)]

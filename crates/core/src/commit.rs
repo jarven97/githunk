@@ -229,20 +229,12 @@ fn oid_contains(oid: &[u8; 20], query: &[u8]) -> bool {
     oid.iter()
         .flat_map(|byte| {
             [
-                char::from(hex_digit(byte >> 4)),
-                char::from(hex_digit(byte & 0xf)),
+                char::from(githunk_util::hex::hex_digit_lower(byte >> 4)),
+                char::from(githunk_util::hex::hex_digit_lower(byte & 0xf)),
             ]
         })
         .zip(query.iter())
         .take_while(|(hex, query)| *hex as u8 == **query)
         .count()
         == query.len()
-}
-
-fn hex_digit(value: u8) -> u8 {
-    if value < 10 {
-        b'0' + value
-    } else {
-        b'a' + value - 10
-    }
 }

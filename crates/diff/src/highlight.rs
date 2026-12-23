@@ -1,11 +1,15 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::document::merge_line_intervals;
+use crate::document::{DiffDocumentFile, merge_line_intervals};
+use crate::state::CustomSyntaxHighlighterFn;
+use crate::types::DiffSide;
 use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::{Rope, ThemeColor};
 use gpui_kit::{HighlightStyle, Hsla, SharedString, StyledText};
@@ -19,6 +23,179 @@ struct CachedFileHighlighter {
     hl_theme_ptr: usize,
     content_hash: u64,
     line_ranges: Vec<Range<usize>>,
+}
+
+type LineHighlightSpans = Vec<(Range<usize>, HighlightStyle)>;
+
+/// On-demand per-side syntax highlighter handle queried only for visible rows.
+pub(crate) enum PreparedSideHighlighter {
+    TreeSitter {
+        highlighter: Arc<SyntaxHighlighter>,
+        hl_theme: Arc<HighlightTheme>,
+        line_ranges: Arc<HashMap<usize, Range<usize>>>,
+    },
+    Custom {
+        spans_by_line: Arc<HashMap<usize, LineHighlightSpans>>,
+    },
+}
+
+impl PreparedSideHighlighter {
+    pub(crate) fn styles_for_line(
+        &self,
+        line_no: usize,
+        text: &str,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        match self {
+            Self::TreeSitter {
+                highlighter,
+                hl_theme,
+                line_ranges,
+            } => {
+                let Some(range) = line_ranges.get(&line_no) else {
+                    return Vec::new();
+                };
+                let line_start = range.start;
+                let content_len = text.len();
+                highlighter
+                    .styles(range, hl_theme.as_ref())
+                    .into_iter()
+                    .filter_map(|(r, style)| {
+                        let start = r.start.saturating_sub(line_start);
+                        let end = r.end.saturating_sub(line_start);
+                        (start < end
+                            && end <= content_len
+                            && text.is_char_boundary(start)
+                            && text.is_char_boundary(end))
+                        .then_some((start..end, style))
+                    })
+                    .collect()
+            }
+            Self::Custom { spans_by_line } => {
+                spans_by_line.get(&line_no).cloned().unwrap_or_default()
+            }
+        }
+    }
+}
+
+pub(crate) type PreparedDiffHighlighters = Rc<HashMap<(usize, DiffSide), PreparedSideHighlighter>>;
+
+/// Builds lazy per-file/side highlighters once per document revision or theme
+/// change so render frames only query styles for visible rows.
+pub(crate) fn prepare_diff_highlighters(
+    files: &[DiffDocumentFile],
+    hl_theme_arc: &Arc<HighlightTheme>,
+    custom_highlighter: Option<&CustomSyntaxHighlighterFn>,
+) -> PreparedDiffHighlighters {
+    let mut out = HashMap::new();
+    let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
+    for (file_ix, file) in files.iter().enumerate() {
+        if file.is_binary || file.is_large || file.collapsed {
+            continue;
+        }
+        for side in [DiffSide::Original, DiffSide::Modified] {
+            let side_lines = file.side_source_lines(side);
+            if side_lines.is_empty() {
+                continue;
+            }
+            let total_bytes: usize = side_lines.iter().map(|(_, t)| t.len() + 1).sum();
+            if total_bytes > MAX_HIGHLIGHT_BYTES {
+                continue;
+            }
+            let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
+            if let Some(custom) = custom_highlighter {
+                let lang = file
+                    .language
+                    .clone()
+                    .or_else(|| crate::language::detect_language(Path::new(&file.path)))
+                    .unwrap_or_default();
+                let mut full = String::with_capacity(total_bytes);
+                let mut ranges = Vec::with_capacity(texts.len());
+                for t in &texts {
+                    let s = full.len();
+                    full.push_str(t);
+                    ranges.push(s..full.len());
+                    full.push('\n');
+                }
+                let raw = custom(&lang, &full);
+                let mut spans_by_line = HashMap::new();
+                for (((line_no, _), r), t) in side_lines.iter().zip(ranges).zip(texts.iter()) {
+                    let start = r.start;
+                    let len = t.len();
+                    let line_spans: Vec<(Range<usize>, HighlightStyle)> = raw
+                        .iter()
+                        .filter_map(|(sr, st)| {
+                            let lo = sr.start.saturating_sub(start);
+                            let hi = sr.end.saturating_sub(start);
+                            (sr.start < r.end
+                                && sr.end > start
+                                && lo < hi
+                                && hi <= len
+                                && t.is_char_boundary(lo)
+                                && t.is_char_boundary(hi))
+                            .then_some((lo..hi, *st))
+                        })
+                        .collect();
+                    if !line_spans.is_empty() {
+                        spans_by_line.insert(*line_no, line_spans);
+                    }
+                }
+                if !spans_by_line.is_empty() {
+                    out.insert(
+                        (file_ix, side),
+                        PreparedSideHighlighter::Custom {
+                            spans_by_line: Arc::new(spans_by_line),
+                        },
+                    );
+                }
+                continue;
+            }
+            let Some(lang) = crate::language::detect_language(Path::new(&file.path)) else {
+                continue;
+            };
+            let cache_key = format!("{}:{}", file.path, side.as_str());
+            let content_hash = hash_lines(&texts);
+            let (highlighter, ranges) = NATIVE_DIFF_HIGHLIGHTERS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some(existing) = cache.get_mut(&cache_key)
+                    && existing.line_ranges.len() == texts.len()
+                    && existing.content_hash == content_hash
+                {
+                    existing.hl_theme_ptr = hl_theme_ptr;
+                    return (
+                        Arc::clone(&existing.highlighter),
+                        existing.line_ranges.clone(),
+                    );
+                }
+                let (hl, ranges) = build_highlighter(&lang, &texts);
+                cache.put(
+                    cache_key,
+                    CachedFileHighlighter {
+                        highlighter: Arc::clone(&hl),
+                        hl_theme_ptr,
+                        content_hash,
+                        line_ranges: ranges.clone(),
+                    },
+                );
+                (hl, ranges)
+            });
+            let mut line_ranges = HashMap::with_capacity(side_lines.len());
+            for ((line_no, _), range) in side_lines.into_iter().zip(ranges) {
+                line_ranges.insert(line_no, range);
+            }
+            out.insert(
+                (file_ix, side),
+                PreparedSideHighlighter::TreeSitter {
+                    highlighter,
+                    hl_theme: Arc::clone(hl_theme_arc),
+                    line_ranges: Arc::new(line_ranges),
+                },
+            );
+        }
+    }
+    Rc::new(out)
 }
 
 fn hash_lines(lines: &[&str]) -> u64 {
@@ -45,6 +222,7 @@ pub fn clear_native_diff_highlight_cache() {
 
 /// Computes per-line syntax highlight spans for a file's source lines using a
 /// bounded LRU cache keyed by `cache_key` and invalidated when `hl_theme` changes.
+#[cfg(test)]
 pub(crate) fn file_line_syntax_spans(
     cache_key: &str,
     path: &Path,
@@ -142,10 +320,31 @@ fn build_highlighter(lang: &str, lines: &[&str]) -> (Arc<SyntaxHighlighter>, Vec
     (Arc::new(hl), ranges)
 }
 
-/// Builds a single `StyledText` per line by linearly merging syntax, word-diff,
-/// search highlight, and selection intervals (avoiding multi-div span explosion).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_line_styled_text(
+fn overlay_highlight_style(base: &mut HighlightStyle, next: HighlightStyle) {
+    if next.color.is_some() {
+        base.color = next.color;
+    }
+    if next.font_weight.is_some() {
+        base.font_weight = next.font_weight;
+    }
+    if next.font_style.is_some() {
+        base.font_style = next.font_style;
+    }
+    if next.background_color.is_some() {
+        base.background_color = next.background_color;
+    }
+    if next.underline.is_some() {
+        base.underline = next.underline;
+    }
+    if next.strikethrough.is_some() {
+        base.strikethrough = next.strikethrough;
+    }
+    if next.fade_out.is_some() {
+        base.fade_out = next.fade_out;
+    }
+}
+
+pub(crate) fn compute_line_highlights(
     text: &str,
     syntax_spans: &[(Range<usize>, HighlightStyle)],
     word_highlights: &[Range<usize>],
@@ -153,14 +352,9 @@ pub(crate) fn build_line_styled_text(
     selection_range: Option<Range<usize>>,
     word_bg: Option<Hsla>,
     colors: &ThemeColor,
-) -> StyledText {
-    let shared = SharedString::from(if text.is_empty() {
-        " ".to_owned()
-    } else {
-        text.to_owned()
-    });
+) -> Vec<(Range<usize>, HighlightStyle)> {
     if text.is_empty() {
-        return StyledText::new(shared);
+        return Vec::new();
     }
     let syntax_ranges: Vec<Range<usize>> = syntax_spans.iter().map(|(r, _)| r.clone()).collect();
     let search_for_merge: Vec<(Range<usize>, bool)> = search_spans
@@ -175,16 +369,17 @@ pub(crate) fn build_line_styled_text(
         selection_range,
     );
     if merged.is_empty() {
-        return StyledText::new(shared);
+        return Vec::new();
     }
-    let highlights: Vec<(Range<usize>, HighlightStyle)> = merged
+    merged
         .into_iter()
         .map(|layer| {
-            let mut style = layer
-                .syntax_idx
-                .and_then(|ix| syntax_spans.get(ix))
-                .map(|(_, s)| *s)
-                .unwrap_or_default();
+            let mut style = HighlightStyle::default();
+            for (r, syn_style) in syntax_spans {
+                if r.start <= layer.range.start && layer.range.end <= r.end {
+                    overlay_highlight_style(&mut style, *syn_style);
+                }
+            }
             if layer.word_diff
                 && let Some(bg) = word_bg
             {
@@ -208,6 +403,78 @@ pub(crate) fn build_line_styled_text(
             }
             (layer.range, style)
         })
-        .collect();
-    StyledText::new(shared).with_highlights(highlights)
+        .collect()
+}
+
+/// Builds a single `StyledText` per line by linearly merging syntax, word-diff,
+/// search highlight, and selection intervals (avoiding multi-div span explosion).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_line_styled_text(
+    text: &str,
+    syntax_spans: &[(Range<usize>, HighlightStyle)],
+    word_highlights: &[Range<usize>],
+    search_spans: &[(Range<usize>, Option<Hsla>, bool)],
+    selection_range: Option<Range<usize>>,
+    word_bg: Option<Hsla>,
+    colors: &ThemeColor,
+) -> StyledText {
+    let shared = SharedString::from(if text.is_empty() {
+        " ".to_owned()
+    } else {
+        text.to_owned()
+    });
+    let highlights = compute_line_highlights(
+        text,
+        syntax_spans,
+        word_highlights,
+        search_spans,
+        selection_range,
+        word_bg,
+        colors,
+    );
+    if highlights.is_empty() {
+        StyledText::new(shared)
+    } else {
+        StyledText::new(shared).with_highlights(highlights)
+    }
+}
+
+/// Maximum total source bytes before disabling Tree-sitter syntax highlighting
+/// in the diff viewer to keep rendering responsive on large/generated files.
+pub const MAX_SYNTAX_HIGHLIGHT_BYTES: usize = 512 * 1024;
+
+/// Maximum single-line byte length before disabling Tree-sitter syntax highlighting
+/// (e.g., minified JS/CSS/JSON bundles).
+pub const MAX_SYNTAX_HIGHLIGHT_LINE_BYTES: usize = 2048;
+
+pub fn exceeds_syntax_highlight_limits(text: &str) -> bool {
+    text.len() > MAX_SYNTAX_HIGHLIGHT_BYTES
+        || text
+            .lines()
+            .any(|line| line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES)
+}
+
+/// Returns `true` when every parsed file has displayable lines but zero
+/// additions and zero deletions (e.g., a pure rename with identical content).
+pub fn is_unchanged_two_sided_diff(files: &[crate::document::DiffDocumentFile]) -> bool {
+    !files.is_empty()
+        && files.iter().all(|file| {
+            file.additions() == 0 && file.deletions() == 0 && !file.source_lines().is_empty()
+        })
+}
+
+pub fn should_bypass_syntax_highlighting(files: &[crate::document::DiffDocumentFile]) -> bool {
+    let mut total_bytes = 0usize;
+    for file in files {
+        for (_, text) in file.source_lines() {
+            if text.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES || text.contains("… [truncated ") {
+                return true;
+            }
+            total_bytes = total_bytes.saturating_add(text.len());
+            if total_bytes > MAX_SYNTAX_HIGHLIGHT_BYTES {
+                return true;
+            }
+        }
+    }
+    false
 }

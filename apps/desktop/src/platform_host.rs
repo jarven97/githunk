@@ -65,7 +65,7 @@ pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
 }
 
 pub(crate) fn desktop_platform_callbacks(
-    local_service: Rc<githunk_git_core::LocalAsyncGitService>,
+    local_service: Rc<githunk_local_backend::LocalAsyncGitService>,
 ) -> githunk_ui::ShellPlatformCallbacks {
     #[cfg(windows)]
     let on_warmup_environment = {
@@ -204,7 +204,7 @@ pub(crate) fn new_desktop_app(
 
     struct DesktopBackendParts {
         delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
-        local_git_service: Rc<githunk_git_core::LocalAsyncGitService>,
+        local_git_service: Rc<githunk_local_backend::LocalAsyncGitService>,
         #[cfg(feature = "plugin-review")]
         review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
         persistence_store: Rc<dyn githunk_backend::AsyncPersistenceStore>,
@@ -221,7 +221,7 @@ pub(crate) fn new_desktop_app(
         });
         DesktopBackendParts {
             delivery_runner: Some(Arc::clone(&runner)),
-            local_git_service: Rc::new(githunk_git_core::LocalAsyncGitService::with_runner(
+            local_git_service: Rc::new(githunk_local_backend::LocalAsyncGitService::with_runner(
                 githunk_git_core::GitCli::default(),
                 Arc::clone(&runner),
             )),
@@ -233,7 +233,7 @@ pub(crate) fn new_desktop_app(
                 ),
             ),
             persistence_store: Rc::new(
-                githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+                githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
                     settings_store_path,
                     keymap_store_path,
                     workspaces_store_path,
@@ -245,7 +245,7 @@ pub(crate) fn new_desktop_app(
     #[cfg(not(test))]
     let parts = DesktopBackendParts {
         delivery_runner: None,
-        local_git_service: Rc::new(githunk_git_core::LocalAsyncGitService::new(
+        local_git_service: Rc::new(githunk_local_backend::LocalAsyncGitService::new(
             githunk_git_core::GitCli::default(),
         )),
         #[cfg(feature = "plugin-review")]
@@ -253,7 +253,7 @@ pub(crate) fn new_desktop_app(
             review_ledger_store,
         )),
         persistence_store: Rc::new(
-            githunk_backend::local_stores::LocalFileAsyncPersistenceStore::new(
+            githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::new(
                 settings_store_path,
                 keymap_store_path,
                 workspaces_store_path,
@@ -298,11 +298,11 @@ pub(crate) fn new_desktop_app(
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(Rc::new(
         githunk_terminal::TerminalPlugin::new()
-            .with_backend_factory(Rc::new(crate::terminal_pty::PtyTerminalFactory)),
+            .with_backend_factory(Rc::new(githunk_terminal_pty::PtyTerminalFactory)),
     ));
 
     #[cfg(feature = "plugin-log-panel")]
-    let app = app.with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()));
+    let app = app.with_plugin(Rc::new(githunk_plugin_log_panel::LogPanelPlugin::new()));
 
     #[cfg(feature = "plugin-git-cli")]
     let app = app.with_plugin(Rc::new(githunk_workbench::GitCliPlugin));
@@ -460,6 +460,19 @@ impl AppHost for DesktopAppHost {
                 .map_err(|err| PlatformError::Failed(err.to_string()))?;
         }
         std::fs::write(path, contents).map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn read_workspace_file(&self, root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+        githunk_platform::read_workspace_file_native(root, rel_path)
+    }
+
+    fn write_workspace_file(
+        &self,
+        root: &Path,
+        rel_path: &Path,
+        contents: &[u8],
+    ) -> Result<(), PlatformError> {
+        githunk_platform::write_workspace_file_native(root, rel_path, contents)
     }
 
     fn default_config_dir(&self) -> Option<PathBuf> {

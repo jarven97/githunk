@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use githunk_plugin_review_ledger::{ReviewRecord, ReviewSeverity};
+use githunk_plugin_review_ledger::ReviewRecord;
 
 use crate::MonthlyReport;
 
@@ -11,67 +11,19 @@ pub struct MonthlyReportMarkdownLabels {
     pub scope_line: String,
     pub summary_line: String,
     pub table_header: String,
-    pub severity_blocker: String,
-    pub severity_major: String,
+    pub unresolved_tag: String,
     pub highlights_heading: String,
 }
 
-/// Escapes untrusted text for safe inline embedding inside Markdown tables and lists.
-pub fn escape_markdown_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '\r' | '\n' | '\t' => out.push(' '),
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\\' | '`' | '*' | '_' | '[' | ']' | '|' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Wraps text in a Markdown inline code span using a backtick fence wider than
-/// any consecutive backtick run in `raw`.
-pub fn format_inline_code_span(raw: &str) -> String {
-    let sanitized: String = raw
-        .chars()
-        .filter_map(|c| match c {
-            '\r' | '\n' | '\t' => Some(' '),
-            c if c.is_control() => None,
-            c => Some(c),
-        })
-        .collect();
-    let mut max_run = 0usize;
-    let mut run = 0usize;
-    for ch in sanitized.chars() {
-        if ch == '`' {
-            run += 1;
-            max_run = max_run.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    let fence = "`".repeat(max_run + 1);
-    if sanitized.starts_with('`') || sanitized.ends_with('`') {
-        format!("{fence} {sanitized} {fence}")
-    } else {
-        format!("{fence}{sanitized}{fence}")
-    }
-}
+pub use githunk_util::markdown::{escape_markdown_text, format_inline_code_span};
 
 /// Formats a review comment's optional line range suffix (e.g. `" L12–L20"` or `" L12"`).
 pub fn format_comment_line_suffix(start: Option<u32>, end: Option<u32>) -> String {
-    match (start, end) {
-        (Some(s), Some(e)) if e > s => format!(" L{s}–L{e}"),
-        (Some(s), _) => format!(" L{s}"),
-        (None, Some(e)) => format!(" L{e}"),
-        (None, None) => String::new(),
+    let label = githunk_util::format_optional_line_range_label(start, end);
+    if label.is_empty() {
+        label
+    } else {
+        format!(" {label}")
     }
 }
 
@@ -101,16 +53,15 @@ pub fn format_monthly_report_markdown_with_labels(
         let name = escape_markdown_text(&row.display_name);
         let _ = writeln!(
             out,
-            "| {name} | {} | +{} / -{} | {} | {} | {} | {rate} | {} / {} / {} | {} |",
+            "| {name} | {} | +{} / -{} | {} | {} | {} | {rate} | {} / {} | {} |",
             row.commit_count,
             row.insertions,
             row.deletions,
             row.active_days,
             row.large_commit_count,
             row.reviewed_count,
-            row.blockers,
-            row.majors,
-            row.suggestions,
+            row.comment_count,
+            row.unresolved_count,
             row.reviews_given_count
         );
     }
@@ -120,22 +71,15 @@ pub fn format_monthly_report_markdown_with_labels(
         for review in &row.received_reviews {
             let repo_name = resolve_repo_name(review);
             for comment in &review.comments {
-                if matches!(
-                    comment.severity,
-                    ReviewSeverity::Blocker | ReviewSeverity::Major
-                ) {
-                    let sev = match comment.severity {
-                        ReviewSeverity::Blocker => &labels.severity_blocker,
-                        ReviewSeverity::Major => &labels.severity_major,
-                        _ => "",
-                    };
+                if !comment.resolved {
                     let line = format_comment_line_suffix(comment.start_line, comment.end_line);
                     let code_repo = format_inline_code_span(&repo_name);
                     let code_path = format_inline_code_span(&format!("{}{line}", comment.path));
                     let safe_author = escape_markdown_text(&row.display_name);
                     let safe_body = escape_markdown_text(comment.body.trim());
                     highlights.push(format!(
-                        "- **{safe_author}** [{code_repo}] `[{sev}]` {code_path}: {safe_body}"
+                        "- **{safe_author}** [{code_repo}] `[{}]` {code_path}: {safe_body}",
+                        labels.unresolved_tag
                     ));
                 }
             }
@@ -156,7 +100,7 @@ pub fn format_monthly_report_markdown_with_labels(
 pub fn format_monthly_report_csv_bytes(report: &MonthlyReport) -> Vec<u8> {
     let mut csv = String::new();
     csv.push_str(
-        "Member,Emails,Commits,Insertions,Deletions,FilesChanged,ActiveDays,LargeCommits,ReviewedCount,ApprovalRatePercent,Blockers,Majors,Suggestions,Notes,ReviewsGiven\r\n",
+        "Member,Emails,Commits,Insertions,Deletions,FilesChanged,ActiveDays,LargeCommits,ReviewedCount,ApprovalRatePercent,Comments,UnresolvedComments,ReviewsGiven\r\n",
     );
 
     for row in &report.rows {
@@ -176,10 +120,8 @@ pub fn format_monthly_report_csv_bytes(report: &MonthlyReport) -> Vec<u8> {
             row.large_commit_count.to_string(),
             row.reviewed_count.to_string(),
             rate,
-            row.blockers.to_string(),
-            row.majors.to_string(),
-            row.suggestions.to_string(),
-            row.notes.to_string(),
+            row.comment_count.to_string(),
+            row.unresolved_count.to_string(),
             row.reviews_given_count.to_string(),
         ];
         csv.push_str(&fields.join(","));
@@ -255,10 +197,8 @@ mod tests {
                     reviewed_count: 0,
                     approved_count: 0,
                     approval_rate: None,
-                    blockers: 0,
-                    majors: 0,
-                    suggestions: 0,
-                    notes: 0,
+                    comment_count: 0,
+                    unresolved_count: 0,
                     reviews_given_count: 0,
                     reviews_given_files: 0,
                     reviews_given_lines: 0,
@@ -282,10 +222,8 @@ mod tests {
                     reviewed_count: 0,
                     approved_count: 0,
                     approval_rate: Some(100.0),
-                    blockers: 0,
-                    majors: 0,
-                    suggestions: 0,
-                    notes: 0,
+                    comment_count: 0,
+                    unresolved_count: 0,
                     reviews_given_count: 0,
                     reviews_given_files: 0,
                     reviews_given_lines: 0,

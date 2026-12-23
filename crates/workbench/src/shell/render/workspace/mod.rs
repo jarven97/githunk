@@ -125,17 +125,17 @@ impl AppShell {
                     };
                     (tab_ref.id, active_diff, tab_ref.active_worktree.clone())
                 };
-                let diff_state = match target.as_ref() {
-                    Some(ActiveDiff::Comparison { comparison, path }) => {
-                        self.comparison_diff_state(&tab, *comparison, path, cx)
-                    }
-                    _ => self.diff_state(&tab, cx),
-                };
-                if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
-                    self.file_tree_diff
-                        .image_view
-                        .sync_key(ui::image_view_key_for_diff(img_diff));
-                }
+                let diff_state =
+                    if let Some((multi_state, _)) = self.peek_active_multi_file_diff(cx) {
+                        multi_state
+                    } else {
+                        match target.as_ref() {
+                            Some(ActiveDiff::Comparison { comparison, path }) => {
+                                self.comparison_diff_state(&tab, *comparison, path, cx)
+                            }
+                            _ => self.diff_state(&tab, cx),
+                        }
+                    };
                 let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
                 let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
                 let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
@@ -146,10 +146,11 @@ impl AppShell {
                     is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
+                let editor_search = self.search_inputs.editor_search_input.clone();
                 let review_comment = self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
                     .and_then(|svc| svc.comment_input_entity(cx));
                 let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
@@ -160,6 +161,7 @@ impl AppShell {
                         conflict_result_textarea,
                         search_left,
                         search_right,
+                        editor_search,
                         review_comment,
                         cx,
                     );
@@ -170,17 +172,11 @@ impl AppShell {
                 let Some(tab) = self.active_tab() else {
                     return div().into_any_element();
                 };
-                if let Some(githunk_core::RepoFilePreviewContent::Image(side)) =
-                    tab.read(cx).file_preview().map(|p| &p.content)
-                {
-                    self.file_tree_diff
-                        .image_view
-                        .sync_key(ui::image_view_key_for_side(side));
-                }
                 let preview_editor = self.sync_file_preview_editor_state(window, cx);
                 let diff_state = self.file_tree_diff.empty_diff_state.clone();
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
+                let editor_search = self.search_inputs.editor_search_input.clone();
                 let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
@@ -190,6 +186,7 @@ impl AppShell {
                         preview_editor,
                         search_left,
                         search_right,
+                        editor_search,
                         None,
                         cx,
                     );
@@ -214,40 +211,80 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn render_file_preview_center_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_file_preview_center_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
-        let (path, preview, error) = {
+        let (path, preview, error, work_dir) = {
             let tab_ref = tab.read(cx);
             (
                 tab_ref.file_preview_path().map(Path::to_path_buf),
                 tab_ref.file_preview().cloned(),
                 tab_ref.error.clone(),
+                Some(tab_ref.active_worktree.clone()),
             )
         };
-        let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
+        let registry = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::DiffRendererRegistryServiceKey>()
+            .map(|svc| svc.snapshot_registry())
+            .unwrap_or_else(githunk_diff::DiffRendererRegistry::with_builtins);
+        let preview_resource = path.as_deref().zip(preview.as_ref()).and_then(|(p, pr)| {
+            crate::shell::diff_trees::build_preview_side_resource(p, pr, work_dir.as_deref())
+        });
+        let (
+            custom_renderer_view,
+            custom_renderer_label,
+            custom_renderer_supports_source_toggle,
+            custom_renderer_active,
+        ) = if let Some(resource) = preview_resource
+            && let Some(renderer) = registry.resolve_preview(&resource)
+        {
+            let desc = renderer.descriptor();
+            let view = self.file_tree_diff.custom_preview_view.sync_preview(
+                renderer.as_ref(),
+                resource,
+                window,
+                cx,
+            );
+            if view.is_some() {
+                let active = if desc.supports_source_toggle {
+                    self.file_tree_diff.diff_markdown_preview
+                } else {
+                    true
+                };
+                (view, Some(desc.label), desc.supports_source_toggle, active)
+            } else {
+                self.file_tree_diff.custom_preview_view.clear();
+                (None, None, false, false)
+            }
+        } else {
+            self.file_tree_diff.custom_preview_view.clear();
+            (None, None, false, false)
+        };
         let editor_state = self.file_tree_diff.file_preview_editor.clone();
         let empty_diff_state = self.file_tree_diff.empty_diff_state.clone();
         let colors = cx.theme().colors;
         let showing_text_source = preview.as_ref().is_some_and(|p| {
-            matches!(
-                p.content,
-                githunk_core::RepoFilePreviewContent::Text { is_markdown, .. }
-                    if !(is_markdown && markdown_rendered)
-            )
+            matches!(p.content, githunk_core::RepoFilePreviewContent::Text { .. })
+                && !(custom_renderer_view.is_some() && custom_renderer_active)
         });
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
-        if let Some(githunk_core::RepoFilePreviewContent::Image(side)) =
-            preview.as_ref().map(|p| &p.content)
-        {
-            self.file_tree_diff
-                .image_view
-                .sync_key(ui::image_view_key_for_side(side));
-        }
         let (span_highlights, mut decorations, search_overlays, search_open) =
             if showing_text_source && blame_enabled {
                 self.prepare_code_search(&empty_diff_state, None, colors, cx)
+            } else if showing_text_source {
+                let overlays: Vec<AnyElement> = self
+                    .build_editor_search_overlay(EditorSearchTarget::FilePreview, colors, cx)
+                    .into_iter()
+                    .collect();
+                let open = !overlays.is_empty();
+                (Vec::new(), Vec::new(), overlays, open)
             } else {
                 (Vec::new(), Vec::new(), Vec::new(), false)
             };
@@ -278,21 +315,22 @@ impl AppShell {
         } else {
             None
         };
-        let image_view = self.file_tree_diff.image_view.clone();
         let app_weak = cx.weak_entity();
         ui::render_file_preview(
             ui::FilePreviewProps {
                 path: path.as_deref(),
                 preview: preview.as_ref(),
                 error: error.as_deref(),
-                markdown_rendered,
                 editor_state,
                 search_open,
                 span_highlights,
                 decorations,
                 selected_range,
                 search_overlays,
-                image_view: &image_view,
+                custom_renderer_view,
+                custom_renderer_label,
+                custom_renderer_supports_source_toggle,
+                custom_renderer_active,
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
             },
@@ -351,12 +389,11 @@ impl AppShell {
                     }
                 }),
                 on_close: std::rc::Rc::new({
-                    let app = app_weak.clone();
+                    let app = app_weak;
                     move |_, _, cx| {
                         app.update(cx, |app, cx| app.show_graph(cx)).ok();
                     }
                 }),
-                image_view: Self::image_view_callbacks(app_weak),
                 on_request_redraw: Some(self.diff_center_redraw_callback()),
             },
             cx,
@@ -447,12 +484,11 @@ impl AppShell {
                 decorated_lines.get(text).cloned().unwrap_or_default()
             }));
         }
-        let review_pane = self
+        let review_pane = (!self
             .visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx)
-            .into_iter()
-            .any(|v| v.id == githunk_plugin_review_api::REVIEW_INSPECTOR_VIEW_ID)
-            .then(|| self.render_review_bar_pane_parts(window, cx))
-            .flatten();
+            .is_empty())
+        .then(|| self.render_review_bar_pane_parts(window, cx))
+        .flatten();
         ui::render_commit_detail(
             ui::CommitDetailProps {
                 tab,
@@ -466,7 +502,7 @@ impl AppShell {
                 review_collapsed: self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
                     .is_some_and(|svc| svc.is_panel_collapsed(cx)),
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
                 review_pane,
@@ -488,7 +524,7 @@ impl AppShell {
             return div().into_any_element();
         };
         if tab.read(cx).center_view() == CenterView::FilePreview {
-            return self.render_file_preview_center_body(cx);
+            return self.render_file_preview_center_body(window, cx);
         }
         let target = tab.read(cx).active_diff_target();
         let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
@@ -569,14 +605,63 @@ impl AppShell {
                 }
             });
         let active_patch = active_patch_arc.as_deref().map(String::as_str);
-        if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
-            self.file_tree_diff
-                .image_view
-                .sync_key(ui::image_view_key_for_diff(img_diff));
-        }
         let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
         let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
-        let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
+        let repo_context = tab.read(cx).snapshot.as_ref().map(|s| s.context.clone());
+        let read_service = self.bundle_for_tab(&tab, cx).map(|b| Rc::clone(&b.read));
+        let registry = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::DiffRendererRegistryServiceKey>()
+            .map(|svc| svc.snapshot_registry())
+            .unwrap_or_else(githunk_diff::DiffRendererRegistry::with_builtins);
+        let render_input = active_diff
+            .as_ref()
+            .filter(|_| !is_multi_file && !is_submodule_diff)
+            .and_then(|diff| {
+                crate::shell::diff_trees::build_diff_render_input(
+                    diff,
+                    read_service.as_ref(),
+                    repo_context.as_ref(),
+                )
+            });
+        let (
+            custom_renderer_view,
+            custom_renderer_label,
+            custom_renderer_supports_source_toggle,
+            custom_renderer_active,
+            custom_renderer_toolbar_extras,
+        ) = if let Some(input) = render_input
+            && let Some(renderer) = registry.resolve_diff(&input)
+        {
+            let desc = renderer.descriptor();
+            let view = self.file_tree_diff.custom_diff_view.sync_diff(
+                renderer.as_ref(),
+                input,
+                window,
+                cx,
+            );
+            let extras = renderer.render_toolbar_extras(&view, window, cx);
+            let active = if desc.supports_source_toggle {
+                self.file_tree_diff.diff_markdown_preview
+            } else {
+                true
+            };
+            (
+                Some(view),
+                Some(desc.label),
+                desc.supports_source_toggle,
+                active,
+                extras,
+            )
+        } else {
+            self.file_tree_diff.custom_diff_view.clear();
+            (None, None, false, false, Vec::new())
+        };
+        let is_text_conflict = is_worktree
+            && change_is_conflict
+            && !is_submodule_diff
+            && !(custom_renderer_view.is_some() && !custom_renderer_supports_source_toggle);
         let remaining_conflicted_files = tab
             .read(cx)
             .changes()
@@ -617,7 +702,6 @@ impl AppShell {
         let selected_range = self.active_code_selection_range(cx);
         let conflict_result_textarea =
             is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
-        let image_view = self.file_tree_diff.image_view.clone();
         let app_weak = cx.weak_entity();
         let conflict_cursor = self.active_code_cursor(cx).and_then(|pos| {
             let conflict_side = match pos.side() {
@@ -632,6 +716,8 @@ impl AppShell {
             .then_some((conflict_side, pos.line()))
         });
         let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();
+        let conflict_result_search_overlay =
+            self.build_editor_search_overlay(EditorSearchTarget::ConflictResult, colors, cx);
         let conflict_layer = conflict_result_textarea.map(|result_textarea| {
             let diff_state_for_nav = diff_state.clone();
             ui::ConflictViewLayer {
@@ -645,6 +731,7 @@ impl AppShell {
                 focus_handle: Some(conflict_focus_handle.clone()),
                 current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
                 incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
+                result_search_overlay: conflict_result_search_overlay,
                 on_set_mode: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |mode, _, cx| {
@@ -799,27 +886,29 @@ impl AppShell {
                 saving_resolved: active_op == Some(state::ActiveToolbarOperation::SaveResolved),
                 submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
                 submodule_exists,
-                image: active_diff.as_ref().and_then(|d| d.image.clone()),
-                markdown_preview: active_diff
-                    .as_ref()
-                    .and_then(|d| d.markdown_preview.clone()),
-                markdown_before: active_diff.as_ref().and_then(|d| d.markdown_before.clone()),
+                custom_renderer_view,
+                custom_renderer_label,
+                custom_renderer_supports_source_toggle,
+                custom_renderer_active,
+                custom_renderer_toolbar_extras,
                 patch: active_diff.as_ref().map(|d| Arc::clone(&d.patch)),
                 overview_patch: active_patch_arc,
                 active_hunk_index: self.file_tree_diff.active_hunk_index,
-                markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                 split_ratio: self.file_tree_diff.diff_split_ratio,
                 full_context: self.file_tree_diff.diff_full_context,
                 multi_file: is_multi_file,
                 can_toggle_multi_file,
                 multi_file_count,
                 inline_mode: self.file_tree_diff.diff_inline_mode,
-                search_open,
+                search_open: search_open
+                    || (showing_structured_conflict
+                        && self.search_inputs.editor_search_open
+                        && self.search_inputs.editor_search_target
+                            == EditorSearchTarget::ConflictResult),
                 span_highlights,
                 decorations,
                 selected_range,
                 search_overlays,
-                image_view,
                 annotations: (!is_worktree)
                     .then(|| self.diff_annotation_layer(window, cx))
                     .flatten(),
@@ -853,7 +942,6 @@ impl AppShell {
                 );
                 let mut diff_cb = self.host_adapter.diff_viewer_callbacks(
                     pointer,
-                    Self::image_view_callbacks(app_weak.clone()),
                     std::rc::Rc::new({
                         let app = app_weak.clone();
                         move |pos, _, cx| {

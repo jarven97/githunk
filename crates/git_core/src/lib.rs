@@ -1,6 +1,4 @@
 pub mod activity;
-pub mod async_service;
-pub mod backend_impl;
 pub mod bisect;
 pub mod blame;
 pub mod cli_runner;
@@ -8,6 +6,7 @@ pub mod commit_actions;
 pub mod commit_store;
 pub mod context;
 pub mod diff_tree;
+pub mod discover;
 pub mod error;
 pub mod file_history;
 pub use githunk_core::fuzzy;
@@ -114,7 +113,7 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
 /// without inserting into or evicting from the shared MRU cache. If the
 /// repository is already cached and fresh (for example, the active tab), reuses
 /// its open packfile handles read-only.
-pub(crate) fn open_repo_uncached(dir: &Path) -> Result<gix::Repository, gix::Error> {
+pub fn open_repo_uncached(dir: &Path) -> Result<gix::Repository, gix::Error> {
     {
         let entries = repo_cache().lock();
         if let Some(entry) = entries.iter().find(|e| e.dir == dir)
@@ -124,6 +123,26 @@ pub(crate) fn open_repo_uncached(dir: &Path) -> Result<gix::Repository, gix::Err
         }
     }
     gix::open(dir)
+}
+
+/// Reads a raw Git object blob by OID from the cached repository handle,
+/// enforcing `max_bytes` before allocating the full object payload.
+pub fn load_blob_bytes(
+    git_dir: &Path,
+    oid: [u8; 20],
+    max_bytes: u64,
+) -> Result<Arc<Vec<u8>>, String> {
+    let repo = open_repo_cached(git_dir).map_err(|e| e.to_string())?;
+    let id = gix::ObjectId::from(oid);
+    let header = repo.find_header(id).map_err(|e| e.to_string())?;
+    let size = header.size();
+    if size > max_bytes {
+        return Err(format!(
+            "blob size {size} bytes exceeds limit {max_bytes} bytes"
+        ));
+    }
+    let mut object = repo.find_object(id).map_err(|e| e.to_string())?;
+    Ok(Arc::new(std::mem::take(&mut object.data)))
 }
 
 pub use bisect::{
@@ -177,10 +196,6 @@ pub use activity::{
     scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
     scan_repo_line_stats_since,
 };
-pub use async_service::{
-    LocalAsyncActivityBackend, LocalAsyncGitService, discover_workspace_repositories,
-};
-pub use backend_impl::{LocalActivityBackend, LocalRepoBackend};
 pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment,
     fallback_shell_environment, init_process_spawner,
@@ -203,6 +218,7 @@ pub use context::{
     ContextError, RepoContext, RepoContextExt, RepoTargetKind, ResolvedRepoTarget,
     resolve_repository_target,
 };
+pub use discover::discover_workspace_repositories;
 pub use error::ActivityError;
 pub use fuzzy::{
     CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, fuzzy_match_ranges,

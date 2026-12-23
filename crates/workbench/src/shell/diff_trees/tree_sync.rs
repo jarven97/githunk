@@ -548,6 +548,9 @@ impl AppShell {
         let highlight_theme = cx.theme().highlight_theme.clone();
         let replaced_files = files.is_some();
         state.update(cx, |state, cx| {
+            if state.files().is_empty() {
+                state.set_inline_unit(inline_unit, cx);
+            }
             if let Some(mut files) = files {
                 if !overview_patch.is_empty() {
                     for file in &mut files {
@@ -564,38 +567,16 @@ impl AppShell {
                 .any(|file| extra_language_for_path(file.path()) == Some("vue"));
             if should_bypass_syntax_highlighting(state.files()) {
                 state.set_syntax_highlighter(|_, _| Vec::new(), cx);
-                state.clear_hover_provider(cx);
+            } else if has_vue {
+                let theme = highlight_theme.clone();
+                state.set_syntax_highlighter(
+                    move |language, text| {
+                        highlight_source_with_injections(language, text, theme.as_ref())
+                    },
+                    cx,
+                );
             } else {
-                if has_vue {
-                    let theme = highlight_theme.clone();
-                    state.set_syntax_highlighter(
-                        move |language, text| {
-                            highlight_source_with_injections(language, text, theme.as_ref())
-                        },
-                        cx,
-                    );
-                } else {
-                    state.clear_syntax_highlighter(cx);
-                }
-                if replaced_files {
-                    state.set_hover_provider(
-                        std::rc::Rc::new(|file, pos| {
-                            let side_lines = file.side_source_lines(pos.position().side());
-                            let lang = file
-                                .language
-                                .clone()
-                                .or_else(|| ui::detect_language(Path::new(file.path())))
-                                .unwrap_or_default();
-                            ui::compute_diff_line_hover(
-                                &side_lines,
-                                pos.position().line(),
-                                pos.offset(),
-                                &lang,
-                            )
-                        }),
-                        cx,
-                    );
-                }
+                state.clear_syntax_highlighter(cx);
             }
             if state.mode() != mode {
                 state.set_mode(mode, cx);

@@ -1,6 +1,32 @@
 use super::*;
 
 impl AppShell {
+    pub(crate) fn terminal_runtime(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<Rc<dyn githunk_plugin_api::TerminalRuntimeService>> {
+        let svc = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()?;
+        if !svc.has_callbacks() {
+            let app_weak = cx.weak_entity();
+            let app_alert = cx.weak_entity();
+            svc.set_callbacks(
+                Rc::new(move |cx| {
+                    let _ = app_weak.update(cx, |_, cx| cx.notify());
+                }),
+                Rc::new(move |_entity_id, cx| {
+                    let _ = app_alert.update(cx, |app, cx| app.trigger_terminal_command_alert(cx));
+                }),
+            );
+            if self.services.terminal.is_some() {
+                svc.set_executor(self.services.terminal.clone(), cx);
+            }
+        }
+        Some(svc)
+    }
+
     pub fn set_bottom_panel_tab(
         &mut self,
         tab: BottomPanelTab,
@@ -22,19 +48,33 @@ impl AppShell {
         match tab {
             BottomPanelTab::Terminal => {
                 self.release_hidden_log_caches();
-                let terminal = self.active_terminal_view(cx);
-                window.focus(&terminal.read(cx).focus_handle(cx), cx);
+                let (scope, dir) = self.active_terminal_scope(cx);
+                if let Some(svc) = self.terminal_runtime(cx) {
+                    svc.focus_active(scope, dir, window, cx);
+                }
             }
             BottomPanelTab::Reflog => {
                 self.release_hidden_log_caches();
                 self.ensure_reflog_loaded(false, cx);
             }
             BottomPanelTab::RepoLog => {
-                self.bottom_panel.app_log_cache = None;
+                if let Some(svc) = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                {
+                    svc.clear_app_log_cache();
+                }
                 self.ensure_repo_log_loaded(cx);
             }
             BottomPanelTab::AppLog => {
-                self.bottom_panel.log_panel_cache = None;
+                if let Some(svc) = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                {
+                    svc.clear_repo_log_cache();
+                }
                 self.ensure_app_log_loaded(cx);
             }
         }
@@ -64,45 +104,11 @@ impl AppShell {
             && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
         if terminal_visible {
-            self.notify_plugin_view_opened("terminal", cx);
+            self.notify_plugin_view_opened(githunk_plugin_api::TERMINAL_PLUGIN_ID, cx);
         }
-        let visible_id = if terminal_visible {
-            let (scope, _) = self.active_terminal_scope(cx);
-            match scope {
-                Some(ref key) => self
-                    .bottom_panel
-                    .terminal_sessions
-                    .get(key)
-                    .and_then(TerminalSessionGroup::active_view),
-                None => self.bottom_panel.fallback_terminal_sessions.active_view(),
-            }
-            .map(|view| view.entity_id())
-        } else {
-            None
-        };
-
-        if !self.bottom_panel.terminal_visibility_dirty
-            && self.bottom_panel.last_visible_terminal_id == visible_id
-        {
-            return;
-        }
-        self.bottom_panel.last_visible_terminal_id = visible_id;
-        self.bottom_panel.terminal_visibility_dirty = false;
-
-        let views: Vec<_> = self
-            .bottom_panel
-            .terminal_sessions
-            .values()
-            .chain(std::iter::once(
-                &self.bottom_panel.fallback_terminal_sessions,
-            ))
-            .flat_map(|group| group.instances.iter().map(|instance| instance.view.clone()))
-            .collect();
-        for view in views {
-            let target_visible = Some(view.entity_id()) == visible_id;
-            if view.read(cx).is_visible() != target_visible {
-                view.update(cx, |view, cx| view.set_visible(target_visible, cx));
-            }
+        let (scope, _) = self.active_terminal_scope(cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.sync_visibility(terminal_visible, scope, cx);
         }
     }
 
@@ -112,150 +118,46 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.services.terminal = executor.clone();
-        let views: Vec<_> = self
-            .bottom_panel
-            .terminal_sessions
-            .values()
-            .chain(std::iter::once(
-                &self.bottom_panel.fallback_terminal_sessions,
-            ))
-            .flat_map(|group| group.instances.iter().map(|instance| instance.view.clone()))
-            .collect();
-        for view in views {
-            let exec = executor.clone();
-            view.update(cx, |view, cx| view.set_executor(exec, cx));
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.set_executor(executor, cx);
         }
-    }
-
-    pub(crate) fn spawn_terminal_instance(
-        &mut self,
-        dir: PathBuf,
-        cx: &mut Context<Self>,
-    ) -> TerminalInstance {
-        let id = self.bottom_panel.next_terminal_id;
-        self.bottom_panel.next_terminal_id += 1;
-        let factory = self
-            .plugins
-            .services()
-            .get::<githunk_terminal::TerminalBackendKey>();
-        let executor = self.services.terminal.clone();
-        let view =
-            cx.new(|cx| ui::TerminalView::new_with_factory(factory.as_deref(), dir, executor, cx));
-        let _subscription = cx.observe(&view, |_, view, cx| {
-            if view.read(cx).is_visible() {
-                cx.notify();
-            }
-        });
-        self.bottom_panel.terminal_visibility_dirty = true;
-        let _event_subscription =
-            cx.subscribe(&view, |app, view, _event: &ui::TerminalViewEvent, cx| {
-                app.notify_terminal_command_alert(&view, cx);
-            });
-        TerminalInstance {
-            id,
-            view,
-            _subscription,
-            _event_subscription,
-        }
-    }
-
-    pub(crate) fn ensure_active_terminal_group(&mut self, cx: &mut Context<Self>) {
-        let (scope, dir) = self.active_terminal_scope(cx);
-        let is_empty = match &scope {
-            Some(key) => self
-                .bottom_panel
-                .terminal_sessions
-                .get(key)
-                .is_none_or(|group| group.instances.is_empty()),
-            None => self
-                .bottom_panel
-                .fallback_terminal_sessions
-                .instances
-                .is_empty(),
-        };
-        if !is_empty {
-            return;
-        }
-        let instance = self.spawn_terminal_instance(dir, cx);
-        let group = match scope {
-            Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
-            None => &mut self.bottom_panel.fallback_terminal_sessions,
-        };
-        group.instances.push(instance);
-        group.active_index = 0;
-    }
-
-    pub fn active_terminal_view(&mut self, cx: &mut Context<Self>) -> Entity<ui::TerminalView> {
-        self.ensure_active_terminal_group(cx);
-        let (scope, _) = self.active_terminal_scope(cx);
-        let group = match scope {
-            Some(key) => self
-                .bottom_panel
-                .terminal_sessions
-                .get(&key)
-                .expect("terminal group ensured"),
-            None => &self.bottom_panel.fallback_terminal_sessions,
-        };
-        group.active_view().expect("active terminal ensured")
     }
 
     pub fn restart_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = self.active_terminal_view(cx);
-        view.update(cx, |view, cx| view.restart(cx));
-        window.focus(&view.read(cx).focus_handle(cx), cx);
+        let (scope, dir) = self.active_terminal_scope(cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.restart_active(scope, dir, window, cx);
+        }
     }
 
     pub fn clear_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = self.active_terminal_view(cx);
-        view.update(cx, |view, cx| view.clear(cx));
-        window.focus(&view.read(cx).focus_handle(cx), cx);
+        let (scope, dir) = self.active_terminal_scope(cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.clear_active(scope, dir, window, cx);
+        }
     }
 
     pub fn active_terminal_tabs(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> (Vec<ui::TerminalTabItem>, usize, Entity<ui::TerminalView>) {
-        self.ensure_active_terminal_group(cx);
-        let (scope, _) = self.active_terminal_scope(cx);
-        let group = match scope {
-            Some(key) => self
-                .bottom_panel
-                .terminal_sessions
-                .get(&key)
-                .expect("terminal group ensured"),
-            None => &self.bottom_panel.fallback_terminal_sessions,
-        };
-        let items = group
-            .instances
-            .iter()
-            .map(|instance| ui::TerminalTabItem {
-                id: instance.id,
-                title: instance.view.read(cx).display_title().to_owned(),
-            })
-            .collect();
-        let active_index = group
-            .active_index
-            .min(group.instances.len().saturating_sub(1));
-        let view = group.active_view().expect("active terminal ensured");
-        (items, active_index, view)
+    ) -> (Vec<ui::TerminalTabItem>, usize, Option<AnyElement>) {
+        let (scope, dir) = self.active_terminal_scope(cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            let (tabs, active_index, view) = svc.active_tabs_and_view(scope, dir, cx);
+            (tabs, active_index, Some(view))
+        } else {
+            (Vec::new(), 0, None)
+        }
     }
 
     pub fn add_terminal_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_active_terminal_group(cx);
         let (scope, dir) = self.active_terminal_scope(cx);
-        let instance = self.spawn_terminal_instance(dir, cx);
-        let view = instance.view.clone();
-        let group = match scope {
-            Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
-            None => &mut self.bottom_panel.fallback_terminal_sessions,
-        };
-        group.instances.push(instance);
-        let active_index = group.instances.len() - 1;
-        group.active_index = active_index;
-        self.bottom_panel
-            .terminal_tabs_scroll
-            .scroll_to_item(active_index);
-        window.focus(&view.read(cx).focus_handle(cx), cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            let active_index = svc.add_session(scope, dir, window, cx);
+            self.bottom_panel
+                .terminal_tabs_scroll
+                .scroll_to_item(active_index);
+        }
         self.sync_terminal_visibility(cx);
         cx.notify();
     }
@@ -267,23 +169,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let (scope, _) = self.active_terminal_scope(cx);
-        let view = {
-            let group = match scope {
-                Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
-                None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
-            };
-            let Some(group) = group else {
-                return;
-            };
-            if index >= group.instances.len() {
-                return;
-            }
-            group.active_index = index;
-            group.active_view()
-        };
-        self.bottom_panel.terminal_tabs_scroll.scroll_to_item(index);
-        if let Some(view) = view {
-            window.focus(&view.read(cx).focus_handle(cx), cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.select_session(scope, index, window, cx);
+            self.bottom_panel.terminal_tabs_scroll.scroll_to_item(index);
         }
         self.sync_terminal_visibility(cx);
         cx.notify();
@@ -296,27 +184,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let (scope, _) = self.active_terminal_scope(cx);
-        let view = {
-            let group = match scope {
-                Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
-                None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
-            };
-            let Some(group) = group else {
-                return;
-            };
-            if group.instances.len() <= 1 || index >= group.instances.len() {
-                return;
-            }
-            group.instances.remove(index);
-            if group.active_index >= group.instances.len() {
-                group.active_index = group.instances.len() - 1;
-            } else if index < group.active_index {
-                group.active_index = group.active_index.saturating_sub(1);
-            }
-            group.active_view()
-        };
-        if let Some(view) = view {
-            window.focus(&view.read(cx).focus_handle(cx), cx);
+        if let Some(svc) = self.terminal_runtime(cx) {
+            svc.close_session(scope, index, window, cx);
         }
         self.sync_terminal_visibility(cx);
         cx.notify();
@@ -432,55 +301,21 @@ impl AppShell {
         self.bottom_panel.terminal_tab_drag_cursor_x = None;
         self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
         let (scope, _) = self.active_terminal_scope(cx);
-        let group = match scope {
-            Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
-            None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
-        };
-        let Some(group) = group else {
-            return;
-        };
-        let (Some(from), Some(target_idx)) = (
-            group
-                .instances
-                .iter()
-                .position(|inst| inst.id == dragged_id),
-            group.instances.iter().position(|inst| inst.id == target_id),
-        ) else {
-            return;
-        };
-        if from == target_idx {
+        if let Some(svc) = self.terminal_runtime(cx)
+            && svc.reorder_session(
+                scope.clone(),
+                dragged_id,
+                target_id,
+                Self::to_log_panel_drag_side(side),
+                cx,
+            )
+        {
+            let active_index = svc.active_index(scope.as_ref());
+            self.bottom_panel
+                .terminal_tabs_scroll
+                .scroll_to_item(active_index);
             cx.notify();
-            return;
         }
-        let desired_slot = match side {
-            DragInsertSide::Before => target_idx,
-            DragInsertSide::After => target_idx + 1,
-        };
-        let to = if from < desired_slot {
-            desired_slot - 1
-        } else {
-            desired_slot
-        };
-        if from == to || to >= group.instances.len() {
-            cx.notify();
-            return;
-        }
-        let moved = group.instances.remove(from);
-        group.instances.insert(to, moved);
-        let active = group.active_index;
-        group.active_index = if active == from {
-            to
-        } else if from < to && active > from && active <= to {
-            active - 1
-        } else if from > to && active >= to && active < from {
-            active + 1
-        } else {
-            active
-        };
-        self.bottom_panel
-            .terminal_tabs_scroll
-            .scroll_to_item(group.active_index);
-        cx.notify();
     }
 
     pub fn ensure_inspector_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {

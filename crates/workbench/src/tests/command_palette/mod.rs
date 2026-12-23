@@ -1,5 +1,7 @@
+mod dialog_focus;
 mod filtering_and_shortcuts;
 mod plugins_and_submodules;
+mod remote_recent_repos;
 
 use super::*;
 
@@ -9,8 +11,8 @@ use crate::settings::{PullAction, ThemePreference};
 
 use crate::ui::{
     CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp,
-    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteSubmodule,
-    CommandPaletteWorktree, PaletteQueryMode,
+    CommandPaletteRecentRepository, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteSubmodule, CommandPaletteWorktree, PaletteQueryMode,
 };
 
 use gpui_kit::component::IndexPath;
@@ -21,6 +23,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
     CommandPaletteSnapshot {
         repo: Some(CommandPaletteRepoSnapshot {
             tab_id: 1,
+            origin: githunk_core::RepoOrigin::Local,
             busy: false,
             current_branch: "main".into(),
             branches: vec!["main".into(), "feat/palette".into()],
@@ -86,7 +89,13 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         bottom_panel_tab: BottomPanelTab::RepoLog,
         terminal_session_count: 0,
         diff_mode: DiffMode::Split,
-        recent_repositories: vec![PathBuf::from("/tmp/repo")],
+        recent_repositories: vec![CommandPaletteRecentRepository {
+            origin: githunk_core::RepoOrigin::Local,
+            path: PathBuf::from("/tmp/repo"),
+            display_name: None,
+            display_path: None,
+            icon_path: None,
+        }],
         recent_workspace_groups: Vec::new(),
         current_theme: ThemePreference::Dark,
         mru_keys: vec!["git.push".into(), "terminal.open".into()],

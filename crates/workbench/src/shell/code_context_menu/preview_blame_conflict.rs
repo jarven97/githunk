@@ -299,13 +299,10 @@ impl AppShell {
             diff_selection_range_label: Some(range_label.clone()),
             diff_selection_available: true,
             diff_is_conflict: false,
-            allow_append_snippet: false,
             active_diff_target,
         };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
-        let can_review = plugin_items.iter().any(|item| {
-            item.id == <githunk_plugin_review_api::ReviewAddCommentCommand as crate::plugin::CommandMarker>::ID
-        });
+        let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
 
         Some(BlameContextMenuSnapshot {
             path: path.clone(),
@@ -492,11 +489,23 @@ impl AppShell {
             diff_is_conflict: true,
             ..Default::default()
         };
+        let selected_text = self.file_tree_diff.conflict_current_scroll.selected_text();
+        let use_selection = !selected_text.is_empty()
+            && self
+                .file_tree_diff
+                .conflict_current_scroll
+                .selection_contains_line(target.side, target.line_no);
+        let copy_text = if use_selection {
+            selected_text
+        } else {
+            target.line_text
+        };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
         Some(ConflictContextMenuSnapshot {
             path: path.clone(),
             line_no: target.line_no,
-            line_text: target.line_text,
+            copy_text,
+            copy_is_selection: use_selection,
             line_ref: format_line_reference(&path, target.line_no, target.line_no),
             hunk_index: target.hunk_index,
             busy,
@@ -507,7 +516,7 @@ impl AppShell {
 
     pub fn populate_conflict_context_menu(
         app_weak: gpui_kit::WeakEntity<Self>,
-        diff_state: gpui_kit::Entity<githunk_ui::ui::native_diff::NativeDiffState>,
+        diff_state: gpui_kit::Entity<githunk_diff::NativeDiffState>,
         mut menu: PopupMenu,
         snap: &ConflictContextMenuSnapshot,
         window: &mut Window,
@@ -546,14 +555,15 @@ impl AppShell {
         }
 
         {
-            let text = snap.line_text.clone();
-            menu = menu.item(
-                PopupMenuItem::new(crate::t!("code_menu.copy_line").to_string()).on_click(
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
-                    },
-                ),
-            );
+            let text = snap.copy_text.clone();
+            let label = if snap.copy_is_selection {
+                crate::t!("code_menu.copy").to_string()
+            } else {
+                crate::t!("code_menu.copy_line").to_string()
+            };
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+            }));
         }
         {
             let line_ref = snap.line_ref.clone();

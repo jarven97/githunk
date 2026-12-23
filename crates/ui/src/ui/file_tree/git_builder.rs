@@ -6,20 +6,12 @@ use std::path::{Path, PathBuf};
 
 use githunk_core::{FileChange, SearchOptions};
 use githunk_file_tree::{
-    FileEntry, FileTreeSearchOptions, FileTreeView, PreparedRepoTree, build_file_entry_items,
-    build_path_tree_items, build_tree_items_for_paths, file_expansion_ids, normalize_tree_path_id,
-    paths_all_expanded, prepare_path_tree,
+    FileEntry, FileTreeView, PreparedRepoTree, build_file_entry_items, build_path_tree_items,
+    build_tree_items_for_paths, file_expansion_ids, normalize_tree_path_id, paths_all_expanded,
+    prepare_path_tree,
 };
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
-
-fn to_tree_search_options(options: SearchOptions) -> FileTreeSearchOptions {
-    FileTreeSearchOptions {
-        case_sensitive: options.case_sensitive,
-        whole_word: options.whole_word,
-        regex: options.regex,
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeSection {
@@ -208,13 +200,7 @@ pub fn prepare_repo_file_tree_with_options(
     search_query: &str,
     options: SearchOptions,
 ) -> Result<PreparedRepoTree, String> {
-    prepare_path_tree(
-        paths,
-        expanded,
-        view,
-        search_query,
-        to_tree_search_options(options),
-    )
+    prepare_path_tree(paths, expanded, view, search_query, options)
 }
 
 pub fn build_repo_file_items_with_options(
@@ -224,13 +210,7 @@ pub fn build_repo_file_items_with_options(
     search_query: &str,
     options: SearchOptions,
 ) -> Result<Vec<TreeItem>, String> {
-    build_path_tree_items(
-        paths,
-        expanded,
-        view,
-        search_query,
-        to_tree_search_options(options),
-    )
+    build_path_tree_items(paths, expanded, view, search_query, options)
 }
 
 pub fn build_change_items(

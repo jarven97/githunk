@@ -79,9 +79,10 @@ impl AppShell {
                     })
                     .when(is_activity_tab, |left| {
                         let collapsed = self
-                            .activity_view
-                            .as_ref()
-                            .map(|view| view.read(cx).is_sidebar_collapsed())
+                            .plugins
+                            .services()
+                            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                            .and_then(|svc| svc.is_sidebar_collapsed(cx))
                             .unwrap_or(self.settings_form.settings.activity.sidebar_collapsed);
                         let label = if collapsed {
                             t!("sidebar.expand").to_string()
@@ -107,11 +108,15 @@ impl AppShell {
                                     .tooltip(label.clone())
                                     .accessibility_label(label)
                                     .on_click(cx.listener(|app, _, window, cx| {
-                                        let view = app.ensure_activity_view(window, cx);
-                                        let collapsed = view.read(cx).is_sidebar_collapsed();
-                                        view.update(cx, |view, cx| {
-                                            view.set_sidebar_collapsed(!collapsed, window, cx);
-                                        });
+                                        if let Some(svc) = app.ensure_activity_configured(cx) {
+                                            let collapsed = svc.is_sidebar_collapsed(cx).unwrap_or(
+                                                app.settings_form
+                                                    .settings
+                                                    .activity
+                                                    .sidebar_collapsed,
+                                            );
+                                            svc.set_sidebar_collapsed(!collapsed, window, cx);
+                                        }
                                         cx.notify();
                                     })),
                             )

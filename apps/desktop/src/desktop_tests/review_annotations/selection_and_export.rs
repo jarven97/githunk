@@ -34,7 +34,7 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             cx.update(|window, cx| window.render_frame(cx));
 
             let expected_range =
-                gpui_diff::DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 4);
+                githunk_plugin_api::DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 4);
             with_app(cx, |cx| {
                 let app = app.read(cx);
                 let state_text = app
@@ -80,18 +80,18 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                 assert_eq!(saved.end_line, Some(4));
             });
 
-            // Open unified popover from L3 marker -> header displays full L2–L4 target range.
-            let marker3 = cx
-                .debug_bounds("review-gutter-marker-mod-3")
-                .expect("marker on L3");
-            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
+            // Open View popover from bottom-line anchor bubble L4 -> header displays full L2–L4 target range.
+            let marker4 = cx
+                .debug_bounds("review-gutter-marker-mod-4")
+                .expect("marker on L4");
+            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());
-            assert!(cx.debug_bounds("review-popover-compose-target").is_some());
-            assert!(cx.debug_bounds("review-popover-input").is_some());
+            assert!(cx.debug_bounds("review-popover-header-range").is_some());
+            assert!(cx.debug_bounds("review-popover-input").is_none());
             with_app(cx, |cx| {
-                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 4);
                 let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 let ann: Vec<_> = comments
                     .iter()
@@ -100,7 +100,6 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                             &c.id,
                             c.start_line.unwrap() as usize,
                             c.end_line.unwrap() as usize,
-                            c.severity,
                             c.resolved,
                         )
                     })
@@ -316,8 +315,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             let md_slot_bg = md_slot.clone();
             let repo_work_dir = repo.path.clone();
             cx.spawn(move |_| async move {
-                let excerpts = githunk_workbench::shell::tabs::extract_review_excerpts_async(
-                    &bundle,
+                let excerpts = githunk_plugin_review_api::extract_review_excerpts_async(
+                    bundle.as_ref(),
                     Some(&repo_work_dir),
                     &record.target,
                     &record.comments,
@@ -372,121 +371,6 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                     updated.verdict,
                     githunk_plugin_review_api::ReviewVerdict::ChangesRequested
                 );
-            });
-        },
-    );
-}
-
-#[test]
-fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
-    with_test_context(
-        "review_comment_supports_appending_and_removing_multiple_code_snippets",
-        |cx| {
-            let repo = review_commit_repo();
-            let oid = repo.history.head.expect("head oid");
-            let (app, cx) = mount_repo_with_root(cx, &repo);
-            cx.update(|window, cx| window.render_frame(cx));
-
-            app.update(cx, |app, cx| {
-                app.select_commit(oid, cx);
-                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-
-            // 1. Create an initial comment on L1..=L2.
-            cx.update(|window, cx| {
-                let svc = review_runtime(&app, cx);
-                svc.begin_comment(
-                    "src/app.rs".to_owned(),
-                    Some("modified".to_owned()),
-                    Some(1),
-                    Some(2),
-                    window,
-                    cx,
-                );
-                svc.comment_input_entity(cx)
-                    .expect("comment input")
-                    .update(cx, |input, cx| {
-                        input.set_value("Merge two related blocks", window, cx);
-                    });
-                svc.save_active_comment(window, cx);
-            });
-            cx.run_until_parked();
-
-            // 2. Append a second code block L4..=L5 to the saved comment via the plugin action.
-            let anchor2 = githunk_workbench::plugin::DiffAnchor {
-                file_path: "src/app.rs".to_owned(),
-                side: githunk_plugin_api::DiffSide::Modified,
-                start_line: 4,
-                end_line: 5,
-            };
-            cx.update(|window, cx| {
-                use githunk_workbench::plugin::CommandMarker as _;
-                let menu_snap = app
-                    .update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
-                    .expect("diff context menu snapshot");
-                assert!(
-                    menu_snap.can_append_review_snippet,
-                    "context menu should offer appending to an existing comment"
-                );
-                let handled = app.update(cx, |app, cx| {
-                    app.dispatch_plugin_diff_selection_action(
-                        githunk_plugin_review_api::ReviewAppendCommentCommand::ID,
-                        &anchor2,
-                        None,
-                        window,
-                        cx,
-                    )
-                });
-                assert!(handled, "review plugin should handle append snippet action");
-            });
-            cx.run_until_parked();
-
-            cx.update(|window, cx| {
-                let svc = review_runtime(&app, cx);
-                let comments = svc.active_draft_comments(cx);
-                assert_eq!(comments.len(), 1);
-                let comment = &comments[0];
-                assert_eq!(comment.snippet_count(), 2);
-                assert_eq!(comment.extra_snippets.len(), 1);
-                assert_eq!(comment.extra_snippets[0].start_line, Some(4));
-                assert_eq!(comment.extra_snippets[0].end_line, Some(5));
-                assert!(comment.covers_line("src/app.rs", "modified", 1));
-                assert!(comment.covers_line("src/app.rs", "modified", 4));
-
-                let layer = svc.build_diff_overlay(window, cx).expect("review diff overlay");
-                let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
-                assert_eq!(
-                    lines,
-                    vec![1, 2, 4, 5],
-                    "both primary (L1..=L2) and extra (L4..=L5) snippets must project gutter markers"
-                );
-                assert_eq!(
-                    svc.active_popover(cx).map(|p| p.mode),
-                    Some(githunk_plugin_review_api::DiffPopoverMode::Compose),
-                    "composer stays open editing the comment after appending"
-                );
-            });
-
-            // 3. Remove the extra snippet button via the rendered popover UI and verify only the primary snippet remains.
-            cx.update(|window, cx| window.render_frame(cx));
-            let remove_btn = cx
-                .debug_bounds("review-popover-snippet-remove-0")
-                .expect("remove extra snippet button");
-            cx.simulate_click(remove_btn.center(), gpui_kit::Modifiers::default());
-            cx.run_until_parked();
-
-            cx.update(|window, cx| {
-                let svc = review_runtime(&app, cx);
-                let comments = svc.active_draft_comments(cx);
-                assert_eq!(comments[0].snippet_count(), 1);
-                svc.close_popover(cx);
-                let layer = svc
-                    .build_diff_overlay(window, cx)
-                    .expect("review diff overlay");
-                let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
-                assert_eq!(lines, vec![1, 2]);
             });
         },
     );

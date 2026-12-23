@@ -207,21 +207,19 @@ pub fn filter_user_repositories<'a>(
     repos: &'a [ForgeRepositorySummary],
     raw_query: &str,
 ) -> Vec<&'a ForgeRepositorySummary> {
-    let query = raw_query.trim().to_ascii_lowercase();
-    if query.is_empty() {
+    let Some(parsed) = githunk_util::ParsedSubstringQuery::new(raw_query) else {
         return repos.iter().collect();
-    }
+    };
     repos
         .iter()
         .filter(|item| {
-            let full = item.repo.full_name().to_ascii_lowercase();
-            let web = item.web_url.to_ascii_lowercase();
-            let desc = item
-                .description
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            full.contains(&query) || web.contains(&query) || desc.contains(&query)
+            let full = item.repo.full_name();
+            let desc = item.description.as_deref();
+            parsed.matches_across(|tok| {
+                tok.matches(&full)
+                    || tok.matches(&item.web_url)
+                    || desc.is_some_and(|d| tok.matches(d))
+            })
         })
         .collect()
 }

@@ -26,9 +26,8 @@ use githunk_plugin_api::{
     ShellNavigator, WorkbenchDiffHost,
 };
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, AsyncReviewStore, ReviewCategory, ReviewCodeSnippet, ReviewComment,
-    ReviewCommentFilter, ReviewDraft, ReviewSeverity, ReviewTarget, ReviewVerdict,
-    draft_key_for_commit, draft_key_for_range,
+    ActiveDiffPopover, AsyncReviewStore, ReviewComment, ReviewCommentFilter, ReviewDraft,
+    ReviewTarget, ReviewVerdict, draft_key_for_commit, draft_key_for_range,
 };
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
@@ -73,10 +72,8 @@ pub struct BranchReviewContext {
 pub struct ReviewPanelState {
     pub verdict: ReviewVerdict,
     pub summary_input: Entity<TextareaState>,
-    pub blockers: usize,
-    pub majors: usize,
-    pub suggestions: usize,
-    pub notes: usize,
+    pub total_comments: usize,
+    pub unresolved_comments: usize,
     pub can_advance_bookmark: bool,
     pub bookmark_advance: bool,
     pub bookmark_label: Option<String>,
@@ -98,7 +95,6 @@ pub struct ReviewController {
     pub(crate) diff_host: Option<Rc<dyn WorkbenchDiffHost>>,
     pub(crate) settings: PluginSettingsScope,
     pub(crate) nav: Option<Rc<dyn ShellNavigator>>,
-    pub(crate) can_append_flag: Rc<std::cell::Cell<bool>>,
     pub(crate) drafts: HashMap<String, ReviewDraft>,
     pub(crate) summary_input: Option<Entity<TextareaState>>,
     pub(crate) comment_input: Option<Entity<TextareaState>>,
@@ -106,14 +102,10 @@ pub struct ReviewController {
     pub(crate) comment_subscription: Option<Subscription>,
     pub(crate) active_summary_key: Option<String>,
     pub(crate) pending: Option<CommentSelection>,
-    pub(crate) pending_extra_snippets: Vec<ReviewCodeSnippet>,
-    pub(crate) appending_snippet_target: Option<String>,
     pub(crate) active_popover: Option<ActiveDiffPopover>,
     pub(crate) pending_clear_comment_input: bool,
     pub(crate) pending_set_comment_input: Option<String>,
     pub(crate) pending_jump_popover: Option<ActiveDiffPopover>,
-    pub(crate) pending_severity: ReviewSeverity,
-    pub(crate) pending_category: ReviewCategory,
     pub(crate) editing_comment_id: Option<String>,
     pub(crate) editing_record_id: Option<String>,
     pub(crate) editing_record_created_at: Option<i64>,
@@ -124,6 +116,11 @@ pub struct ReviewController {
     pub(crate) panel_collapsed: bool,
     pub(crate) saving_review: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
+    pub(crate) pending_restore: Option<(
+        u64,
+        githunk_plugin_review_api::ReviewRecord,
+        Option<PathBuf>,
+    )>,
 }
 
 pub fn format_review_repo_breadcrumb(root_name: &str, submodule_path: Option<&str>) -> String {
@@ -174,7 +171,6 @@ impl ReviewController {
         diff_host: Option<Rc<dyn WorkbenchDiffHost>>,
         settings: PluginSettingsScope,
         nav: Option<Rc<dyn ShellNavigator>>,
-        can_append_flag: Rc<std::cell::Cell<bool>>,
     ) -> Self {
         let annotations_visible = settings
             .get(SETTING_SHOW_GUTTER_ANNOTATIONS)
@@ -189,7 +185,6 @@ impl ReviewController {
             diff_host,
             settings,
             nav,
-            can_append_flag,
             drafts: HashMap::new(),
             summary_input: None,
             comment_input: None,
@@ -197,14 +192,10 @@ impl ReviewController {
             comment_subscription: None,
             active_summary_key: None,
             pending: None,
-            pending_extra_snippets: Vec::new(),
-            appending_snippet_target: None,
             active_popover: None,
             pending_clear_comment_input: false,
             pending_set_comment_input: None,
             pending_jump_popover: None,
-            pending_severity: ReviewSeverity::Suggestion,
-            pending_category: ReviewCategory::General,
             editing_comment_id: None,
             editing_record_id: None,
             editing_record_created_at: None,
@@ -215,15 +206,37 @@ impl ReviewController {
             panel_collapsed: false,
             saving_review: false,
             branch_context: None,
+            pending_restore: None,
         }
     }
 
-    pub(crate) fn sync_can_append_flag(&self, cx: &App) {
-        self.can_append_flag.set(self.can_append_snippet(cx));
+    pub fn schedule_or_restore_record(
+        &mut self,
+        tab_id: u64,
+        has_history: bool,
+        record: githunk_plugin_review_api::ReviewRecord,
+        first_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if has_history {
+            self.restore_record(&record, first_path, cx);
+        } else {
+            self.pending_restore = Some((tab_id, record, first_path));
+        }
+    }
+
+    pub fn on_repo_history_loaded(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if self
+            .pending_restore
+            .as_ref()
+            .is_some_and(|(pending_tab_id, _, _)| *pending_tab_id == tab_id)
+            && let Some((_, record, first_path)) = self.pending_restore.take()
+        {
+            self.restore_record(&record, first_path, cx);
+        }
     }
 
     pub(crate) fn notify_all(&self, cx: &mut Context<Self>) {
-        self.sync_can_append_flag(cx);
         cx.notify();
         if let Some(host) = self.diff_host.as_ref() {
             host.notify_shell(cx);
@@ -321,8 +334,6 @@ impl ReviewController {
     pub fn clear_overlays(&mut self, cx: &mut Context<Self>) {
         self.active_popover = None;
         self.pending = None;
-        self.pending_extra_snippets.clear();
-        self.appending_snippet_target = None;
         self.editing_comment_id = None;
         self.finish_popover_open = false;
         self.pending_jump_popover = None;
@@ -360,19 +371,6 @@ impl ReviewController {
             }
             _ => {}
         }
-    }
-
-    pub fn can_append_snippet(&self, cx: &App) -> bool {
-        let Some(context) = self.review_context(cx) else {
-            return false;
-        };
-        self.appending_snippet_target.is_some()
-            || self.pending.is_some()
-            || self.editing_comment_id.is_some()
-            || self
-                .drafts
-                .get(&context.key)
-                .is_some_and(|d| !d.comments.is_empty())
     }
 
     pub fn check_close_guard(&self, scope: &CloseGuardScope, cx: &App) -> Vec<CloseBlocker> {
@@ -454,9 +452,9 @@ impl ReviewController {
         let context = self.review_context(cx)?;
         let summary_input = self.summary_input.clone()?;
         let draft = self.drafts.get(&context.key);
-        let (blockers, majors, suggestions, notes) = match draft {
-            Some(draft) => count_issues(&draft.comments),
-            None => (0, 0, 0, 0),
+        let (total_comments, unresolved_comments) = match draft {
+            Some(draft) => count_comments(&draft.comments),
+            None => (0, 0),
         };
         let (can_advance_bookmark, bookmark_label) = self.bookmark_info(&context);
         let context_label = context
@@ -497,10 +495,8 @@ impl ReviewController {
                 .and_then(|draft| draft.verdict)
                 .unwrap_or_else(|| smart_default_verdict(&comments)),
             summary_input,
-            blockers,
-            majors,
-            suggestions,
-            notes,
+            total_comments,
+            unresolved_comments,
             can_advance_bookmark,
             bookmark_advance: self.bookmark_advance,
             bookmark_label,
@@ -648,32 +644,6 @@ impl ReviewController {
         let draft = self.ensure_draft(&context);
         draft.verdict = Some(verdict);
         draft.updated_at = now_ts();
-        self.notify_all(cx);
-    }
-
-    pub fn set_pending_severity(&mut self, severity: ReviewSeverity, cx: &mut Context<Self>) {
-        self.pending_severity = severity;
-        if let Some(edit_id) = self.editing_comment_id.clone()
-            && let Some(context) = self.review_context(cx)
-            && let Some(draft) = self.drafts.get_mut(&context.key)
-            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id)
-        {
-            comment.severity = severity;
-            draft.updated_at = now_ts();
-        }
-        self.notify_all(cx);
-    }
-
-    pub fn set_pending_category(&mut self, category: ReviewCategory, cx: &mut Context<Self>) {
-        self.pending_category = category;
-        if let Some(edit_id) = self.editing_comment_id.clone()
-            && let Some(context) = self.review_context(cx)
-            && let Some(draft) = self.drafts.get_mut(&context.key)
-            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id)
-        {
-            comment.category = category;
-            draft.updated_at = now_ts();
-        }
         self.notify_all(cx);
     }
 

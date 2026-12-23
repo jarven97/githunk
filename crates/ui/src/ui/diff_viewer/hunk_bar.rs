@@ -1,16 +1,66 @@
+use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::ui::native_diff::NativeDiffState as DiffState;
-use gpui_diff::{DiffLinePosition, DiffLineRange, DiffSide};
+use githunk_diff::{DiffLinePosition, DiffLineRange, DiffSide, NativeDiffState as DiffState};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, div};
 
-use super::overview::cached_parsed_single_file_patch;
 use super::types::{DiffPatchCallback, DiffSelectHunkCallback};
+
+struct CachedParsedPatch {
+    ptr: usize,
+    len: usize,
+    sample_hash: u64,
+    parsed: Option<Arc<githunk_core::ParsedPatch>>,
+}
+
+thread_local! {
+    static PARSED_PATCH_CACHE: RefCell<Option<CachedParsedPatch>> = const { RefCell::new(None) };
+}
+
+fn patch_sample_hash(patch: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let bytes = patch.as_bytes();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn cached_parsed_single_file_patch(
+    patch: &str,
+) -> Option<Arc<githunk_core::ParsedPatch>> {
+    let ptr = patch.as_ptr() as usize;
+    let len = patch.len();
+    let sample_hash = patch_sample_hash(patch);
+    PARSED_PATCH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.ptr == ptr
+            && entry.len == len
+            && entry.sample_hash == sample_hash
+        {
+            return entry.parsed.clone();
+        }
+        let parsed = githunk_core::parse_single_file_patch(patch).map(Arc::new);
+        *cache = Some(CachedParsedPatch {
+            ptr,
+            len,
+            sample_hash,
+            parsed: parsed.clone(),
+        });
+        parsed
+    })
+}
+
+pub(super) fn clear_parsed_patch_cache() {
+    PARSED_PATCH_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_hunk_action_bar(

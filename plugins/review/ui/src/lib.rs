@@ -25,19 +25,19 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardScope,
-    CodeMenuContext, CodeViewExtension, CommandMarker, CommandProvider, CommandSpec, DiffAnchor,
-    DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError,
-    PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec,
-    SettingFieldKind, SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
-    ShellNavigatorKey, UiItemContribution, UiSlot, ViewContribution, ViewSlot,
-    WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, ActivityReportRendererService,
+    ActivityReportRendererServiceKey, CloseBlocker, CloseGuard, CloseGuardScope, CodeMenuContext,
+    CodeViewExtension, CommandMarker, CommandProvider, CommandSpec, DiffAnchor, DiffOverlayLayer,
+    InspectorRuntimeService, InspectorRuntimeServiceKey, KeybindingContext, LocalizedText,
+    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
+    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
-    REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewAppendCommentCommand,
-    ReviewClearBookmarkCommand, ReviewExportMultiRepoCommand, ReviewInspectorRendererKey,
-    ReviewMonthlyReportRendererKey, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand,
+    REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewClearBookmarkCommand,
+    ReviewExportMultiRepoCommand, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand,
     ReviewStartBranchIncrementalCommand, ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
 };
 use gpui_kit::assets::IconName;
@@ -58,6 +58,7 @@ pub use githunk_plugin_review_api::{
 
 pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale);
+    githunk_comment_ui::set_locale(locale);
 }
 
 fn localized(key: &str) -> LocalizedText {
@@ -75,7 +76,6 @@ fn localized(key: &str) -> LocalizedText {
 pub struct ReviewPlugin {
     store: Rc<dyn AsyncReviewStore>,
     active: Cell<bool>,
-    can_append_flag: Rc<Cell<bool>>,
     controller: RefCell<Option<Entity<ReviewController>>>,
     monthly_report_renderer: Rc<monthly_report::PluginMonthlyReportRenderer>,
 }
@@ -85,7 +85,6 @@ impl ReviewPlugin {
         Self {
             store,
             active: Cell::new(false),
-            can_append_flag: Rc::new(Cell::new(false)),
             controller: RefCell::new(None),
             monthly_report_renderer: Rc::new(monthly_report::PluginMonthlyReportRenderer::default()),
         }
@@ -248,7 +247,6 @@ impl CloseGuard for ReviewCloseGuard {
 
 struct ReviewCodeViewExtension {
     controller: Entity<ReviewController>,
-    can_append_flag: Rc<Cell<bool>>,
 }
 
 impl CodeViewExtension for ReviewCodeViewExtension {
@@ -298,25 +296,14 @@ impl CodeViewExtension for ReviewCodeViewExtension {
             Some(range) => rust_i18n::t!("menu.add_comment_range", range = range).into_owned(),
             None => rust_i18n::t!("menu.add_comment").into_owned(),
         };
-        let mut items = vec![UiItemContribution::new(
-            ReviewAddCommentCommand::ID,
-            add_label,
-            IconName::MessageSquare,
-        )];
-        if menu.allow_append_snippet && self.can_append_flag.get() {
-            let append_label = match range_label {
-                Some(range) => {
-                    rust_i18n::t!("menu.append_comment_range", range = range).into_owned()
-                }
-                None => rust_i18n::t!("menu.append_comment").into_owned(),
-            };
-            items.push(UiItemContribution::new(
-                ReviewAppendCommentCommand::ID,
-                append_label,
-                IconName::Plus,
-            ));
-        }
-        items
+        vec![
+            UiItemContribution::new(
+                ReviewAddCommentCommand::ID,
+                add_label,
+                IconName::MessageSquare,
+            )
+            .with_primary_in_code_menu(true),
+        ]
     }
 
     fn on_diff_selection_action(
@@ -332,12 +319,6 @@ impl CodeViewExtension for ReviewCodeViewExtension {
             ReviewAddCommentCommand::ID => {
                 self.controller.update(cx, |ctrl, cx| {
                     ctrl.begin_comment_for_anchor(anchor, window, cx)
-                });
-                true
-            }
-            ReviewAppendCommentCommand::ID => {
-                self.controller.update(cx, |ctrl, cx| {
-                    ctrl.append_snippet_for_anchor(anchor, window, cx)
                 });
                 true
             }
@@ -383,28 +364,27 @@ impl WorkbenchPlugin for ReviewPlugin {
             .map(|shared| Rc::clone(&shared.0));
         let settings = registrar.settings();
         let store = Rc::clone(&self.store);
-        let can_append_flag = Rc::clone(&self.can_append_flag);
-        let ctrl = cx.new(|_| {
-            ReviewController::new(store, diff_host, settings, nav, Rc::clone(&can_append_flag))
-        });
+        let ctrl = cx.new(|_| ReviewController::new(store, diff_host, settings.clone(), nav));
         *self.controller.borrow_mut() = Some(ctrl.clone());
         registrar.register_close_guard(Rc::new(ReviewCloseGuard(ctrl.clone())));
         registrar.register_code_view_extension(Rc::new(ReviewCodeViewExtension {
             controller: ctrl.clone(),
-            can_append_flag,
         }));
 
+        let runtime_service = Rc::new(controller::PluginReviewRuntimeService::new(ctrl.clone()));
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
-        registrar.provide_service::<ReviewRuntimeServiceKey>(Rc::new(
-            controller::PluginReviewRuntimeService::new(ctrl.clone()),
-        ));
-        registrar.provide_service::<ReviewInspectorRendererKey>(Rc::new(
-            inspector::PluginReviewInspectorRenderer,
-        ));
-        registrar.provide_service::<ReviewMonthlyReportRendererKey>(Rc::clone(
+        registrar
+            .provide_service::<ReviewRuntimeServiceKey>(Rc::clone(&runtime_service)
+                as Rc<dyn githunk_plugin_review_api::ReviewRuntimeService>);
+        registrar.provide_service::<InspectorRuntimeServiceKey>(
+            runtime_service as Rc<dyn InspectorRuntimeService>,
+        );
+        self.monthly_report_renderer
+            .configure(Rc::clone(&self.store), settings, ctrl.clone());
+        registrar.provide_service::<ActivityReportRendererServiceKey>(Rc::clone(
             &self.monthly_report_renderer,
         )
-            as Rc<dyn githunk_plugin_review_api::ReviewMonthlyReportRenderer>);
+            as Rc<dyn ActivityReportRendererService>);
         registrar.register_view(
             ViewContribution::new(
                 REVIEW_INSPECTOR_VIEW_ID,
@@ -449,7 +429,6 @@ impl WorkbenchPlugin for ReviewPlugin {
 
     fn on_deactivate(&self, cx: &mut App) {
         self.active.set(false);
-        self.can_append_flag.set(false);
         self.monthly_report_renderer.reset();
         if let Some(ctrl) = self.controller.borrow_mut().take() {
             ctrl.update(cx, |ctrl, cx| ctrl.clear_overlays(cx));
@@ -651,8 +630,8 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<ReviewInspectorRendererKey>());
-        assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert!(host.services().has::<InspectorRuntimeServiceKey>());
+        assert!(host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
                 .get::<CloseGuardServiceKey>()
@@ -722,8 +701,8 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Disabled));
         assert!(!host.services().has::<ReviewStoreServiceKey>());
         assert!(!host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(!host.services().has::<ReviewInspectorRendererKey>());
-        assert!(!host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert!(!host.services().has::<InspectorRuntimeServiceKey>());
+        assert!(!host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
                 .get::<CloseGuardServiceKey>()
@@ -748,8 +727,8 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<ReviewInspectorRendererKey>());
-        assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
+        assert!(host.services().has::<InspectorRuntimeServiceKey>());
+        assert!(host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
                 .get::<CloseGuardServiceKey>()

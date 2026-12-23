@@ -2,26 +2,28 @@ use super::*;
 
 impl AppShell {
     pub fn clear_file_preview_editor(&mut self) {
+        if self.search_inputs.editor_search_target == EditorSearchTarget::FilePreview {
+            self.search_inputs.editor_search_open = false;
+            self.search_inputs.editor_search_target = EditorSearchTarget::None;
+        }
         self.file_tree_diff.file_preview_editor = None;
         self.file_tree_diff.file_preview_editor_key = None;
-        *self
-            .file_tree_diff
-            .file_preview_editor_language
-            .borrow_mut() = "plain".to_owned();
     }
 
     pub fn clear_conflict_editor_state(&mut self) {
+        if self.search_inputs.editor_search_target == EditorSearchTarget::ConflictResult {
+            self.search_inputs.editor_search_open = false;
+            self.search_inputs.editor_search_target = EditorSearchTarget::None;
+        }
         self.file_tree_diff.conflict_model_key = None;
         self.file_tree_diff.conflict_model = None;
         self.file_tree_diff.conflict_result_textarea = None;
         self.file_tree_diff._conflict_result_subscription = None;
-        self.file_tree_diff.conflict_diagnostics_task = None;
         self.file_tree_diff.conflict_result_last_synced.clear();
         self.file_tree_diff
             .conflict_result_last_synced
             .shrink_to_fit();
         self.file_tree_diff.conflict_inline_editing = false;
-        *self.file_tree_diff.conflict_editor_language.borrow_mut() = "plain".to_owned();
     }
 
     pub fn toggle_conflict_show_base(&mut self, cx: &mut Context<Self>) {
@@ -40,31 +42,17 @@ impl AppShell {
         if let Some(editor) = self.file_tree_diff.conflict_result_textarea.clone() {
             return editor;
         }
-        let conflict_language = self.file_tree_diff.conflict_editor_language.clone();
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(false)
-                .searchable(true);
+                .searchable(false)
+                .context_menu(false);
             ui::configure_conflict_result_scrollbar(&mut state);
-            ui::configure_editor_intelligence(&mut state, conflict_language);
             state
         });
         let subscription = cx.subscribe(&editor, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
-                let editor_weak = input.downgrade();
-                let lang_ref = app.file_tree_diff.conflict_editor_language.clone();
-                app.file_tree_diff.conflict_diagnostics_task =
-                    Some(cx.spawn(async move |_, cx| {
-                        cx.background_executor()
-                            .timer(ui::CONFLICT_DIAGNOSTICS_DEBOUNCE)
-                            .await;
-                        let _ = editor_weak.update(cx, |editor_state, cx| {
-                            let lang = lang_ref.borrow().clone();
-                            ui::sync_editor_diagnostics(editor_state, &lang, true);
-                            cx.notify();
-                        });
-                    }));
                 let value = input.read(cx).value().to_string();
                 if value != app.file_tree_diff.conflict_result_last_synced {
                     app.file_tree_diff.conflict_result_last_synced = value.clone();
@@ -88,15 +76,12 @@ impl AppShell {
         if let Some(editor) = self.file_tree_diff.file_preview_editor.clone() {
             return editor;
         }
-        let preview_language = self.file_tree_diff.file_preview_editor_language.clone();
         let editor = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx)
+            EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(false)
-                .searchable(true)
-                .context_menu(false);
-            ui::configure_editor_intelligence(&mut state, preview_language);
-            state
+                .searchable(false)
+                .context_menu(false)
         });
         self.file_tree_diff.file_preview_editor = Some(editor.clone());
         editor
@@ -142,15 +127,10 @@ impl AppShell {
         let editor = self.ensure_file_preview_editor(window, cx);
         if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
             let lang = ui::detect_language(&path).unwrap_or_else(|| "plain".to_owned());
-            *self
-                .file_tree_diff
-                .file_preview_editor_language
-                .borrow_mut() = lang.clone();
             let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
             editor.update(cx, |input, cx| {
-                input.set_highlighter(lang.clone(), cx);
+                input.set_highlighter(lang, cx);
                 input.set_value(display_text, window, cx);
-                ui::sync_editor_diagnostics(input, &lang, false);
             });
             self.file_tree_diff.file_preview_editor_key = Some(key);
         }
@@ -241,13 +221,10 @@ impl AppShell {
             self.scroll_conflict_to_hunk(0);
         }
         let lang = ui::detect_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
-        *self.file_tree_diff.conflict_editor_language.borrow_mut() = lang.clone();
-        self.file_tree_diff.conflict_diagnostics_task = None;
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
-            input.set_highlighter(lang.clone(), cx);
+            input.set_highlighter(lang, cx);
             input.set_value(initial_result, window, cx);
-            ui::sync_editor_diagnostics(input, &lang, true);
             if let Some(offset) = first_conflict_offset {
                 input.set_selected_range(offset..offset, cx);
             }
@@ -269,16 +246,9 @@ impl AppShell {
         };
         if self.file_tree_diff.conflict_result_last_synced != text {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
-            self.file_tree_diff.conflict_diagnostics_task = None;
-            let lang = self
-                .file_tree_diff
-                .conflict_editor_language
-                .borrow()
-                .clone();
             let textarea = self.ensure_conflict_result_textarea(window, cx);
             textarea.update(cx, |input, cx| {
                 input.replace_all(text, window, cx);
-                ui::sync_editor_diagnostics(input, &lang, true);
             });
         }
     }
@@ -654,6 +624,9 @@ impl AppShell {
         });
         self.settings_form.settings.diff_inline_mode = mode;
         self.save_settings();
+        self.file_tree_diff
+            .diff_center_view
+            .update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -917,7 +890,7 @@ pub fn hunk_scroll_position(path: &str, hunk: &githunk_core::PatchHunk) -> DiffL
 #[cfg(test)]
 mod diff_hunk_navigation_tests {
     use super::{hunk_scroll_position, step_hunk_index};
-    use gpui_diff::DiffSide;
+    use githunk_diff::DiffSide;
 
     #[test]
     pub(crate) fn step_hunk_index_wraps_and_clamps() {

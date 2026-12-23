@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use githunk_core::{
     CommitHistory, CommitLineStats, CommitPair, CommitPatchKind, ConflictStages, FileChange,
@@ -341,6 +342,18 @@ pub trait AsyncRepoReadService {
     ) -> BoxFuture<'_, Result<RepoFilePreview, BackendError>> {
         let _ = (context, path);
         unsupported_fut("load_repo_file_content")
+    }
+
+    /// Lazily reads a raw Git blob by OID up to `max_bytes` (used by media/PDF/office
+    /// renderers so large objects are never loaded eagerly into memory).
+    fn load_blob_bytes(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+        max_bytes: u64,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, BackendError>> {
+        let _ = (context, oid, max_bytes);
+        unsupported_fut("load_blob_bytes")
     }
 
     fn list_repository_files(

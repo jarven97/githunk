@@ -5,8 +5,7 @@ use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, div};
 
-use crate::ui::image_viewer::render_image_diff_view;
-use crate::ui::native_diff::NativeDiff;
+use githunk_diff::NativeDiff;
 
 use super::DiffViewFlags;
 use super::blame::render_idea_blame_container;
@@ -28,22 +27,18 @@ pub(super) fn render_diff_content(
         busy,
         submodule,
         submodule_exists,
-        image,
-        markdown_preview,
-        markdown_before,
+        custom_renderer_view,
         span_highlights,
         decorations,
         search_overlays,
-        image_view,
         annotations: annotation_layer,
         blame,
-        conflict,
+        mut conflict,
         ..
     } = props;
     let is_submodule_conflict = flags.is_submodule_conflict;
     let showing_structured_conflict = flags.showing_structured_conflict;
-    let showing_markdown_preview = flags.showing_markdown_preview;
-    let showing_image_visual = flags.showing_image_visual;
+    let showing_custom_renderer = flags.showing_custom_renderer;
     let showing_blame_view = flags.showing_blame_view;
 
     let content: AnyElement = if let Some(sub) = submodule {
@@ -55,25 +50,22 @@ pub(super) fn render_diff_content(
             callbacks.on_enter_submodule.clone(),
             colors,
         )
-    } else if showing_image_visual {
-        if let Some(image_diff) = image {
-            render_image_diff_view(&image_diff, &image_view, callbacks.image_view, colors)
-        } else {
-            div().into_any_element()
-        }
-    } else if showing_markdown_preview {
-        render_markdown_preview_wrap(
-            markdown_before.as_ref(),
-            markdown_preview.as_ref(),
-            callbacks.on_request_redraw.clone(),
-            colors,
-        )
+    } else if showing_custom_renderer && let Some(view) = custom_renderer_view {
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .size_full()
+            .flex()
+            .child(view)
+            .into_any_element()
     } else if showing_structured_conflict
-        && let Some(layer) = conflict.as_ref()
+        && let Some(layer) = conflict.as_mut()
         && let Some(model) = layer.model.as_ref()
     {
-        crate::ui::render_conflict_workspace(
-            crate::ui::ConflictWorkspaceProps {
+        let labels = githunk_diff::ConflictEditorLabels::default();
+        githunk_diff::render_conflict_workspace(
+            githunk_diff::ConflictWorkspaceProps {
                 path: selected_path.as_deref(),
                 mode: layer.mode,
                 show_base: layer.show_base,
@@ -87,8 +79,12 @@ pub(super) fn render_diff_content(
                 incoming_scroll: &layer.incoming_scroll,
                 span_highlights: &span_highlights,
                 search_overlays,
+                result_search_overlay: layer.result_search_overlay.take(),
+                font_size: crate::app::current_code_diff_font_size(cx),
+                ui_zoom: crate::app::current_ui_zoom(cx),
+                labels: &labels,
             },
-            crate::ui::ConflictWorkspaceCallbacks {
+            githunk_diff::ConflictWorkspaceCallbacks {
                 on_toggle_side: layer.on_toggle_side.clone(),
                 on_set_choice: layer.on_set_choice.clone(),
                 on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
@@ -121,7 +117,6 @@ pub(super) fn render_diff_content(
 
         let diff_element = NativeDiff::new(&diff_state)
             .font_size(crate::app::current_code_diff_font_size(cx))
-            .labels(crate::ui::native_diff::diff_labels())
             .overlay(annotation_layer)
             .span_highlights(span_highlights)
             .decorations(decorations)
@@ -230,13 +225,4 @@ pub(super) fn render_diff_content(
     };
 
     content
-}
-
-fn render_markdown_preview_wrap(
-    before: Option<&std::sync::Arc<String>>,
-    after: Option<&std::sync::Arc<String>>,
-    on_request_redraw: Option<super::super::RedrawCallback>,
-    colors: ThemeColor,
-) -> AnyElement {
-    super::markdown::render_markdown_preview(before, after, on_request_redraw, colors)
 }

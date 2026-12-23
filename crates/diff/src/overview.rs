@@ -211,13 +211,12 @@ pub fn extract_overview_markers(
 
 pub(crate) fn render_overview_strip(
     projected: &ProjectedDiff,
-    files: &[DiffDocumentFile],
     diff_state: &Entity<NativeDiffState>,
     bottom_spacer_rows: f32,
     colors: ThemeColor,
 ) -> Option<AnyElement> {
-    let (total_rows, markers) = extract_overview_markers(projected, files);
-    if total_rows == 0 || markers.is_empty() {
+    let total_rows = projected.overview_total_rows;
+    if total_rows == 0 || projected.overview_markers.is_empty() {
         return None;
     }
     let state = diff_state.clone();
@@ -229,7 +228,7 @@ pub(crate) fn render_overview_strip(
             .bottom_0()
             .right(px(4.0))
             .w(px(6.0))
-            .children(markers.into_iter().map(|marker| {
+            .children(projected.overview_markers.iter().map(|marker| {
                 let (top_frac, height_frac) = compute_overview_marker_fractions(
                     marker.start_row,
                     marker.end_row,
@@ -242,7 +241,7 @@ pub(crate) fn render_overview_strip(
                     DiffOverviewKind::Modified => colors.warning,
                 };
                 let state = state.clone();
-                let jump_pos = marker.jump_pos;
+                let jump_pos = marker.jump_pos.clone();
                 div()
                     .absolute()
                     .left_0()

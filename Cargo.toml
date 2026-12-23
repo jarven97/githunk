@@ -2,6 +2,7 @@
 members = [
     "apps/*",
     "crates/*",
+    "plugins/log_panel",
     "plugins/pet",
     "plugins/forge/*",
     "plugins/remote/*",
@@ -17,14 +18,19 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal workspace crates
-gpui-diff = { path = "crates/diff" }
+githunk-commit-graph = { path = "crates/commit_graph" }
+githunk-diff = { path = "crates/diff" }
 githunk-activity = { path = "crates/activity" }
 githunk-backend = { path = "crates/backend" }
+githunk-command-palette = { path = "crates/command_palette" }
+githunk-comment-ui = { path = "crates/comment_ui" }
 githunk-core = { path = "crates/core" }
+githunk-demo-backend = { path = "crates/demo_backend" }
 githunk-executor = { path = "crates/executor" }
 githunk-external-apps = { path = "crates/external_apps" }
 githunk-file-tree = { path = "crates/file_tree" }
 githunk-git-core = { path = "crates/git_core" }
+githunk-local-backend = { path = "crates/local_backend" }
 githunk-logger = { path = "crates/logger" }
 githunk-pet = { path = "plugins/pet" }
 githunk-platform = { path = "crates/platform" }
@@ -35,16 +41,20 @@ githunk-plugin-forge-github = { path = "plugins/forge/github" }
 githunk-plugin-forge-gitlab = { path = "plugins/forge/gitlab" }
 githunk-plugin-forge-ui = { path = "plugins/forge/ui" }
 githunk-plugin-forge-vfs = { path = "plugins/forge/vfs" }
+githunk-plugin-log-panel = { path = "plugins/log_panel" }
 githunk-plugin-remote-api = { path = "plugins/remote/api" }
 githunk-plugin-remote-client = { path = "plugins/remote/client" }
 githunk-plugin-remote-proto = { path = "plugins/remote/proto" }
 githunk-plugin-remote-ui = { path = "plugins/remote/ui" }
 githunk-plugin-review-api = { path = "plugins/review/api" }
 githunk-plugin-review-ledger = { path = "plugins/review/ledger" }
+githunk-plugin-review-remote = { path = "plugins/review/remote" }
 githunk-plugin-review-ui = { path = "plugins/review/ui" }
 githunk-terminal = { path = "crates/terminal" }
+githunk-terminal-pty = { path = "crates/terminal_pty" }
 githunk-ui = { path = "crates/ui" }
 githunk-updater = { path = "crates/updater" }
+githunk-util = { path = "crates/util" }
 githunk-workbench = { path = "crates/workbench" }
 
 alacritty_terminal = "0.26.0"
@@ -64,6 +74,7 @@ log = "0.4"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 regex = "1"
+similar = { version = "2.7", features = ["unicode"] }
 sha2 = "0.11"
 getrandom = "0.3"
 web-time = "1.1"
@@ -72,7 +83,6 @@ rust-i18n = "4.2"
 tree-sitter = "0.27"
 arborium-vue = "2.18"
 arborium-scss = "2.18"
-lsp-types = "0.97"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

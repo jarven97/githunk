@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment, ReviewRecord,
-    ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
+    ReviewAuthorRef, ReviewComment, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
 };
 
 use super::{DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE, MarkdownLocale};
@@ -35,10 +34,8 @@ pub const REPORT_TEMPLATE_VARS: &[(&str, &str)] = &[
     ("target", "{{target}}"),
     ("verdict", "{{verdict}}"),
     ("comment_count", "{{comment_count}}"),
-    ("blockers", "{{blockers}}"),
-    ("majors", "{{majors}}"),
-    ("suggestions", "{{suggestions}}"),
-    ("notes", "{{notes}}"),
+    ("unresolved_count", "{{unresolved_count}}"),
+    ("resolved_count", "{{resolved_count}}"),
     ("reviewer", "{{reviewer}}"),
     ("authors", "{{authors}}"),
     ("time", "{{time}}"),
@@ -55,12 +52,8 @@ pub const COMMENT_TEMPLATE_VARS: &[(&str, &str)] = &[
     ("target", "{{target}}"),
     ("file", "{{file}}"),
     ("location", "{{location}}"),
-    ("locations", "{{locations}}"),
-    ("snippet_count", "{{snippet_count}}"),
     ("lines", "{{lines}}"),
     ("side", "{{side}}"),
-    ("severity", "{{severity}}"),
-    ("category", "{{category}}"),
     ("resolved", "{{resolved}}"),
     ("body", "{{body}}"),
     ("body_quoted", "{{body_quoted}}"),
@@ -76,17 +69,15 @@ const KNOWN_REPORT_VAR_NAMES: &[&str] = &[
     "repo",
     "target",
     "verdict",
-    "blockers",
-    "majors",
-    "suggestions",
-    "notes",
+    "comment_count",
+    "unresolved_count",
+    "resolved_count",
     "reviewer",
     "authors",
     "time",
     "coverage",
     "summary",
     "comments",
-    "comment_count",
 ];
 
 const KNOWN_COMMENT_VAR_NAMES: &[&str] = &[
@@ -95,12 +86,8 @@ const KNOWN_COMMENT_VAR_NAMES: &[&str] = &[
     "target",
     "file",
     "location",
-    "locations",
-    "snippet_count",
     "lines",
     "side",
-    "severity",
-    "category",
     "resolved",
     "body",
     "body_quoted",
@@ -218,21 +205,21 @@ pub fn serialize_named_templates(templates: &[NamedMarkdownTemplate]) -> serde_j
     serde_json::to_value(templates).unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
 }
 
-/// Builds a realistic sample [`ReviewRecord`] (including a multi-snippet Blocker
-/// comment and a resolved Suggestion comment) for live template previewing.
+/// Builds a realistic sample [`ReviewRecord`] featuring GFM and a
+/// ```` ```suggestion ```` block for live template previewing.
 pub fn sample_preview_review_record(
     locale: MarkdownLocale,
 ) -> (ReviewRecord, HashMap<String, String>) {
-    let (summary, body_blocker, body_suggestion) = if locale.is_zh() {
+    let (summary, body_primary, body_resolved) = if locale.is_zh() {
         (
             "整体逻辑清晰，但扣款重试路径存在幂等性风险，建议修复后再合并。",
-            "扣款入口与重试函数均未校验幂等键，网络抖动时可能触发重复扣款。",
+            "> [!WARNING]\n> 重试路径缺少幂等键校验，网络抖动时可能触发重复扣款。\n\n```suggestion\npub fn charge(req: &ChargeReq) -> Result<()> {\n    retry_charge(&req.idempotency_key)\n}\n```",
             "建议提取公共错误映射辅助函数以减少重复分支。",
         )
     } else {
         (
             "Overall structure is clean, but the retry path lacks idempotency checks and needs a fix before merging.",
-            "Both the charge entry point and retry helper skip idempotency-key validation, risking duplicate charges on network timeouts.",
+            "> [!WARNING]\n> The retry path skips idempotency-key validation, risking duplicate charges on timeouts.\n\n```suggestion\npub fn charge(req: &ChargeReq) -> Result<()> {\n    retry_charge(&req.idempotency_key)\n}\n```",
             "Consider extracting a shared error-mapping helper to reduce duplicated branches.",
         )
     };
@@ -265,10 +252,8 @@ pub fn sample_preview_review_record(
                 path: "src/checkout.rs".to_owned(),
                 side: Some("modified".to_owned()),
                 start_line: Some(42),
-                end_line: Some(46),
-                severity: ReviewSeverity::Blocker,
-                category: ReviewCategory::Bug,
-                body: body_blocker.to_owned(),
+                end_line: Some(44),
+                body: body_primary.to_owned(),
                 target_author: None,
                 resolved: false,
                 created_at: 1_760_000_000,
@@ -276,16 +261,6 @@ pub fn sample_preview_review_record(
                     "pub fn charge(req: &ChargeReq) -> Result<()> {\n    retry_charge(&req.order_id)\n}"
                         .to_owned(),
                 ),
-                extra_snippets: vec![ReviewCodeSnippet {
-                    path: "src/retry.rs".to_owned(),
-                    side: Some("modified".to_owned()),
-                    start_line: Some(10),
-                    end_line: Some(14),
-                    code_excerpt: Some(
-                        "pub fn retry_charge(order_id: &str) -> Result<()> {\n    gateway::send(order_id)\n}"
-                            .to_owned(),
-                    ),
-                }],
             },
             ReviewComment {
                 id: c2_id.clone(),
@@ -293,16 +268,13 @@ pub fn sample_preview_review_record(
                 side: Some("modified".to_owned()),
                 start_line: Some(18),
                 end_line: Some(21),
-                severity: ReviewSeverity::Suggestion,
-                category: ReviewCategory::Style,
-                body: body_suggestion.to_owned(),
+                body: body_resolved.to_owned(),
                 target_author: None,
                 resolved: true,
                 created_at: 1_760_000_010,
                 code_excerpt: Some(
                     "Err(GatewayError::Timeout) => return Err(ApiError::Retryable),".to_owned(),
                 ),
-                extra_snippets: Vec::new(),
             },
         ],
         total_files: 3,
@@ -338,10 +310,10 @@ mod tests {
         assert!(validate_template(DEFAULT_CUSTOM_REPORT_TEMPLATE, false).is_empty());
         assert!(validate_template(DEFAULT_CUSTOM_COMMENT_TEMPLATE, true).is_empty());
 
-        let diags = validate_template("{{#if summary}} {{bogus_var}}", false);
+        let diags = validate_template("{{#if summary}} {{blockers}}", false);
         assert!(diags.iter().any(|d| matches!(
             &d.kind,
-            TemplateDiagnosticKind::UnknownVariable(v) if v == "bogus_var"
+            TemplateDiagnosticKind::UnknownVariable(v) if v == "blockers"
         )));
         assert!(
             diags
@@ -358,10 +330,9 @@ mod tests {
     }
 
     #[test]
-    fn sample_preview_record_renders_multi_snippet_and_resolved_filters() {
+    fn sample_preview_record_preserves_suggestion_and_filters_resolved() {
         let (record, excerpts) = sample_preview_review_record(MarkdownLocale::ZhCn);
         assert_eq!(record.comments.len(), 2);
-        assert_eq!(record.comments[0].snippet_count(), 2);
         let md = format_review_markdown_with_options(
             &record,
             "GitHunk",
@@ -372,13 +343,12 @@ mod tests {
                 include_resolved: false,
                 include_code_excerpts: true,
                 custom_report_template: Some(DEFAULT_CUSTOM_REPORT_TEMPLATE.to_owned()),
-                custom_comment_template: Some(
-                    "[{{snippet_count}}] {{locations}}\n{{body_quoted}}\n{{code_block}}".to_owned(),
-                ),
+                custom_comment_template: Some(DEFAULT_CUSTOM_COMMENT_TEMPLATE.to_owned()),
             },
         );
-        assert!(md.contains("[2] src/checkout.rs:L42–L46, src/retry.rs:L10–L14"));
-        assert!(md.contains("retry_charge"));
+        assert!(md.contains("(1 comments, 1 unresolved)"));
+        assert!(md.contains("```suggestion\npub fn charge(req: &ChargeReq) -> Result<()> {"));
+        assert!(!md.contains("> ```suggestion"));
         assert!(!md.contains("src/handler.rs"));
     }
 }

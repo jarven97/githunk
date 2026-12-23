@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use githunk_core::{CommitHistory, CommitPair};
+use githunk_core::CommitPair;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SidebarFolderId {
@@ -147,87 +146,7 @@ impl SidebarGroup {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommitAuthor {
-    pub identity: String,
-    pub name: String,
-    pub email: String,
-    pub commit_count: usize,
-    name_search: String,
-    email_search: String,
-}
-
-impl CommitAuthor {
-    pub fn matches_query(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        query.is_empty() || self.name_search.contains(&query) || self.email_search.contains(&query)
-    }
-}
-
-pub(super) fn commit_author_identity(name: &str, email: &str) -> String {
-    let email = email.trim().to_lowercase();
-    if email.is_empty() {
-        format!("name:{}", name.trim().to_lowercase())
-    } else {
-        format!("email:{email}")
-    }
-}
-
-pub fn compute_commit_authors(history: &CommitHistory) -> Vec<CommitAuthor> {
-    let mut authors = Vec::<CommitAuthor>::new();
-    let mut identity_map = HashMap::<String, usize>::new();
-    let mut raw_cache = HashMap::<(&str, &str), usize>::new();
-
-    for commit in &history.commits {
-        let raw_key = (commit.author_name(), commit.author_email());
-        if let Some(&idx) = raw_cache.get(&raw_key) {
-            authors[idx].commit_count += 1;
-            continue;
-        }
-        let identity = commit_author_identity(raw_key.0, raw_key.1);
-        let idx = match identity_map.get(&identity).copied() {
-            Some(idx) => {
-                let author = &mut authors[idx];
-                author.commit_count += 1;
-                if author.name.is_empty() && !raw_key.0.trim().is_empty() {
-                    author.name = raw_key.0.trim().to_owned();
-                    author.name_search = author.name.to_lowercase();
-                }
-                if author.email.is_empty() && !raw_key.1.trim().is_empty() {
-                    author.email = raw_key.1.trim().to_owned();
-                    author.email_search = author.email.to_lowercase();
-                }
-                idx
-            }
-            None => {
-                let name = raw_key.0.trim().to_owned();
-                let email = raw_key.1.trim().to_owned();
-                let idx = authors.len();
-                identity_map.insert(identity.clone(), idx);
-                authors.push(CommitAuthor {
-                    identity,
-                    name_search: name.to_lowercase(),
-                    email_search: email.to_lowercase(),
-                    name,
-                    email,
-                    commit_count: 1,
-                });
-                idx
-            }
-        };
-        raw_cache.insert(raw_key, idx);
-    }
-
-    authors.sort_by(|left, right| {
-        right
-            .commit_count
-            .cmp(&left.commit_count)
-            .then_with(|| left.name_search.cmp(&right.name_search))
-            .then_with(|| left.email_search.cmp(&right.email_search))
-            .then_with(|| left.identity.cmp(&right.identity))
-    });
-    authors
-}
+pub use githunk_commit_graph::{CommitAuthor, commit_author_identity, compute_commit_authors};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckoutTarget {

@@ -605,14 +605,18 @@ impl AppShell {
             }
             state
         });
-        input.update(cx, |state, cx| state.focus(window, cx));
+        let input_for_focus = input.clone();
+        let initial_focus = std::rc::Rc::new(std::cell::Cell::new(true));
         let app_save = cx.weak_entity();
         let app_reset = cx.weak_entity();
         let save_path = path.clone();
         let reset_path = path;
         let has_alias = current_alias.is_some();
         let input_for_ok = input.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                input_for_focus.focus_handle(cx).focus(window, cx);
+            }
             use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
             use gpui_kit::component::input::Input;
             use gpui_kit::component::v_flex;

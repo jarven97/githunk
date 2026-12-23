@@ -125,59 +125,6 @@ pub struct PrReviewData {
     pub threads: Vec<PrReviewThread>,
 }
 
-/// Parsed segment of a review comment body separating normal Markdown prose
-/// from GitHub fenced ```` ```suggestion ```` blocks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CommentBodySegment {
-    Markdown(String),
-    Suggestion(String),
-}
-
-/// Splits a review comment body into prose and GitHub `suggestion` blocks.
-///
-/// Handles both LF and CRLF line endings and optional trailing whitespace on
-/// fence lines. Unclosed ```` ```suggestion ```` fences are preserved as
-/// Markdown so partial drafts never silently drop text.
-pub fn split_comment_suggestions(body: &str) -> Vec<CommentBodySegment> {
-    if body.is_empty() {
-        return Vec::new();
-    }
-
-    let normalized = body.replace("\r\n", "\n");
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let mut segments = Vec::new();
-    let mut md_buf: Vec<&str> = Vec::new();
-    let mut idx = 0usize;
-
-    while idx < lines.len() {
-        let trimmed = lines[idx].trim_end();
-        if trimmed == "```suggestion"
-            && let Some(close_rel) = lines[idx + 1..]
-                .iter()
-                .position(|line| line.trim_end() == "```")
-        {
-            let close_idx = idx + 1 + close_rel;
-            let md_text = md_buf.join("\n");
-            if !md_text.trim().is_empty() {
-                segments.push(CommentBodySegment::Markdown(md_text));
-            }
-            md_buf.clear();
-            let suggestion_text = lines[idx + 1..close_idx].join("\n");
-            segments.push(CommentBodySegment::Suggestion(suggestion_text));
-            idx = close_idx + 1;
-            continue;
-        }
-        md_buf.push(lines[idx]);
-        idx += 1;
-    }
-
-    let md_tail = md_buf.join("\n");
-    if !md_tail.trim().is_empty() || segments.is_empty() {
-        segments.push(CommentBodySegment::Markdown(md_tail));
-    }
-    segments
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,48 +185,5 @@ mod tests {
             ..thread
         };
         assert_eq!(outdated.display_line_range(), Some((10, 10)));
-    }
-
-    #[test]
-    fn split_comment_suggestions_parses_single_multiple_crlf_and_unclosed() {
-        assert!(split_comment_suggestions("").is_empty());
-
-        let prose_only = split_comment_suggestions("Please rename this variable.");
-        assert_eq!(
-            prose_only,
-            vec![CommentBodySegment::Markdown(
-                "Please rename this variable.".into()
-            )]
-        );
-
-        let single = split_comment_suggestions("Try this:\n```suggestion\nlet x = 2;\n```\nThanks");
-        assert_eq!(
-            single,
-            vec![
-                CommentBodySegment::Markdown("Try this:".into()),
-                CommentBodySegment::Suggestion("let x = 2;".into()),
-                CommentBodySegment::Markdown("Thanks".into()),
-            ]
-        );
-
-        let multi_crlf = split_comment_suggestions(
-            "```suggestion  \r\nfoo();\r\n```\r\nand\r\n```suggestion\r\nbar();\r\n```",
-        );
-        assert_eq!(
-            multi_crlf,
-            vec![
-                CommentBodySegment::Suggestion("foo();".into()),
-                CommentBodySegment::Markdown("and".into()),
-                CommentBodySegment::Suggestion("bar();".into()),
-            ]
-        );
-
-        let unclosed = split_comment_suggestions("Draft\n```suggestion\nlet x = 1;");
-        assert_eq!(
-            unclosed,
-            vec![CommentBodySegment::Markdown(
-                "Draft\n```suggestion\nlet x = 1;".into()
-            )]
-        );
     }
 }

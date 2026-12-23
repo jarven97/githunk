@@ -162,6 +162,11 @@ fn filter_user_repositories_matches_name_url_and_description() {
     let by_desc = filter_user_repositories(&repos, "billing");
     assert_eq!(by_desc.len(), 1);
     assert!(by_desc[0].private);
+
+    let multi_field = filter_user_repositories(&repos, "acme engine");
+    assert_eq!(multi_field.len(), 1);
+    assert_eq!(multi_field[0].repo.name, "secret-core");
+    assert!(filter_user_repositories(&repos, "acme rust").is_empty());
 }
 
 #[test]
@@ -473,5 +478,196 @@ fn forge_plugin_query_commands_and_sidebar_view_visibility() {
         plugin
             .query_commands("> pull request", &non_forge_ctx)
             .is_empty()
+    );
+}
+
+#[gpui_kit::test]
+fn forge_plugin_on_event_restores_custom_host_and_token_for_virtual_origin(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    struct TrackingProvider {
+        hosts: Mutex<Vec<String>>,
+        tokens: Mutex<std::collections::HashMap<String, String>>,
+    }
+
+    impl ForgeProvider for TrackingProvider {
+        fn id(&self) -> &'static str {
+            "github"
+        }
+        fn display_name(&self) -> &'static str {
+            "GitHub"
+        }
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
+        }
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+        fn match_remote(&self, _url: &str) -> Option<ForgeRepoRef> {
+            None
+        }
+        fn register_custom_host(&self, host: &str) {
+            let mut guard = self.hosts.lock().expect("lock");
+            if !guard.iter().any(|h| h == host) {
+                guard.push(host.to_owned());
+            }
+        }
+        fn set_token(&self, host: &str, token: Option<String>) {
+            let mut guard = self.tokens.lock().expect("lock");
+            match token {
+                Some(t) => {
+                    guard.insert(host.to_owned(), t);
+                }
+                None => {
+                    guard.remove(host);
+                }
+            }
+        }
+        fn has_token(&self, host: &str) -> bool {
+            self.tokens.lock().expect("lock").contains_key(host)
+        }
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail>
+        {
+            Box::pin(async { Err(ForgeError::Unsupported("unused".into())) })
+        }
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _pr_number: u64,
+            _request: SubmitReviewRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("unused".into())) })
+        }
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("unused".into())) })
+        }
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("unused".into())) })
+        }
+    }
+
+    let custom_host = "git.corp.example";
+    let provider = Rc::new(TrackingProvider {
+        hosts: Mutex::new(Vec::new()),
+        tokens: Mutex::new(std::collections::HashMap::new()),
+    });
+    let plugin = ForgePlugin::new().with_provider(Rc::clone(&provider) as Rc<dyn ForgeProvider>);
+    let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let settings = settings_store.scoped(ForgePlugin::ID);
+    let account_id = ForgeAccountRecord::make_id("github", custom_host, "alice");
+    let mut cfg = ForgePluginConfig::default();
+    cfg.upsert_account(ForgeAccountRecord {
+        id: account_id.clone(),
+        provider: "github".into(),
+        host: custom_host.into(),
+        login: "alice".into(),
+        display_name: None,
+        emails: Vec::new(),
+        orgs: Vec::new(),
+        ssh_hosts: Vec::new(),
+        is_default: true,
+    });
+    save_forge_config(&settings, &cfg);
+    let token_json = serde_json::to_string(&OAuthTokenSet {
+        access_token: "secret-tok-123".into(),
+        token_type: "bearer".into(),
+        scope: None,
+        refresh_token: None,
+        expires_at_unix: None,
+    })
+    .expect("serialize token");
+    let secret_key =
+        githunk_plugin_forge_api::secret_key_for_account("github", custom_host, &account_id);
+    host.set_secret(&secret_key, &token_json)
+        .expect("store secret");
+
+    assert!(!provider.has_token(custom_host));
+
+    let origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+        &ForgeRepoRef {
+            provider_id: "github".into(),
+            host: custom_host.into(),
+            namespace: "acme".into(),
+            name: "widget".into(),
+        },
+        None,
+    );
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+    let ctx = PluginContext {
+        active_repo: None,
+        host,
+        router,
+        services: services.read_view(),
+        settings,
+        open_repository: Rc::new(|_, _, _| {}),
+        refresh_active_tab: Rc::new(|_| {}),
+        notify: Rc::new(|_| {}),
+        open_sidebar_view: Rc::new(|_, _, _| {}),
+        open_clone_dialog: Rc::new(|_, _, _| {}),
+        nav: Rc::new(githunk_plugin_api::NoopShellNavigator),
+        menu_context: Default::default(),
+        finish_command_palette: None,
+    };
+
+    cx.update(|cx| {
+        plugin.on_event(
+            &WorkbenchEvent::RepoOpened {
+                origin,
+                worktree_path: PathBuf::from(format!("/{custom_host}/acme/widget")),
+            },
+            &ctx,
+            cx,
+        );
+    });
+
+    assert!(
+        provider
+            .hosts
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|h| h == custom_host),
+        "custom host must be registered on RepoOpened"
+    );
+    assert!(
+        provider.has_token(custom_host),
+        "persisted token must be restored on RepoOpened"
     );
 }

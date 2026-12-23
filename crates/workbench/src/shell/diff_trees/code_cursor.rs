@@ -99,7 +99,7 @@ impl AppShell {
         }
     }
 
-    pub fn record_diff_text_hover(&mut self, pos: &gpui_diff::DiffTextPosition) {
+    pub fn record_diff_text_hover(&mut self, pos: &githunk_diff::DiffTextPosition) {
         self.file_tree_diff.hovered_code_line = Some(pos.position().clone());
         if self.file_tree_diff.code_text_dragging {
             self.file_tree_diff.code_text_drag_focus = Some(pos.position().clone());

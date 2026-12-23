@@ -133,6 +133,8 @@ impl AppShell {
         ui::clear_diff_viewer_caches();
         ui::clear_conflict_editor_caches();
         ui::clear_image_viewer_cache();
+        self.file_tree_diff.custom_diff_view.clear();
+        self.file_tree_diff.custom_preview_view.clear();
         self.clear_file_preview_editor();
         self.clear_conflict_editor_state();
         self.file_tree_diff.diff_states.clear();
@@ -463,20 +465,15 @@ impl AppShell {
                 }
             }
         }
-        if let Some((tab_id, _, _)) = self.graph_ui.pending_review_restore.as_ref() {
-            let ready = self.active_tab().is_some_and(|tab| {
-                let tab = tab.read(cx);
-                tab.id == *tab_id && tab.history().is_some()
-            });
-            if ready
-                && let Some((_, record, first_path)) = self.graph_ui.pending_review_restore.take()
-                && let Some(svc) = self
-                    .plugins
-                    .services()
-                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
-            {
-                svc.restore_record(&record, first_path, cx);
-            }
+        if let Some(tab_id) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            tab.history().is_some().then_some(tab.id)
+        }) && let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+        {
+            svc.on_repo_history_loaded(tab_id, cx);
         }
     }
 

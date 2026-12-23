@@ -1,127 +1,12 @@
 use std::ops::Range;
 
-use crate::document::{
-    DiffConflictResolution, DiffFileStatus, DiffSelection, DiffTextAnchor, resolve_conflict_text,
-    word_range,
-};
-use crate::hover_popover::{DiffHoverPopover, DiffHoverProviderFn};
-use crate::types::{DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffTextPosition};
-use gpui_kit::{Context, ListOffset, Pixels, Point, px};
+use crate::document::{DiffFileStatus, DiffSelection, DiffTextAnchor, word_range};
+use crate::types::{DiffLinePosition, DiffLineRange, DiffMode, DiffSide};
+use gpui_kit::{Context, ListOffset, Pixels, px};
 
-use super::{
-    HOVER_DEBOUNCE, HorizontalScrollbarDrag, NativeDiffEvent, NativeDiffState, TextDragMode,
-    sanitize_split_ratio,
-};
+use super::{NativeDiffEvent, NativeDiffState, TextDragMode, sanitize_split_ratio};
 
 impl NativeDiffState {
-    pub fn set_hover_provider(&mut self, provider: DiffHoverProviderFn, cx: &mut Context<Self>) {
-        self.hover_provider = Some(provider);
-        self.dismiss_hover_popover_silent();
-        cx.notify();
-    }
-
-    pub fn clear_hover_provider(&mut self, cx: &mut Context<Self>) {
-        let had = self.hover_provider.take().is_some();
-        let dismissed = self.dismiss_hover_popover_silent();
-        if had || dismissed {
-            cx.notify();
-        }
-    }
-
-    pub fn schedule_hover(
-        &mut self,
-        pos: Option<DiffTextPosition>,
-        anchor_point: Point<Pixels>,
-        word_range: Option<Range<usize>>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(provider) = self.hover_provider.clone() else {
-            return;
-        };
-        let Some(pos) = pos else {
-            if self.dismiss_hover_popover_silent() {
-                cx.notify();
-            }
-            return;
-        };
-        if let Some(existing) = self.hover_popover.as_ref()
-            && existing.position.position() == pos.position()
-            && existing.word_range.is_some()
-            && existing.word_range == word_range
-        {
-            return;
-        }
-        self.hover_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HOVER_DEBOUNCE).await;
-            let _ = this.update(cx, |s, cx| {
-                let md = s
-                    .document
-                    .file(pos.position().path())
-                    .and_then(|file| provider(file, &pos));
-                if let Some(markdown) = md {
-                    s.hover_popover = Some(DiffHoverPopover {
-                        position: pos,
-                        word_range,
-                        anchor_point,
-                        markdown: markdown.into(),
-                    });
-                    cx.notify();
-                } else if s.hover_popover.take().is_some() {
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    pub(crate) fn dismiss_hover_popover_silent(&mut self) -> bool {
-        self.hover_task = None;
-        self.hover_popover.take().is_some()
-    }
-
-    pub fn dismiss_hover_popover(&mut self, cx: &mut Context<Self>) {
-        if self.dismiss_hover_popover_silent() {
-            cx.notify();
-        }
-    }
-
-    pub fn hover_popover(&self) -> Option<&DiffHoverPopover> {
-        self.hover_popover.as_ref()
-    }
-
-    pub fn conflict_resolution(&self, path: &str, ix: usize) -> Option<DiffConflictResolution> {
-        self.conflict_resolutions
-            .get(&(path.to_owned(), ix))
-            .copied()
-    }
-
-    pub fn resolve_conflict(
-        &mut self,
-        path: &str,
-        ix: usize,
-        resolution: Option<DiffConflictResolution>,
-        cx: &mut Context<Self>,
-    ) {
-        let key = (path.to_owned(), ix);
-        match resolution {
-            Some(res) => {
-                self.conflict_resolutions.insert(key, res);
-            }
-            None => {
-                self.conflict_resolutions.remove(&key);
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn resolved_text(&self, path: &str) -> Option<String> {
-        let file = self.document.file(path)?;
-        let raw = file.raw_conflict_text.as_deref()?;
-        let resolutions: Vec<Option<DiffConflictResolution>> = (0..file.conflicts.len())
-            .map(|ix| self.conflict_resolution(path, ix))
-            .collect();
-        resolve_conflict_text(raw, &resolutions)
-    }
-
     pub fn previous_change(&mut self, cx: &mut Context<Self>) {
         self.scroll_to_hunk(false, cx);
     }
@@ -135,8 +20,7 @@ impl NativeDiffState {
             return;
         }
         self.mode = mode;
-        self.horizontal_scroll_x = px(0.0);
-        self.dismiss_hover_popover_silent();
+        self.h_scroll.reset();
         self.reproject_preserving_scroll(false);
         cx.notify();
     }
@@ -157,6 +41,11 @@ impl NativeDiffState {
             return;
         }
         self.selection = next;
+        if !self.can_show_caret() {
+            self.caret_blink.stop(cx);
+        } else if self.window_active_override {
+            self.caret_blink.touch_or_pause(cx);
+        }
         cx.emit(NativeDiffEvent::SelectionChanged(range));
         cx.notify();
     }
@@ -167,6 +56,11 @@ impl NativeDiffState {
         }
         let range = selection.as_ref().map(DiffSelection::line_range);
         self.selection = selection;
+        if !self.can_show_caret() {
+            self.caret_blink.stop(cx);
+        } else if self.window_active_override {
+            self.caret_blink.touch_or_pause(cx);
+        }
         cx.emit(NativeDiffEvent::SelectionChanged(range));
         cx.notify();
     }
@@ -189,11 +83,41 @@ impl NativeDiffState {
     }
 
     pub fn begin_gutter_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
-        self.dismiss_hover_popover_silent();
         self.gutter_drag = Some((pos.clone(), pos.clone()));
         let range = DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line());
         self.selection = Some(DiffSelection::Lines(range));
+        self.caret_blink.stop(cx);
         cx.notify();
+    }
+
+    /// Starts a gutter drag anchored at `start` and extended immediately to `end`
+    /// (used for `Shift + Click` on the floating `+` icon).
+    pub fn begin_gutter_drag_range(
+        &mut self,
+        start: DiffLinePosition,
+        end: DiffLinePosition,
+        cx: &mut Context<Self>,
+    ) {
+        if start.path() != end.path() || start.side() != end.side() {
+            self.begin_gutter_drag(end, cx);
+            return;
+        }
+        self.gutter_drag = Some((start.clone(), end.clone()));
+        let range = DiffLineRange::new(start.path(), start.side(), start.line(), end.line());
+        self.selection = Some(DiffSelection::Lines(range));
+        self.caret_blink.stop(cx);
+        cx.notify();
+    }
+
+    /// Cancels an active gutter drag (for example when pressing Escape).
+    pub fn cancel_gutter_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.gutter_drag.take().is_some() {
+            self.selection = None;
+            cx.notify();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn update_gutter_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
@@ -220,10 +144,10 @@ impl NativeDiffState {
     }
 
     pub fn begin_line_number_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
-        self.dismiss_hover_popover_silent();
         self.line_number_drag = Some((pos.clone(), pos.clone()));
         let range = DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line());
         self.selection = Some(DiffSelection::Lines(range.clone()));
+        self.caret_blink.stop(cx);
         cx.emit(NativeDiffEvent::SelectionStarted(pos));
         cx.emit(NativeDiffEvent::SelectionChanged(Some(range)));
         cx.notify();
@@ -257,7 +181,6 @@ impl NativeDiffState {
     }
 
     pub fn begin_text_drag(&mut self, anchor: DiffTextAnchor, shift: bool, cx: &mut Context<Self>) {
-        self.dismiss_hover_popover_silent();
         if shift {
             let prev_anchor = match self.selection.as_ref() {
                 Some(DiffSelection::Text { anchor: a, .. })
@@ -275,6 +198,11 @@ impl NativeDiffState {
             self.text_caret = Some(anchor.clone());
             self.text_drag = Some(TextDragMode::Char(prev_anchor.clone()));
             self.selection = Some(DiffSelection::text(prev_anchor, anchor));
+            if self.can_show_caret() && self.window_active_override {
+                self.caret_blink.touch_or_pause(cx);
+            } else {
+                self.caret_blink.stop(cx);
+            }
             cx.emit(NativeDiffEvent::SelectionChanged(self.selected_lines()));
             cx.notify();
             return;
@@ -282,6 +210,9 @@ impl NativeDiffState {
         self.text_caret = Some(anchor.clone());
         self.text_drag = Some(TextDragMode::Char(anchor.clone()));
         self.selection = Some(DiffSelection::text(anchor.clone(), anchor));
+        if self.window_active_override {
+            self.caret_blink.touch_or_pause(cx);
+        }
         cx.notify();
     }
 
@@ -293,7 +224,6 @@ impl NativeDiffState {
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_hover_popover_silent();
         let start = DiffTextAnchor {
             path: path.clone(),
             side,
@@ -314,6 +244,7 @@ impl NativeDiffState {
             line,
             range,
         });
+        self.caret_blink.stop(cx);
         cx.emit(NativeDiffEvent::SelectionChanged(self.selected_lines()));
         cx.notify();
     }
@@ -326,7 +257,6 @@ impl NativeDiffState {
         line_len: usize,
         cx: &mut Context<Self>,
     ) {
-        self.dismiss_hover_popover_silent();
         let start = DiffTextAnchor {
             path: path.clone(),
             side,
@@ -342,6 +272,7 @@ impl NativeDiffState {
         self.text_caret = Some(end.clone());
         self.selection = Some(DiffSelection::text(start, end));
         self.text_drag = Some(TextDragMode::Line { path, side, line });
+        self.caret_blink.stop(cx);
         cx.emit(NativeDiffEvent::SelectionChanged(self.selected_lines()));
         cx.notify();
     }
@@ -425,6 +356,11 @@ impl NativeDiffState {
         if self.selection.as_ref() != Some(&next) || self.text_caret.as_ref() != Some(&caret) {
             self.selection = Some(next);
             self.text_caret = Some(caret);
+            if self.can_show_caret() && self.window_active_override {
+                self.caret_blink.touch_or_pause(cx);
+            } else {
+                self.caret_blink.stop(cx);
+            }
             cx.notify();
         }
     }
@@ -474,69 +410,28 @@ impl NativeDiffState {
         };
         let range = DiffLineRange::new(path, side, *first, *last);
         self.selection = Some(DiffSelection::Lines(range.clone()));
+        self.caret_blink.stop(cx);
         cx.emit(NativeDiffEvent::SelectionChanged(Some(range)));
         cx.notify();
     }
 
     pub fn scroll_horizontal_by(&mut self, delta_x: Pixels, max_x: Pixels, cx: &mut Context<Self>) {
-        let max_clamped = max_x.max(px(0.0));
-        let next = (self.horizontal_scroll_x + delta_x).clamp(px(0.0), max_clamped);
-        if (self.horizontal_scroll_x - next).abs() < px(0.5) {
+        if !self
+            .h_scroll
+            .set_scroll_x(self.h_scroll.scroll_x() + delta_x, max_x)
+        {
             return;
         }
-        self.horizontal_scroll_x = next;
-        self.dismiss_hover_popover_silent();
         cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
     }
 
     pub fn set_horizontal_scroll(&mut self, x: Pixels, max_x: Pixels, cx: &mut Context<Self>) {
-        let max_clamped = max_x.max(px(0.0));
-        let next = x.clamp(px(0.0), max_clamped);
-        if (self.horizontal_scroll_x - next).abs() < px(0.5) {
+        if !self.h_scroll.set_scroll_x(x, max_x) {
             return;
         }
-        self.horizontal_scroll_x = next;
-        self.dismiss_hover_popover_silent();
         cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
-    }
-
-    pub fn begin_h_scrollbar_drag(
-        &mut self,
-        start_x: Pixels,
-        start_scroll: Pixels,
-        track_width: Pixels,
-        max_scroll: Pixels,
-    ) {
-        self.h_scrollbar_drag = Some(HorizontalScrollbarDrag {
-            start_x,
-            start_scroll,
-            track_width,
-            max_scroll,
-        });
-    }
-
-    pub fn update_h_scrollbar_drag(&mut self, current_x: Pixels, cx: &mut Context<Self>) -> bool {
-        let Some(drag) = self.h_scrollbar_drag.clone() else {
-            return false;
-        };
-        if drag.track_width <= px(1.0) || drag.max_scroll <= px(0.5) {
-            return true;
-        }
-        let delta_px = current_x - drag.start_x;
-        let next = drag.start_scroll
-            + px(f32::from(delta_px) * (f32::from(drag.max_scroll) / f32::from(drag.track_width)));
-        self.set_horizontal_scroll(next, drag.max_scroll, cx);
-        true
-    }
-
-    pub fn finish_h_scrollbar_drag(&mut self) {
-        self.h_scrollbar_drag = None;
-    }
-
-    pub fn is_h_scrollbar_dragging(&self) -> bool {
-        self.h_scrollbar_drag.is_some()
     }
 
     pub fn scroll_to_line(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) -> bool {

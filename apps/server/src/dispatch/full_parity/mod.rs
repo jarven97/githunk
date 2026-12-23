@@ -12,9 +12,6 @@ use githunk_plugin_remote_proto::{
     RpcError, RpcErrorCode, RpcRequest, RpcResponse, decode_payload, encode_payload,
     validate_repo_relative_path,
 };
-use githunk_plugin_review_ledger::{
-    BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewRecordSource, ReviewTarget,
-};
 
 use super::ServerState;
 use super::validation::{map_path_error, validate_ref_arg};
@@ -36,24 +33,6 @@ pub(super) fn decode_bytes<T: serde::de::DeserializeOwned>(
         RpcError::new(
             RpcErrorCode::InvalidRequest,
             format!("decode {label} failed: {e}"),
-        )
-    })
-}
-
-pub(super) fn encode_json<T: serde::Serialize>(val: &T) -> Result<RpcResponse, RpcError> {
-    serde_json::to_string(val)
-        .map(RpcResponse::Text)
-        .map_err(|e| RpcError::new(RpcErrorCode::Internal, format!("encode json failed: {e}")))
-}
-
-pub(super) fn decode_json<T: serde::de::DeserializeOwned>(
-    raw: &str,
-    label: &str,
-) -> Result<T, RpcError> {
-    serde_json::from_str(raw).map_err(|e| {
-        RpcError::new(
-            RpcErrorCode::InvalidRequest,
-            format!("decode {label} json failed: {e}"),
         )
     })
 }
@@ -103,20 +82,6 @@ pub(super) fn validate_server_remote_url(url: &str, require_network: bool) -> Re
         ));
     }
     Ok(())
-}
-
-pub(super) fn validate_review_record_id(id: &str) -> Result<(), RpcError> {
-    if id.is_empty() || id.contains(['/', '\\', '\0']) || id.contains("..") {
-        return Err(RpcError::new(
-            RpcErrorCode::InvalidPath,
-            "invalid review record identifier",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn io_err(err: impl std::fmt::Display) -> RpcError {
-    RpcError::new(RpcErrorCode::Internal, err.to_string())
 }
 
 impl ServerState {

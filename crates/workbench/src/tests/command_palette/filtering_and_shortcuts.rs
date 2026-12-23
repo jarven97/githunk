@@ -417,7 +417,12 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
         cx.update(|_, cx| cx.set_reduce_motion(true));
 
         let focus_handle = cx.update(|window, cx| {
-            let handle = cx.focus_handle();
+            let handle = app
+                .read(cx)
+                .search_inputs
+                .commit_summary_input
+                .read(cx)
+                .focus_handle(cx);
             window.focus(&handle, cx);
             handle
         });
@@ -579,7 +584,11 @@ fn command_palette_keeps_recent_repositories_without_switch_tab_entries() {
 
     let repo_results = catalog.filter("> repo");
     assert!(repo_results.all_actions().iter().any(|(action, disabled)| {
-        *action == CommandPaletteAction::OpenRecentRepository(PathBuf::from("/tmp/repo"))
+        *action
+            == CommandPaletteAction::OpenRecentRepository {
+                origin: githunk_core::RepoOrigin::Local,
+                path: PathBuf::from("/tmp/repo"),
+            }
             && !disabled
     }));
 

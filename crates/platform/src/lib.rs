@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+pub use githunk_util::text::{TextLineReplaceError, normalize_lexical_path, replace_lines_in_text};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -230,30 +231,6 @@ pub struct ExternalAppsSnapshot {
     pub installed: Vec<ExternalAppDescriptor>,
 }
 
-/// Pure lexical path normalization (collapses `.` and `..` without touching
-/// the local filesystem), safe on WASM and remote paths.
-pub fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut stack: Vec<Component<'_>> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match stack.last() {
-                Some(Component::Normal(_)) => {
-                    stack.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => stack.push(component),
-            },
-            other => stack.push(other),
-        }
-    }
-    let mut out = PathBuf::new();
-    for component in stack {
-        out.push(component.as_os_str());
-    }
-    out
-}
-
 /// Unified host integration contract consumed by the shared `AppShell`.
 ///
 /// Desktop injects native implementations (Finder/Explorer, external editors,
@@ -319,6 +296,25 @@ pub trait AppHost: Send + Sync {
             "write_exported_file({})",
             path.display()
         )))
+    }
+
+    /// Reads a workspace file strictly contained within `root`.
+    fn read_workspace_file(&self, root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+        let _ = (root, rel_path);
+        Err(PlatformError::Unsupported("read_workspace_file".to_owned()))
+    }
+
+    /// Atomically writes a workspace file strictly contained within `root`.
+    fn write_workspace_file(
+        &self,
+        root: &Path,
+        rel_path: &Path,
+        contents: &[u8],
+    ) -> Result<(), PlatformError> {
+        let _ = (root, rel_path, contents);
+        Err(PlatformError::Unsupported(
+            "write_workspace_file".to_owned(),
+        ))
     }
 
     fn open_url(&self, url: &str) -> Result<(), PlatformError> {
@@ -402,6 +398,64 @@ pub struct NoopAppHost;
 
 impl AppHost for NoopAppHost {}
 
+/// Validates that `rel_path` is a non-empty relative path whose canonicalized
+/// location is an existing regular file strictly inside canonicalized `root`.
+#[cfg(not(target_family = "wasm"))]
+pub fn resolve_workspace_file_within_root(
+    root: &Path,
+    rel_path: &Path,
+) -> Result<PathBuf, PlatformError> {
+    use std::path::Component;
+
+    if rel_path.as_os_str().is_empty() {
+        return Err(PlatformError::Failed("empty relative path".to_owned()));
+    }
+    if rel_path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return Err(PlatformError::Failed(format!(
+            "path escapes workspace root: {}",
+            rel_path.display()
+        )));
+    }
+    let canon_root = std::fs::canonicalize(root)
+        .map_err(|err| PlatformError::Failed(format!("canonicalize root failed: {err}")))?;
+    let canon_target = std::fs::canonicalize(root.join(rel_path))
+        .map_err(|err| PlatformError::Failed(format!("canonicalize target failed: {err}")))?;
+    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+        return Err(PlatformError::Failed(format!(
+            "path escapes workspace root: {}",
+            rel_path.display()
+        )));
+    }
+    if !canon_target.is_file() {
+        return Err(PlatformError::Failed(format!(
+            "target is not a regular file: {}",
+            rel_path.display()
+        )));
+    }
+    Ok(canon_target)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn read_workspace_file_native(root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+    let target = resolve_workspace_file_within_root(root, rel_path)?;
+    std::fs::read(&target).map_err(|err| PlatformError::Failed(err.to_string()))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn write_workspace_file_native(
+    root: &Path,
+    rel_path: &Path,
+    contents: &[u8],
+) -> Result<(), PlatformError> {
+    let target = resolve_workspace_file_within_root(root, rel_path)?;
+    write_atomic_bytes(&target, contents).map_err(|err| PlatformError::Failed(err.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,5 +527,48 @@ mod tests {
         write_atomic_bytes(&target, br#"{"ok":true}"#).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), br#"{"ok":true}"#);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn workspace_file_io_validates_containment_and_round_trips() {
+        let base = std::env::temp_dir().join(format!(
+            "githunk-ws-file-io-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = base.join("repo");
+        let outside = base.join("outside.txt");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), b"fn a() {}\n").unwrap();
+        std::fs::write(&outside, b"secret").unwrap();
+
+        assert_eq!(
+            read_workspace_file_native(&root, Path::new("src/lib.rs")).unwrap(),
+            b"fn a() {}\n"
+        );
+        write_workspace_file_native(&root, Path::new("src/lib.rs"), b"fn b() {}\n").unwrap();
+        assert_eq!(
+            read_workspace_file_native(&root, Path::new("src/lib.rs")).unwrap(),
+            b"fn b() {}\n"
+        );
+
+        assert!(resolve_workspace_file_within_root(&root, Path::new("")).is_err());
+        assert!(resolve_workspace_file_within_root(&root, Path::new("../outside.txt")).is_err());
+        assert!(resolve_workspace_file_within_root(&root, &outside).is_err());
+
+        #[cfg(unix)]
+        {
+            let link = root.join("src/escape.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(
+                resolve_workspace_file_within_root(&root, Path::new("src/escape.txt")).is_err()
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

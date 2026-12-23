@@ -16,7 +16,7 @@ use chrono::{Datelike, Local, NaiveDate};
 #[cfg(test)]
 use githunk_backend::ActivityBackend;
 use githunk_core::{ActivityRepoEntry, SearchOptions};
-use githunk_plugin_review_api::ReviewRecord;
+use githunk_plugin_api::{ActivityOutputReport, ActivityResolvedAuthor};
 use gpui_kit::component::calendar::Date as PickerDate;
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -33,7 +33,7 @@ use crate::heatmap::{
 };
 use crate::model::{
     ActivityDimension, ActivityLeaderboardSort, ActivityMetric, ActivityTimeRange,
-    AggregatedActivity, AuthorRankItem, MonthlyReport, RepoRankItem,
+    AggregatedActivity, AuthorRankItem, RepoRankItem, to_report_date,
 };
 use crate::scanner::{LoadedDayCommitDetail, ScanPhase, ScanProgress};
 use crate::sidebar::{
@@ -91,13 +91,9 @@ pub struct ActivityView {
     day_detail_loading: bool,
     day_details: Vec<LoadedDayCommitDetail>,
 
-    monthly_reviews: Vec<ReviewRecord>,
-    monthly_reviews_loaded_for: Option<(NaiveDate, NaiveDate)>,
-    monthly_generation: u64,
-    selected_monthly_member: Option<String>,
-    monthly_detail_tab: usize,
-    monthly_report: MonthlyReport,
-    monthly_report_dirty: bool,
+    output_report: ActivityOutputReport,
+    output_report_revision: u64,
+    report_invalidation_nonce: u64,
     report_column_widths: [f32; REPORT_COLUMN_COUNT],
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
@@ -175,11 +171,7 @@ impl ActivityView {
                     if view.time_range != next {
                         view.time_range = next;
                         view.selected_date = None;
-                        view.selected_monthly_member = None;
                         view.recompute_aggregation(cx);
-                        if view.dimension == ActivityDimension::MonthlyReport {
-                            view.load_monthly_reviews_async(cx);
-                        }
                         cx.notify();
                     }
                 }
@@ -233,19 +225,13 @@ impl ActivityView {
             day_detail_generation: 0,
             day_detail_loading: false,
             day_details: Vec::new(),
-            monthly_reviews: Vec::new(),
-            monthly_reviews_loaded_for: None,
-            monthly_generation: 0,
-            selected_monthly_member: None,
-            monthly_detail_tab: 0,
-            monthly_report: MonthlyReport {
-                start_date: init_start,
-                end_date: init_end,
-                days_in_range: 0,
-                summary: Default::default(),
-                rows: Vec::new(),
+            output_report: ActivityOutputReport {
+                start_date: to_report_date(init_start),
+                end_date: to_report_date(init_end),
+                ..Default::default()
             },
-            monthly_report_dirty: true,
+            output_report_revision: 0,
+            report_invalidation_nonce: 0,
             report_column_widths,
             sidebar_collapsed,
             sidebar_expanded_width,
@@ -382,26 +368,18 @@ impl ActivityView {
     }
 
     pub fn notify_data_invalidated(&mut self, cx: &mut Context<Self>) {
-        self.monthly_reviews_loaded_for = None;
-        if self.dimension == ActivityDimension::MonthlyReport {
-            self.load_monthly_reviews_async(cx);
-        }
+        self.report_invalidation_nonce += 1;
+        self.output_report.invalidation_nonce = self.report_invalidation_nonce;
+        cx.notify();
     }
 
     pub fn on_review_plugin_state_changed(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.monthly_reviews_loaded_for = None;
-        if enabled {
-            if self.dimension == ActivityDimension::MonthlyReport {
-                self.load_monthly_reviews_async(cx);
-            }
-        } else {
-            self.monthly_reviews.clear();
-            self.selected_monthly_member = None;
-            if self.dimension == ActivityDimension::MonthlyReport {
-                self.dimension = ActivityDimension::AllRepositories;
-                if !self.repos.is_empty() {
-                    self.recompute_aggregation_async(false, false, cx);
-                }
+        self.report_invalidation_nonce += 1;
+        self.output_report.invalidation_nonce = self.report_invalidation_nonce;
+        if !enabled && self.dimension == ActivityDimension::MonthlyReport {
+            self.dimension = ActivityDimension::AllRepositories;
+            if !self.repos.is_empty() {
+                self.recompute_aggregation_async(false, false, cx);
             }
         }
         cx.notify();
@@ -433,12 +411,6 @@ impl ActivityView {
             self.sidebar_search_input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
             });
-        }
-        if dim == ActivityDimension::MonthlyReport {
-            let bounds = self.time_range.resolve_bounds(Local::now().date_naive());
-            if self.monthly_reviews_loaded_for != Some(bounds) {
-                self.load_monthly_reviews_async(cx);
-            }
         }
         // Preserve `aggregation == None` while the initial scan is still running so
         // `is_initial_loading()` renders the skeleton immediately. When switching to
@@ -472,16 +444,12 @@ impl ActivityView {
             ActivityLaunchTarget::MonthlyReport { year, month } => {
                 self.dimension = ActivityDimension::MonthlyReport;
                 self.time_range = ActivityTimeRange::Month { year, month };
-                self.monthly_reviews_loaded_for = None;
             }
         }
         if !self.repos.is_empty() {
             self.recompute_aggregation_async(false, true, cx);
         }
         self.refresh_if_needed(cx);
-        if self.dimension == ActivityDimension::MonthlyReport {
-            self.load_monthly_reviews_async(cx);
-        }
         cx.notify();
     }
 
@@ -537,8 +505,8 @@ impl ActivityView {
     }
 
     #[cfg(test)]
-    pub fn monthly_report(&self) -> &MonthlyReport {
-        &self.monthly_report
+    pub fn output_report(&self) -> &ActivityOutputReport {
+        &self.output_report
     }
 
     #[cfg(test)]

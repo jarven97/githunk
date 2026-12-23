@@ -898,17 +898,6 @@ review.verdict_label: Verdict
 review.verdict.approved: Approved
 review.verdict.commented: Commented
 review.verdict.changes_requested: Changes requested
-review.severity.blocker: Blocker
-review.severity.major: Major
-review.severity.suggestion: Suggestion
-review.severity.note: Note
-review.category.bug: Bug
-review.category.security: Security
-review.category.performance: Performance
-review.category.design: Design
-review.category.style: Style
-review.category.test: Test
-review.category.general: General
 review.summary_label: Review summary
 review.summary_placeholder: "Summarize the overall review…"
 review.comment_label: Comment
@@ -1256,8 +1245,7 @@ review.comments_tab: Comments
 review.finish_tab: Finish
 review.filter.all: All
 review.filter.unresolved: Open
-review.filter.blockers: Blocker
-review.filter.majors: Major
+review.filter.resolved: Resolved
 review.comment_update: Update
 review.comment_edit: Edit comment
 review.comment_copy: Copy comment
@@ -1277,7 +1265,7 @@ review.multi_export.description: Select review drafts across repositories to com
 review.multi_export.title_label: Requirement / Report Title (optional)
 review.multi_export.title_placeholder: e.g. Order Refactor Review
 review.multi_export.preview_name: Multi-Repo Review
-review.multi_export.item_counts: "B %{blockers} · M %{majors} · S %{suggestions} · N %{notes}"
+review.multi_export.item_counts: "%{total} comments · %{unresolved} open"
 review.multi_export.empty: No review drafts are available to combine.
 review.multi_export.select_all: Select All
 review.multi_export.clear_selection: Clear
@@ -1287,7 +1275,6 @@ zoom.out: Zoom Out
 zoom.reset: "Reset Zoom (100%)"
 zoom.label: "Zoom: %{percent}%"
 code_menu.add_comment_range: "Add comment (%{range})"
-code_menu.append_comment_range: "Append to comment (%{range})"
 code_menu.copy: Copy
 code_menu.copy_line: Copy Line
 code_menu.copy_line_ref: "Copy Line Reference (%{line_ref})"

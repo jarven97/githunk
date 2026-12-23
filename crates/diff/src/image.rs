@@ -71,11 +71,11 @@ pub struct ImageDiffLabels {
 impl Default for ImageDiffLabels {
     fn default() -> Self {
         Self {
-            zoom_out: SharedString::from("Zoom out"),
-            reset_zoom: SharedString::from("Reset zoom"),
-            zoom_in: SharedString::from("Zoom in"),
-            not_present: SharedString::from("Not present"),
-            image_deleted: SharedString::from("Image deleted"),
+            zoom_out: crate::t!("image.zoom_out").to_string().into(),
+            reset_zoom: crate::t!("image.reset_zoom").to_string().into(),
+            zoom_in: crate::t!("image.zoom_in").to_string().into(),
+            not_present: crate::t!("diff.not_present").to_string().into(),
+            image_deleted: crate::t!("diff.image_deleted").to_string().into(),
         }
     }
 }
@@ -498,7 +498,7 @@ fn render_image_canvas(
                     .border_color(colors.border.opacity(0.75))
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(format_bytes(side.size_bytes)),
+                    .child(githunk_util::text::format_bytes_human(side.size_bytes)),
             )
             .child(render_zoom_controls(
                 selector, state, labels, callbacks, colors,
@@ -572,21 +572,6 @@ pub fn render_single_image_view(
             colors,
         ))
         .into_any_element()
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if (bytes as f64) < MB {
-        format!("{:.1} KB", bytes as f64 / KB)
-    } else if (bytes as f64) < GB {
-        format!("{:.1} MB", bytes as f64 / MB)
-    } else {
-        format!("{:.1} GB", bytes as f64 / GB)
-    }
 }
 
 #[cfg(test)]

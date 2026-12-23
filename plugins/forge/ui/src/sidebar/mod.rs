@@ -175,6 +175,7 @@ pub(crate) struct ForgeSidebarPanelView {
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
     navigator: Option<Rc<dyn githunk_plugin_api::ShellNavigator>>,
+    diff_host: Option<Rc<dyn githunk_plugin_api::WorkbenchDiffHost>>,
     settings: PluginSettingsScope,
     all_remotes: Vec<ResolvedForgeRemote>,
     unsupported_remotes: Vec<String>,
@@ -261,8 +262,10 @@ pub(crate) fn render_or_create_sidebar_view(
     let navigator = ctx
         .service::<githunk_plugin_api::ShellNavigatorKey>()
         .map(|s| Rc::clone(&s.0));
+    let diff_host = ctx.service::<githunk_plugin_api::WorkbenchDiffHostKey>();
     entity.update(cx, |view, cx| {
         view.navigator = navigator;
+        view.diff_host = diff_host;
         view.sync(active_repo, host, window, cx);
     });
     entity.into_any_element()
@@ -354,6 +357,7 @@ impl ForgeSidebarPanelView {
             active_repo: None,
             host: None,
             navigator: None,
+            diff_host: None,
             settings,
             all_remotes: Vec::new(),
             unsupported_remotes: Vec::new(),

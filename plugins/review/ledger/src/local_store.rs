@@ -416,9 +416,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::{
-        ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewSource, ReviewVerdict,
-    };
+    use crate::{ReviewAuthorRef, ReviewComment, ReviewSource, ReviewVerdict};
     use chrono::{Local, TimeZone};
 
     use super::*;
@@ -478,9 +476,6 @@ mod tests {
                     start_line: Some(42),
                     end_line: Some(48),
                     code_excerpt: None,
-                    extra_snippets: Vec::new(),
-                    severity: ReviewSeverity::Blocker,
-                    category: ReviewCategory::Bug,
                     body: "扣款重试路径未做幂等键校验。".to_owned(),
                     target_author: Some(sample_author("Alice", "alice@example.com")),
                     resolved: false,
@@ -493,9 +488,6 @@ mod tests {
                     start_line: Some(91),
                     end_line: Some(91),
                     code_excerpt: None,
-                    extra_snippets: Vec::new(),
-                    severity: ReviewSeverity::Note,
-                    category: ReviewCategory::General,
                     body: "这里命名很清晰。".to_owned(),
                     target_author: None,
                     resolved: false,
@@ -547,10 +539,10 @@ mod tests {
         assert_eq!(all[0].id, "r-nov");
         assert_eq!(all[0].summary, "updated");
 
-        let counts = all[0].issue_counts();
-        assert_eq!(counts.blockers, 1);
-        assert_eq!(counts.notes, 1);
-        assert_eq!(counts.total_issues(), 1);
+        let counts = all[0].comment_counts();
+        assert_eq!(counts.total, 2);
+        assert_eq!(counts.unresolved, 2);
+        assert_eq!(counts.resolved, 0);
 
         let mut repo_ids = HashSet::new();
         repo_ids.insert("repo-githunk".to_owned());

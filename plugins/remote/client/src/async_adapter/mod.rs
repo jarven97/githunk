@@ -3,12 +3,11 @@ mod advanced_review;
 mod read_service;
 mod write_service;
 pub use activity::RpcAsyncActivityBackend;
-pub use advanced_review::RpcAsyncReviewStore;
 #[cfg(not(target_family = "wasm"))]
 mod native_async;
 pub use githunk_backend::{
-    DemoAsyncGitService, build_commit_history, build_file_diff, build_remote_snapshot,
-    build_repo_badge_status, parse_oid_hex_str,
+    build_commit_history, build_file_diff, build_remote_snapshot, build_repo_badge_status,
+    parse_oid_hex_str,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use native_async::*;
@@ -63,12 +62,12 @@ fn decode_rpc_payload<T: serde::de::DeserializeOwned>(
         .map_err(|e| BackendError::Transport(format!("decode {label} failed: {e}")))
 }
 
-fn encode_rpc_json<T: serde::Serialize>(val: &T) -> Result<String, BackendError> {
+pub fn encode_rpc_json<T: serde::Serialize>(val: &T) -> Result<String, BackendError> {
     serde_json::to_string(val)
         .map_err(|e| BackendError::Transport(format!("encode rpc json failed: {e}")))
 }
 
-fn decode_rpc_json<T: serde::de::DeserializeOwned>(
+pub fn decode_rpc_json<T: serde::de::DeserializeOwned>(
     raw: &str,
     label: &str,
 ) -> Result<T, BackendError> {
@@ -296,7 +295,7 @@ async fn call_logged<C: AsyncRpcCaller>(
     result
 }
 
-fn unexpected_rpc_response(expected: &str, got: RpcResponse) -> BackendError {
+pub fn unexpected_rpc_response(expected: &str, got: RpcResponse) -> BackendError {
     BackendError::Transport(format!("expected {expected} response, got {got:?}"))
 }
 

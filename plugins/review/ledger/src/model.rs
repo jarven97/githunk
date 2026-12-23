@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use githunk_core::{
-    ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment, ReviewSeverity,
-    ReviewVerdict,
-};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use web_time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_LEDGER_ID: AtomicU64 = AtomicU64::new(0);
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 fn is_zero_u32(value: &u32) -> bool {
     *value == 0
@@ -20,6 +20,67 @@ fn is_zero_u32(value: &u32) -> bool {
 
 fn is_zero_u64(value: &u64) -> bool {
     *value == 0
+}
+
+/// Overall review conclusion matching GitHub PR review decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewVerdict {
+    Approved,
+    Commented,
+    ChangesRequested,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ReviewAuthorRef {
+    pub name: String,
+    pub email: String,
+}
+
+/// Single-anchor inline or file-level code review comment.
+///
+/// Unknown legacy fields (`severity`, `category`, `extra_snippets`) are
+/// silently ignored during deserialization so older ledger files stay readable.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub id: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_excerpt: Option<String>,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_author: Option<ReviewAuthorRef>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolved: bool,
+    pub created_at: i64,
+}
+
+impl ReviewComment {
+    /// Returns whether this comment's line range covers `(path, side, line)`.
+    pub fn covers_line(&self, path: &str, side: &str, line: u32) -> bool {
+        if self.path != path {
+            return false;
+        }
+        let comment_side = match self.side.as_deref() {
+            Some("original") => "original",
+            _ => "modified",
+        };
+        if comment_side != side {
+            return false;
+        }
+        let Some(start) = self.start_line else {
+            return false;
+        };
+        let lo = start.max(1);
+        let hi = self.end_line.unwrap_or(lo).max(lo);
+        line >= lo && line <= hi
+    }
 }
 
 #[derive(Debug, Error)]
@@ -74,17 +135,10 @@ pub enum ReviewTarget {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ReviewIssueCounts {
-    pub blockers: usize,
-    pub majors: usize,
-    pub suggestions: usize,
-    pub notes: usize,
-}
-
-impl ReviewIssueCounts {
-    pub fn total_issues(&self) -> usize {
-        self.blockers + self.majors + self.suggestions
-    }
+pub struct ReviewCommentCounts {
+    pub total: usize,
+    pub unresolved: usize,
+    pub resolved: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,17 +170,14 @@ pub struct ReviewRecord {
 }
 
 impl ReviewRecord {
-    pub fn issue_counts(&self) -> ReviewIssueCounts {
-        let mut counts = ReviewIssueCounts::default();
-        for comment in &self.comments {
-            match comment.severity {
-                ReviewSeverity::Blocker => counts.blockers += 1,
-                ReviewSeverity::Major => counts.majors += 1,
-                ReviewSeverity::Suggestion => counts.suggestions += 1,
-                ReviewSeverity::Note => counts.notes += 1,
-            }
+    pub fn comment_counts(&self) -> ReviewCommentCounts {
+        let total = self.comments.len();
+        let resolved = self.comments.iter().filter(|c| c.resolved).count();
+        ReviewCommentCounts {
+            total,
+            unresolved: total.saturating_sub(resolved),
+            resolved,
         }
-        counts
     }
 }
 
@@ -169,9 +220,6 @@ pub struct ReviewStoreStats {
 }
 
 /// Unified read-only source of review records.
-///
-/// The local store implements this directly; future remote PR/MR sync adapters
-/// can implement the same trait without changing the monthly report aggregator.
 pub trait ReviewRecordSource: Send + Sync {
     fn source_id(&self) -> &'static str;
     fn query_records(&self, query: &ReviewQuery) -> Result<Vec<ReviewRecord>, ReviewLedgerError>;
@@ -248,7 +296,7 @@ pub fn draft_key_for_range(
 
 #[cfg(test)]
 mod tests {
-    use super::new_ledger_id;
+    use super::*;
 
     #[test]
     fn new_ledger_id_generates_unique_non_empty_ids() {
@@ -257,5 +305,31 @@ mod tests {
         assert!(!first.is_empty());
         assert!(!second.is_empty());
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn legacy_review_comment_json_with_severity_category_and_extra_snippets_deserializes() {
+        let legacy = r#"{
+            "id": "c-legacy",
+            "path": "src/lib.rs",
+            "side": "modified",
+            "start_line": 10,
+            "end_line": 12,
+            "code_excerpt": "let x = 1;",
+            "extra_snippets": [{ "path": "src/other.rs", "start_line": 4, "end_line": 5 }],
+            "severity": "blocker",
+            "category": "bug",
+            "body": "Fix this",
+            "resolved": false,
+            "created_at": 1700000000
+        }"#;
+        let parsed: ReviewComment = serde_json::from_str(legacy).expect("deserialize legacy");
+        assert_eq!(parsed.id, "c-legacy");
+        assert_eq!(parsed.path, "src/lib.rs");
+        assert_eq!(parsed.start_line, Some(10));
+        assert_eq!(parsed.end_line, Some(12));
+        assert_eq!(parsed.body, "Fix this");
+        assert!(parsed.covers_line("src/lib.rs", "modified", 11));
+        assert!(!parsed.covers_line("src/other.rs", "modified", 4));
     }
 }

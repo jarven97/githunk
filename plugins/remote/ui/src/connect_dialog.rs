@@ -97,9 +97,13 @@ pub(super) fn open_connect_dialog(
             .detach();
     }
 
-    destination_input.update(cx, |state, cx| state.focus(window, cx));
+    let dest_for_initial_focus = destination_input.clone();
+    let initial_focus = Rc::new(std::cell::Cell::new(true));
 
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if initial_focus.replace(false) {
+            dest_for_initial_focus.update(cx, |state, cx| state.focus(window, cx));
+        }
         use gpui_kit::assets::IconName;
         use gpui_kit::base::StyledExt as _;
         use gpui_kit::component::Icon;

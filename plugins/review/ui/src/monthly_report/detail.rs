@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use githunk_plugin_review_api::{
-    MonthlyReportCallbacks, MonthlyReportRow, ReviewRecord, ReviewSeverity, ReviewTarget,
-    ReviewVerdict,
+    MonthlyReportCallbacks, MonthlyReportRow, ReviewRecord, ReviewTarget, ReviewVerdict,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -232,16 +231,10 @@ pub(super) fn render_review_list(
         rust_i18n::t!("inspector.verdict_changes_requested")
             .into_owned()
             .into();
-    let sev_blocker: SharedString = rust_i18n::t!("inspector.severity_blocker")
+    let resolved_label: SharedString = rust_i18n::t!("inspector.filter_resolved")
         .into_owned()
         .into();
-    let sev_major: SharedString = rust_i18n::t!("inspector.severity_major")
-        .into_owned()
-        .into();
-    let sev_suggestion: SharedString = rust_i18n::t!("inspector.severity_suggestion")
-        .into_owned()
-        .into();
-    let sev_note: SharedString = rust_i18n::t!("inspector.severity_note").into_owned().into();
+    let unresolved_label: SharedString = rust_i18n::t!("report.unresolved_tag").into_owned().into();
 
     v_flex()
         .gap_2()
@@ -279,7 +272,7 @@ pub(super) fn render_review_list(
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            let counts = record.issue_counts();
+            let counts = record.comment_counts();
             let rec_for_open = record.clone();
             let rec_for_preview = record.clone();
             let rec_for_copy = record.clone();
@@ -359,9 +352,8 @@ pub(super) fn render_review_list(
                                     record.covered_deletions,
                                 ))
                                 .child(format_review_counts(
-                                    counts.blockers as u32,
-                                    counts.majors as u32,
-                                    counts.suggestions as u32,
+                                    counts.total as u32,
+                                    counts.unresolved as u32,
                                 ))
                                 .child(
                                     Button::new(preview_btn_id)
@@ -491,11 +483,10 @@ pub(super) fn render_review_list(
                         v_flex()
                             .gap_0p5()
                             .children(record.comments.iter().map(|comment| {
-                                let sev_label = match comment.severity {
-                                    ReviewSeverity::Blocker => sev_blocker.clone(),
-                                    ReviewSeverity::Major => sev_major.clone(),
-                                    ReviewSeverity::Suggestion => sev_suggestion.clone(),
-                                    ReviewSeverity::Note => sev_note.clone(),
+                                let status_label = if comment.resolved {
+                                    resolved_label.clone()
+                                } else {
+                                    unresolved_label.clone()
                                 };
                                 let line_suffix = format_comment_line_suffix(
                                     comment.start_line,
@@ -506,7 +497,7 @@ pub(super) fn render_review_list(
                                     .text_color(colors.muted_foreground)
                                     .truncate()
                                     .child(format!(
-                                        "[{sev_label}] {}{line_suffix} — {}",
+                                        "[{status_label}] {}{line_suffix} — {}",
                                         comment.path,
                                         comment.body.trim().replace('\n', " ")
                                     ))

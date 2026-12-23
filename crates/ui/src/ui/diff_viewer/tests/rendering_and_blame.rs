@@ -1,5 +1,4 @@
-use crate::ui::native_diff::NativeDiffState as DiffState;
-use gpui_diff::{DiffDocumentFile as DiffFile, DiffMode};
+use githunk_diff::{DiffDocumentFile as DiffFile, DiffMode, NativeDiffState as DiffState};
 use gpui_kit::AppContext;
 use std::path::Path;
 
@@ -27,8 +26,7 @@ fn first_diff_change_position_locates_first_hunk_in_full_context_patch() {
         diff.patch.as_str()
     };
     let files = DiffFile::parse(source).unwrap();
-    let pos = super::super::first_diff_change_position(source, &files)
-        .expect("should locate first change");
+    let pos = githunk_diff::first_change_position(&files).expect("should locate first change");
     assert_eq!(pos.path(), "src/demo.rs");
     assert_eq!(pos.line(), 20);
 }
@@ -177,13 +175,17 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
         Markdown,
     }
 
-    struct Harness(ResourceFixture);
+    struct Harness {
+        fixture: ResourceFixture,
+        rendered_view: Option<gpui_kit::AnyView>,
+    }
 
     impl Render for Harness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             use super::super::ActiveTheme as _;
+            use githunk_diff::DiffRenderer as _;
             let colors = cx.theme().colors;
-            let body = match self.0 {
+            let body = match self.fixture {
                 ResourceFixture::Submodule => super::super::render_submodule_diff(
                     Some(Path::new("vendor/lib")),
                     &super::super::SubmoduleDiff {
@@ -196,29 +198,52 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
                     super::super::Rc::new(|_, _, _| {}),
                     colors,
                 ),
-                ResourceFixture::Image => super::super::render_image_diff_view(
-                    &super::super::ImageDiff {
-                        before: None,
-                        after: None,
-                    },
-                    &super::super::ImageViewState::default(),
-                    super::super::ImageViewCallbacks {
-                        on_zoom_in: super::super::Rc::new(|_, _| {}),
-                        on_zoom_out: super::super::Rc::new(|_, _| {}),
-                        on_reset: super::super::Rc::new(|_, _| {}),
-                        on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
-                        on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
-                        on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
-                        on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
-                        on_drag_end: super::super::Rc::new(|_, _| {}),
-                    },
-                    colors,
-                ),
-                ResourceFixture::Markdown => {
-                    let before = super::super::Arc::new("# Old Title\n\nOld body".to_owned());
-                    let after = super::super::Arc::new("# New Title\n\nNew body".to_owned());
-                    super::super::render_markdown_preview(Some(&before), Some(&after), None, colors)
-                }
+                ResourceFixture::Image => self
+                    .rendered_view
+                    .get_or_insert_with(|| {
+                        let input = githunk_diff::DiffRenderInput {
+                            path: std::path::PathBuf::from("photo.png"),
+                            old_path: None,
+                            before: Some(githunk_diff::DiffSideResource::from_bytes(
+                                "photo.png",
+                                std::sync::Arc::new(Vec::new()),
+                            )),
+                            after: Some(githunk_diff::DiffSideResource::from_bytes(
+                                "photo.png",
+                                std::sync::Arc::new(Vec::new()),
+                            )),
+                            text_patch: None,
+                            is_binary: true,
+                            fingerprint: 1,
+                        };
+                        githunk_diff::ImageDiffRenderer.create_diff_view(input, window, cx)
+                    })
+                    .clone()
+                    .into_any_element(),
+                ResourceFixture::Markdown => self
+                    .rendered_view
+                    .get_or_insert_with(|| {
+                        let before = std::sync::Arc::new(b"# Old Title\n\nOld body".to_vec());
+                        let after = std::sync::Arc::new(b"# New Title\n\nNew body".to_vec());
+                        let input = githunk_diff::DiffRenderInput {
+                            path: std::path::PathBuf::from("README.md"),
+                            old_path: None,
+                            before: Some(githunk_diff::DiffSideResource::from_bytes(
+                                "README.md",
+                                before,
+                            )),
+                            after: Some(githunk_diff::DiffSideResource::from_bytes(
+                                "README.md",
+                                after,
+                            )),
+                            text_patch: None,
+                            is_binary: false,
+                            fingerprint: 2,
+                        };
+                        githunk_diff::MarkdownDiffRenderer.create_diff_view(input, window, cx)
+                    })
+                    .clone()
+                    .into_any_element(),
             };
             div()
                 .w(super::super::px(900.0))
@@ -246,7 +271,10 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
             "diff-markdown-after",
         ),
     ] {
-        let (_, vcx) = cx.add_window_view(move |_, _| Harness(fixture));
+        let (_, vcx) = cx.add_window_view(move |_, _| Harness {
+            fixture,
+            rendered_view: None,
+        });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         let before = vcx
             .debug_bounds(before_sel)
@@ -301,14 +329,15 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         saving_resolved: false,
                         submodule: None,
                         submodule_exists: false,
-                        image: None,
-                        markdown_preview: None,
-                        markdown_before: None,
+                        custom_renderer_view: None,
+                        custom_renderer_label: None,
+                        custom_renderer_supports_source_toggle: false,
+                        custom_renderer_active: false,
+                        custom_renderer_toolbar_extras: Vec::new(),
                         patch: None,
                         overview_patch: None,
                         active_hunk_index: 0,
                         split_ratio: self.split_ratio,
-                        markdown_preview_active: false,
                         full_context: false,
                         multi_file: false,
                         can_toggle_multi_file: false,
@@ -319,7 +348,6 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         decorations: Vec::new(),
                         selected_range: None,
                         search_overlays: Vec::new(),
-                        image_view: super::super::ImageViewState::default(),
                         annotations: None,
                         blame: None,
                         file_history: None,
@@ -356,16 +384,6 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         on_discard_patch: super::super::Rc::new(|_, _, _| {}),
                         on_save_resolved: super::super::Rc::new(|_, _, _, _| {}),
                         on_close: super::super::Rc::new(|_, _, _| {}),
-                        image_view: super::super::ImageViewCallbacks {
-                            on_zoom_in: super::super::Rc::new(|_, _| {}),
-                            on_zoom_out: super::super::Rc::new(|_, _| {}),
-                            on_reset: super::super::Rc::new(|_, _| {}),
-                            on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
-                            on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
-                            on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
-                            on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
-                            on_drag_end: super::super::Rc::new(|_, _| {}),
-                        },
                         on_request_redraw: None,
                     },
                     cx,
@@ -543,14 +561,15 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         saving_resolved: false,
                         submodule: None,
                         submodule_exists: false,
-                        image: None,
-                        markdown_preview: None,
-                        markdown_before: None,
+                        custom_renderer_view: None,
+                        custom_renderer_label: None,
+                        custom_renderer_supports_source_toggle: false,
+                        custom_renderer_active: false,
+                        custom_renderer_toolbar_extras: Vec::new(),
                         patch: None,
                         overview_patch: None,
                         active_hunk_index: 0,
                         split_ratio: 0.5,
-                        markdown_preview_active: false,
                         full_context: false,
                         multi_file: false,
                         can_toggle_multi_file: false,
@@ -561,7 +580,6 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         decorations: Vec::new(),
                         selected_range: None,
                         search_overlays: vec![mock_search_overlay],
-                        image_view: super::super::ImageViewState::default(),
                         annotations: None,
                         blame: Some(blame),
                         file_history: None,
@@ -588,16 +606,6 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         on_discard_patch: super::super::Rc::new(|_, _, _| {}),
                         on_save_resolved: super::super::Rc::new(|_, _, _, _| {}),
                         on_close: super::super::Rc::new(|_, _, _| {}),
-                        image_view: super::super::ImageViewCallbacks {
-                            on_zoom_in: super::super::Rc::new(|_, _| {}),
-                            on_zoom_out: super::super::Rc::new(|_, _| {}),
-                            on_reset: super::super::Rc::new(|_, _| {}),
-                            on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
-                            on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
-                            on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
-                            on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
-                            on_drag_end: super::super::Rc::new(|_, _| {}),
-                        },
                         on_request_redraw: None,
                     },
                     cx,

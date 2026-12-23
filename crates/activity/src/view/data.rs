@@ -1,20 +1,20 @@
 use crate::model::{
-    ActivityDimension, ActivityFilter, AuthorIdentityResolver, MonthlyReportFilter,
-    RepoActivityInput, aggregate_activity, build_activity_summary_snapshot, build_monthly_report,
-    collect_day_commits,
+    ActivityDimension, ActivityFilter, ActivityOutputFilter, AuthorIdentityResolver,
+    RepoActivityInput, aggregate_activity, build_activity_output_report,
+    build_activity_summary_snapshot, collect_day_commits,
 };
 use crate::scanner::{
     ScanPhase, ScanProgress, collect_missing_line_stat_oids, load_day_commit_details,
     load_day_commit_details_async, load_or_scan_repo_line_stats,
-    load_or_scan_repo_line_stats_async, load_reviews_in_range, load_reviews_in_range_async,
-    resolve_repos_and_self_emails, resolve_repos_and_self_emails_async, scan_concurrency,
-    scan_repo_headers_or_cached, scan_repo_headers_or_cached_async,
+    load_or_scan_repo_line_stats_async, resolve_repos_and_self_emails,
+    resolve_repos_and_self_emails_async, scan_concurrency, scan_repo_headers_or_cached,
+    scan_repo_headers_or_cached_async,
 };
 use chrono::{Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
 use githunk_core::{ActivityRepoStatus, RepoActivityHeaderScan, RepoContext};
 use gpui_kit::Context;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
@@ -388,9 +388,6 @@ impl ActivityView {
                     if stats_dirty {
                         view.recompute_aggregation(cx);
                     }
-                    if view.dimension == ActivityDimension::MonthlyReport {
-                        view.load_monthly_reviews_async(cx);
-                    }
                     view.notify_if_visible(cx);
                 }
             });
@@ -527,58 +524,6 @@ impl ActivityView {
         .detach();
     }
 
-    pub(super) fn load_monthly_reviews_async(&mut self, cx: &mut Context<Self>) {
-        self.monthly_generation += 1;
-        let monthly_gen = self.monthly_generation;
-        let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
-        let view_weak = cx.weak_entity();
-        // Defer reading host callbacks (`GitHunk`) to the spawned foreground task so
-        // callers like `GitHunk::open_activity` or Hub nav clicks never trigger a
-        // re-entrant `entity.read(cx)` while `GitHunk` is being updated.
-        cx.spawn(async move |_, cx| {
-            let Ok(Some((store_opt, async_store_opt))) = view_weak.update(cx, |view, cx| {
-                let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
-                if view.monthly_generation != monthly_gen
-                    || current_bounds != (start_date, end_date)
-                {
-                    return None;
-                }
-                let async_store = view.host.async_review_store.as_ref().and_then(|f| f(cx));
-                let sync_store = async_store
-                    .is_none()
-                    .then(|| (view.host.ledger_store)(cx))
-                    .flatten();
-                Some((sync_store, async_store))
-            }) else {
-                return;
-            };
-            let records = if let Some(async_store) = async_store_opt {
-                load_reviews_in_range_async(async_store.as_ref(), start_date, end_date).await
-            } else if let Some(store) = store_opt {
-                cx.background_executor()
-                    .spawn(
-                        async move { load_reviews_in_range(store.as_ref(), start_date, end_date) },
-                    )
-                    .await
-            } else {
-                Vec::new()
-            };
-            let _ = view_weak.update(cx, |view, cx| {
-                let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
-                if view.monthly_generation != monthly_gen
-                    || current_bounds != (start_date, end_date)
-                {
-                    return;
-                }
-                view.monthly_reviews = records;
-                view.monthly_reviews_loaded_for = Some((start_date, end_date));
-                view.recompute_aggregation_async(false, false, cx);
-                view.notify_if_visible(cx);
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn recompute_aggregation(&mut self, cx: &mut Context<Self>) {
         self.recompute_aggregation_async(true, false, cx);
     }
@@ -635,39 +580,10 @@ impl ActivityView {
         let selected_date = self.selected_date;
         let today = Local::now().date_naive();
         let compute_monthly = dimension == ActivityDimension::MonthlyReport;
-        let monthly_reviews = if compute_monthly {
-            self.monthly_reviews.clone()
-        } else {
-            Vec::new()
-        };
         let compute_summary = notify_pet && self.host.on_activity_summary.is_some();
 
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            // Defer resolving repo IDs via host callbacks (`GitHunk`) to the spawned
-            // foreground task so callers inside `&mut GitHunk` never trigger a
-            // re-entrant `entity.read(cx)`.
-            let selected_repo_ids = if let Some(selected_dirs) = selected_repos.as_ref() {
-                let Ok(Some(ids)) = view_weak.update(cx, |view, cx| {
-                    if view.aggregation_generation != agg_gen {
-                        return None;
-                    }
-                    Some(
-                        owned_inputs
-                            .iter()
-                            .filter(|(common_dir, _, _, _, _)| selected_dirs.contains(common_dir))
-                            .filter_map(|(_, work_dir, _, _, _)| {
-                                (view.host.resolve_repo_id_for_path)(work_dir, cx)
-                            })
-                            .collect::<HashSet<_>>(),
-                    )
-                }) else {
-                    return;
-                };
-                Some(ids)
-            } else {
-                None
-            };
             let output = cx
                 .background_executor()
                 .spawn(async move {
@@ -711,20 +627,18 @@ impl ActivityView {
                             today,
                         },
                     );
-                    let monthly_report = compute_monthly.then(|| {
+                    let output_report = compute_monthly.then(|| {
                         let (start_date, end_date) = time_range.resolve_bounds(today);
-                        build_monthly_report(
+                        build_activity_output_report(
                             &inputs,
-                            &monthly_reviews,
                             &resolver,
-                            &MonthlyReportFilter {
+                            &ActivityOutputFilter {
                                 start_date,
                                 end_date,
                                 include_merges,
                                 date_basis,
                                 large_commit_threshold,
                                 selected_repos,
-                                selected_repo_ids,
                             },
                         )
                     });
@@ -735,7 +649,7 @@ impl ActivityView {
                         agg,
                         repo_commit_counts,
                         me_canonical_ids,
-                        monthly_report,
+                        output_report,
                         activity_summary,
                         has_inputs,
                     )
@@ -750,7 +664,7 @@ impl ActivityView {
                     agg,
                     repo_commit_counts,
                     me_canonical_ids,
-                    monthly_report,
+                    output_report,
                     activity_summary,
                     has_inputs,
                 ) = output;
@@ -762,11 +676,11 @@ impl ActivityView {
                 view.aggregation = Some(Arc::new(agg));
                 view.aggregation_loading = false;
 
-                if let Some(report) = monthly_report {
-                    view.monthly_report = report;
-                    view.monthly_report_dirty = false;
-                } else {
-                    view.monthly_report_dirty = true;
+                if let Some(mut report) = output_report {
+                    view.output_report_revision += 1;
+                    report.revision = view.output_report_revision;
+                    report.invalidation_nonce = view.report_invalidation_nonce;
+                    view.output_report = report;
                 }
 
                 if let Some(summary) = activity_summary

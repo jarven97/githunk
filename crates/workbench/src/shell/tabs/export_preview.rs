@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_logger::app_log;
 use githunk_platform::AppHost;
-use githunk_plugin_review_api::{ReviewComment, ReviewTarget};
 use gpui_kit::{App, Window};
 
 pub fn format_repo_breadcrumb(root_name: &str, submodule_path: Option<&str>) -> String {
@@ -107,18 +105,3 @@ pub use githunk_plugin_api::{
     extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
     extract_code_excerpt_from_source_lines,
 };
-
-pub async fn extract_review_excerpts_async(
-    bundle: &Rc<githunk_backend::RepoServiceBundle>,
-    work_dir: Option<&Path>,
-    target: &ReviewTarget,
-    comments: &[ReviewComment],
-) -> HashMap<String, String> {
-    githunk_plugin_review_api::extract_review_excerpts_async(
-        bundle.as_ref(),
-        work_dir,
-        target,
-        comments,
-    )
-    .await
-}

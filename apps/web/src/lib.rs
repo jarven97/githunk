@@ -12,12 +12,12 @@ use std::sync::Arc;
 #[cfg(target_family = "wasm")]
 use githunk_backend::GitBackendCapabilities;
 use githunk_backend::{
-    AppServices, BackendError, BackendRouter, BoxFuture, DemoAsyncGitService, DemoRepoBackend,
-    MemoryAsyncPersistenceStore, OriginConnectionState, RepoBackend, RepoServiceBundle,
-    StaticBackendRouter,
+    AppServices, BackendError, BackendRouter, BoxFuture, MemoryAsyncPersistenceStore,
+    OriginConnectionState, RepoBackend, RepoServiceBundle, StaticBackendRouter,
 };
 use githunk_core::RepoOrigin;
 use githunk_core::workspace::WorkspaceStore;
+use githunk_demo_backend::{DemoAsyncGitService, DemoRepoBackend};
 use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
@@ -130,7 +130,9 @@ pub(crate) fn attach_web_plugins(
             .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
     ));
     #[cfg(feature = "plugin-log-panel")]
-    let app = app.with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()));
+    let app = app.with_plugin(std::rc::Rc::new(
+        githunk_plugin_log_panel::LogPanelPlugin::new(),
+    ));
     #[cfg(feature = "plugin-review")]
     let app = app.with_plugin(std::rc::Rc::new(
         githunk_plugin_review_ui::ReviewPlugin::new(review_store),

@@ -6,7 +6,7 @@ use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::{ActiveTheme as _, Icon};
 use gpui_kit::{App, Context, Entity, Styled as _, WeakEntity, Window};
 
-use crate::shell::{AppShell, AppTabId, RepoTab, TerminalSessionGroup};
+use crate::shell::{AppShell, AppTabId, RepoTab};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloseGuardFindings {
@@ -154,25 +154,11 @@ impl AppShell {
         cx: &App,
     ) -> Vec<String> {
         let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-        let mut commands = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for instance in &group.instances {
-                for cmd in instance.view.read(cx).running_child_commands() {
-                    if !commands.contains(&cmd) {
-                        commands.push(cmd);
-                    }
-                }
-            }
-        };
-        for ((tab_id, _), group) in &self.bottom_panel.terminal_sessions {
-            if closing_tab_ids.contains(tab_id) {
-                collect(group);
-            }
-        }
-        if include_fallback {
-            collect(&self.bottom_panel.fallback_terminal_sessions);
-        }
-        commands
+        self.plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .map(|svc| svc.running_commands_sync_for_tabs(&closing_tab_ids, include_fallback, cx))
+            .unwrap_or_default()
     }
 
     fn terminal_shell_pids_for_tabs(
@@ -182,26 +168,11 @@ impl AppShell {
         cx: &App,
     ) -> Vec<u32> {
         let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-        let mut shell_pids = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for instance in &group.instances {
-                let view = instance.view.read(cx);
-                if let Some(pid) = view.shell_pid()
-                    && !shell_pids.contains(&pid)
-                {
-                    shell_pids.push(pid);
-                }
-            }
-        };
-        for ((tab_id, _), group) in &self.bottom_panel.terminal_sessions {
-            if closing_tab_ids.contains(tab_id) {
-                collect(group);
-            }
-        }
-        if include_fallback {
-            collect(&self.bottom_panel.fallback_terminal_sessions);
-        }
-        shell_pids
+        self.plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .map(|svc| svc.shell_pids_for_tabs(&closing_tab_ids, include_fallback, cx))
+            .unwrap_or_default()
     }
 
     pub fn inspect_close_guard_for_tabs(
@@ -390,8 +361,8 @@ impl AppShell {
         let pid_inspector = self
             .plugins
             .services()
-            .get::<githunk_terminal::TerminalBackendKey>()
-            .map(|factory| factory.pid_inspector());
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .and_then(|svc| svc.pid_inspector());
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {

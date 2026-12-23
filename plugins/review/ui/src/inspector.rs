@@ -1,6 +1,6 @@
 use githunk_plugin_review_api::{
     ReviewBarCallbacks, ReviewBarProps, ReviewComment, ReviewCommentFilter,
-    ReviewInspectorRenderer, ReviewSeverity, ReviewVerdict,
+    ReviewInspectorRenderer, ReviewVerdict,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -41,7 +41,8 @@ pub fn render_review_bar_pane_parts(
 ) -> (AnyElement, AnyElement) {
     let colors = cx.theme().colors;
     let on_toggle = callbacks.on_toggle_collapsed.clone();
-    let total_issues = props.blockers + props.majors + props.suggestions + props.notes;
+    let total_comments = props.total_comments;
+    let unresolved_comments = props.unresolved_comments;
 
     let header = div()
         .id("review-bar-header")
@@ -92,7 +93,7 @@ pub fn render_review_bar_pane_parts(
                 .gap_2()
                 .text_xs()
                 .text_color(colors.muted_foreground)
-                .when(total_issues > 0, |row| {
+                .when(total_comments > 0, |row| {
                     row.child(
                         Button::new("review-toggle-annotations")
                             .xsmall()
@@ -122,15 +123,15 @@ pub fn render_review_bar_pane_parts(
                             .rounded_xs()
                             .bg(colors.info.opacity(0.14))
                             .text_color(colors.info)
-                            .child(format!("{total_issues}")),
+                            .child(format!("{total_comments}")),
                     )
                 })
         })
         .into_any_element();
 
-    let comments_tab_label = if total_issues > 0 {
+    let comments_tab_label = if total_comments > 0 {
         format!(
-            "{} ({total_issues})",
+            "{} ({total_comments})",
             rust_i18n::t!("inspector.comments_tab")
         )
     } else {
@@ -164,7 +165,7 @@ pub fn render_review_bar_pane_parts(
         });
 
     let inner_body: AnyElement = if show_finish {
-        render_finish_tab(&props, &callbacks, total_issues, cx)
+        render_finish_tab(&props, &callbacks, total_comments, unresolved_comments, cx)
     } else {
         render_comments_tab(&props, &callbacks, cx)
     };
@@ -208,14 +209,9 @@ fn render_comments_tab(
             rust_i18n::t!("inspector.filter_unresolved").into_owned(),
         ),
         (
-            ReviewCommentFilter::Blockers,
-            "review-filter-blockers",
-            rust_i18n::t!("inspector.filter_blockers").into_owned(),
-        ),
-        (
-            ReviewCommentFilter::Majors,
-            "review-filter-majors",
-            rust_i18n::t!("inspector.filter_majors").into_owned(),
+            ReviewCommentFilter::Resolved,
+            "review-filter-resolved",
+            rust_i18n::t!("inspector.filter_resolved").into_owned(),
         ),
     ];
 
@@ -243,8 +239,7 @@ fn render_comments_tab(
         .filter(|comment| match props.comment_filter {
             ReviewCommentFilter::All => true,
             ReviewCommentFilter::Unresolved => !comment.resolved,
-            ReviewCommentFilter::Blockers => comment.severity == ReviewSeverity::Blocker,
-            ReviewCommentFilter::Majors => comment.severity == ReviewSeverity::Major,
+            ReviewCommentFilter::Resolved => comment.resolved,
         })
         .collect();
 
@@ -261,11 +256,10 @@ fn render_comments_tab(
             .flex_col()
             .gap_1p5()
             .children(filtered.into_iter().map(|comment| {
-                let sev_color = match comment.severity {
-                    ReviewSeverity::Blocker => colors.danger,
-                    ReviewSeverity::Major => colors.warning,
-                    ReviewSeverity::Suggestion => colors.info,
-                    ReviewSeverity::Note => colors.muted_foreground,
+                let dot_color = if comment.resolved {
+                    colors.muted_foreground
+                } else {
+                    colors.primary
                 };
                 let line_label = githunk_core::format_optional_line_range_label(
                     comment.start_line,
@@ -323,7 +317,7 @@ fn render_comments_tab(
                                     .gap_1()
                                     .min_w_0()
                                     .child(
-                                        div().size_2().rounded_full().flex_shrink_0().bg(sev_color),
+                                        div().size_2().rounded_full().flex_shrink_0().bg(dot_color),
                                     )
                                     .child(
                                         div()
@@ -438,7 +432,8 @@ fn render_comments_tab(
 fn render_finish_tab(
     props: &ReviewBarProps,
     callbacks: &ReviewBarCallbacks,
-    total_issues: usize,
+    total_comments: usize,
+    unresolved_comments: usize,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
@@ -468,29 +463,8 @@ fn render_finish_tab(
             }),
         );
 
-    let active_issues = [
-        (
-            props.blockers,
-            colors.danger,
-            rust_i18n::t!("inspector.severity_blocker").into_owned(),
-        ),
-        (
-            props.majors,
-            colors.warning,
-            rust_i18n::t!("inspector.severity_major").into_owned(),
-        ),
-        (
-            props.suggestions,
-            colors.info,
-            rust_i18n::t!("inspector.severity_suggestion").into_owned(),
-        ),
-        (
-            props.notes,
-            colors.muted_foreground,
-            rust_i18n::t!("inspector.severity_note").into_owned(),
-        ),
-    ];
-    let issues_row = (total_issues > 0).then(|| {
+    let resolved_comments = total_comments.saturating_sub(unresolved_comments);
+    let counts_row = (total_comments > 0).then(|| {
         div()
             .flex_shrink_0()
             .flex()
@@ -499,12 +473,20 @@ fn render_finish_tab(
             .gap_2()
             .text_xs()
             .text_color(colors.muted_foreground)
-            .children(
-                active_issues
-                    .into_iter()
-                    .filter(|(count, _, _)| *count > 0)
-                    .map(|(count, color, label)| stat_chip(count, color, label)),
-            )
+            .when(unresolved_comments > 0, |row| {
+                row.child(stat_chip(
+                    unresolved_comments,
+                    colors.primary,
+                    rust_i18n::t!("inspector.filter_unresolved").into_owned(),
+                ))
+            })
+            .when(resolved_comments > 0, |row| {
+                row.child(stat_chip(
+                    resolved_comments,
+                    colors.muted_foreground,
+                    rust_i18n::t!("inspector.filter_resolved").into_owned(),
+                ))
+            })
     });
 
     let summary = div()
@@ -599,7 +581,7 @@ fn render_finish_tab(
         .flex_col()
         .gap_2()
         .child(verdict_grid)
-        .children(issues_row)
+        .children(counts_row)
         .child(summary)
         .child(footer)
         .into_any_element()

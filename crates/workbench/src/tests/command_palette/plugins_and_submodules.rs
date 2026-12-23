@@ -90,17 +90,11 @@ fn command_palette_open_terminal_executes_once_and_opens_single_tab() {
 
         let (open, tab, session_count) = with_app(cx, |cx| {
             let app_ref = app.read(cx);
-            let total_sessions: usize = app_ref
-                .bottom_panel
-                .terminal_sessions
-                .values()
-                .map(|g| g.instances.len())
-                .sum::<usize>()
-                + app_ref
-                    .bottom_panel
-                    .fallback_terminal_sessions
-                    .instances
-                    .len();
+            let total_sessions = app_ref
+                .plugins
+                .services()
+                .get::<githunk_terminal::TerminalTestServiceKey>()
+                .map_or(0, |svc| svc.total_sessions());
             (
                 app_ref.bottom_panel.log_panel_open,
                 app_ref.bottom_panel.bottom_panel_tab,
@@ -125,8 +119,9 @@ fn command_palette_executes_builtin_log_plugin_reflog_command() {
         cx.update(|_, cx| {
             cx.set_reduce_motion(true);
             app.update(cx, |app, cx| {
-                app.plugins
-                    .register(std::rc::Rc::new(crate::builtin_plugins::LogPanelPlugin));
+                app.plugins.register(std::rc::Rc::new(
+                    githunk_plugin_log_panel::LogPanelPlugin::new(),
+                ));
                 app.mount_plugins(cx);
             });
         });

@@ -136,6 +136,10 @@ impl AppShell {
 
     pub fn set_plugin_enabled(&mut self, plugin_id: &str, enabled: bool, cx: &mut Context<Self>) {
         let _diff_host_lease = self.lease_diff_host(cx);
+        let had_report = self
+            .plugins
+            .services()
+            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>();
         if enabled {
             match self.plugins.activate_plugin(plugin_id, cx) {
                 Ok(transitioned) => {
@@ -161,15 +165,12 @@ impl AppShell {
         } else {
             let deactivated = self.plugins.deactivate_plugin(plugin_id, cx);
             self.settings_form.settings.disabled_plugins = self.plugins.disabled_plugin_ids();
-            if plugin_id == githunk_activity::ActivityPlugin::ID
+            if plugin_id == githunk_plugin_api::ACTIVITY_PLUGIN_ID
                 && self.tab_state.hub_section == HubSection::Activity
             {
                 self.tab_state.hub_section = HubSection::Workspaces;
-                if let Some(view) = self.activity_view.clone() {
-                    view.update(cx, |view, cx| view.set_visible(false, cx));
-                }
             }
-            if plugin_id == githunk_terminal::TerminalPlugin::ID
+            if plugin_id == githunk_plugin_api::TERMINAL_PLUGIN_ID
                 && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
             {
                 self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
@@ -188,25 +189,28 @@ impl AppShell {
             }
         }
         self.sync_activity_host_state(cx);
-        if plugin_id == githunk_plugin_review_api::REVIEW_PLUGIN_ID {
-            let mut left_report_without_activity = false;
-            if let Some(view) = self.activity_view.clone() {
-                let was_report = view.read(cx).current_dimension()
-                    == githunk_activity::ActivityDimension::MonthlyReport;
-                view.update(cx, |view, cx| {
-                    view.on_review_plugin_state_changed(enabled, cx);
+        let has_report = self
+            .plugins
+            .services()
+            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>();
+        if had_report != has_report {
+            let activity_enabled =
+                self.is_plugin_active_or_lazy(githunk_plugin_api::ACTIVITY_PLUGIN_ID);
+            let left_report_without_activity = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .is_some_and(|svc| {
+                    svc.on_report_plugin_state_changed(has_report, activity_enabled, cx)
                 });
-                if !enabled
-                    && was_report
-                    && !self.is_plugin_active_or_lazy(githunk_activity::ActivityPlugin::ID)
-                {
-                    left_report_without_activity = true;
-                }
-            }
             if left_report_without_activity && self.tab_state.hub_section == HubSection::Activity {
                 self.tab_state.hub_section = HubSection::Workspaces;
-                if let Some(view) = self.activity_view.clone() {
-                    view.update(cx, |view, cx| view.set_visible(false, cx));
+                if let Some(svc) = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                {
+                    svc.set_visible(false, cx);
                 }
             }
         }

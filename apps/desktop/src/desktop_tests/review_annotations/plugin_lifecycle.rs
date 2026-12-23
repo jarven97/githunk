@@ -1,5 +1,5 @@
 #[cfg(feature = "plugin-activity")]
-use githunk_activity::ActivityDimension;
+use githunk_plugin_api::{ActivityDimension, ActivityLaunchTarget, ActivityRuntimeServiceKey};
 use githunk_plugin_review_api::{
     REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand,
     ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
@@ -161,7 +161,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 })
                 .expect("diff context menu snapshot");
             assert!(!diff_snap.can_review);
-            assert!(!diff_snap.can_append_review_snippet);
             assert!(
                 diff_snap
                     .plugin_items
@@ -291,7 +290,7 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                 app.update(cx, |app, cx| {
                     app.open_hub(cx);
                     app.open_activity(
-                        Some(githunk_activity::ActivityLaunchTarget::MonthlyReport {
+                        Some(ActivityLaunchTarget::MonthlyReport {
                             year: 2026,
                             month: 12,
                         }),
@@ -305,11 +304,12 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
 
             let dim_before = with_app(cx, |cx| {
                 app.read(cx)
-                    .activity_view
-                    .as_ref()
+                    .plugins
+                    .services()
+                    .get::<ActivityRuntimeServiceKey>()
+                    .expect("activity runtime service mounted")
+                    .current_dimension(cx)
                     .expect("activity view mounted")
-                    .read(cx)
-                    .current_dimension()
             });
             assert_eq!(dim_before, ActivityDimension::MonthlyReport);
 
@@ -322,11 +322,12 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
 
             let dim_after_disable = with_app(cx, |cx| {
                 app.read(cx)
-                    .activity_view
-                    .as_ref()
+                    .plugins
+                    .services()
+                    .get::<ActivityRuntimeServiceKey>()
+                    .expect("activity runtime service mounted")
+                    .current_dimension(cx)
                     .expect("activity view mounted")
-                    .read(cx)
-                    .current_dimension()
             });
             assert_ne!(
                 dim_after_disable,

@@ -555,99 +555,27 @@ impl ServerState {
             }
 
             // --- Review Ledger persistence ---
-            RpcRequest::ReviewQueryRecords { query_json } => {
-                let query: ReviewQuery = decode_json(&query_json, "ReviewQuery")?;
-                let records = self.review_store.query_records(&query).map_err(io_err)?;
-                encode_json(&records)
-            }
-            RpcRequest::ReviewSaveRecord { record_json } => {
-                self.ensure_writable()?;
-                let record: ReviewRecord = decode_json(&record_json, "ReviewRecord")?;
-                validate_review_record_id(&record.id)?;
-                if let Some(sub) = record.submodule_path.as_deref() {
-                    validate_repo_relative_path(sub).map_err(map_path_error)?;
-                }
-                self.review_store.save_record(&record).map_err(io_err)?;
-                Ok(RpcResponse::Unit)
-            }
-            RpcRequest::ReviewDeleteRecord { id, created_at } => {
-                self.ensure_writable()?;
-                validate_review_record_id(&id)?;
-                let deleted = self
-                    .review_store
-                    .delete_record(&id, created_at)
-                    .map_err(io_err)?;
-                Ok(RpcResponse::Bool(deleted))
-            }
-            RpcRequest::ReviewLoadAllRecords => {
-                let records = self.review_store.load_all_records().map_err(io_err)?;
-                encode_json(&records)
-            }
-            RpcRequest::ReviewFindLatestForTarget {
-                repo_id,
-                submodule_path,
-                target_json,
-            } => {
-                if let Some(sub) = submodule_path.as_deref() {
-                    validate_repo_relative_path(sub).map_err(map_path_error)?;
-                }
-                let target: ReviewTarget = decode_json(&target_json, "ReviewTarget")?;
-                let found = self
-                    .review_store
-                    .find_latest_record_for_target(&repo_id, submodule_path.as_deref(), &target)
-                    .map_err(io_err)?;
-                encode_json(&found)
-            }
-            RpcRequest::ReviewLoadBookmarks => {
-                let mut bookmarks = self.review_store.load_bookmarks().map_err(io_err)?;
-                if let Some(root) = self.config.allowed_root.as_deref() {
-                    bookmarks.retain(|b| {
-                        githunk_plugin_remote_proto::canonicalize_within_root(
-                            root,
-                            &b.repo_common_dir,
-                        )
-                        .is_ok()
-                    });
-                }
-                encode_json(&bookmarks)
-            }
-            RpcRequest::ReviewBookmarkFor {
-                common_dir,
-                branch_ref,
-            } => {
-                let canon_dir = self.validate_and_canonicalize_dir(&common_dir)?;
-                let found = self
-                    .review_store
-                    .bookmark_for(&canon_dir, &branch_ref)
-                    .map_err(io_err)?;
-                encode_json(&found)
-            }
-            RpcRequest::ReviewUpsertBookmark { bookmark_json } => {
-                self.ensure_writable()?;
-                let mut bookmark: BranchReviewBookmark =
-                    decode_json(&bookmark_json, "BranchReviewBookmark")?;
-                let canon_dir = self.canonicalize_allowed_path(&bookmark.repo_common_dir)?;
-                bookmark.repo_common_dir = canon_dir;
-                self.review_store
-                    .upsert_bookmark(bookmark)
-                    .map_err(io_err)?;
-                Ok(RpcResponse::Unit)
-            }
-            RpcRequest::ReviewRemoveBookmark {
-                common_dir,
-                branch_ref,
-            } => {
-                self.ensure_writable()?;
-                let canon_dir = self.validate_and_canonicalize_dir(&common_dir)?;
-                let removed = self
-                    .review_store
-                    .remove_bookmark(&canon_dir, &branch_ref)
-                    .map_err(io_err)?;
-                Ok(RpcResponse::Bool(removed))
-            }
-            RpcRequest::ReviewStats => {
-                let stats = self.review_store.stats();
-                encode_json(&stats)
+            req @ (RpcRequest::ReviewQueryRecords { .. }
+            | RpcRequest::ReviewSaveRecord { .. }
+            | RpcRequest::ReviewDeleteRecord { .. }
+            | RpcRequest::ReviewLoadAllRecords
+            | RpcRequest::ReviewFindLatestForTarget { .. }
+            | RpcRequest::ReviewLoadBookmarks
+            | RpcRequest::ReviewBookmarkFor { .. }
+            | RpcRequest::ReviewUpsertBookmark { .. }
+            | RpcRequest::ReviewRemoveBookmark { .. }
+            | RpcRequest::ReviewStats) => {
+                let Some(dispatcher) = self.review_dispatcher.as_deref() else {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        "review plugin is disabled on this server",
+                    ));
+                };
+                dispatcher.handle_request(
+                    req,
+                    self.config.allowed_root.as_deref(),
+                    self.config.read_only,
+                )
             }
 
             // --- Watch RPCs handled at WebSocket transport layer ---

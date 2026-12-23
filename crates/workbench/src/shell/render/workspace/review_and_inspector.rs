@@ -29,7 +29,7 @@ impl AppShell {
         let runtime = self
             .plugins
             .services()
-            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()?;
+            .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()?;
         runtime.render_inspector_pane_parts(window, cx)
     }
 

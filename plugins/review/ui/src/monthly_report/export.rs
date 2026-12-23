@@ -32,15 +32,13 @@ pub fn format_monthly_report_markdown(
             ins = report.summary.total_insertions,
             del = report.summary.total_deletions,
             reviews = report.summary.total_reviews,
-            blockers = report.summary.total_blockers,
-            majors = report.summary.total_majors,
-            suggestions = report.summary.total_suggestions,
+            comments = report.summary.total_comments,
+            unresolved = report.summary.total_unresolved,
             rate = approval_str
         )
         .to_string(),
         table_header: rust_i18n::t!("report.export_md_table_header").to_string(),
-        severity_blocker: rust_i18n::t!("inspector.severity_blocker").to_string(),
-        severity_major: rust_i18n::t!("inspector.severity_major").to_string(),
+        unresolved_tag: rust_i18n::t!("report.unresolved_tag").to_string(),
         highlights_heading: rust_i18n::t!("report.export_md_highlights_heading").to_string(),
     };
     format_monthly_report_markdown_with_labels(report, &labels, resolve_repo_name)

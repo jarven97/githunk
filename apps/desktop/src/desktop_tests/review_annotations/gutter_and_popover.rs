@@ -39,8 +39,8 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                     .anchor;
                 assert_eq!(
                     anchor.line(),
-                    2,
-                    "add-comment popover for L2..=L4 must anchor at start_line 2, not bottom line 4"
+                    4,
+                    "add-comment popover for L2..=L4 must anchor at bottom line 4 (GitHub-style)"
                 );
             });
             cx.update(|window, cx| window.input("Multi-line issue", cx));
@@ -79,9 +79,9 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 "hover add-annotation button should be removed"
             );
 
-            // Record Y-positions of line 3 (anchor) and line 5 before opening inline review card.
-            let line3_y_before = cx
-                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
+            // Record Y-positions of line 4 (anchor) and line 5 before opening inline review card.
+            let line4_y_before = cx
+                .update(|window, _| window.within(("new", 3usize)).find("source").bounds())
                 .origin
                 .y;
             let line5_y_before = cx
@@ -89,11 +89,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 .origin
                 .y;
 
-            // Click marker on line 3 to open the unified direct-edit inline review card.
-            let marker3 = cx
-                .debug_bounds("review-gutter-marker-mod-3")
-                .expect("marker on line 3");
-            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
+            // Click bottom-line anchor bubble on line 4 to open the inline review card in View mode.
+            let marker4 = cx
+                .debug_bounds("review-gutter-marker-mod-4")
+                .expect("marker on line 4");
+            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
@@ -101,11 +101,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 .debug_bounds("review-popover-content")
                 .expect("inline review card open");
             assert!(
-                cx.debug_bounds("review-popover-input").is_some(),
-                "opening an existing comment must immediately show the unified editable input"
+                cx.debug_bounds("review-popover-input").is_none(),
+                "opening an existing comment must start in rendered Markdown View mode"
             );
-            let line3_y_after = cx
-                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
+            let line4_y_after = cx
+                .update(|window, _| window.within(("new", 3usize)).find("source").bounds())
                 .origin
                 .y;
             let line5_y_after = cx
@@ -113,13 +113,13 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 .origin
                 .y;
             assert_eq!(
-                line3_y_before, line3_y_after,
+                line4_y_before, line4_y_after,
                 "opening inline review card must not shift lines at or above the anchor"
             );
             assert!(
                 line5_y_after > line5_y_before
                     && line5_y_after >= card_bounds.bottom() - gpui_kit::px(2.0),
-                "inline review card ({card_bounds:?}) must flow between line 3 and line 5 (before={line5_y_before:?}, after={line5_y_after:?})"
+                "inline review card ({card_bounds:?}) must flow between line 4 and line 5 (before={line5_y_before:?}, after={line5_y_after:?})"
             );
 
             let comment_id = with_app(cx, |cx| {
@@ -128,7 +128,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                     .clone()
             });
 
-            // Toggle resolved directly from inside the unified Popover.
+            // Toggle resolved directly from inside the View card.
             let resolve_bounds = cx.update(|window, _| {
                 window
                     .find(gpui_kit::ElementId::Name(
@@ -143,15 +143,24 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 review_runtime(&app, cx).active_draft_comments(cx)[0].resolved
             }));
 
-            // Type directly in the unified Popover (no separate Edit button click needed).
+            // Click Edit to switch into Compose mode, type, and save.
+            let edit_bounds = cx.update(|window, _| {
+                window
+                    .find(gpui_kit::ElementId::Name(
+                        format!("review-popover-edit:{comment_id}").into(),
+                    ))
+                    .bounds()
+            });
+            cx.simulate_click(edit_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
             let input_bounds = cx
                 .debug_bounds("review-popover-input")
-                .expect("unified popover input");
+                .expect("compose popover input");
             cx.simulate_click(input_bounds.center(), gpui_kit::Modifiers::default());
             cx.update(|window, cx| window.input(" (edited)", cx));
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
-            // Live auto-sync updates the comment immediately even before clicking Done/Save.
             assert!(with_app(cx, |cx| {
                 review_runtime(&app, cx).active_draft_comments(cx)[0]
                     .body
@@ -164,11 +173,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            // Reopen marker and delete comment from inside Popover.
-            let marker2 = cx
-                .debug_bounds("review-gutter-marker-mod-2")
-                .expect("marker on line 2");
-            cx.simulate_click(marker2.center(), gpui_kit::Modifiers::default());
+            // Reopen bottom-line anchor marker and delete comment from View mode.
+            let marker4 = cx
+                .debug_bounds("review-gutter-marker-mod-4")
+                .expect("marker on line 4");
+            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             let delete_bounds = cx.update(|window, _| {
@@ -436,7 +445,7 @@ fn review_blame_view_shows_gutter_markers_left_of_line_numbers() {
             );
             assert!(marker3.top() > marker2.top());
 
-            cx.simulate_click(marker2.center(), gpui_kit::Modifiers::default());
+            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());

@@ -20,6 +20,7 @@ githunk-logger.workspace = true
 githunk-plugin-remote-client.workspace = true
 
 [dev-dependencies]
+githunk-demo-backend.workspace = true
 githunk-platform.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 

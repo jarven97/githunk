@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 githunk-backend.workspace = true
+githunk-comment-ui.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-platform.workspace = true

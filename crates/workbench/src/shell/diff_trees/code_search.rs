@@ -23,22 +23,221 @@ impl AppShell {
         }
     }
 
+    pub fn focused_editor_search(&self, window: &Window, cx: &App) -> bool {
+        self.search_inputs.editor_search_open
+            && self
+                .search_inputs
+                .editor_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    fn active_editor_for_target(
+        &self,
+        target: EditorSearchTarget,
+        cx: &App,
+    ) -> Option<Entity<EditorState>> {
+        match target {
+            EditorSearchTarget::ConflictResult if self.is_showing_structured_conflict(cx) => {
+                self.file_tree_diff.conflict_result_textarea.clone()
+            }
+            EditorSearchTarget::FilePreview if self.is_showing_file_preview_editor(cx) => {
+                self.file_tree_diff.file_preview_editor.clone()
+            }
+            _ => None,
+        }
+    }
+
+    pub fn open_editor_search(
+        &mut self,
+        target: EditorSearchTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.active_editor_for_target(target, cx) else {
+            return;
+        };
+        let selected = editor.read(cx).selected_text().to_string();
+        if let Some(term) = ui::normalize_selection_term(&selected) {
+            let term = term.to_owned();
+            self.search_inputs
+                .editor_search_input
+                .update(cx, |input, cx| input.set_value(term, window, cx));
+        }
+        let query = self
+            .search_inputs
+            .editor_search_input
+            .read(cx)
+            .value()
+            .to_string();
+        let case_insensitive = !self.search_inputs.editor_search_case_sensitive;
+        let whole_word = self.search_inputs.editor_search_whole_word;
+        editor.update(cx, |state, cx| {
+            state.set_search_whole_word(whole_word, cx);
+            state.set_search_query(query, case_insensitive, cx);
+        });
+        self.search_inputs.editor_search_open = true;
+        self.search_inputs.editor_search_target = target;
+        let input = self.search_inputs.editor_search_input.clone();
+        Self::focus_and_select_all_input(input, window, cx);
+        cx.notify();
+    }
+
+    pub fn close_editor_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_inputs.editor_search_open {
+            return;
+        }
+        let target = self.search_inputs.editor_search_target;
+        self.search_inputs.editor_search_open = false;
+        self.search_inputs.editor_search_target = EditorSearchTarget::None;
+        if let Some(editor) = self.active_editor_for_target(target, cx) {
+            editor.update(cx, |state, cx| state.close_search(cx));
+            editor.read(cx).focus_handle(cx).focus(window, cx);
+        } else {
+            self.focus_handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn set_editor_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if !self.search_inputs.editor_search_open {
+            return;
+        }
+        let target = self.search_inputs.editor_search_target;
+        let case_insensitive = !self.search_inputs.editor_search_case_sensitive;
+        if let Some(editor) = self.active_editor_for_target(target, cx) {
+            editor.update(cx, |state, cx| {
+                state.set_search_query(query, case_insensitive, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_editor_search_case(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.editor_search_case_sensitive =
+            !self.search_inputs.editor_search_case_sensitive;
+        let query = self
+            .search_inputs
+            .editor_search_input
+            .read(cx)
+            .value()
+            .to_string();
+        self.set_editor_search_query(query, cx);
+    }
+
+    pub fn toggle_editor_search_word(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.editor_search_whole_word = !self.search_inputs.editor_search_whole_word;
+        let whole_word = self.search_inputs.editor_search_whole_word;
+        let target = self.search_inputs.editor_search_target;
+        if let Some(editor) = self.active_editor_for_target(target, cx) {
+            editor.update(cx, |state, cx| {
+                state.set_search_whole_word(whole_word, cx);
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn step_editor_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let target = self.search_inputs.editor_search_target;
+        if let Some(editor) = self.active_editor_for_target(target, cx) {
+            editor.update(cx, |state, cx| {
+                if forward {
+                    state.next_search_match(cx);
+                } else {
+                    state.previous_search_match(cx);
+                }
+            });
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn build_editor_search_overlay(
+        &self,
+        target: EditorSearchTarget,
+        colors: gpui_kit::component::ThemeColor,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.search_inputs.editor_search_open
+            || self.search_inputs.editor_search_target != target
+        {
+            return None;
+        }
+        let editor = self.active_editor_for_target(target, cx)?;
+        let (match_count, active_index) = {
+            let matcher = &editor.read(cx).search_session().matcher;
+            let len = matcher.len();
+            let ix = (!matcher.is_empty()).then(|| matcher.current_match_index());
+            (len, ix)
+        };
+        let id_prefix = match target {
+            EditorSearchTarget::ConflictResult => "conflict-result",
+            EditorSearchTarget::FilePreview => "file-preview",
+            EditorSearchTarget::None => return None,
+        };
+        let app_weak = cx.weak_entity();
+        Some(ui::render_editor_search_overlay(
+            ui::EditorSearchBarProps {
+                id_prefix,
+                input: self.search_inputs.editor_search_input.clone(),
+                case_sensitive: self.search_inputs.editor_search_case_sensitive,
+                whole_word: self.search_inputs.editor_search_whole_word,
+                match_count,
+                active_index,
+            },
+            ui::EditorSearchBarCallbacks {
+                on_toggle_case_sensitive: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, cx| {
+                        app.update(cx, |app, cx| app.toggle_editor_search_case(cx))
+                            .ok();
+                    }
+                }),
+                on_toggle_whole_word: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, cx| {
+                        app.update(cx, |app, cx| app.toggle_editor_search_word(cx))
+                            .ok();
+                    }
+                }),
+                on_step: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |forward, _, cx| {
+                        app.update(cx, |app, cx| app.step_editor_search(forward, cx))
+                            .ok();
+                    }
+                }),
+                on_close: std::rc::Rc::new(move |window, cx| {
+                    app_weak
+                        .update(cx, |app, cx| app.close_editor_search(window, cx))
+                        .ok();
+                }),
+            },
+            colors,
+        ))
+    }
+
     pub fn open_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_showing_text_diff(cx) {
             return;
         }
         if self.is_showing_file_preview_editor(cx) {
-            if let Some(editor) = self.sync_file_preview_editor_state(window, cx) {
-                editor.read(cx).focus_handle(cx).focus(window, cx);
-                window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);
+            if self.sync_file_preview_editor_state(window, cx).is_some() {
+                self.open_editor_search(EditorSearchTarget::FilePreview, window, cx);
             }
             return;
         }
         if self.is_showing_structured_conflict(cx) {
-            if let Some(editor) = self.file_tree_diff.conflict_result_textarea.as_ref()
-                && editor.read(cx).focus_handle(cx).is_focused(window)
-            {
-                window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);
+            let result_focused = self
+                .file_tree_diff
+                .conflict_result_textarea
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).focus_handle(cx).is_focused(window));
+            let inline_editing = self.file_tree_diff.conflict_view_mode
+                == githunk_ui::settings::ConflictViewMode::Inline
+                && self.file_tree_diff.conflict_inline_editing;
+            if result_focused || inline_editing {
+                self.open_editor_search(EditorSearchTarget::ConflictResult, window, cx);
                 return;
             }
             if let (Some(path), Some(model)) = (
@@ -195,8 +394,12 @@ impl AppShell {
     }
 
     pub fn toggle_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_inputs.editor_search_open {
+            self.close_editor_search(window, cx);
+            return;
+        }
         if self.is_showing_file_preview_editor(cx) {
-            self.open_diff_search(window, cx);
+            self.open_editor_search(EditorSearchTarget::FilePreview, window, cx);
             return;
         }
         if self.search_inputs.diff_search.is_any_open() {
@@ -222,7 +425,9 @@ impl AppShell {
     }
 
     pub fn close_focused_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(side) = self.focused_diff_search_side(window, cx) {
+        if self.focused_editor_search(window, cx) {
+            self.close_editor_search(window, cx);
+        } else if let Some(side) = self.focused_diff_search_side(window, cx) {
             self.close_diff_search_side(side, window, cx);
         } else {
             self.close_all_diff_searches(window, cx);
@@ -230,6 +435,9 @@ impl AppShell {
     }
 
     pub fn close_all_diff_searches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_inputs.editor_search_open {
+            self.close_editor_search(window, cx);
+        }
         if !self.search_inputs.diff_search.is_any_open() {
             return;
         }
@@ -403,6 +611,10 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if self.focused_editor_search(window, cx) {
+            self.step_editor_search(forward, cx);
+            return;
+        }
         let side = self
             .focused_diff_search_side(window, cx)
             .unwrap_or(self.search_inputs.diff_search.active_side);

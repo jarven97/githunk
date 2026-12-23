@@ -1,5 +1,5 @@
 use crate::BottomPanelTab;
-use gpui_diff::DiffMode;
+use githunk_diff::DiffMode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(not(target_family = "wasm"))]
 use std::fs;
@@ -89,7 +89,7 @@ pub fn is_default_code_diff_font_size(value: &f32) -> bool {
     (*value - CODE_DIFF_FONT_SIZE_DEFAULT).abs() < 0.001
 }
 
-pub use gpui_diff::ConflictViewMode;
+pub use githunk_diff::ConflictViewMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -110,10 +110,10 @@ impl DiffInlineMode {
         }
     }
 
-    pub fn to_inline_unit(self) -> Option<gpui_diff::DiffInlineUnit> {
+    pub fn to_inline_unit(self) -> Option<githunk_diff::DiffInlineUnit> {
         match self {
-            Self::Words => Some(gpui_diff::DiffInlineUnit::Word),
-            Self::Characters => Some(gpui_diff::DiffInlineUnit::Character),
+            Self::Words => Some(githunk_diff::DiffInlineUnit::Word),
+            Self::Characters => Some(githunk_diff::DiffInlineUnit::Character),
             Self::WholeLines => None,
         }
     }

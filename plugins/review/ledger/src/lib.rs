@@ -7,7 +7,8 @@ pub mod markdown;
 pub mod model;
 
 pub use async_store::{
-    AsyncReviewStore, MemoryAsyncReviewStore, SwappableAsyncReviewStore, map_review_ledger_error,
+    AsyncReviewStore, AsyncReviewStoreError, MemoryAsyncReviewStore, SwappableAsyncReviewStore,
+    map_review_ledger_error,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use local_async_store::LocalAsyncReviewStore;
@@ -27,10 +28,10 @@ pub use markdown::{
     validate_template,
 };
 pub use model::{
-    BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet,
-    ReviewComment, ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewLedgerStore,
-    ReviewQuery, ReviewRecord, ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats,
-    ReviewTarget, ReviewVerdict, draft_key_for_commit, draft_key_for_range, new_ledger_id,
+    BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewComment,
+    ReviewCommentCounts, ReviewDraft, ReviewLedgerError, ReviewLedgerStore, ReviewQuery,
+    ReviewRecord, ReviewRecordSource, ReviewSource, ReviewStoreStats, ReviewTarget, ReviewVerdict,
+    draft_key_for_commit, draft_key_for_range, new_ledger_id,
 };
 
 #[cfg(test)]
@@ -71,9 +72,6 @@ mod tests {
                     start_line: Some(42),
                     end_line: Some(48),
                     code_excerpt: None,
-                    extra_snippets: Vec::new(),
-                    severity: ReviewSeverity::Blocker,
-                    category: ReviewCategory::Bug,
                     body: "扣款重试路径未做幂等键校验。".to_owned(),
                     target_author: Some(sample_author("Alice", "alice@example.com")),
                     resolved: false,
@@ -86,9 +84,6 @@ mod tests {
                     start_line: Some(91),
                     end_line: Some(91),
                     code_excerpt: None,
-                    extra_snippets: Vec::new(),
-                    severity: ReviewSeverity::Note,
-                    category: ReviewCategory::General,
                     body: "这里命名很清晰。".to_owned(),
                     target_author: None,
                     resolved: false,
@@ -182,15 +177,15 @@ mod tests {
         );
         let md = format_review_markdown(&record, "GitHunk", &excerpts);
         assert!(md.contains("### Code Review 意见 — `GitHunk` (`feat-pay`: `a1b2c3d..b8f12c9`)"));
-        assert!(md.contains("**需修改**（阻断 1 · 一般 0 · 建议 0 · 备注 1）"));
+        assert!(md.contains("**需修改**（共 2 条批注 · 2 条未解决）"));
         assert!(md.contains("- 评审人：Jarven"));
         assert!(md.contains("- 作者：Alice"));
         assert!(md.contains("- 时间：2026-12-16 14:05:09"));
         assert!(md.contains("- 覆盖范围：3 文件 · 4 commits（+120 / -18）"));
         assert!(md.contains("#### `crates/pay/src/checkout.rs`"));
-        assert!(md.contains("**[阻断][Bug] L42–L48**"));
+        assert!(md.contains("1. **L42–L48**"));
         assert!(md.contains("```rust"));
-        assert!(md.contains("**[备注][General] L91**"));
+        assert!(md.contains("2. **L91**"));
         assert!(!md.contains("（@Alice）"));
 
         let filename = suggested_review_markdown_filename(&record, "GitHunk");
@@ -211,7 +206,7 @@ mod tests {
         assert!(!md.contains("```diff"));
 
         let md_no_excerpt = format_review_markdown(&record, "githunk", &HashMap::new());
-        assert!(md_no_excerpt.contains("**[阻断][Bug] L42–L48**"));
+        assert!(md_no_excerpt.contains("1. **L42–L48**"));
         assert!(!md_no_excerpt.contains("```rust"));
     }
 
@@ -224,22 +219,22 @@ mod tests {
             " fn pay() {\n-    charge();\n+    charge_idempotent(key);\n }".to_owned(),
         );
         let md = format_review_markdown(&record, "githunk", &excerpts);
-        assert!(md.contains("   ```rust\n"));
-        assert!(md.contains("   fn pay() {\n"));
-        assert!(md.contains("       charge();\n"));
-        assert!(md.contains("       charge_idempotent(key);\n"));
-        assert!(md.contains("   }\n"));
-        assert!(!md.contains("\n   -    charge();"));
-        assert!(!md.contains("\n   +    charge_idempotent(key);"));
+        assert!(md.contains("```rust\n"));
+        assert!(md.contains("fn pay() {\n"));
+        assert!(md.contains("    charge();\n"));
+        assert!(md.contains("    charge_idempotent(key);\n"));
+        assert!(md.contains("}\n"));
+        assert!(!md.contains("\n-    charge();"));
+        assert!(!md.contains("\n+    charge_idempotent(key);"));
 
         excerpts.insert("c1".to_owned(), "    let a = 1;\n    let b = 2;".to_owned());
         let indented_md = format_review_markdown(&record, "githunk", &excerpts);
-        assert!(indented_md.contains("       let a = 1;\n       let b = 2;\n"));
+        assert!(indented_md.contains("    let a = 1;\n    let b = 2;\n"));
 
         record.comments[0].path = "README.md".to_owned();
         excerpts.insert("c1".to_owned(), "- item one\n- item two".to_owned());
         let markdown_md = format_review_markdown(&record, "githunk", &excerpts);
-        assert!(markdown_md.contains("   - item one\n   - item two\n"));
+        assert!(markdown_md.contains("- item one\n- item two\n"));
     }
 
     #[test]
@@ -267,8 +262,7 @@ mod tests {
         assert!(md.contains("- File: `crates/pay/src/checkout.rs`"));
         assert!(md.contains("- Context: `githunk` · `feat-pay` (`a1b2c3d..b8f12c9`)"));
         assert!(md.contains("- Location: L42–L48 (new)"));
-        assert!(md.contains("- Tag: **[阻断][Bug]**"));
-        assert!(md.contains("> 扣款重试路径未做幂等键校验。"));
+        assert!(md.contains("\n扣款重试路径未做幂等键校验。\n"));
         assert!(md.contains("```rust\nlet res = client.charge(order.id).await?;\n```"));
 
         let old_side_diff = ReviewComment {
@@ -278,9 +272,6 @@ mod tests {
             start_line: Some(10),
             end_line: Some(10),
             code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Major,
-            category: ReviewCategory::Security,
             body: "Avoid unwrap here".to_owned(),
             target_author: None,
             resolved: true,
@@ -295,8 +286,7 @@ mod tests {
             Some("-let v = x.unwrap();\n+let v = x?;"),
         );
         assert!(md_old.contains("- Context: `githunk / sub` · `1234567`"));
-        assert!(md_old.contains("- Location: L10 (old)"));
-        assert!(md_old.contains("- Tag: **[一般][Security]** [已解决]"));
+        assert!(md_old.contains("- Location: L10 (old) [已解决]"));
         assert!(md_old.contains("```diff\n-let v = x.unwrap();\n+let v = x?;\n```"));
     }
 
@@ -313,9 +303,6 @@ mod tests {
             start_line: Some(12),
             end_line: Some(12),
             code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Blocker,
-            category: ReviewCategory::Bug,
             body: "Mismatch field name".to_owned(),
             target_author: None,
             resolved: false,
@@ -332,9 +319,6 @@ mod tests {
             start_line: Some(45),
             end_line: Some(48),
             code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Suggestion,
-            category: ReviewCategory::Design,
             body: "Extract helper".to_owned(),
             target_author: None,
             resolved: false,
@@ -356,7 +340,7 @@ mod tests {
         ];
         let md = format_multi_repo_review_markdown(&inputs, Some("订单重构需求"));
         assert!(md.contains("# 订单重构需求"));
-        assert!(md.contains("涉及仓库：**2 个** · 总计：阻断 1 · 一般 0 · 建议 1 · 备注 0"));
+        assert!(md.contains("涉及仓库：**2 个** · 总计：**2 条批注**（2 条未解决）"));
         assert!(md.contains("| `frontend` |"));
         assert!(md.contains("| `backend` |"));
         assert!(md.contains("### Code Review 意见 — `frontend`"));
@@ -385,9 +369,6 @@ mod tests {
             start_line: Some(1),
             end_line: Some(3),
             code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Note,
-            category: ReviewCategory::General,
             body: "Nested fence test".to_owned(),
             target_author: None,
             resolved: false,
@@ -425,9 +406,6 @@ mod tests {
             start_line: Some(10),
             end_line: Some(12),
             code_excerpt: Some("fn charge(amount: u64) {\n    process(amount);\n}".to_owned()),
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Blocker,
-            category: ReviewCategory::Bug,
             body: "Missing idempotency guard".to_owned(),
             target_author: None,
             resolved: false,
@@ -461,12 +439,10 @@ mod tests {
         let empty = HashMap::new();
         let md = format_review_markdown_with_locale(&record, "GitHunk", &empty, MarkdownLocale::En);
         assert!(md.contains("### Code Review Feedback — `GitHunk`"));
-        assert!(md.contains(
-            "- Verdict: **Changes Requested** (Blocker 1 · Major 0 · Suggestion 0 · Note 1)"
-        ));
+        assert!(md.contains("- Verdict: **Changes Requested** (2 comments · 2 unresolved)"));
         assert!(md.contains("- Reviewer: Jarven"));
         assert!(md.contains("- Author: Alice"));
-        assert!(md.contains("**[Blocker][Bug] L42–L48**"));
+        assert!(md.contains("1. **L42–L48**"));
 
         let multi = format_multi_repo_review_markdown_with_locale(
             &[ReviewMarkdownInput {
@@ -478,11 +454,7 @@ mod tests {
             MarkdownLocale::En,
         );
         assert!(multi.contains("# Multi-Repo Code Review Summary"));
-        assert!(
-            multi.contains(
-                "| Repository | Target | Verdict | Blocker | Major | Suggestion | Note |"
-            )
-        );
+        assert!(multi.contains("| Repository | Target | Verdict | Unresolved | Total |"));
         assert_eq!(MarkdownLocale::from_locale("en-US"), MarkdownLocale::En);
         assert_eq!(MarkdownLocale::from_locale("zh-CN"), MarkdownLocale::ZhCn);
     }
@@ -540,10 +512,10 @@ mod tests {
             },
         );
         assert!(compact.contains("**`GitHunk`**"));
-        assert!(compact.contains("- [Blocker][Bug] `crates/pay/src/checkout.rs:L42–L48`:"));
+        assert!(compact.contains("- `crates/pay/src/checkout.rs:L42–L48`:"));
         assert!(compact.contains("let x = charge();"));
 
-        // AI Agent preset produces structured XML tags.
+        // AI Agent preset produces structured XML tags without severity/category.
         let agent = format_review_markdown_with_options(
             &record,
             "GitHunk",
@@ -559,9 +531,11 @@ mod tests {
         assert!(agent.contains("<code_review repo=\"GitHunk\""));
         assert!(agent.contains("<comment file=\"crates/pay/src/checkout.rs\""));
         assert!(agent.contains("resolved=\"true\""));
+        assert!(!agent.contains("severity="));
+        assert!(!agent.contains("category="));
         assert!(agent.contains("</code_review>"));
 
-        // Custom preset renders report and comment templates.
+        // Custom preset renders report and comment templates with new count vars.
         let custom = format_review_markdown_with_options(
             &record,
             "GitHunk",
@@ -572,17 +546,13 @@ mod tests {
                 include_resolved: false,
                 include_code_excerpts: false,
                 custom_report_template: Some(
-                    "REPORT {{repo}} ({{comment_count}})\n{{comments}}".to_owned(),
+                    "REPORT {{repo}} ({{comment_count}}/{{unresolved_count}}/{{resolved_count}})\n{{comments}}".to_owned(),
                 ),
-                custom_comment_template: Some(
-                    "#{{index}} {{file}} {{severity}} {{body}}\n".to_owned(),
-                ),
+                custom_comment_template: Some("#{{index}} {{file}} {{body}}\n".to_owned()),
             },
         );
-        assert!(custom.starts_with("REPORT GitHunk (1)\n"));
-        assert!(
-            custom.contains("#1 crates/pay/src/checkout.rs Blocker 扣款重试路径未做幂等键校验。")
-        );
+        assert!(custom.starts_with("REPORT GitHunk (1/1/1)\n"));
+        assert!(custom.contains("#1 crates/pay/src/checkout.rs 扣款重试路径未做幂等键校验。"));
 
         // Single comment respects Custom preset.
         let single_custom = format_single_comment_markdown_with_options(
@@ -607,90 +577,23 @@ mod tests {
     }
 
     #[test]
-    fn multi_snippet_comment_renders_all_locations_and_code_blocks_across_presets() {
-        let mut record = sample_record("rev-multi", "repo-1", 1_700_000_000);
-        record.comments[0].extra_snippets.push(ReviewCodeSnippet {
-            path: "crates/pay/src/retry.rs".to_owned(),
-            side: Some("modified".to_owned()),
-            start_line: Some(10),
-            end_line: Some(15),
-            code_excerpt: Some("pub fn retry_charge(id: &str) {\n    send(id);\n}".to_owned()),
-        });
-        let excerpts = HashMap::from([(
-            record.comments[0].id.clone(),
-            "pub fn charge(req: Request) {\n    retry_charge(&req.id);\n}".to_owned(),
-        )]);
-
+    fn suggestion_block_exports_verbatim_without_blockquote_prefix() {
+        let mut record = sample_record("rev-sug", "repo-1", 1_700_000_000);
+        record.comments[0].body = "Try this:\n```suggestion\nlet x = 2;\n```".to_owned();
+        record.comments.truncate(1);
         let standard = format_review_markdown_with_options(
             &record,
             "GitHunk",
-            &excerpts,
-            &MarkdownExportOptions {
-                locale: MarkdownLocale::ZhCn,
-                preset: MarkdownTemplatePreset::Standard,
-                include_resolved: false,
-                include_code_excerpts: true,
-                ..MarkdownExportOptions::default()
-            },
-        );
-        assert!(standard.contains("crates/pay/src/checkout.rs:L42–L48"));
-        assert!(standard.contains("crates/pay/src/retry.rs:L10–L15"));
-        assert!(standard.contains("pub fn charge(req: Request)"));
-        assert!(standard.contains("pub fn retry_charge(id: &str)"));
-
-        let compact = format_review_markdown_with_options(
-            &record,
-            "GitHunk",
-            &excerpts,
+            &HashMap::new(),
             &MarkdownExportOptions {
                 locale: MarkdownLocale::En,
-                preset: MarkdownTemplatePreset::Compact,
-                include_resolved: false,
+                preset: MarkdownTemplatePreset::Standard,
+                include_resolved: true,
                 include_code_excerpts: false,
                 ..MarkdownExportOptions::default()
             },
         );
-        assert!(compact.contains("`crates/pay/src/checkout.rs:L42–L48`"));
-        assert!(compact.contains("`crates/pay/src/retry.rs:L10–L15`"));
-
-        let agent = format_review_markdown_with_options(
-            &record,
-            "GitHunk",
-            &excerpts,
-            &MarkdownExportOptions {
-                locale: MarkdownLocale::En,
-                preset: MarkdownTemplatePreset::AiAgent,
-                include_resolved: false,
-                include_code_excerpts: true,
-                ..MarkdownExportOptions::default()
-            },
-        );
-        assert!(agent.contains(
-            "locations=\"crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15\""
-        ));
-        assert!(agent.contains("pub fn retry_charge(id: &str)"));
-
-        let custom = format_review_markdown_with_options(
-            &record,
-            "GitHunk",
-            &excerpts,
-            &MarkdownExportOptions {
-                locale: MarkdownLocale::En,
-                preset: MarkdownTemplatePreset::Custom,
-                include_resolved: false,
-                include_code_excerpts: true,
-                custom_report_template: Some("{{comments}}".to_owned()),
-                custom_comment_template: Some(
-                    "[{{snippet_count}}] {{locations}}\n{{code_block}}".to_owned(),
-                ),
-            },
-        );
-        assert!(
-            custom.contains(
-                "[2] crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15"
-            )
-        );
-        assert!(custom.contains("pub fn charge(req: Request)"));
-        assert!(custom.contains("pub fn retry_charge(id: &str)"));
+        assert!(standard.contains("```suggestion\nlet x = 2;\n```"));
+        assert!(!standard.contains("> ```suggestion"));
     }
 }

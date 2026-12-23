@@ -1,22 +1,21 @@
 use std::rc::Rc;
 
+use githunk_comment_ui::{
+    CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
+    CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps, render_comment_composer,
+    render_comment_markdown,
+};
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
     ActiveDiffPopover, ReviewAnnotationData, ReviewOverlayContext, ReviewPopoverComposerData,
-    review_severity_color, review_severity_rank,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Textarea;
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, div, px, relative, rems};
+use gpui_kit::{AnyElement, App, ElementId, MouseButton, Pixels, Window, div, px, relative, rems};
 
-use super::{
-    DiffGutterMarkerKind, REVIEW_CATEGORIES, REVIEW_SEVERITIES, category_label,
-    classify_diff_gutter_marker, diff_popover_header_label, severity_label,
-};
+use super::{DiffGutterMarkerKind, classify_diff_gutter_marker, diff_popover_header_label};
 
 pub fn render_review_gutter_popover(
     pos: &DiffLinePosition,
@@ -32,120 +31,112 @@ pub fn render_review_gutter_popover(
         DiffSide::Modified => "mod",
     };
     let is_open = active_popover.is_some_and(|active| &active.anchor == pos);
-    let tint = if comments.is_empty() {
+    let has_unresolved = comments.is_empty() || comments.iter().any(|c| !c.resolved);
+    let tint = if has_unresolved {
         colors.primary
-    } else if let Some(highest) = comments
-        .iter()
-        .filter(|c| !c.resolved)
-        .max_by_key(|c| review_severity_rank(c.severity))
-    {
-        review_severity_color(highest.severity, colors)
     } else {
         colors.muted_foreground
     };
 
     let marker_kind = classify_diff_gutter_marker(pos, comments, active_popover);
-    let bar_color = tint.opacity(if is_open { 0.95 } else { 0.55 });
-    let marker_visual: AnyElement = match marker_kind {
+    let bar_color = tint.opacity(if is_open { 0.9 } else { 0.45 });
+    let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
+
+    match marker_kind {
+        DiffGutterMarkerKind::RangeStart => div()
+            .debug_selector(move || selector.clone())
+            .relative()
+            .w_full()
+            .h(row_height)
+            .flex()
+            .items_end()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(2.0))
+                    .h(relative(0.55))
+                    .rounded_t_full()
+                    .bg(bar_color),
+            )
+            .into_any_element(),
+        DiffGutterMarkerKind::RangeMiddle => div()
+            .debug_selector(move || selector.clone())
+            .w_full()
+            .h(row_height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(px(2.0)).h_full().bg(bar_color))
+            .into_any_element(),
         DiffGutterMarkerKind::Anchor {
             count,
             continues_above,
-            continues_below,
-        } => div()
-            .relative()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(continues_above, |el| {
-                el.child(div().absolute().top_0().w(px(2.5)).h(px(3.0)).bg(bar_color))
-            })
-            .when(continues_below, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .w(px(2.5))
-                        .h(px(3.0))
-                        .bg(bar_color),
-                )
-            })
-            .child(
-                Icon::new(AssetIconName::MessageSquare)
-                    .size_3()
-                    .text_color(tint),
-            )
-            .when(count > 1, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .right(px(0.0))
-                        .bottom(px(0.0))
-                        .px(px(2.0))
-                        .rounded_xs()
-                        .bg(tint)
-                        .text_color(colors.primary_foreground)
-                        .text_size(px(8.0))
-                        .line_height(px(9.0))
-                        .child(count.to_string()),
-                )
-            })
-            .into_any_element(),
-        DiffGutterMarkerKind::RangeMiddle => div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().w(px(2.5)).h_full().bg(bar_color))
-            .into_any_element(),
-        DiffGutterMarkerKind::RangeEnd => {
-            let endpoint_color = tint.opacity(if is_open { 1.0 } else { 0.85 });
+        } => {
+            let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
+            let pos_for_open = pos.clone();
+            let badge_bg = if has_unresolved {
+                colors.primary
+            } else {
+                colors.muted_foreground
+            };
             div()
                 .relative()
-                .size_full()
+                .size(px(18.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(continues_above, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(-4.0))
+                            .w(px(2.0))
+                            .h(px(6.0))
+                            .bg(bar_color),
+                    )
+                })
                 .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(relative(0.5))
-                        .ml(px(-1.25))
-                        .w(px(2.5))
-                        .h(relative(0.5))
-                        .bg(bar_color),
+                    Button::new(ElementId::Name(
+                        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line())
+                            .into(),
+                    ))
+                    .debug_selector(move || selector.clone())
+                    .ghost()
+                    .p_0()
+                    .size(px(18.0))
+                    .rounded_full()
+                    .bg(colors.popover)
+                    .border_1()
+                    .border_color(tint.opacity(if is_open { 1.0 } else { 0.65 }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);
+                    })
+                    .child(
+                        Icon::new(AssetIconName::MessageSquare)
+                            .size(px(10.0))
+                            .text_color(tint),
+                    ),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .top(relative(0.5))
-                        .mt(px(-1.25))
-                        .left(relative(0.5))
-                        .ml(px(-1.25))
-                        .w(px(7.5))
-                        .h(px(2.5))
-                        .rounded_bl_xs()
-                        .rounded_r_full()
-                        .bg(endpoint_color),
-                )
+                .when(count > 1, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .right(px(-2.0))
+                            .top(px(-2.0))
+                            .px(px(2.5))
+                            .rounded_full()
+                            .bg(badge_bg)
+                            .text_color(colors.primary_foreground)
+                            .text_size(px(8.0))
+                            .line_height(px(10.0))
+                            .child(count.to_string()),
+                    )
+                })
                 .into_any_element()
         }
-    };
-
-    let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
-    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
-    let pos_for_open = pos.clone();
-    Button::new(ElementId::Name(
-        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
-    ))
-    .debug_selector(move || selector.clone())
-    .ghost()
-    .p_0()
-    .size(row_height)
-    .rounded_xs()
-    .child(marker_visual)
-    .on_click(move |_, window, cx| {
-        on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);
-    })
-    .into_any_element()
+    }
 }
 
 pub(super) fn render_review_view_popover_body(
@@ -153,7 +144,8 @@ pub(super) fn render_review_view_popover_body(
     comments: &[ReviewAnnotationData],
     overlay_ctx: &Rc<ReviewOverlayContext>,
     colors: ThemeColor,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let mono_font = cx.theme().mono_font_family.clone();
     let on_begin_line = overlay_ctx.on_begin_line_comment.clone();
@@ -162,6 +154,173 @@ pub(super) fn render_review_view_popover_body(
     let pos_for_close = pos.clone();
     let header_range = diff_popover_header_label(pos, comments);
     let header_range_tooltip = header_range.clone();
+    let md_labels = CommentMarkdownLabels::default();
+
+    let mut cards = Vec::with_capacity(comments.len());
+    for item in comments {
+        let accent = if item.resolved {
+            colors.muted_foreground
+        } else {
+            colors.primary
+        };
+        let range_label = githunk_core::format_line_range_label(item.line, item.end_line);
+        let id_copy = item.id.clone();
+        let id_resolve = item.id.clone();
+        let id_edit = item.id.clone();
+        let id_delete = item.id.clone();
+        let id_apply = item.id.clone();
+        let on_copy = overlay_ctx.on_copy.clone();
+        let on_resolve = overlay_ctx.on_toggle_resolved.clone();
+        let on_edit = overlay_ctx.on_edit.clone();
+        let on_delete = overlay_ctx.on_delete.clone();
+        let on_apply = overlay_ctx
+            .on_apply_suggestion
+            .clone()
+            .filter(|_| overlay_ctx.can_apply_suggestion && !item.resolved);
+        let resolve_tip = if item.resolved {
+            rust_i18n::t!("inspector.comment_unresolve").into_owned()
+        } else {
+            rust_i18n::t!("inspector.comment_resolve").into_owned()
+        };
+
+        let md_callbacks = CommentMarkdownCallbacks {
+            on_copy_suggestion: None,
+            on_apply_suggestion: on_apply.map(|cb| {
+                let id = id_apply;
+                Rc::new(
+                    move |replacement: String, window: &mut Window, cx: &mut App| {
+                        cb(id.clone(), replacement, window, cx);
+                    },
+                ) as githunk_comment_ui::SuggestionActionCallback
+            }),
+        };
+        let rendered_body = render_comment_markdown(
+            CommentMarkdownProps {
+                id_prefix: &format!("review-md:{}", item.id),
+                body: &item.body,
+                original_lines: &item.original_lines,
+                mono_font: &mono_font,
+                colors,
+                labels: &md_labels,
+                apply_disabled: item.resolved,
+            },
+            &md_callbacks,
+            window,
+            cx,
+        );
+
+        cards.push(
+            div()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(accent.opacity(0.35))
+                .bg(colors
+                    .sidebar
+                    .opacity(if item.resolved { 0.45 } else { 0.85 }))
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(mono_font.clone())
+                                .text_color(colors.muted_foreground)
+                                .child(range_label),
+                        )
+                        .when(item.resolved, |row| {
+                            row.child(
+                                div()
+                                    .px_1p5()
+                                    .py_px()
+                                    .rounded_xs()
+                                    .bg(colors.muted)
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(rust_i18n::t!("inspector.filter_resolved").into_owned()),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("review-popover-copy:{}", item.id).into(),
+                            ))
+                            .debug_selector({
+                                let id = item.id.clone();
+                                move || format!("review-popover-copy-{id}")
+                            })
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(AssetIconName::Copy).size_3())
+                            .tooltip(rust_i18n::t!("inspector.comment_copy").into_owned())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, window, cx| {
+                                on_copy(id_copy.clone(), window, cx);
+                            }),
+                        )
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("review-popover-resolve:{}", item.id).into(),
+                            ))
+                            .debug_selector({
+                                let id = item.id.clone();
+                                move || format!("review-popover-resolve-{id}")
+                            })
+                            .xsmall()
+                            .when(item.resolved, |b| b.secondary())
+                            .when(!item.resolved, |b| b.ghost())
+                            .selected(item.resolved)
+                            .icon(Icon::new(AssetIconName::Check).size_3())
+                            .tooltip(resolve_tip)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, window, cx| {
+                                on_resolve(id_resolve.clone(), window, cx);
+                            }),
+                        )
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("review-popover-edit:{}", item.id).into(),
+                            ))
+                            .debug_selector({
+                                let id = item.id.clone();
+                                move || format!("review-popover-edit-{id}")
+                            })
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(AssetIconName::Pencil).size_3())
+                            .tooltip(rust_i18n::t!("inspector.comment_edit").into_owned())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, window, cx| {
+                                on_edit(id_edit.clone(), window, cx);
+                            }),
+                        )
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("review-popover-delete:{}", item.id).into(),
+                            ))
+                            .debug_selector({
+                                let id = item.id.clone();
+                                move || format!("review-popover-delete-{id}")
+                            })
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(AssetIconName::Trash).size_3())
+                            .tooltip(rust_i18n::t!("inspector.comment_delete").into_owned())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, window, cx| {
+                                on_delete(id_delete.clone(), window, cx);
+                            }),
+                        ),
+                )
+                .child(rendered_body)
+                .into_any_element(),
+        );
+    }
 
     div()
         .debug_selector(|| "review-popover-content".into())
@@ -205,6 +364,7 @@ pub(super) fn render_review_view_popover_body(
                                 .secondary()
                                 .icon(Icon::new(AssetIconName::Plus).size_3())
                                 .label(rust_i18n::t!("popover.comment_add").into_owned())
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_begin_line(pos_for_add.clone(), window, cx);
                                 }),
@@ -214,6 +374,7 @@ pub(super) fn render_review_view_popover_body(
                                 .xsmall()
                                 .ghost()
                                 .icon(Icon::new(AssetIconName::Close).size_3())
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_toggle_popover(pos_for_close.clone(), false, window, cx);
                                 }),
@@ -223,155 +384,12 @@ pub(super) fn render_review_view_popover_body(
         .child(
             div()
                 .id("review-popover-comments-scroll")
-                .max_h(rems(16.0))
+                .max_h(rems(20.0))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .children(comments.iter().map(|item| {
-                    let accent = if item.resolved {
-                        colors.muted_foreground
-                    } else {
-                        review_severity_color(item.severity, colors)
-                    };
-                    let range_label =
-                        githunk_core::format_line_range_label(item.line, item.end_line);
-                    let id_copy = item.id.clone();
-                    let id_resolve = item.id.clone();
-                    let id_edit = item.id.clone();
-                    let id_delete = item.id.clone();
-                    let on_copy = overlay_ctx.on_copy.clone();
-                    let on_resolve = overlay_ctx.on_toggle_resolved.clone();
-                    let on_edit = overlay_ctx.on_edit.clone();
-                    let on_delete = overlay_ctx.on_delete.clone();
-                    let resolve_tip = if item.resolved {
-                        rust_i18n::t!("inspector.comment_unresolve").into_owned()
-                    } else {
-                        rust_i18n::t!("inspector.comment_resolve").into_owned()
-                    };
-
-                    div()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(accent.opacity(0.4))
-                        .bg(colors
-                            .sidebar
-                            .opacity(if item.resolved { 0.45 } else { 0.85 }))
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    Tag::new()
-                                        .small()
-                                        .text_color(accent)
-                                        .child(severity_label(item.severity)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(category_label(item.category)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(mono_font.clone())
-                                        .text_color(colors.muted_foreground)
-                                        .child(range_label),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    Button::new(ElementId::Name(
-                                        format!("review-popover-copy:{}", item.id).into(),
-                                    ))
-                                    .debug_selector({
-                                        let id = item.id.clone();
-                                        move || format!("review-popover-copy-{id}")
-                                    })
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(Icon::new(AssetIconName::Copy).size_3())
-                                    .tooltip(rust_i18n::t!("inspector.comment_copy").into_owned())
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            on_copy(id_copy.clone(), window, cx);
-                                        },
-                                    ),
-                                )
-                                .child(
-                                    Button::new(ElementId::Name(
-                                        format!("review-popover-resolve:{}", item.id).into(),
-                                    ))
-                                    .debug_selector({
-                                        let id = item.id.clone();
-                                        move || format!("review-popover-resolve-{id}")
-                                    })
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(Icon::new(AssetIconName::Check).size_3())
-                                    .tooltip(resolve_tip)
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            on_resolve(id_resolve.clone(), window, cx);
-                                        },
-                                    ),
-                                )
-                                .child(
-                                    Button::new(ElementId::Name(
-                                        format!("review-popover-edit:{}", item.id).into(),
-                                    ))
-                                    .debug_selector({
-                                        let id = item.id.clone();
-                                        move || format!("review-popover-edit-{id}")
-                                    })
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(Icon::new(AssetIconName::Pencil).size_3())
-                                    .tooltip(rust_i18n::t!("inspector.comment_edit").into_owned())
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            on_edit(id_edit.clone(), window, cx);
-                                        },
-                                    ),
-                                )
-                                .child(
-                                    Button::new(ElementId::Name(
-                                        format!("review-popover-delete:{}", item.id).into(),
-                                    ))
-                                    .debug_selector({
-                                        let id = item.id.clone();
-                                        move || format!("review-popover-delete-{id}")
-                                    })
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(Icon::new(AssetIconName::Trash).size_3())
-                                    .tooltip(rust_i18n::t!("inspector.comment_delete").into_owned())
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            on_delete(id_delete.clone(), window, cx);
-                                        },
-                                    ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(if item.resolved {
-                                    colors.muted_foreground
-                                } else {
-                                    colors.foreground
-                                })
-                                .whitespace_normal()
-                                .child(item.body.clone()),
-                        )
-                        .into_any_element()
-                })),
+                .children(cards),
         )
         .into_any_element()
 }
@@ -381,11 +399,12 @@ pub(super) fn render_review_compose_popover_body(
     composer: &ReviewPopoverComposerData,
     overlay_ctx: &Rc<ReviewOverlayContext>,
     colors: ThemeColor,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let mono_font = cx.theme().mono_font_family.clone();
     let on_cancel_top = overlay_ctx.on_cancel_comment.clone();
-    let on_cancel_btn = overlay_ctx.on_cancel_comment.clone();
+    let on_cancel_composer = overlay_ctx.on_cancel_comment.clone();
     let on_save = overlay_ctx.on_save_comment.clone();
     let on_begin_line = overlay_ctx.on_begin_line_comment.clone();
     let pos_for_add = pos.clone();
@@ -404,6 +423,37 @@ pub(super) fn render_review_compose_popover_body(
         rust_i18n::t!("inspector.comment_resolve").into_owned()
     };
     let has_siblings = !composer.sibling_comments.is_empty();
+    let suggestion_source =
+        (!composer.original_lines.is_empty()).then(|| composer.original_lines.join("\n"));
+
+    let labels = CommentComposerLabels {
+        submit: save_label.into(),
+        cancel: rust_i18n::t!("popover.comment_cancel").into_owned().into(),
+        ..Default::default()
+    };
+
+    let composer_el = render_comment_composer(
+        CommentComposerProps {
+            id_prefix: "review-popover-composer",
+            input: &composer.comment_input,
+            suggestion_source: suggestion_source.as_deref(),
+            original_lines: &composer.original_lines,
+            mono_font: &mono_font,
+            colors,
+            labels: &labels,
+            submit_disabled: false,
+            min_height_px: 88.0,
+            input_debug_selector: Some("review-popover-input"),
+            submit_debug_selector: Some("review-popover-save"),
+            cancel_debug_selector: Some("review-popover-cancel"),
+        },
+        &CommentComposerCallbacks {
+            on_submit: Some(on_save),
+            on_cancel: Some(on_cancel_composer),
+        },
+        window,
+        cx,
+    );
 
     div()
         .debug_selector(|| "review-popover-content".into())
@@ -459,6 +509,7 @@ pub(super) fn render_review_compose_popover_body(
                                 .ghost()
                                 .icon(Icon::new(AssetIconName::Copy).size_3())
                                 .tooltip(rust_i18n::t!("inspector.comment_copy").into_owned())
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_copy(id_copy.clone(), window, cx);
                                 }),
@@ -477,6 +528,7 @@ pub(super) fn render_review_compose_popover_body(
                                 .selected(is_resolved)
                                 .icon(Icon::new(AssetIconName::Check).size_3())
                                 .tooltip(resolve_tip)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_resolve(id_resolve.clone(), window, cx);
                                 }),
@@ -493,6 +545,7 @@ pub(super) fn render_review_compose_popover_body(
                                 .ghost()
                                 .icon(Icon::new(AssetIconName::Trash).size_3())
                                 .tooltip(rust_i18n::t!("inspector.comment_delete").into_owned())
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_delete(id_delete.clone(), window, cx);
                                 }),
@@ -524,7 +577,7 @@ pub(super) fn render_review_compose_popover_body(
                                 let accent = if item.resolved {
                                     colors.muted_foreground
                                 } else {
-                                    review_severity_color(item.severity, colors)
+                                    colors.primary
                                 };
                                 let id_for_edit = item.id.clone();
                                 let on_edit = overlay_ctx.on_edit.clone();
@@ -535,6 +588,7 @@ pub(super) fn render_review_compose_popover_body(
                                 .when(active, |b| b.secondary())
                                 .when(!active, |b| b.ghost())
                                 .selected(active)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_edit(id_for_edit.clone(), window, cx);
                                 })
@@ -555,161 +609,13 @@ pub(super) fn render_review_compose_popover_body(
                             .ghost()
                             .icon(Icon::new(AssetIconName::Plus).size_3())
                             .label(rust_i18n::t!("popover.comment_add").into_owned())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
                                 on_begin_line(pos_for_add.clone(), window, cx);
                             }),
                     ),
             )
         })
-        .child({
-            let append_label = rust_i18n::t!("popover.append_snippet").into_owned();
-            let on_start_append = overlay_ctx.on_start_append_snippet.clone();
-            div()
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_1()
-                .children(composer.snippets.iter().enumerate().map(|(idx, snippet)| {
-                    let jump_path = snippet.path.clone();
-                    let jump_side = snippet.side;
-                    let jump_line = snippet.start_line;
-                    let on_jump = overlay_ctx.on_jump_snippet.clone();
-                    let is_primary = snippet.is_primary;
-                    let extra_ix = idx.saturating_sub(1);
-                    let on_remove = overlay_ctx.on_remove_snippet.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_0p5()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.secondary.opacity(0.6))
-                        .child(
-                            Button::new(ElementId::Name(
-                                format!("review-popover-snippet-jump:{idx}").into(),
-                            ))
-                            .xsmall()
-                            .ghost()
-                            .p_0()
-                            .h(px(16.0))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family(mono_font.clone())
-                                    .text_color(colors.foreground)
-                                    .child(snippet.label.clone()),
-                            )
-                            .on_click(move |_, window, cx| {
-                                on_jump(jump_path.clone(), jump_side, jump_line, window, cx);
-                            }),
-                        )
-                        .when(!is_primary, |chip| {
-                            chip.child(
-                                Button::new(ElementId::Name(
-                                    format!("review-popover-snippet-remove:{extra_ix}").into(),
-                                ))
-                                .debug_selector(move || {
-                                    format!("review-popover-snippet-remove-{extra_ix}")
-                                })
-                                .xsmall()
-                                .ghost()
-                                .p_0()
-                                .size(px(14.0))
-                                .icon(Icon::new(AssetIconName::X).size_2p5())
-                                .on_click(move |_, window, cx| {
-                                    on_remove(extra_ix, window, cx);
-                                }),
-                            )
-                        })
-                }))
-                .child(
-                    Button::new("review-popover-append-snippet")
-                        .debug_selector(|| "review-popover-append-snippet".into())
-                        .xsmall()
-                        .ghost()
-                        .icon(Icon::new(AssetIconName::Plus).size_3())
-                        .label(append_label)
-                        .on_click(move |_, window, cx| on_start_append(window, cx)),
-                )
-        })
-        .child(div().flex().items_center().flex_wrap().gap_1().children(
-            REVIEW_SEVERITIES.into_iter().map(|severity| {
-                let on_set = overlay_ctx.on_set_severity.clone();
-                let active = composer.severity == severity;
-                let accent = review_severity_color(severity, colors);
-                Button::new(ElementId::Name(
-                    format!("review-popover-sev:{severity:?}").into(),
-                ))
-                .xsmall()
-                .when(active, |b| b.secondary())
-                .when(!active, |b| b.ghost())
-                .selected(active)
-                .on_click(move |_, window, cx| on_set(severity, window, cx))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(div().size(px(6.0)).rounded_full().bg(accent))
-                        .child(severity_label(severity)),
-                )
-            }),
-        ))
-        .child(div().flex().items_center().flex_wrap().gap_1().children(
-            REVIEW_CATEGORIES.into_iter().map(|category| {
-                let on_set = overlay_ctx.on_set_category.clone();
-                let active = composer.category == category;
-                Button::new(ElementId::Name(
-                    format!("review-popover-cat:{category:?}").into(),
-                ))
-                .xsmall()
-                .when(active, |b| b.secondary())
-                .when(!active, |b| b.ghost())
-                .selected(active)
-                .label(category_label(category))
-                .on_click(move |_, window, cx| on_set(category, window, cx))
-            }),
-        ))
-        .child(
-            div()
-                .id("review-popover-input")
-                .debug_selector(|| "review-popover-input".into())
-                .h(rems(4.5))
-                .w_full()
-                .child(
-                    Textarea::new(&composer.comment_input)
-                        .aria_label(rust_i18n::t!("popover.comment_label").into_owned())
-                        .h_full()
-                        .w_full(),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_1p5()
-                .when(!composer.is_editing, |row| {
-                    row.child(
-                        Button::new("review-popover-cancel")
-                            .debug_selector(|| "review-popover-cancel".into())
-                            .compact()
-                            .ghost()
-                            .label(rust_i18n::t!("popover.comment_cancel").into_owned())
-                            .on_click(move |_, window, cx| on_cancel_btn(window, cx)),
-                    )
-                })
-                .child(
-                    Button::new("review-popover-save")
-                        .debug_selector(|| "review-popover-save".into())
-                        .compact()
-                        .primary()
-                        .label(save_label)
-                        .on_click(move |_, window, cx| on_save(window, cx)),
-                ),
-        )
+        .child(composer_el)
         .into_any_element()
 }

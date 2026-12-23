@@ -13,12 +13,11 @@ use githunk_core::layout_graph;
 use githunk_git_core::{
     CommitHistory, FileChange, GitCli, RepoSnapshot, load_commit_files, load_history, load_snapshot,
 };
+use githunk_plugin_api::{DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
-    ReviewAnnotationData, ReviewCategory, ReviewRuntimeService, ReviewRuntimeServiceKey,
-    ReviewSeverity,
+    ReviewAnnotationData, ReviewRuntimeService, ReviewRuntimeServiceKey,
 };
 use githunk_ui::state::repo_tab::RepoTab;
-use gpui_diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::Theme;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Entity};
@@ -208,22 +207,15 @@ fn right_click_point(cx: &mut gpui_kit::VisualTestContext, pt: gpui_kit::Point<g
     });
 }
 
-fn make_annotation(
-    id: &str,
-    line: usize,
-    end_line: usize,
-    severity: ReviewSeverity,
-    resolved: bool,
-) -> ReviewAnnotationData {
+fn make_annotation(id: &str, line: usize, end_line: usize, resolved: bool) -> ReviewAnnotationData {
     ReviewAnnotationData {
         id: id.to_string(),
         path: "src/app.rs".to_string(),
         side: DiffSide::Modified,
         line,
         end_line,
-        severity,
-        category: ReviewCategory::General,
         resolved,
         body: format!("Comment {id}"),
+        original_lines: Vec::new(),
     }
 }

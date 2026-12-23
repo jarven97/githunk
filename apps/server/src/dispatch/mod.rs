@@ -14,13 +14,48 @@ use std::time::{Duration, Instant};
 
 use githunk_backend::{ActivityBackend, RepoBackend};
 use githunk_core::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
-use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
+use githunk_git_core::{GitCli, RepoContextExt};
+use githunk_local_backend::{LocalActivityBackend, LocalRepoBackend};
 use githunk_plugin_remote_proto::{
     MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
     RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,
     WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
-use githunk_plugin_review_ledger::LocalReviewStore;
+
+pub trait ReviewRpcDispatcher: Send + Sync {
+    fn handle_request(
+        &self,
+        request: RpcRequest,
+        allowed_root: Option<&Path>,
+        read_only: bool,
+    ) -> Result<RpcResponse, RpcError>;
+}
+
+#[cfg(feature = "plugin-review")]
+impl ReviewRpcDispatcher for githunk_plugin_review_remote::LocalServerReviewRpcHandler {
+    fn handle_request(
+        &self,
+        request: RpcRequest,
+        allowed_root: Option<&Path>,
+        read_only: bool,
+    ) -> Result<RpcResponse, RpcError> {
+        Self::handle_request(self, request, allowed_root, read_only)
+    }
+}
+
+fn build_review_dispatcher(reviews_dir: PathBuf) -> Option<Arc<dyn ReviewRpcDispatcher>> {
+    #[cfg(feature = "plugin-review")]
+    {
+        Some(Arc::new(
+            githunk_plugin_review_remote::LocalServerReviewRpcHandler::new(reviews_dir),
+        ))
+    }
+    #[cfg(not(feature = "plugin-review"))]
+    {
+        let _ = reviews_dir;
+        None
+    }
+}
 
 use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
@@ -148,7 +183,7 @@ pub struct ServerState {
     config: Arc<ServerConfig>,
     cli: GitCli,
     activity: Arc<LocalActivityBackend>,
-    review_store: Arc<LocalReviewStore>,
+    review_dispatcher: Option<Arc<dyn ReviewRpcDispatcher>>,
     data_dir: Arc<PathBuf>,
     scoped_data_dir: Arc<PathBuf>,
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
@@ -169,12 +204,12 @@ impl ServerState {
         let data_dir = crate::storage::default_data_dir();
         let scoped_data_dir =
             crate::storage::scoped_data_dir(&data_dir, config.allowed_root.as_deref());
-        let review_store = Arc::new(LocalReviewStore::new(scoped_data_dir.join("reviews")));
+        let review_dispatcher = build_review_dispatcher(scoped_data_dir.join("reviews"));
         Self {
             config: Arc::new(config),
             cli,
             activity,
-            review_store,
+            review_dispatcher,
             data_dir: Arc::new(data_dir),
             scoped_data_dir: Arc::new(scoped_data_dir),
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
@@ -276,7 +311,7 @@ impl ServerState {
     pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
         let scoped =
             crate::storage::scoped_data_dir(&data_dir, self.config.allowed_root.as_deref());
-        self.review_store = Arc::new(LocalReviewStore::new(scoped.join("reviews")));
+        self.review_dispatcher = build_review_dispatcher(scoped.join("reviews"));
         self.scoped_data_dir = Arc::new(scoped);
         self.data_dir = Arc::new(data_dir);
         self

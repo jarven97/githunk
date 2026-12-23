@@ -6,8 +6,8 @@ pub type CountLabelFn = Rc<dyn Fn(usize) -> SharedString>;
 
 /// Customizable UI copy for [`crate::NativeDiff`].
 ///
-/// Defaults to concise English strings so `gpui-diff` works standalone without
-/// any application-specific i18n runtime.
+/// Defaults to `githunk-diff`'s built-in `rust-i18n` catalog (synced via
+/// [`crate::set_locale`]) and allows optional per-instance overrides.
 #[derive(Clone)]
 pub struct DiffLabels {
     pub viewed: SharedString,
@@ -21,12 +21,12 @@ pub struct DiffLabels {
 impl Default for DiffLabels {
     fn default() -> Self {
         Self {
-            viewed: SharedString::from("Viewed"),
-            expand_up: Rc::new(|n| SharedString::from(format!("↑ Expand {n} lines"))),
-            expand_down: Rc::new(|n| SharedString::from(format!("↓ Expand {n} lines"))),
-            expand_all: Rc::new(|n| SharedString::from(format!("Expand all ({n})"))),
-            binary_file: SharedString::from("Binary file not shown"),
-            large_file: SharedString::from("Large file diff hidden"),
+            viewed: crate::t!("diff.viewed").to_string().into(),
+            expand_up: Rc::new(|n| crate::t!("diff.expand_up", count = n).to_string().into()),
+            expand_down: Rc::new(|n| crate::t!("diff.expand_down", count = n).to_string().into()),
+            expand_all: Rc::new(|n| crate::t!("diff.expand_all", count = n).to_string().into()),
+            binary_file: crate::t!("diff.binary_file").to_string().into(),
+            large_file: crate::t!("diff.large_file").to_string().into(),
         }
     }
 }

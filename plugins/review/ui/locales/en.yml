@@ -27,9 +27,9 @@ export:
   include_code_excerpts: Include code excerpts
   include_code_excerpts_desc: Embed surrounding code snippets under each review comment.
   custom_report_template: Custom report template
-  custom_report_template_desc: "Used when Preset is Custom. Variables: {{repo}}, {{target}}, {{verdict}}, {{blockers}}, {{majors}}, {{suggestions}}, {{notes}}, {{reviewer}}, {{authors}}, {{time}}, {{coverage}}, {{summary}}, {{comments}}, {{comment_count}}. Supports {{#if var}}...{{/if}}."
+  custom_report_template_desc: "Used when Preset is Custom. Variables: {{repo}}, {{target}}, {{verdict}}, {{comment_count}}, {{unresolved_count}}, {{resolved_count}}, {{reviewer}}, {{authors}}, {{time}}, {{coverage}}, {{summary}}, {{comments}}. Supports {{#if var}}...{{/if}}."
   custom_comment_template: Custom comment template
-  custom_comment_template_desc: "Used per comment in Custom mode and single-comment copy. Variables: {{index}}, {{repo}}, {{target}}, {{file}}, {{location}}, {{lines}}, {{side}}, {{severity}}, {{category}}, {{resolved}}, {{body}}, {{body_quoted}}, {{excerpt}}, {{code_block}}."
+  custom_comment_template_desc: "Used per comment in Custom mode and single-comment copy. Variables: {{index}}, {{repo}}, {{target}}, {{file}}, {{location}}, {{lines}}, {{side}}, {{resolved}}, {{body}}, {{body_quoted}}, {{excerpt}}, {{code_block}}."
 
 command:
   category: Review
@@ -43,8 +43,6 @@ command:
 menu:
   add_comment: Add comment
   add_comment_range: "Add comment (%{range})"
-  append_comment: Append to comment
-  append_comment_range: "Append to comment (%{range})"
   branch_incremental: "Incremental review (since last reviewed)"
   branch_compare_base: "Review against base branch…"
   branch_clear_bookmark: "Clear review bookmark"
@@ -54,16 +52,11 @@ inspector:
   verdict_approved: Approved
   verdict_commented: Commented
   verdict_changes_requested: Changes requested
-  severity_blocker: Blocker
-  severity_major: Major
-  severity_suggestion: Suggestion
-  severity_note: Note
   comments_tab: Comments
   finish_tab: Finish
   filter_all: All
   filter_unresolved: Open
-  filter_blockers: Blocker
-  filter_majors: Major
+  filter_resolved: Resolved
   comments_empty: "No comments yet. Right-click a line or selection in code to add one."
   comment_copy: Copy comment
   comment_resolve: Mark resolved
@@ -93,7 +86,7 @@ report:
   kpi_members: Active Members
   kpi_output: Team Output
   kpi_reviews: Completed Reviews
-  kpi_issues: Review Issues (B/M/S)
+  kpi_issues: Comments (Total/Open)
   kpi_none: "—"
   me_chip: Me
   commits_count: "%{count} commits"
@@ -104,7 +97,7 @@ report:
   col_large_commits: Large
   col_reviewed: Reviewed
   col_approval_rate: Pass Rate
-  col_issues: Issues
+  col_issues: Comments
   col_reviews_given: Reviews Given
   detail_output: Output Breakdown
   detail_received: Received Reviews
@@ -116,23 +109,17 @@ report:
   files_reviewed: "%{total} files · +%{ins} / -%{del}"
   export_md_title: "Output & Code Review Report (%{start} ~ %{end})"
   export_md_scope: "Scope: %{scope}"
-  export_md_summary: "Team summary: **%{members}** members | **%{commits}** commits | Lines **+%{ins} / -%{del}** | **%{reviews}** reviews | Issues **%{blockers} blocker / %{majors} major / %{suggestions} suggestion** | Pass rate **%{rate}**"
-  export_md_table_header: "| Member | Commits | Lines (+/-) | Active Days | Large | Reviewed | Pass Rate | Issues (B/M/S) | Reviews Given |"
-  export_md_highlights_heading: "## Blocker / Major Issue Excerpts"
+  export_md_summary: "Team summary: **%{members}** members | **%{commits}** commits | Lines **+%{ins} / -%{del}** | **%{reviews}** reviews | Comments **%{comments} total / %{unresolved} open** | Pass rate **%{rate}**"
+  export_md_table_header: "| Member | Commits | Lines (+/-) | Active Days | Large | Reviewed | Pass Rate | Comments (Total/Open) | Reviews Given |"
+  export_md_highlights_heading: "## Unresolved Comment Excerpts"
+  unresolved_tag: Open
 
 popover:
   comment_add: Add comment
   comment_update: Update
   comment_cancel: Cancel
   comment_label: Comment
-  append_snippet: Add snippet
-  category_bug: Bug
-  category_security: Security
-  category_performance: Performance
-  category_design: Design
-  category_style: Style
-  category_test: Test
-  category_general: General
+  suggestion_applied: Suggestion applied to working tree
 
 runtime:
   reviewer_me: Me
@@ -166,6 +153,6 @@ runtime:
   multi_export_select_all: Select all
   multi_export_clear_selection: Clear
   multi_export_selected_summary: "%{selected} of %{total} selected"
-  multi_export_item_counts: "%{blockers}B / %{majors}M / %{suggestions}S / %{notes}N"
+  multi_export_item_counts: "%{total} comments · %{unresolved} open"
   multi_export_preview_name: Multi-Repo Review
 

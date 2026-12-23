@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, FontWeight, SharedString, Window, div, px};
 
-use crate::accounts::{build_submit_review_request_from_comments, is_auth_recoverable_error};
+use crate::accounts::is_auth_recoverable_error;
 use crate::{is_zh_locale, tr};
 
 pub(crate) fn decision_label(decision: ReviewDecision) -> &'static str {
@@ -42,12 +42,12 @@ pub(crate) fn validate_and_build_push_review(
             "Review comment cannot be empty for Comment or Request Changes.",
         ));
     }
-    Ok(build_submit_review_request_from_comments(
-        trimmed.to_owned(),
+    Ok(SubmitReviewRequest {
         decision,
-        None,
-        &[],
-    ))
+        body: trimmed.to_owned(),
+        commit_id: None,
+        inline_comments: Vec::new(),
+    })
 }
 
 #[derive(Clone)]

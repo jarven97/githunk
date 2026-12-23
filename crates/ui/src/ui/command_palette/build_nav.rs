@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_diff::DiffMode;
+use githunk_diff::DiffMode;
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName as AssetIconName;
 
@@ -12,7 +12,7 @@ use crate::{BottomPanelTab, SettingsSection};
 pub(super) fn push_nav_tab_view_groups(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
-    groups: &mut Vec<PaletteGroup>,
+    groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
     lazy_files: &mut Option<LazyFileCatalog>,
     file_mru_ranks: &HashMap<String, usize>,
 ) {
@@ -45,7 +45,7 @@ fn push_navigation_group(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
     has_repo: bool,
-    groups: &mut Vec<PaletteGroup>,
+    groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
 ) {
     let cat_repo = &cats.repo;
     let cat_view = &cats.view;
@@ -127,7 +127,7 @@ fn push_navigation_group(
 
     for cmd in &snapshot.plugin_commands {
         let kws: Vec<&str> = cmd.keywords.iter().map(String::as_str).collect();
-        let mut item = entry(
+        let item = entry(
             PaletteEntryKind::Command,
             SharedString::from(cmd.category.clone()),
             cmd.label.clone(),
@@ -138,9 +138,9 @@ fn push_navigation_group(
             false,
             cmd.disabled,
             CommandPaletteAction::PluginCommand(cmd.id.clone()),
-        );
-        item.icon_path = cmd.icon_path.clone().map(SharedString::from);
-        item.async_keep_open = cmd.async_keep_open;
+        )
+        .with_icon_path(cmd.icon_path.clone().map(SharedString::from))
+        .async_keep_open(cmd.async_keep_open);
         nav_items.push(item);
     }
 
@@ -173,22 +173,19 @@ fn push_navigation_group(
             None,
             &kws,
         ));
-        nav_items.push(PaletteEntry {
-            mru_key: action.mru_key(),
-            kind: PaletteEntryKind::Command,
-            category: cat_repo.clone(),
-            label,
-            detail: None,
-            shortcut: None,
-            icon: AssetIconName::FolderOpen,
-            icon_path: None,
-            search: Some(search),
-            checked: false,
-            disabled: !has_repo,
-            async_keep_open: false,
-            priority_bonus: if app.is_default { 8 } else { 0 },
-            action,
-        });
+        nav_items.push(
+            PaletteEntry::new(
+                action.mru_key(),
+                PaletteEntryKind::Command.scope(),
+                cat_repo.clone(),
+                label,
+                AssetIconName::FolderOpen,
+                action,
+            )
+            .with_search_index(search)
+            .disabled(!has_repo)
+            .with_priority_bonus(if app.is_default { 8 } else { 0 }),
+        );
     }
 
     nav_items.extend([
@@ -411,7 +408,7 @@ fn push_navigation_group(
 fn push_tabs_group(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
-    groups: &mut Vec<PaletteGroup>,
+    groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
 ) {
     let cat_tab = &cats.tab;
     // 2. Tabs (Close Current / Close Others / Close Right / Close All)
@@ -482,7 +479,7 @@ fn push_view_group(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
     has_repo: bool,
-    groups: &mut Vec<PaletteGroup>,
+    groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
 ) {
     let cat_view = &cats.view;
     let cat_terminal = &cats.terminal;

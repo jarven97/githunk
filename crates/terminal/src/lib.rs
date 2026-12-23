@@ -2,6 +2,7 @@ pub mod backend;
 mod element;
 mod input;
 pub mod plugin;
+mod runtime;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +12,8 @@ pub use backend::{
     TerminalSelectionMode,
 };
 pub use plugin::{TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand};
+#[cfg(any(test, feature = "test-support"))]
+pub use runtime::{TerminalTestService, TerminalTestServiceKey};
 
 rust_i18n::i18n!("locales", fallback = "en");
 

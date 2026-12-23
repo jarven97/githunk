@@ -1,8 +1,7 @@
 use super::*;
 
-/// Formats a single review comment into concise, Agent-friendly structured
-/// Markdown containing file path, repository/branch/commit base, old/new line
-/// range, severity/category metadata, comment text, and optional code/hunk snippet.
+/// Formats a single review comment into structured Markdown preserving GFM and
+/// fenced ```` ```suggestion ```` blocks verbatim.
 pub fn format_single_comment_markdown(
     repo_display_name: &str,
     target: &ReviewTarget,
@@ -76,18 +75,16 @@ pub fn format_single_comment_markdown_with_options(
 
     if options.preset == MarkdownTemplatePreset::AiAgent {
         let mut out = String::new();
-        let sev = severity_label(comment.severity, locale);
-        let cat = category_label(comment.category);
         let location = format_comment_location(comment);
         let target_plain = format_target_plain(target);
-        let locations_attr = if comment.extra_snippets.is_empty() {
-            String::new()
+        let resolved_attr = if comment.resolved {
+            " resolved=\"true\""
         } else {
-            format!(" locations=\"{}\"", format_all_comment_locations(comment))
+            ""
         };
         let _ = writeln!(
             out,
-            "<comment repo=\"{repo_display_name}\" target=\"{target_plain}\" file=\"{}\" location=\"{location}\"{locations_attr} severity=\"{sev}\" category=\"{cat}\">",
+            "<comment repo=\"{repo_display_name}\" target=\"{target_plain}\" file=\"{}\" location=\"{location}\"{resolved_attr}>",
             comment.path
         );
         if !comment.body.trim().is_empty() {
@@ -123,8 +120,6 @@ pub fn format_single_comment_markdown_with_options(
     };
 
     let location = format_comment_location(comment);
-    let sev = severity_label(comment.severity, locale);
-    let cat = category_label(comment.category);
     let resolved_suffix = if comment.resolved {
         if locale.is_zh() {
             " [已解决]"
@@ -137,23 +132,12 @@ pub fn format_single_comment_markdown_with_options(
 
     let _ = writeln!(out, "- File: `{}`", comment.path);
     let _ = writeln!(out, "- Context: `{repo_display_name}` · {target_label}");
-    if comment.extra_snippets.is_empty() {
-        let _ = writeln!(out, "- Location: {location}");
-    } else {
-        let _ = writeln!(
-            out,
-            "- Locations: {}",
-            format_all_comment_locations_backticked(comment)
-        );
-    }
-    let _ = writeln!(out, "- Tag: **[{sev}][{cat}]**{resolved_suffix}");
+    let _ = writeln!(out, "- Location: {location}{resolved_suffix}");
 
     let body = comment.body.trim();
     if !body.is_empty() {
         let _ = writeln!(out);
-        for line in body.lines() {
-            let _ = writeln!(out, "> {line}");
-        }
+        let _ = writeln!(out, "{body}");
     }
 
     let rendered_blocks = render_comment_code_blocks(
@@ -235,68 +219,55 @@ pub fn format_multi_repo_review_markdown_with_options(
     let _ = writeln!(out, "# {heading}");
     let _ = writeln!(out);
 
-    let mut total_blockers = 0usize;
-    let mut total_majors = 0usize;
-    let mut total_suggestions = 0usize;
-    let mut total_notes = 0usize;
+    let mut total_comments = 0usize;
+    let mut total_unresolved = 0usize;
     for item in items {
-        let counts = item.record.issue_counts();
-        total_blockers += counts.blockers;
-        total_majors += counts.majors;
-        total_suggestions += counts.suggestions;
-        total_notes += counts.notes;
+        let counts = item.record.comment_counts();
+        total_comments += counts.total;
+        total_unresolved += counts.unresolved;
     }
 
     if locale.is_zh() {
         let _ = writeln!(
             out,
-            "- 涉及仓库：**{} 个** · 总计：阻断 {} · 一般 {} · 建议 {} · 备注 {}",
+            "- 涉及仓库：**{} 个** · 总计：**{} 条批注**（{} 条未解决）",
             items.len(),
-            total_blockers,
-            total_majors,
-            total_suggestions,
-            total_notes
+            total_comments,
+            total_unresolved
         );
     } else {
         let _ = writeln!(
             out,
-            "- Repositories: **{}** · Total: Blocker {} · Major {} · Suggestion {} · Note {}",
+            "- Repositories: **{}** · Total: **{} comments** ({} unresolved)",
             items.len(),
-            total_blockers,
-            total_majors,
-            total_suggestions,
-            total_notes
+            total_comments,
+            total_unresolved
         );
     }
     if !items.is_empty() {
         let _ = writeln!(out);
         if locale.is_zh() {
-            let _ = writeln!(
-                out,
-                "| 仓库 | 评审目标 | 结论 | 阻断 | 一般 | 建议 | 备注 |"
-            );
+            let _ = writeln!(out, "| 仓库 | 评审目标 | 结论 | 未解决 | 总批注 |");
         } else {
             let _ = writeln!(
                 out,
-                "| Repository | Target | Verdict | Blocker | Major | Suggestion | Note |"
+                "| Repository | Target | Verdict | Unresolved | Total |"
             );
         }
-        let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: |");
+        let _ = writeln!(out, "| --- | --- | --- | ---: | ---: |");
         for item in items {
             let record = item.record;
-            let counts = record.issue_counts();
+            let counts = record.comment_counts();
             let target_label = format_target_label(&record.target);
             let verdict = verdict_label(record.verdict, locale);
             let _ = writeln!(
                 out,
-                "| `{}` | {} | {} | {} | {} | {} | {} |",
+                "| `{}` | {} | {} | {} | {} |",
                 escape_markdown_table_cell(item.repo_display_name),
                 escape_markdown_table_cell(&target_label),
                 escape_markdown_table_cell(verdict),
-                counts.blockers,
-                counts.majors,
-                counts.suggestions,
-                counts.notes
+                counts.unresolved,
+                counts.total
             );
         }
     }

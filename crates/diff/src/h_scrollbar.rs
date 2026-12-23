@@ -1,12 +1,9 @@
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::types::DiffMode;
-use gpui_kit::component::ThemeColor;
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Bounds, Entity, MouseButton, Pixels, canvas, div, px, relative};
-
-use super::state::NativeDiffState;
+use gpui_kit::base::ScrollbarHandle;
+use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
 /// Computes `(max_scroll, effective_viewport_width)` for linked horizontal scrolling.
 #[allow(clippy::too_many_arguments)]
@@ -41,86 +38,92 @@ pub(crate) fn linked_horizontal_metrics(
     }
 }
 
-pub(crate) fn render_horizontal_scrollbar(
+#[derive(Default)]
+struct DiffHorizontalScrollInner {
     scroll_x: Pixels,
     max_scroll: Pixels,
-    viewport_w: Pixels,
-    state: &Entity<NativeDiffState>,
-    colors: ThemeColor,
-) -> Option<AnyElement> {
-    if max_scroll <= px(0.5) {
-        return None;
+    viewport_bounds: Bounds<Pixels>,
+    dragging: bool,
+}
+
+/// `ScrollbarHandle` adapter for `NativeDiffState`'s linked horizontal scroll
+/// offset so the horizontal scrollbar uses `gpui_kit::component::scroll::Scrollbar`
+/// with the exact same styling, auto-hide, rounded thumb, and drag behavior as
+/// the vertical scrollbar.
+#[derive(Clone, Default)]
+pub(crate) struct DiffHorizontalScrollHandle {
+    inner: Rc<RefCell<DiffHorizontalScrollInner>>,
+}
+
+impl DiffHorizontalScrollHandle {
+    pub(crate) fn scroll_x(&self) -> Pixels {
+        self.inner.borrow().scroll_x
     }
-    let track_bounds = Rc::new(Cell::new(Bounds::default()));
-    let bounds_canvas = Rc::clone(&track_bounds);
-    let bounds_down = Rc::clone(&track_bounds);
-    let state_down = state.clone();
 
-    let thumb_ratio = if viewport_w > px(0.0) {
-        (f32::from(viewport_w) / f32::from(viewport_w + max_scroll)).clamp(0.08, 1.0)
-    } else {
-        0.5
-    };
-    let scroll_frac = (f32::from(scroll_x) / f32::from(max_scroll)).clamp(0.0, 1.0);
-    let left_pct = scroll_frac * (1.0 - thumb_ratio);
+    pub(crate) fn set_scroll_x(&self, value: Pixels, max_scroll: Pixels) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let max_clamped = if max_scroll <= px(0.5) {
+            px(0.0)
+        } else {
+            max_scroll
+        };
+        inner.max_scroll = max_clamped;
+        let next = value.clamp(px(0.0), max_clamped);
+        if (inner.scroll_x - next).abs() < px(0.5) {
+            return false;
+        }
+        inner.scroll_x = next;
+        true
+    }
 
-    Some(
-        div()
-            .id("nd-hscroll-bar")
-            .w_full()
-            .h(px(12.0))
-            .flex_shrink_0()
-            .bg(colors.background)
-            .border_t_1()
-            .border_color(colors.border.opacity(0.4))
-            .px_1()
-            .child(
-                div()
-                    .id("nd-hscroll-track")
-                    .relative()
-                    .size_full()
-                    .cursor_pointer()
-                    .child(
-                        canvas(
-                            move |bounds, _, _| {
-                                bounds_canvas.set(bounds);
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        cx.stop_propagation();
-                        let bounds = bounds_down.get();
-                        let track_w = bounds.size.width;
-                        if track_w <= px(1.0) {
-                            return;
-                        }
-                        let frac = (f32::from(event.position.x - bounds.left())
-                            / f32::from(track_w))
-                        .clamp(0.0, 1.0);
-                        let target = max_scroll * frac;
-                        state_down.update(cx, |s, cx| {
-                            s.set_horizontal_scroll(target, max_scroll, cx);
-                            s.begin_h_scrollbar_drag(event.position.x, target, track_w, max_scroll);
-                        });
-                    })
-                    .child(
-                        div()
-                            .id("nd-hscroll-thumb")
-                            .debug_selector(|| "diff-hscroll-thumb".into())
-                            .absolute()
-                            .top(px(3.0))
-                            .h(px(6.0))
-                            .left(relative(left_pct))
-                            .w(relative(thumb_ratio))
-                            .min_w(px(28.0))
-                            .rounded_full()
-                            .bg(colors.muted_foreground.opacity(0.35))
-                            .hover(|s| s.bg(colors.muted_foreground.opacity(0.58))),
-                    ),
-            )
-            .into_any_element(),
-    )
+    pub(crate) fn reset(&self) {
+        self.inner.borrow_mut().scroll_x = px(0.0);
+    }
+
+    pub(crate) fn sync_metrics(&self, viewport_bounds: Bounds<Pixels>, max_scroll: Pixels) {
+        let mut inner = self.inner.borrow_mut();
+        inner.viewport_bounds = viewport_bounds;
+        let max_clamped = if max_scroll <= px(0.5) {
+            px(0.0)
+        } else {
+            max_scroll
+        };
+        inner.max_scroll = max_clamped;
+        inner.scroll_x = inner.scroll_x.clamp(px(0.0), max_clamped);
+    }
+
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.inner.borrow().dragging
+    }
+}
+
+impl ScrollbarHandle for DiffHorizontalScrollHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.inner.borrow().viewport_bounds
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        point(-self.inner.borrow().scroll_x, px(0.0))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.scroll_x = (-offset.x).clamp(px(0.0), inner.max_scroll);
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let inner = self.inner.borrow();
+        size(
+            inner.viewport_bounds.size.width + inner.max_scroll,
+            inner.viewport_bounds.size.height,
+        )
+    }
+
+    fn start_drag(&self) {
+        self.inner.borrow_mut().dragging = true;
+    }
+
+    fn end_drag(&self) {
+        self.inner.borrow_mut().dragging = false;
+    }
 }

@@ -14,17 +14,18 @@ pub mod oid;
 pub mod ops;
 pub mod origin;
 pub mod repo;
-pub mod review_types;
 pub mod status;
-pub mod url_util;
+pub use githunk_util::url as url_util;
 pub mod visibility;
 pub mod workbench;
 pub mod workspace;
 
 pub use activity::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
-    RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityDateBasis,
+    ActivityPreferences, ActivityRepoEntry, ActivityRepoStatus, ActivityWeekStart,
+    AliasEmailConflict, AuthorAliasGroupConfig, CommitLineStats, DiskCacheSummary,
+    IncrementalHeaderScanOutcome, RangeAuthorInfo, RangeAuthorSummary, RawActivityAuthor,
+    RepoActivityHeaderScan, parse_alias_emails, validate_alias_groups,
 };
 pub use activity_cache::{
     LINE_STATS_CACHE_MAGIC, LINE_STATS_HEADER_BYTES, LINE_STATS_RECORD_BYTES,
@@ -38,8 +39,8 @@ pub use commit::{
 pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
 pub use context::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
 pub use diff::{
-    ConflictStages, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, RepoFilePreview,
-    RepoFilePreviewContent, SubmoduleDiff,
+    BinaryBlobLocator, BinaryDiffRef, BinarySideRef, ConflictStages, DiffImageFormat, FileDiff,
+    ImageDiff, ImageDiffSide, RepoFilePreview, RepoFilePreviewContent, SubmoduleDiff,
 };
 pub use fuzzy::{
     CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, SubstringToken,
@@ -91,60 +92,7 @@ pub use graph_layout::{
     layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,
     layout_graph_with_wip_and_colors,
 };
-pub use review_types::{
-    ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment, ReviewSeverity,
-    ReviewVerdict,
+
+pub use githunk_util::text::{
+    format_bytes_human, format_line_range_label, format_optional_line_range_label,
 };
-
-/// Format a byte count into a compact human-readable string (B, KB, MB, GB).
-pub fn format_bytes_human(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let b = bytes as f64;
-    if b >= GB {
-        format!("{:.2} GB", b / GB)
-    } else if b >= MB {
-        format!("{:.2} MB", b / MB)
-    } else if b >= KB {
-        format!("{:.1} KB", b / KB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-/// Format a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
-pub fn format_line_range_label(start: usize, end: usize) -> String {
-    let lo = start.min(end).max(1);
-    let hi = start.max(end).max(lo);
-    if hi > lo {
-        format!("L{lo}–L{hi}")
-    } else {
-        format!("L{lo}")
-    }
-}
-
-/// Format an optional 1-based line range (`L3`, `L2–L5`, or empty string).
-pub fn format_optional_line_range_label(start: Option<u32>, end: Option<u32>) -> String {
-    match (start, end) {
-        (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
-        (Some(s), _) => format!("L{s}"),
-        (None, Some(e)) => format!("L{e}"),
-        (None, None) => String::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_bytes_human;
-
-    #[test]
-    fn format_bytes_human_scales_across_units() {
-        assert_eq!(format_bytes_human(0), "0 B");
-        assert_eq!(format_bytes_human(512), "512 B");
-        assert_eq!(format_bytes_human(1024), "1.0 KB");
-        assert_eq!(format_bytes_human(1536), "1.5 KB");
-        assert_eq!(format_bytes_human(1024 * 1024), "1.00 MB");
-        assert_eq!(format_bytes_human(2 * 1024 * 1024 * 1024), "2.00 GB");
-    }
-}

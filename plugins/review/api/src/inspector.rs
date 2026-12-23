@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use githunk_plugin_api::ServiceKey;
 use githunk_plugin_review_ledger::{ReviewComment, ReviewVerdict};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
@@ -12,8 +11,7 @@ pub enum ReviewCommentFilter {
     #[default]
     All,
     Unresolved,
-    Blockers,
-    Majors,
+    Resolved,
 }
 
 pub type ReviewVerdictCallback = Rc<dyn Fn(ReviewVerdict, &mut App)>;
@@ -30,10 +28,8 @@ pub struct ReviewBarProps {
     pub collapsed: bool,
     pub verdict: ReviewVerdict,
     pub summary_input: Entity<TextareaState>,
-    pub blockers: usize,
-    pub majors: usize,
-    pub suggestions: usize,
-    pub notes: usize,
+    pub total_comments: usize,
+    pub unresolved_comments: usize,
     pub can_advance_bookmark: bool,
     pub bookmark_advance: bool,
     pub bookmark_label: Option<String>,
@@ -74,12 +70,4 @@ pub trait ReviewInspectorRenderer {
         callbacks: ReviewBarCallbacks,
         cx: &App,
     ) -> (AnyElement, AnyElement);
-}
-
-/// Service registry key exposing the active [`ReviewInspectorRenderer`]
-/// provided by `ReviewPlugin` while active.
-pub struct ReviewInspectorRendererKey;
-
-impl ServiceKey for ReviewInspectorRendererKey {
-    type Service = dyn ReviewInspectorRenderer;
 }

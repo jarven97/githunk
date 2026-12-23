@@ -51,6 +51,9 @@ impl PluginHost {
         services.provide_protected::<CodeViewExtensionServiceKey>(Rc::new(
             CodeViewExtensionRegistry::new(),
         ));
+        services.provide_protected::<DiffRendererRegistryServiceKey>(Rc::new(
+            DiffRendererRegistryService::new(),
+        ));
         services.provide_protected::<OriginExtensionServiceKey>(Rc::new(
             OriginExtensionRegistry::new(),
         ));

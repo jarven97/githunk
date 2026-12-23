@@ -11,6 +11,10 @@ pub struct NativeRpcCaller {
 }
 
 impl NativeRpcCaller {
+    pub fn new(client: RemoteClient, runner: Option<AsyncDeliveryRunner>) -> Self {
+        Self { client, runner }
+    }
+
     fn call_on_pool(
         &self,
         pool: GitExecutorPool,
@@ -89,31 +93,6 @@ impl RemoteAsyncGitService {
                 runner: Some(runner),
             },
             capabilities,
-        }
-    }
-}
-
-/// Asynchronous review ledger store over [`RemoteClient`] for native SSH/UDS origins.
-pub type RemoteAsyncReviewStore = RpcAsyncReviewStore<NativeRpcCaller>;
-
-impl RemoteAsyncReviewStore {
-    pub fn new(client: RemoteClient, read_only: bool) -> Self {
-        Self {
-            caller: NativeRpcCaller {
-                client,
-                runner: None,
-            },
-            read_only,
-        }
-    }
-
-    pub fn with_runner(client: RemoteClient, read_only: bool, runner: AsyncDeliveryRunner) -> Self {
-        Self {
-            caller: NativeRpcCaller {
-                client,
-                runner: Some(runner),
-            },
-            read_only,
         }
     }
 }

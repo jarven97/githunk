@@ -1,13 +1,13 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use githunk_diff::{DiffFileStatus, DiffLineRange, DiffSide};
 use githunk_plugin_forge_api::{
     CiState, CreateIssueRequest, CreatePrRequest, ForgeAuthMethod, ForgeCapabilities, ForgeError,
     ForgeFuture, ForgeItemState, ForgeProvider, ForgeRepoRef, ForgeUser, IssueDetail, IssueSummary,
     ListIssueQuery, ListPrQuery, PrChangedFile, PrDiffSide, PrReviewComment, PrReviewData,
     PrReviewThread, PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
-use gpui_diff::{DiffFileStatus, DiffLineRange, DiffSide};
 use gpui_kit::TestAppContext;
 
 use super::*;
@@ -418,6 +418,23 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
             assert!(!ws.multi_file);
             ws.toggle_multi_file(cx);
             assert!(ws.multi_file);
+        });
+    });
+
+    // Verify shared githunk-diff search opens, matches, highlights, steps, and closes.
+    vcx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            assert!(!ws.diff_search.is_any_open());
+            ws.open_or_toggle_search(window, cx);
+            assert!(ws.diff_search.is_any_open());
+            ws.handle_search_input_change(githunk_diff::DiffSide::Modified, "new".to_owned(), cx);
+            let (_, spans, _) =
+                ws.build_search_layer(gpui_kit::component::ThemeColor::default(), cx);
+            assert!(!ws.diff_search.right.matches.is_empty());
+            assert!(!spans.is_empty());
+            ws.step_search(githunk_diff::DiffSide::Modified, true, cx);
+            ws.open_or_toggle_search(window, cx);
+            assert!(!ws.diff_search.is_any_open());
         });
     });
 }

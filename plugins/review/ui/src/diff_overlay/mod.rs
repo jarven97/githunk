@@ -9,40 +9,19 @@ pub use popover::render_review_gutter_popover;
 use std::collections::HashMap;
 
 use githunk_plugin_api::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
-use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewCategory, ReviewSeverity,
-    review_severity_color,
-};
+use githunk_plugin_review_api::{ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData};
 use gpui_kit::Hsla;
 use gpui_kit::component::ThemeColor;
 
-pub(super) const REVIEW_SEVERITIES: [ReviewSeverity; 4] = [
-    ReviewSeverity::Blocker,
-    ReviewSeverity::Major,
-    ReviewSeverity::Suggestion,
-    ReviewSeverity::Note,
-];
-
-pub(super) const REVIEW_CATEGORIES: [ReviewCategory; 7] = [
-    ReviewCategory::Bug,
-    ReviewCategory::Security,
-    ReviewCategory::Performance,
-    ReviewCategory::Design,
-    ReviewCategory::Style,
-    ReviewCategory::Test,
-    ReviewCategory::General,
-];
-
 /// Structural role of a review gutter marker cell within single- or multi-line spans.
+///
+/// The interactive bubble always anchors on the bottom line (`max(start, end)`)
+/// to match GitHub PR review placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffGutterMarkerKind {
-    Anchor {
-        count: usize,
-        continues_above: bool,
-        continues_below: bool,
-    },
+    Anchor { count: usize, continues_above: bool },
+    RangeStart,
     RangeMiddle,
-    RangeEnd,
 }
 
 /// Formats a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
@@ -75,8 +54,7 @@ pub fn build_diff_decorations(
                     let accent = if item.resolved {
                         colors.muted_foreground
                     } else {
-                        pending_accent
-                            .unwrap_or_else(|| review_severity_color(item.severity, colors))
+                        pending_accent.unwrap_or(colors.primary)
                     };
                     DiffDecoration::new(DiffLineRange::new(
                         item.path.clone(),
@@ -94,7 +72,7 @@ pub fn build_diff_decorations(
         return pending_range
             .cloned()
             .map(|range| {
-                let accent = pending_accent.unwrap_or(colors.info);
+                let accent = pending_accent.unwrap_or(colors.primary);
                 DiffDecoration::new(range).with_background(accent.opacity(0.14))
             })
             .into_iter()
@@ -116,7 +94,7 @@ pub fn build_diff_decorations(
             let accent = if item.resolved {
                 colors.muted_foreground
             } else {
-                review_severity_color(item.severity, colors)
+                colors.primary
             };
             DiffDecoration::new(DiffLineRange::new(item.path.clone(), item.side, start, end))
                 .with_background(accent.opacity(0.14))
@@ -161,7 +139,7 @@ pub fn build_diff_gutter_markers(
     (keys, groups)
 }
 
-/// Classifies a gutter marker cell as an anchor, middle continuation, or range end.
+/// Classifies a gutter marker cell as a bottom-line anchor, range start, or range middle.
 pub fn classify_diff_gutter_marker(
     pos: &DiffLinePosition,
     comments: &[ReviewAnnotationData],
@@ -171,28 +149,27 @@ pub fn classify_diff_gutter_marker(
     let continues_above = comments
         .iter()
         .any(|c| c.line.min(c.end_line).max(1) < line);
-    let continues_below = comments.iter().any(|c| {
-        let start = c.line.min(c.end_line).max(1);
-        let end = c.line.max(c.end_line).max(start);
-        end > line
-    });
     let is_compose_anchor = comments.is_empty()
         || active_popover
             .is_some_and(|active| &active.anchor == pos && active.mode == DiffPopoverMode::Compose);
-    let has_starting_annotation = comments
+    let ending_count = comments
         .iter()
-        .any(|c| c.line.min(c.end_line).max(1) == line);
+        .filter(|c| c.line.max(c.end_line).max(1) == line)
+        .count();
 
-    if is_compose_anchor || has_starting_annotation {
+    if is_compose_anchor || ending_count > 0 {
         DiffGutterMarkerKind::Anchor {
-            count: comments.len(),
+            count: if ending_count > 0 {
+                ending_count
+            } else {
+                comments.len()
+            },
             continues_above,
-            continues_below,
         }
-    } else if continues_below {
-        DiffGutterMarkerKind::RangeMiddle
+    } else if !continues_above {
+        DiffGutterMarkerKind::RangeStart
     } else {
-        DiffGutterMarkerKind::RangeEnd
+        DiffGutterMarkerKind::RangeMiddle
     }
 }
 
@@ -214,25 +191,4 @@ pub fn diff_popover_header_label(
         }
     }
     format!("L{}", pos.line())
-}
-
-pub(super) fn severity_label(severity: ReviewSeverity) -> String {
-    match severity {
-        ReviewSeverity::Blocker => rust_i18n::t!("inspector.severity_blocker").into_owned(),
-        ReviewSeverity::Major => rust_i18n::t!("inspector.severity_major").into_owned(),
-        ReviewSeverity::Suggestion => rust_i18n::t!("inspector.severity_suggestion").into_owned(),
-        ReviewSeverity::Note => rust_i18n::t!("inspector.severity_note").into_owned(),
-    }
-}
-
-pub(super) fn category_label(category: ReviewCategory) -> String {
-    match category {
-        ReviewCategory::Bug => rust_i18n::t!("popover.category_bug").into_owned(),
-        ReviewCategory::Security => rust_i18n::t!("popover.category_security").into_owned(),
-        ReviewCategory::Performance => rust_i18n::t!("popover.category_performance").into_owned(),
-        ReviewCategory::Design => rust_i18n::t!("popover.category_design").into_owned(),
-        ReviewCategory::Style => rust_i18n::t!("popover.category_style").into_owned(),
-        ReviewCategory::Test => rust_i18n::t!("popover.category_test").into_owned(),
-        ReviewCategory::General => rust_i18n::t!("popover.category_general").into_owned(),
-    }
 }

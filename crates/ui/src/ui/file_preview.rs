@@ -2,36 +2,35 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use githunk_core::{RepoFilePreview, RepoFilePreviewContent};
+use githunk_diff::DiffLineRange;
 use githunk_file_tree::file_icon_for_path;
 use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
-use gpui_diff::DiffLineRange;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Entity, SharedString, Window, div};
 
 use crate::ui::diff_viewer::CodePointerCallbacks;
-use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
 pub struct FilePreviewProps<'a> {
     pub path: Option<&'a Path>,
     pub preview: Option<&'a RepoFilePreview>,
     pub error: Option<&'a str>,
-    pub markdown_rendered: bool,
     pub editor_state: Option<Entity<EditorState>>,
     pub search_open: bool,
     pub span_highlights: Vec<DiffSpanHighlight>,
     pub decorations: Vec<DiffDecoration>,
     pub selected_range: Option<DiffLineRange>,
     pub search_overlays: Vec<AnyElement>,
-    pub image_view: &'a ImageViewState,
+    pub custom_renderer_view: Option<AnyView>,
+    pub custom_renderer_label: Option<SharedString>,
+    pub custom_renderer_supports_source_toggle: bool,
+    pub custom_renderer_active: bool,
     pub blame: Option<crate::ui::diff_viewer::BlameViewLayer>,
     pub file_history: Option<crate::ui::diff_viewer::FileHistoryViewLayer>,
 }
@@ -46,7 +45,6 @@ pub struct FilePreviewCallbacks {
     pub on_copy_path: PreviewPathCallback,
     pub on_open_default: PreviewPathCallback,
     pub on_close: PreviewClickCallback,
-    pub image_view: ImageViewCallbacks,
     pub on_request_redraw: Option<super::RedrawCallback>,
 }
 
@@ -63,86 +61,37 @@ pub fn render_file_preview(
         .unwrap_or_else(|| crate::t!("diff.no_file_selected").to_string());
     let icon_spec = props.path.map(file_icon_for_path);
 
-    let is_markdown = props.preview.is_some_and(|preview| {
-        matches!(
-            preview.content,
-            RepoFilePreviewContent::Text {
-                is_markdown: true,
-                ..
-            }
-        )
-    });
+    let has_custom_renderer = props.custom_renderer_view.is_some();
+    let custom_supports_toggle = props.custom_renderer_supports_source_toggle;
+    let showing_custom_renderer = has_custom_renderer && props.custom_renderer_active;
     let showing_text_source = props.preview.is_some_and(|preview| {
-        matches!(
-            preview.content,
-            RepoFilePreviewContent::Text { is_markdown, .. }
-                if !(is_markdown && props.markdown_rendered)
-        )
+        matches!(preview.content, RepoFilePreviewContent::Text { .. }) && !showing_custom_renderer
     });
     let meta_label = props.preview.map(|preview| match &preview.content {
         RepoFilePreviewContent::Text { line_count, .. } => format!(
             "{} · {}",
             crate::t!("preview.lines", count = *line_count),
-            format_bytes(preview.size_bytes),
+            githunk_util::format_bytes_human(preview.size_bytes),
         ),
-        RepoFilePreviewContent::Image(side) => format_bytes(side.size_bytes),
+        RepoFilePreviewContent::Image(side) => githunk_util::format_bytes_human(side.size_bytes),
         RepoFilePreviewContent::Binary { size_bytes }
-        | RepoFilePreviewContent::TooLarge { size_bytes } => format_bytes(*size_bytes),
+        | RepoFilePreviewContent::TooLarge { size_bytes } => {
+            githunk_util::format_bytes_human(*size_bytes)
+        }
         RepoFilePreviewContent::Submodule { .. } => crate::t!("diff.submodule_title").to_string(),
         RepoFilePreviewContent::Missing => String::new(),
     });
 
-    let body: AnyElement = if let Some(preview) = props.preview {
+    let body: AnyElement = if let Some(view) = props
+        .custom_renderer_view
+        .clone()
+        .filter(|_| props.custom_renderer_active)
+    {
+        view.into_any_element()
+    } else if let Some(preview) = props.preview {
         match &preview.content {
-            RepoFilePreviewContent::Text {
-                text, is_markdown, ..
-            } => {
-                if *is_markdown && props.markdown_rendered {
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .bg(colors.background)
-                        .child(crate::ui::diff_viewer::render_viewport_height_observer(
-                            "file-preview-markdown",
-                            callbacks.on_request_redraw.clone(),
-                        ))
-                        .child(
-                            div()
-                                .debug_selector(|| "file-preview-markdown".into())
-                                .flex_1()
-                                .min_h_0()
-                                .min_w_0()
-                                .overflow_y_scrollbar()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .px_3()
-                                        .py_2()
-                                        .child(
-                                            TextView::markdown(
-                                                "file-preview-markdown-body",
-                                                crate::ui::diff_viewer::cached_shared_markdown(
-                                                    text,
-                                                ),
-                                            )
-                                            .selectable(true),
-                                        )
-                                        .child(
-                                            div()
-                                                .h(crate::ui::diff_viewer::bottom_spacer_height_for(
-                                                    "file-preview-markdown",
-                                                ))
-                                                .flex_shrink_0(),
-                                        ),
-                                ),
-                        )
-                        .into_any_element()
-                } else if let Some(blame_layer) = props.blame.as_ref().filter(|b| b.enabled) {
+            RepoFilePreviewContent::Text { .. } => {
+                if let Some(blame_layer) = props.blame.as_ref().filter(|b| b.enabled) {
                     crate::ui::diff_viewer::render_idea_blame_container(
                         props.path,
                         blame_layer,
@@ -177,8 +126,14 @@ pub fn render_file_preview(
                                 .bordered(false)
                                 .size_full()
                                 .font_family(theme.mono_font_family.clone())
-                                .text_size(font_size),
-                        );
+                                .text_size(font_size)
+                                .gutter_style(githunk_diff::editor_gutter_style(
+                                    theme.mono_font_family.clone(),
+                                    font_size,
+                                    &colors,
+                                )),
+                        )
+                        .children(props.search_overlays);
                     if let Some(build_menu) = on_context_menu {
                         use gpui_kit::component::menu::ContextMenuExt as _;
                         surface
@@ -198,14 +153,22 @@ pub fn render_file_preview(
                         .into_any_element()
                 }
             }
-            RepoFilePreviewContent::Image(side) => {
-                render_single_image_view(side, props.image_view, callbacks.image_view, colors)
-            }
+            RepoFilePreviewContent::Image(side) => render_notice_card(
+                crate::t!("preview.binary_title").to_string(),
+                crate::t!(
+                    "preview.binary_description",
+                    size = githunk_util::format_bytes_human(side.size_bytes)
+                )
+                .to_string(),
+                path_buf.clone(),
+                callbacks.on_open_default.clone(),
+                colors,
+            ),
             RepoFilePreviewContent::Binary { size_bytes } => render_notice_card(
                 crate::t!("preview.binary_title").to_string(),
                 crate::t!(
                     "preview.binary_description",
-                    size = format_bytes(*size_bytes)
+                    size = githunk_util::format_bytes_human(*size_bytes)
                 )
                 .to_string(),
                 path_buf.clone(),
@@ -216,7 +179,7 @@ pub fn render_file_preview(
                 crate::t!("preview.too_large_title").to_string(),
                 crate::t!(
                     "preview.too_large_description",
-                    size = format_bytes(*size_bytes)
+                    size = githunk_util::format_bytes_human(*size_bytes)
                 )
                 .to_string(),
                 path_buf.clone(),
@@ -387,9 +350,13 @@ pub fn render_file_preview(
                                 }),
                         )
                 })
-                .when(is_markdown, |header| {
+                .when(has_custom_renderer && custom_supports_toggle, |header| {
                     let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
-                    let rendered = props.markdown_rendered;
+                    let rendered = props.custom_renderer_active;
+                    let label = props
+                        .custom_renderer_label
+                        .clone()
+                        .unwrap_or_else(|| crate::t!("diff.preview").to_string().into());
                     header.child(
                         div()
                             .flex()
@@ -412,7 +379,7 @@ pub fn render_file_preview(
                             )
                             .child(
                                 Button::new("file-preview-md-rendered")
-                                    .label(crate::t!("diff.preview").to_string())
+                                    .label(label)
                                     .when(rendered, |b| b.secondary())
                                     .when(!rendered, |b| b.ghost())
                                     .toggled(rendered)
@@ -614,13 +581,9 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
         .into_any_element()
 }
 
-fn format_bytes(bytes: u64) -> String {
-    githunk_core::format_bytes_human(bytes)
-}
-
 #[cfg(test)]
 mod tests {
-    use gpui_diff::{DiffDocumentFile as DiffFile, DiffFileStatus};
+    use githunk_diff::{DiffDocumentFile as DiffFile, DiffFileStatus};
 
     #[test]
     fn unchanged_diff_file_handles_large_markdown_and_minified_single_line_js() {

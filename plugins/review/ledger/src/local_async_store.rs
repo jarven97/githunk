@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_backend::{AsyncDeliveryRunner, BackendError, BoxFuture};
-use githunk_executor::{GitExecutor, GitExecutorPool};
+use githunk_executor::{AsyncDeliveryRunner, BoxFuture, GitExecutor, GitExecutorPool};
 
-use crate::async_store::{AsyncReviewStore, map_review_ledger_error};
+use crate::async_store::{AsyncReviewStore, AsyncReviewStoreError, map_review_ledger_error};
 use crate::local_store::LocalReviewStore;
 use crate::{
     BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewRecordSource, ReviewStoreStats,
@@ -13,26 +12,28 @@ use crate::{
 
 fn spawn_io<T: Send + 'static>(
     runner: Option<&AsyncDeliveryRunner>,
-    task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
-) -> BoxFuture<'static, Result<T, BackendError>> {
+    task: impl FnOnce() -> Result<T, AsyncReviewStoreError> + Send + 'static,
+) -> BoxFuture<'static, Result<T, AsyncReviewStoreError>> {
     let inner_rx = GitExecutor::global().spawn_oneshot(GitExecutorPool::DiffAndMetadata, task);
     if let Some(deliver) = runner {
         let (tx, rx) = futures::channel::oneshot::channel();
         deliver(Box::new(move || {
             let result = futures::executor::block_on(inner_rx)
-                .map_err(|_| BackendError::Transport("background storage task dropped".to_owned()))
+                .map_err(|_| {
+                    AsyncReviewStoreError::Transport("background storage task dropped".to_owned())
+                })
                 .and_then(|res| res);
             let _ = tx.send(result);
         }));
         Box::pin(async move {
             rx.await.map_err(|_| {
-                BackendError::Transport("background storage task dropped".to_owned())
+                AsyncReviewStoreError::Transport("background storage task dropped".to_owned())
             })?
         })
     } else {
         Box::pin(async move {
             inner_rx.await.map_err(|_| {
-                BackendError::Transport("background storage task dropped".to_owned())
+                AsyncReviewStoreError::Transport("background storage task dropped".to_owned())
             })?
         })
     }
@@ -73,14 +74,17 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
     fn query_records(
         &self,
         query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store.query_records(&query).map_err(map_review_ledger_error)
         })
     }
 
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn save_record(
+        &self,
+        record: ReviewRecord,
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store.save_record(&record).map_err(map_review_ledger_error)
@@ -91,7 +95,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         &self,
         id: String,
         created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store
@@ -100,7 +104,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         })
     }
 
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store.load_all_records().map_err(map_review_ledger_error)
@@ -112,7 +116,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         repo_id: String,
         submodule_path: Option<String>,
         target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store
@@ -121,7 +125,9 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         })
     }
 
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>> {
+    fn load_bookmarks(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store.load_bookmarks().map_err(map_review_ledger_error)
@@ -132,7 +138,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store
@@ -144,7 +150,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
     fn upsert_bookmark(
         &self,
         bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store
@@ -157,7 +163,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || {
             store
@@ -166,7 +172,7 @@ impl AsyncReviewStore for LocalAsyncReviewStore {
         })
     }
 
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>> {
+    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, AsyncReviewStoreError>> {
         let store = Arc::clone(&self.store);
         spawn_io(self.runner.as_ref(), move || Ok(store.stats()))
     }

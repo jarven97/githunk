@@ -1,16 +1,27 @@
-use std::path::Path;
 use std::rc::Rc;
 
 use githunk_plugin_api::{DiffInlineSlotAnchor, DiffLineRange, DiffSide};
 use githunk_plugin_review_api::{
     DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, InlineWidgetRenderFn,
     ReviewAnnotationData, ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer,
-    ReviewOverlayContext, ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
+    ReviewOverlayContext, ReviewPopoverComposerData,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AnyElement, Context, Window};
 
 use super::{CommentSelection, ReviewController};
+
+fn lines_from_excerpt(excerpt: Option<String>) -> Vec<String> {
+    excerpt
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.replace("\r\n", "\n")
+                .split('\n')
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 impl ReviewController {
     pub fn build_diff_overlay(
@@ -29,41 +40,45 @@ impl ReviewController {
         let ctrl_weak = cx.weak_entity();
         let review_comments: Vec<ReviewAnnotationData> = comments
             .iter()
-            .flat_map(|comment| {
-                comment.all_snippets().into_iter().filter_map(|snippet| {
-                    let line = snippet.start_line? as usize;
-                    let end_line = snippet
-                        .end_line
-                        .map(|end| end as usize)
-                        .unwrap_or(line)
-                        .max(line);
-                    let side = match snippet.side.as_deref() {
-                        Some("original") => DiffSide::Original,
-                        _ => DiffSide::Modified,
-                    };
-                    Some(ReviewAnnotationData {
-                        id: comment.id.clone(),
-                        path: snippet.path,
-                        side,
-                        line,
-                        end_line,
-                        severity: comment.severity,
-                        category: comment.category,
-                        resolved: comment.resolved,
-                        body: comment.body.clone(),
-                    })
+            .filter_map(|comment| {
+                let line = comment.start_line? as usize;
+                let end_line = comment
+                    .end_line
+                    .map(|end| end as usize)
+                    .unwrap_or(line)
+                    .max(line);
+                let side = match comment.side.as_deref() {
+                    Some("original") => DiffSide::Original,
+                    _ => DiffSide::Modified,
+                };
+                let excerpt = comment
+                    .code_excerpt
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        self.diff_host.as_ref().and_then(|host| {
+                            host.capture_active_diff_excerpt(
+                                &comment.path,
+                                comment.side.as_deref(),
+                                comment.start_line,
+                                comment.end_line,
+                                cx,
+                            )
+                        })
+                    });
+                Some(ReviewAnnotationData {
+                    id: comment.id.clone(),
+                    path: comment.path.clone(),
+                    side,
+                    line,
+                    end_line,
+                    resolved: comment.resolved,
+                    body: comment.body.clone(),
+                    original_lines: lines_from_excerpt(excerpt),
                 })
             })
             .collect();
 
-        let format_chip_label = |path: &str, start: usize, end: usize| -> String {
-            let short_file = Path::new(path)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(path);
-            let range = githunk_core::format_line_range_label(start, end);
-            format!("{short_file}:{range}")
-        };
         let composer = self
             .active_popover
             .as_ref()
@@ -97,64 +112,21 @@ impl ReviewController {
                     .as_deref()
                     .and_then(|id| comments.iter().find(|c| c.id == id));
                 let resolved = editing_comment.is_some_and(|c| c.resolved);
-                let snippets: Vec<ReviewSnippetChipData> = if let Some(existing) = editing_comment {
-                    existing
-                        .all_snippets()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(ix, s)| {
-                            let start = s.start_line.unwrap_or(1).max(1) as usize;
-                            let end = s.end_line.unwrap_or(start as u32).max(start as u32) as usize;
-                            let side = match s.side.as_deref() {
-                                Some("original") => DiffSide::Original,
-                                _ => DiffSide::Modified,
-                            };
-                            let label = format_chip_label(&s.path, start, end);
-                            ReviewSnippetChipData {
-                                path: s.path,
-                                side,
-                                start_line: start,
-                                end_line: end,
-                                label,
-                                is_primary: ix == 0,
-                            }
+                let excerpt = editing_comment
+                    .and_then(|c| c.code_excerpt.clone())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        self.diff_host.as_ref().and_then(|host| {
+                            host.capture_active_diff_excerpt(
+                                &pending.path,
+                                pending.side.as_deref(),
+                                pending.start_line,
+                                pending.end_line,
+                                cx,
+                            )
                         })
-                        .collect()
-                } else {
-                    let mut list = Vec::with_capacity(1 + self.pending_extra_snippets.len());
-                    let start = pending.start_line.unwrap_or(1).max(1) as usize;
-                    let end = pending.end_line.unwrap_or(start as u32).max(start as u32) as usize;
-                    let side = match pending.side.as_deref() {
-                        Some("original") => DiffSide::Original,
-                        _ => DiffSide::Modified,
-                    };
-                    list.push(ReviewSnippetChipData {
-                        path: pending.path.clone(),
-                        side,
-                        start_line: start,
-                        end_line: end,
-                        label: format_chip_label(&pending.path, start, end),
-                        is_primary: true,
                     });
-                    for s in &self.pending_extra_snippets {
-                        let s_start = s.start_line.unwrap_or(1).max(1) as usize;
-                        let s_end =
-                            s.end_line.unwrap_or(s_start as u32).max(s_start as u32) as usize;
-                        let s_side = match s.side.as_deref() {
-                            Some("original") => DiffSide::Original,
-                            _ => DiffSide::Modified,
-                        };
-                        list.push(ReviewSnippetChipData {
-                            path: s.path.clone(),
-                            side: s_side,
-                            start_line: s_start,
-                            end_line: s_end,
-                            label: format_chip_label(&s.path, s_start, s_end),
-                            is_primary: false,
-                        });
-                    }
-                    list
-                };
+                let original_lines = lines_from_excerpt(excerpt);
                 let anchor = &active.anchor;
                 let mut seen_ids = std::collections::HashSet::new();
                 let sibling_comments: Vec<ReviewAnnotationData> = review_comments
@@ -172,14 +144,12 @@ impl ReviewController {
                 Some(ReviewPopoverComposerData {
                     target_label: format!("{} · {target_label}", pending.path),
                     comment_input,
-                    severity: self.pending_severity,
-                    category: self.pending_category,
                     is_editing: editing_comment_id.is_some(),
                     editing_comment_id,
                     resolved,
                     sibling_comments,
-                    snippets,
                     pending_range,
+                    original_lines,
                 })
             });
 
@@ -188,14 +158,20 @@ impl ReviewController {
             if c.resolved {
                 colors.muted_foreground
             } else {
-                review_severity_color(c.severity, colors)
+                colors.primary
             }
         });
         let editing_annotation_id = composer.as_ref().and_then(|c| c.editing_comment_id.clone());
+        let can_apply_suggestion = self.active_popover.as_ref().is_some_and(|active| {
+            self.diff_host
+                .as_ref()
+                .is_some_and(|h| h.can_edit_working_tree_file(active.anchor.path(), cx))
+        });
 
         let overlay_ctx = Rc::new(ReviewOverlayContext {
             review_comments,
             composer,
+            can_apply_suggestion,
             on_toggle_popover: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |pos, open, window, cx| {
@@ -250,19 +226,19 @@ impl ReviewController {
                     ctrl.update(cx, |this, cx| this.delete_comment(id, cx)).ok();
                 }
             }),
-            on_set_severity: Rc::new({
+            on_apply_suggestion: can_apply_suggestion.then(|| {
                 let ctrl = ctrl_weak.clone();
-                move |severity, _window, cx| {
-                    ctrl.update(cx, |this, cx| this.set_pending_severity(severity, cx))
+                Rc::new(
+                    move |comment_id: String,
+                          replacement: String,
+                          window: &mut Window,
+                          cx: &mut gpui_kit::App| {
+                        ctrl.update(cx, |this, cx| {
+                            this.apply_comment_suggestion(comment_id, replacement, window, cx);
+                        })
                         .ok();
-                }
-            }),
-            on_set_category: Rc::new({
-                let ctrl = ctrl_weak.clone();
-                move |category, _window, cx| {
-                    ctrl.update(cx, |this, cx| this.set_pending_category(category, cx))
-                        .ok();
-                }
+                    },
+                ) as githunk_plugin_review_api::ApplySuggestionCallback
             }),
             on_save_comment: Rc::new({
                 let ctrl = ctrl_weak.clone();
@@ -272,32 +248,9 @@ impl ReviewController {
                 }
             }),
             on_cancel_comment: Rc::new({
-                let ctrl = ctrl_weak.clone();
+                let ctrl = ctrl_weak;
                 move |_window, cx| {
                     ctrl.update(cx, |this, cx| this.cancel_comment(cx)).ok();
-                }
-            }),
-            on_start_append_snippet: Rc::new({
-                let ctrl = ctrl_weak.clone();
-                move |_window, cx| {
-                    ctrl.update(cx, |this, cx| this.start_append_snippet(cx))
-                        .ok();
-                }
-            }),
-            on_remove_snippet: Rc::new({
-                let ctrl = ctrl_weak.clone();
-                move |index, _window, cx| {
-                    ctrl.update(cx, |this, cx| this.remove_snippet(index, cx))
-                        .ok();
-                }
-            }),
-            on_jump_snippet: Rc::new({
-                let ctrl = ctrl_weak;
-                move |path, side, start_line, window, cx| {
-                    ctrl.update(cx, |this, cx| {
-                        this.jump_to_snippet(path, side, start_line, window, cx);
-                    })
-                    .ok();
                 }
             }),
         });
@@ -360,7 +313,7 @@ impl ReviewController {
                 active.anchor.line()
             );
             let slot_anchor = DiffInlineSlotAnchor::line(anchor_id, active.anchor.clone());
-            let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, _window, cx| {
+            let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, window, cx| {
                 let pos = anchor.position()?;
                 if pos != &active.anchor {
                     return None;
@@ -371,6 +324,7 @@ impl ReviewController {
                     comments,
                     active.mode,
                     &overlay_ctx_for_inline,
+                    window,
                     cx,
                 ))
             });
@@ -392,10 +346,8 @@ impl ReviewController {
             collapsed: self.panel_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
-            blockers: state.blockers,
-            majors: state.majors,
-            suggestions: state.suggestions,
-            notes: state.notes,
+            total_comments: state.total_comments,
+            unresolved_comments: state.unresolved_comments,
             can_advance_bookmark: state.can_advance_bookmark,
             bookmark_advance: state.bookmark_advance,
             bookmark_label: state.bookmark_label,

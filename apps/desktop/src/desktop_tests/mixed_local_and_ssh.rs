@@ -14,7 +14,8 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
         RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
         SnapshotRefreshTimings, compute_snapshot_refs_fingerprint, sidebar_fingerprint,
     };
-    use githunk_git_core::{GitCli, LocalAsyncGitService};
+    use githunk_git_core::GitCli;
+    use githunk_local_backend::LocalAsyncGitService;
     use githunk_plugin_remote_client::proto::messages::{
         WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
         WireRefKind, WireWorktreeInfo,
@@ -338,7 +339,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             workspaces_path: None,
         };
         let persistence = Rc::new(
-            githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+            githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
                 temp_base.join("settings.json"),
                 temp_base.join("keymap.json"),
                 temp_base.join("workspaces.json"),

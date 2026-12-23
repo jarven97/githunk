@@ -272,13 +272,11 @@ impl FileTreeDiffState {
             conflict_model_key: None,
             conflict_model: None,
             conflict_result_textarea: None,
-            conflict_editor_language: std::rc::Rc::new(std::cell::RefCell::new("plain".to_owned())),
             conflict_result_last_synced: String::new(),
             conflict_current_scroll: ui::ConflictPaneScroll::new(),
             conflict_incoming_scroll: ui::ConflictPaneScroll::new(),
             conflict_advance_after_resolve: false,
             _conflict_result_subscription: None,
-            conflict_diagnostics_task: None,
             diff_split_ratio: settings
                 .diff_split_ratio
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),
@@ -303,11 +301,9 @@ impl FileTreeDiffState {
             file_history_expanded_oid: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_editor: None,
-            file_preview_editor_language: std::rc::Rc::new(std::cell::RefCell::new(
-                "plain".to_owned(),
-            )),
             file_preview_editor_key: None,
-            image_view: ui::ImageViewState::default(),
+            custom_diff_view: githunk_diff::DiffRendererViewSlot::new(),
+            custom_preview_view: githunk_diff::DiffRendererViewSlot::new(),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_file_requests: HashSet::new(),
@@ -358,6 +354,14 @@ impl FileTreeDiffState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorSearchTarget {
+    #[default]
+    None,
+    ConflictResult,
+    FilePreview,
+}
+
 pub struct SearchInputState {
     pub commit_summary_input: Entity<InputState>,
     pub commit_summary_counter_view: Entity<ui::CommitSummaryCounterView>,
@@ -384,6 +388,11 @@ pub struct SearchInputState {
     pub diff_search_debounce_gen: [u64; 2],
     pub diff_search_pending: [bool; 2],
     pub diff_search: ui::DiffSearchState,
+    pub editor_search_input: Entity<InputState>,
+    pub editor_search_open: bool,
+    pub editor_search_case_sensitive: bool,
+    pub editor_search_whole_word: bool,
+    pub editor_search_target: EditorSearchTarget,
     pub pointer_in_left_sidebar: bool,
     pub commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
@@ -403,6 +412,7 @@ pub struct SearchInputState {
     pub _repo_files_search_subscription: Subscription,
     pub _diff_search_left_subscription: Subscription,
     pub _diff_search_right_subscription: Subscription,
+    pub _editor_search_subscription: Subscription,
 }
 
 impl SearchInputState {
@@ -545,6 +555,16 @@ impl SearchInputState {
                     app.set_diff_search_query(DiffSide::Modified, query, cx);
                 }
             });
+        let editor_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("diff.search_placeholder").to_string())
+        });
+        let _editor_search_subscription =
+            cx.subscribe(&editor_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_editor_search_query(query, cx);
+                }
+            });
         Self {
             commit_summary_input,
             commit_summary_counter_view,
@@ -571,6 +591,11 @@ impl SearchInputState {
             diff_search_debounce_gen: [0, 0],
             diff_search_pending: [false, false],
             diff_search: ui::DiffSearchState::default(),
+            editor_search_input,
+            editor_search_open: false,
+            editor_search_case_sensitive: false,
+            editor_search_whole_word: false,
+            editor_search_target: EditorSearchTarget::None,
             pointer_in_left_sidebar: false,
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
@@ -589,6 +614,7 @@ impl SearchInputState {
             _repo_files_search_subscription,
             _diff_search_left_subscription,
             _diff_search_right_subscription,
+            _editor_search_subscription,
         }
     }
 }

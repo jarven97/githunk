@@ -1,4 +1,3 @@
-pub mod conflicts;
 mod parser;
 pub mod projection;
 pub mod search;
@@ -14,10 +13,11 @@ use smallvec::SmallVec;
 
 use crate::types::{DiffInlineUnit, DiffLinePosition, DiffSide, LineKind, truncate_display_line};
 
-pub use conflicts::{
-    DiffConflictBlock, DiffConflictResolution, parse_conflict_blocks, resolve_conflict_text,
-};
+#[cfg(test)]
+use parser::MAX_INLINE_DIFF_LINE_BYTES;
+#[cfg(test)]
 use parser::compute_inline_pair_diff;
+use parser::compute_inline_pair_diff_with_limit;
 pub use parser::{parse_hunk_header, parse_unified_patch};
 pub use projection::{
     DisplayRow, DisplayRowKind, ProjectedDiff, ProjectionOptions, SplitCell, project_document,
@@ -105,8 +105,6 @@ pub struct DiffDocumentFile {
     pub full_new_lines: Option<Arc<Vec<Arc<str>>>>,
     pub expanded_gaps: HashMap<usize, ExpandedGap>,
     pub expanded_hunk_folds: HashMap<(usize, usize), InHunkFoldState>,
-    pub conflicts: Vec<DiffConflictBlock>,
-    pub raw_conflict_text: Option<Arc<String>>,
     pub language: Option<String>,
 }
 
@@ -119,25 +117,16 @@ impl DiffDocumentFile {
         Self::from_source(path, text)
     }
 
-    pub fn parse_conflicts(path: impl Into<String>, text: &str) -> Result<Self, String> {
-        let conflicts = parse_conflict_blocks(text);
-        if conflicts.is_empty() {
-            return Err("no conflict markers found".to_owned());
-        }
-        Ok(Self::from_source(path, text))
-    }
-
     pub fn with_language(mut self, language: impl Into<String>) -> Self {
         self.language = Some(language.into());
         self
     }
 
     pub fn from_source(path: impl Into<String>, text: &str) -> Self {
-        let conflicts = parse_conflict_blocks(text);
-        let status = if conflicts.is_empty() {
-            DiffFileStatus::Unchanged
-        } else {
+        let status = if crate::conflict::ThreeWayConflictModel::has_conflict_markers(text) {
             DiffFileStatus::Conflicted
+        } else {
+            DiffFileStatus::Unchanged
         };
         let lines: Vec<DiffSourceLine> = text
             .lines()
@@ -187,8 +176,6 @@ impl DiffDocumentFile {
             full_new_lines: Some(full_lines),
             expanded_gaps: HashMap::new(),
             expanded_hunk_folds: HashMap::new(),
-            conflicts,
-            raw_conflict_text: Some(Arc::new(text.to_owned())),
             language: None,
         }
     }
@@ -207,10 +194,6 @@ impl DiffDocumentFile {
 
     pub fn deletions(&self) -> usize {
         self.removed as usize
-    }
-
-    pub fn conflicts(&self) -> &[DiffConflictBlock] {
-        &self.conflicts
     }
 
     pub fn has_changes(&self) -> bool {
@@ -297,14 +280,28 @@ impl DiffDocumentFile {
 
     /// Recomputes intra-line `word_highlights` on adjacent Removed/Added runs.
     pub fn recompute_inline_highlights(&mut self, unit: Option<DiffInlineUnit>) {
+        self.recompute_inline_highlights_with_limit(unit, parser::MAX_INLINE_DIFF_LINE_BYTES);
+    }
+
+    /// Recomputes intra-line `word_highlights` using a custom byte-length limit.
+    pub fn recompute_inline_highlights_with_limit(
+        &mut self,
+        unit: Option<DiffInlineUnit>,
+        max_line_bytes: usize,
+    ) {
         for hunk in &mut self.hunks {
-            let lines = &mut hunk.lines;
-            for line in lines.iter_mut() {
+            for line in &mut hunk.lines {
                 line.word_highlights.clear();
             }
-            let Some(unit) = unit else {
-                continue;
-            };
+        }
+        let Some(unit) = unit else {
+            return;
+        };
+        if self.is_binary || self.is_large {
+            return;
+        }
+        for hunk in &mut self.hunks {
+            let lines = &mut hunk.lines;
             let mut ix = 0usize;
             while ix < lines.len() {
                 let rem_start = ix;
@@ -325,9 +322,12 @@ impl DiffDocumentFile {
                 }
                 let pairs = (rem_end - rem_start).min(add_end - add_start);
                 for offset in 0..pairs {
-                    let old_text = lines[rem_start + offset].text.clone();
-                    let new_text = lines[add_start + offset].text.clone();
-                    let (old_hi, new_hi) = compute_inline_pair_diff(&old_text, &new_text, unit);
+                    let (old_hi, new_hi) = compute_inline_pair_diff_with_limit(
+                        lines[rem_start + offset].text.as_ref(),
+                        lines[add_start + offset].text.as_ref(),
+                        unit,
+                        max_line_bytes,
+                    );
                     lines[rem_start + offset].word_highlights = old_hi;
                     lines[add_start + offset].word_highlights = new_hi;
                 }

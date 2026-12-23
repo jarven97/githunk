@@ -62,25 +62,9 @@ fn test_host(
         repo_sources: Rc::new(move |_| sources.lock().unwrap().clone()),
         activity_backend: Rc::new(|_| Arc::new(TestActivityBackend)),
         async_activity_backend: None,
-        ledger_store: Rc::new(|_| None),
-        async_review_store: None,
-        resolve_review_repo_name: Rc::new(|rec, _| rec.repo_id.clone()),
-        resolve_repo_id_for_path: Rc::new(|path, _| Some(path.display().to_string())),
-        format_review_markdown: Rc::new(|rec, _| {
-            let md = githunk_plugin_review_api::format_review_markdown(
-                rec,
-                &rec.repo_id,
-                &HashMap::new(),
-            );
-            let filename =
-                githunk_plugin_review_api::suggested_review_markdown_filename(rec, &rec.repo_id);
-            (rec.repo_id.clone(), filename, md)
-        }),
-        format_review_markdown_async: None,
         on_open_hub: Rc::new(|_, _| {}),
         on_open_repo: Rc::new(|_, _, _| {}),
         on_reveal_commit: Rc::new(|_, _, _, _| {}),
-        on_open_review_target: Rc::new(|_, _, _, _| {}),
         on_filter_author_in_repo: Rc::new(|_, _, _, _| {}),
         on_open_alias_settings: Rc::new(|_, _| {}),
         on_create_alias_group: Rc::new(|_, _, _, _| {}),
@@ -332,7 +316,6 @@ fn select_dimension_switches_immediately_with_skeleton_then_finishes_in_backgrou
 fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::TestAppContext) {
     struct ParentHost {
         view: Entity<ActivityView>,
-        repo_id_prefix: String,
     }
 
     impl Render for ParentHost {
@@ -342,8 +325,7 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
     }
 
     cx.update(gpui_kit::init);
-    let ledger_reads = Rc::new(Cell::new(0_usize));
-    let repo_id_reads = Rc::new(Cell::new(0_usize));
+    let backend_reads = Rc::new(Cell::new(0_usize));
     let source_reads = Rc::new(Cell::new(0_usize));
     let temp_dir = std::env::temp_dir().join(format!(
         "githunk-activity-view-test-reentrancy-{}-{}",
@@ -356,8 +338,7 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
 
     let cache_dir = temp_dir.join("cache");
     let window = cx.add_window({
-        let ledger_reads = ledger_reads.clone();
-        let repo_id_reads = repo_id_reads.clone();
+        let backend_reads = backend_reads.clone();
         let source_reads = source_reads.clone();
         move |window, cx: &mut Context<ParentHost>| {
             let parent_weak = cx.weak_entity();
@@ -376,41 +357,18 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
             });
             host.activity_backend = Rc::new({
                 let parent = parent_weak.clone();
+                let backend_reads = backend_reads.clone();
                 move |cx| {
                     let _ = parent.upgrade().expect("parent alive").read(cx);
+                    backend_reads.set(backend_reads.get() + 1);
                     Arc::new(TestActivityBackend)
-                }
-            });
-            host.ledger_store = Rc::new({
-                let parent = parent_weak.clone();
-                let ledger_reads = ledger_reads.clone();
-                move |cx| {
-                    let _ = parent.upgrade().expect("parent alive").read(cx);
-                    ledger_reads.set(ledger_reads.get() + 1);
-                    None
-                }
-            });
-            host.resolve_repo_id_for_path = Rc::new({
-                let parent = parent_weak.clone();
-                let repo_id_reads = repo_id_reads.clone();
-                move |path, cx| {
-                    let prefix = &parent
-                        .upgrade()
-                        .expect("parent alive")
-                        .read(cx)
-                        .repo_id_prefix;
-                    repo_id_reads.set(repo_id_reads.get() + 1);
-                    Some(format!("{prefix}:{}", path.display()))
                 }
             });
 
             let view = cx.new(|cx| {
                 ActivityView::new(ActivityPreferences::default(), cache_dir, host, window, cx)
             });
-            ParentHost {
-                view,
-                repo_id_prefix: "repo".to_owned(),
-            }
+            ParentHost { view }
         }
     });
 
@@ -462,7 +420,7 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
                 );
                 view.update_preferences(ActivityPreferences::default(), cx);
                 view.notify_data_invalidated(cx);
-                view.refresh_if_needed(cx);
+                view.refresh(false, cx);
             });
         })
         .unwrap();
@@ -470,12 +428,8 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
     cx.run_until_parked();
 
     assert!(
-        ledger_reads.get() >= 1,
-        "expected deferred ledger_store host read to execute"
-    );
-    assert!(
-        repo_id_reads.get() >= 1,
-        "expected deferred resolve_repo_id_for_path host read to execute"
+        backend_reads.get() >= 1,
+        "expected deferred activity_backend host read to execute"
     );
     assert!(
         source_reads.get() >= 1,

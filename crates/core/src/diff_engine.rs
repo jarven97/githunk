@@ -7,21 +7,7 @@ use smallvec::SmallVec;
 use crate::diff_row::{DiffRow, LineKind};
 
 pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_DISPLAY_LINE_BYTES: usize = 4096;
-
-/// Truncates an oversized single line for display rows at a valid UTF-8 boundary,
-/// keeping raw patch strings untouched for `git apply`.
-pub fn truncate_display_line(line: &str) -> std::borrow::Cow<'_, str> {
-    if line.len() <= MAX_DISPLAY_LINE_BYTES {
-        return std::borrow::Cow::Borrowed(line);
-    }
-    let mut cut = MAX_DISPLAY_LINE_BYTES;
-    while cut > 0 && !line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let omitted = line.len() - cut;
-    std::borrow::Cow::Owned(format!("{} … [truncated {} bytes]", &line[..cut], omitted))
-}
+pub use githunk_util::text::{MAX_DISPLAY_LINE_BYTES, truncate_display_line};
 
 #[derive(Clone, Debug)]
 pub struct BlobDiff {

@@ -487,7 +487,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                             ));
                                             #[cfg(feature = "plugin-review")]
                                             review_store_for_connect.replace(Rc::new(
-                                                githunk_plugin_remote_client::WebSocketAsyncReviewStore::new(
+                                                githunk_plugin_review_remote::WebSocketAsyncReviewStore::new(
                                                     Rc::clone(&session.client),
                                                     session.read_only,
                                                 ),

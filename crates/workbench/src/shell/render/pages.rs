@@ -14,39 +14,35 @@ impl AppShell {
         let open_error = self.tab_state.open_error.clone();
         let open_busy = self.tab_state.open_busy.clone();
         if self.tab_state.hub_section == HubSection::Activity {
-            div()
-                .size_full()
-                .child(self.ensure_activity_view(window, cx))
-                .into_any_element()
+            self.render_activity_page(window, cx)
         } else {
             self.ensure_hub_repo_statuses(false, cx);
             let app_handle = cx.weak_entity();
             let app_nav_activity = app_handle.clone();
-            let activity_labels = githunk_activity::ActivityLabels::localized();
             let enabled_nav_dims = self.enabled_hub_navigation_dimensions();
-            let navigation_rail = githunk_activity::render_navigation_rail(
-                true,
-                githunk_activity::ActivityDimension::AllRepositories,
-                &enabled_nav_dims,
-                false,
-                &activity_labels,
-                std::rc::Rc::new(|_, _| {}),
-                std::rc::Rc::new(move |dim, window, cx| {
-                    app_nav_activity
-                        .update(cx, |app, cx| {
-                            app.tab_state.hub_section = HubSection::Activity;
-                            let view = app.ensure_activity_view(window, cx);
-                            view.update(cx, |view, cx| {
-                                view.set_visible(true, cx);
-                                view.select_dimension(dim, window, cx);
-                                view.refresh_if_needed(cx);
-                            });
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-                cx,
-            );
+            let navigation_rail = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .map(|svc| {
+                    svc.render_navigation_rail(
+                        githunk_plugin_api::ActivityDimension::AllRepositories,
+                        &enabled_nav_dims,
+                        std::rc::Rc::new(move |dim, window, cx| {
+                            app_nav_activity
+                                .update(cx, |app, cx| {
+                                    app.tab_state.hub_section = HubSection::Activity;
+                                    if let Some(svc) = app.ensure_activity_configured(cx) {
+                                        svc.select_dimension(dim, window, cx);
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        cx,
+                    )
+                })
+                .unwrap_or_else(|| gpui_kit::Empty.into_any_element());
             let app_open_picker = app_handle.clone();
             let app_plugin_action = app_handle.clone();
             let app_clone_repo = app_handle.clone();

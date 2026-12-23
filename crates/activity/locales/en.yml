@@ -92,51 +92,8 @@ activity.weekday.thu: Thu
 activity.weekday.fri: Fri
 activity.weekday.sat: Sat
 activity.weekday.sun: Sun
-activity.monthly.title: Output & Review Report
-activity.monthly.local_source_hint: "Source: Local Reviews (Remote sync reserved)"
-activity.monthly.export: Export
-activity.monthly.preview_markdown: Preview Markdown
-activity.monthly.copy_markdown: Copy Markdown
-activity.monthly.export_markdown: Save Markdown (.md)
-activity.monthly.delete_review: Delete Review Record
-activity.monthly.review_deleted: Review record deleted
-activity.monthly.export_csv: Save CSV (.csv)
-activity.monthly.copied: Report Markdown copied
-activity.monthly.kpi_members: Active Members
-activity.monthly.kpi_output: Team Output
-activity.monthly.kpi_reviews: Completed Reviews
-activity.monthly.kpi_issues: Review Issues (B/M/S)
-activity.monthly.col_member: Member
-activity.monthly.col_commits: Commits
-activity.monthly.col_lines: Lines (+/-)
-activity.monthly.col_active_days: Days
-activity.monthly.col_large_commits: Large
-activity.monthly.col_reviewed: Reviewed
-activity.monthly.col_approval_rate: Pass Rate
-activity.monthly.col_issues: Issues
-activity.monthly.col_reviews_given: Reviews Given
-activity.monthly.detail_output: Output Breakdown
-activity.monthly.detail_received: Received Reviews
-activity.monthly.detail_given: Reviews Given
-activity.monthly.large_commits_title: Large Commits
-activity.monthly.empty: No commits or review records in this date range.
-activity.monthly.no_reviews: No review records.
-activity.monthly.no_large_commits: No large commits.
-activity.monthly.files_reviewed: "%{total} files · +%{ins} / -%{del}"
-activity.review.verdict_approved: Approved
-activity.review.verdict_commented: Commented
-activity.review.verdict_changes_requested: Changes Requested
-activity.review.severity_blocker: Blocker
-activity.review.severity_major: Major
-activity.review.severity_suggestion: Suggestion
-activity.review.severity_note: Note
 activity.progress.headers: "Scanning commits %{done}/%{total}…"
 activity.progress.line_stats: "Scanning line stats %{done}/%{total}…"
 activity.commits_count: "%{count} commits"
 activity.streak_days: "%{days} d"
 activity.repos_count: "%{count} repos"
-activity.export_md.title: "Output & Code Review Report (%{start} ~ %{end})"
-activity.export_md.scope: "Scope: %{scope}"
-activity.export_md.summary: "Team summary: **%{members}** members | **%{commits}** commits | Lines **+%{ins} / -%{del}** | **%{reviews}** reviews | Issues **%{blockers} blocker / %{majors} major / %{suggestions} suggestion** | Pass rate **%{rate}**"
-activity.export_md.table_header: "| Member | Commits | Lines (+/-) | Active Days | Large | Reviewed | Pass Rate | Issues (B/M/S) | Reviews Given |"
-activity.export_md.highlights_heading: "## Blocker / Major Issue Excerpts"

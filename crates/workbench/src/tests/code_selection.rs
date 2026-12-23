@@ -1,4 +1,4 @@
-use gpui_diff::{DiffLinePosition, DiffLineRange, DiffSide};
+use githunk_diff::{DiffLinePosition, DiffLineRange, DiffSide};
 
 use crate::app::resolve_code_selection_range;
 
@@ -181,4 +181,61 @@ fn resolve_code_selection_range_edge_cases() {
         ),
         Some(DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 13))
     );
+}
+
+#[gpui_kit::test]
+fn apply_working_tree_line_replacement_patches_file_and_rejects_drift(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::fs;
+
+    let repo = super::test_repo();
+    let target_file = repo.path.join("suggestion_target.txt");
+    fs::write(&target_file, "line1\r\nline2\r\nline3\r\n").expect("write target file");
+
+    let (app, cx) = super::mount_repo(cx, &repo);
+    let diff_host = cx.update(|_, cx| {
+        app.read(cx)
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::WorkbenchDiffHostKey>()
+            .expect("WorkbenchDiffHost registered")
+    });
+
+    assert!(cx.update(|_, cx| diff_host.can_edit_working_tree_file("suggestion_target.txt", cx)));
+
+    // Happy path: replaces line 2 preserving CRLF and trailing newline.
+    let ok = cx.update(|_, cx| {
+        diff_host.apply_working_tree_line_replacement(
+            "suggestion_target.txt",
+            2,
+            2,
+            &["line2".to_owned()],
+            "line2_updated",
+            cx,
+        )
+    });
+    assert!(ok.is_ok(), "expected apply to succeed: {ok:?}");
+    let after = fs::read_to_string(&target_file).expect("read updated file");
+    assert_eq!(after, "line1\r\nline2_updated\r\nline3\r\n");
+
+    // Drift protection: mismatched expected_lines fails and leaves file untouched.
+    let err = cx
+        .update(|_, cx| {
+            diff_host.apply_working_tree_line_replacement(
+                "suggestion_target.txt",
+                2,
+                2,
+                &["line2".to_owned()],
+                "should_not_apply",
+                cx,
+            )
+        })
+        .expect_err("expected drift error");
+    assert!(
+        err.contains("line 2"),
+        "error should mention mismatched line: {err}"
+    );
+    let unchanged = fs::read_to_string(&target_file).expect("read unchanged file");
+    assert_eq!(unchanged, "line1\r\nline2_updated\r\nline3\r\n");
 }

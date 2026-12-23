@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
@@ -6,20 +5,7 @@ use serde::{Deserialize, Serialize};
 const EXCERPT_CONTEXT_PADDING: usize = 2;
 const EXCERPT_MAX_LINES: usize = 24;
 
-pub const MAX_DISPLAY_LINE_BYTES: usize = 4096;
-
-/// Truncates an oversized single line for display rows at a valid UTF-8 boundary.
-pub fn truncate_display_line(line: &str) -> Cow<'_, str> {
-    if line.len() <= MAX_DISPLAY_LINE_BYTES {
-        return Cow::Borrowed(line);
-    }
-    let mut cut = MAX_DISPLAY_LINE_BYTES;
-    while cut > 0 && !line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let omitted = line.len() - cut;
-    Cow::Owned(format!("{} … [truncated {} bytes]", &line[..cut], omitted))
-}
+pub use githunk_util::text::{MAX_DISPLAY_LINE_BYTES, truncate_display_line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LineKind {

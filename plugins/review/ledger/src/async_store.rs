@@ -3,63 +3,84 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use githunk_backend::{BackendError, BoxFuture};
+use githunk_executor::BoxFuture;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::{
     BranchReviewBookmark, ReviewLedgerError, ReviewQuery, ReviewRecord, ReviewStoreStats,
     ReviewTarget,
 };
 
+#[derive(Debug, Clone, Error, Serialize, Deserialize)]
+pub enum AsyncReviewStoreError {
+    #[error("I/O error: {0}")]
+    Io(String),
+    #[error("operation not supported: {0}")]
+    Unsupported(String),
+    #[error("remote transport error: {0}")]
+    Transport(String),
+}
+
+impl From<ReviewLedgerError> for AsyncReviewStoreError {
+    fn from(err: ReviewLedgerError) -> Self {
+        map_review_ledger_error(err)
+    }
+}
+
 /// Asynchronous persistence contract for review ledger records and branch bookmarks.
 pub trait AsyncReviewStore {
     fn query_records(
         &self,
         query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>>;
+    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>>;
 
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>>;
+    fn save_record(&self, record: ReviewRecord)
+    -> BoxFuture<'_, Result<(), AsyncReviewStoreError>>;
 
     fn delete_record(
         &self,
         id: String,
         created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>>;
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>>;
 
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>>;
+    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>>;
 
     fn find_latest_record_for_target(
         &self,
         repo_id: String,
         submodule_path: Option<String>,
         target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>>;
+    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, AsyncReviewStoreError>>;
 
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>>;
+    fn load_bookmarks(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, AsyncReviewStoreError>>;
 
     fn bookmark_for(
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>>;
+    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, AsyncReviewStoreError>>;
 
     fn upsert_bookmark(
         &self,
         bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>>;
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>>;
 
     fn remove_bookmark(
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>>;
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>>;
 
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>>;
+    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, AsyncReviewStoreError>>;
 }
 
-pub fn map_review_ledger_error(err: ReviewLedgerError) -> BackendError {
+pub fn map_review_ledger_error(err: ReviewLedgerError) -> AsyncReviewStoreError {
     match err {
-        ReviewLedgerError::Io(io_err) => BackendError::Io(io_err.to_string()),
-        ReviewLedgerError::Json(json_err) => BackendError::Io(json_err.to_string()),
+        ReviewLedgerError::Io(io_err) => AsyncReviewStoreError::Io(io_err.to_string()),
+        ReviewLedgerError::Json(json_err) => AsyncReviewStoreError::Io(json_err.to_string()),
     }
 }
 
@@ -80,12 +101,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
     fn query_records(
         &self,
         query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             let mut out: Vec<ReviewRecord> = guard
                 .records
                 .iter()
@@ -114,12 +135,15 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         })
     }
 
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn save_record(
+        &self,
+        record: ReviewRecord,
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let mut guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             if let Some(slot) = guard.records.iter_mut().find(|r| r.id == record.id) {
                 *slot = record;
             } else {
@@ -133,19 +157,19 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         &self,
         id: String,
         _created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let mut guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             let before = guard.records.len();
             guard.records.retain(|r| r.id != id);
             Ok(guard.records.len() != before)
         })
     }
 
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         self.query_records(ReviewQuery::default())
     }
 
@@ -154,12 +178,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         repo_id: String,
         submodule_path: Option<String>,
         target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             let found = guard
                 .records
                 .iter()
@@ -174,12 +198,14 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         })
     }
 
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>> {
+    fn load_bookmarks(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             Ok(guard.bookmarks.clone())
         })
     }
@@ -188,12 +214,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             Ok(guard
                 .bookmarks
                 .iter()
@@ -205,12 +231,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
     fn upsert_bookmark(
         &self,
         bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let mut guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             if let Some(slot) = guard.bookmarks.iter_mut().find(|bm| {
                 bm.repo_common_dir == bookmark.repo_common_dir
                     && bm.branch_ref == bookmark.branch_ref
@@ -227,12 +253,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let mut guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             let before = guard.bookmarks.len();
             guard
                 .bookmarks
@@ -241,12 +267,12 @@ impl AsyncReviewStore for MemoryAsyncReviewStore {
         })
     }
 
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>> {
+    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, AsyncReviewStoreError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
+            let guard = inner.lock().map_err(|e| {
+                AsyncReviewStoreError::Io(format!("memory review store poisoned: {e}"))
+            })?;
             Ok(ReviewStoreStats {
                 total_records: guard.records.len(),
                 total_bookmarks: guard.bookmarks.len(),
@@ -283,12 +309,15 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
     fn query_records(
         &self,
         query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.query_records(query).await })
     }
 
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn save_record(
+        &self,
+        record: ReviewRecord,
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.save_record(record).await })
     }
@@ -297,12 +326,12 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
         &self,
         id: String,
         created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.delete_record(id, created_at).await })
     }
 
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.load_all_records().await })
     }
@@ -312,7 +341,7 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
         repo_id: String,
         submodule_path: Option<String>,
         target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move {
             store
@@ -321,7 +350,9 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
         })
     }
 
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>> {
+    fn load_bookmarks(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.load_bookmarks().await })
     }
@@ -330,7 +361,7 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>> {
+    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.bookmark_for(common_dir, branch_ref).await })
     }
@@ -338,7 +369,7 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
     fn upsert_bookmark(
         &self,
         bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
+    ) -> BoxFuture<'_, Result<(), AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.upsert_bookmark(bookmark).await })
     }
@@ -347,12 +378,12 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
         &self,
         common_dir: PathBuf,
         branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    ) -> BoxFuture<'_, Result<bool, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.remove_bookmark(common_dir, branch_ref).await })
     }
 
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>> {
+    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, AsyncReviewStoreError>> {
         let store = self.current();
         Box::pin(async move { store.stats().await })
     }
@@ -361,9 +392,7 @@ impl AsyncReviewStore for SwappableAsyncReviewStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewSource, ReviewVerdict,
-    };
+    use crate::{ReviewAuthorRef, ReviewComment, ReviewSource, ReviewVerdict};
 
     fn sample_record(id: &str) -> ReviewRecord {
         ReviewRecord {
@@ -388,9 +417,6 @@ mod tests {
                 start_line: Some(1),
                 end_line: Some(1),
                 code_excerpt: None,
-                extra_snippets: Vec::new(),
-                severity: ReviewSeverity::Note,
-                category: ReviewCategory::General,
                 body: "Nice".to_owned(),
                 target_author: None,
                 resolved: false,

@@ -4,8 +4,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use githunk_diff::{DiffLinePosition, DiffSide};
 use githunk_plugin_api::{DiffDecoration, DiffGutterLane, DiffSpanHighlight};
-use gpui_diff::{DiffLinePosition, DiffSide};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, div, px};
 
 use super::types::{BlameViewLayer, DiffOverlayLayer};
-use gpui_diff::{bottom_spacer_rows_for, render_viewport_height_observer};
+use githunk_diff::{bottom_spacer_rows_for, render_viewport_height_observer};
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
     let pos = blame.expanded_line.as_ref()?;
@@ -314,7 +314,7 @@ fn cached_blame_render(
 
         // Skip tree-sitter parsing on huge files (> 1 MB) to keep opening instant.
         let highlighter = if full_text.len() <= 1024 * 1024 {
-            super::super::language::detect_language(path).map(|lang| {
+            githunk_diff::detect_language(path).map(|lang| {
                 if lang == "vue" || lang == "scss" {
                     crate::app::register_extra_languages();
                 }
@@ -401,7 +401,8 @@ pub fn render_idea_blame_view(
                 .marker_positions
                 .iter()
                 .filter(|pos| {
-                    pos.path() == path_str.as_ref() && pos.side() == gpui_diff::DiffSide::Modified
+                    pos.path() == path_str.as_ref()
+                        && pos.side() == githunk_diff::DiffSide::Modified
                 })
                 .map(|pos| pos.line())
                 .collect(),
@@ -519,7 +520,7 @@ pub fn render_idea_blame_view(
             .clone();
         #[derive(IntoElement)]
         struct BlameInlineSlot {
-            anchor: gpui_diff::DiffInlineSlotAnchor,
+            anchor: githunk_diff::DiffInlineSlotAnchor,
             renderer: githunk_plugin_api::InlineWidgetRenderFn,
         }
         impl RenderOnce for BlameInlineSlot {
@@ -592,8 +593,13 @@ pub fn render_idea_blame_view(
                             let font_size = rem * (f32::from(theme.mono_font_size) / 16.);
                             let font_family = theme.mono_font_family.clone();
                             let row_height = font_size * 1.6;
-                            let line_digits = line_count.max(1).ilog10() as usize + 1;
-                            let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
+                            let line_number_width =
+                                githunk_diff::line_number_column_width(line_count, font_size);
+                            let active_line_bg = theme
+                                .highlight_theme
+                                .style
+                                .editor_active_line
+                                .unwrap_or_else(|| colors.muted.opacity(0.45));
                             let date_width = font_size * 6.4;
                             range
                                 .map(|ix| {
@@ -633,7 +639,7 @@ pub fn render_idea_blame_view(
                                         })
                                     };
                                     let code_bg = if is_cursor {
-                                        colors.primary.opacity(0.11)
+                                        active_line_bg
                                     } else if is_selected {
                                         colors.primary.opacity(0.14)
                                     } else if same_commit {
@@ -777,15 +783,6 @@ pub fn render_idea_blame_view(
                                                 .on_click(move |_, window, cx| {
                                                     on_click_code(pos_for_code.clone(), window, cx);
                                                 })
-                                                .child(
-                                                    div()
-                                                        .w(px(2.0))
-                                                        .h_full()
-                                                        .flex_shrink_0()
-                                                        .when(is_cursor, |bar| {
-                                                            bar.bg(colors.primary)
-                                                        }),
-                                                )
                                                 .when_some(
                                                     overlay_render_for_rows.as_ref(),
                                                     |el, render_marker| {
@@ -826,10 +823,10 @@ pub fn render_idea_blame_view(
                                                     div()
                                                         .w(line_number_width)
                                                         .flex_shrink_0()
-                                                        .pr_2()
+                                                        .px(githunk_diff::LINE_NUMBER_PAD_X)
                                                         .text_right()
                                                         .text_color(if is_cursor {
-                                                            colors.primary
+                                                            colors.foreground
                                                         } else {
                                                             colors.muted_foreground
                                                         })

@@ -1,6 +1,7 @@
 //! Generic reusable GPUI file-tree panel with Tree↔List toggle, expand/collapse
 //! all, language icons, and optional metadata slots (`+N/-M`, viewed check,
-//! status badge, secondary tags). Zero Git or i18n dependencies.
+//! status badge, secondary tags). Built-in i18n with optional label overrides;
+//! zero Git dependencies.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,12 +82,12 @@ pub struct FileTreeLabels {
 impl Default for FileTreeLabels {
     fn default() -> Self {
         Self {
-            title: "Files".into(),
-            tree_view_tooltip: "Tree view".into(),
-            list_view_tooltip: "List view".into(),
-            expand_all_tooltip: "Expand all".into(),
-            collapse_all_tooltip: "Collapse all".into(),
-            empty_label: "No files".into(),
+            title: crate::t!("files.title").to_string().into(),
+            tree_view_tooltip: crate::t!("files.tree_view").to_string().into(),
+            list_view_tooltip: crate::t!("files.list_view").to_string().into(),
+            expand_all_tooltip: crate::t!("files.expand_all").to_string().into(),
+            collapse_all_tooltip: crate::t!("files.collapse_all").to_string().into(),
+            empty_label: crate::t!("files.empty").to_string().into(),
         }
     }
 }

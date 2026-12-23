@@ -1,0 +1,13 @@
+[package]
+name = "githunk-util"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared domain-agnostic pure utilities (search, fuzzy matching, URL, hex, natural ordering, text and Markdown helpers) for GitHunk"
+
+[dependencies]
+regex.workspace = true
+
+[lints]
+workspace = true

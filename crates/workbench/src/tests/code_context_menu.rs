@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui_diff::{DiffLinePosition, DiffSide};
+use githunk_diff::{DiffLinePosition, DiffSide};
 
 use super::*;
 
@@ -340,6 +340,61 @@ fn conflict_editor_context_menu_handles_hunk_accept_and_common_lines() {
                 });
                 assert_eq!(choice, Some(crate::ui::ConflictHunkChoice::Current));
             });
+
+            // Drag-select row 0 ("one") and row 2 ("current") on Current pane -> right-click inside selection offers Copy.
+            let r0 = cx.update(|window, _| window.find(("conflict-pane-current", 0usize)).bounds());
+            let r2 = cx.update(|window, _| window.find(("conflict-pane-current", 2usize)).bounds());
+            let pane_scroll = cx
+                .debug_bounds("conflict-pane-current-scroll")
+                .expect("current pane scroll");
+            let start_pt = gpui_kit::point(r0.left() + gpui_kit::px(60.0), r0.center().y);
+            let end_pt = gpui_kit::point(
+                (r2.left() + gpui_kit::px(160.0)).min(pane_scroll.right() - gpui_kit::px(24.0)),
+                r2.center().y,
+            );
+            cx.simulate_mouse_down(
+                start_pt,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                end_pt,
+                Some(gpui_kit::MouseButton::Left),
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_up(
+                end_pt,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let selected = with_app(cx, |cx| {
+                app.read(cx)
+                    .file_tree_diff
+                    .conflict_current_scroll
+                    .selected_text()
+            });
+            assert!(
+                selected.contains("current"),
+                "expected active selection containing 'current', got {selected:?}"
+            );
+
+            right_click_point(cx, r2.center());
+            let copy_label = crate::t!("code_menu.copy").to_string();
+            assert!(cx.update(|window, _| {
+                window
+                    .within("popup-menu")
+                    .try_find_by_label(&copy_label)
+                    .is_some()
+            }));
+            click_label(cx, &copy_label);
+            cx.run_until_parked();
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|i| i.text()).as_deref(),
+                Some(selected.as_str())
+            );
         },
     );
 }

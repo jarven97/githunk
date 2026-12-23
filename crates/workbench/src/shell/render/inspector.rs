@@ -288,6 +288,42 @@ impl AppShell {
         }
     }
 
+    pub(crate) fn to_log_panel_tab(tab: BottomPanelTab) -> githunk_plugin_api::LogPanelTabKind {
+        match tab {
+            BottomPanelTab::Terminal => githunk_plugin_api::LogPanelTabKind::Terminal,
+            BottomPanelTab::RepoLog => githunk_plugin_api::LogPanelTabKind::RepoLog,
+            BottomPanelTab::Reflog => githunk_plugin_api::LogPanelTabKind::Reflog,
+            BottomPanelTab::AppLog => githunk_plugin_api::LogPanelTabKind::AppLog,
+        }
+    }
+
+    pub(crate) fn from_log_panel_tab(tab: githunk_plugin_api::LogPanelTabKind) -> BottomPanelTab {
+        match tab {
+            githunk_plugin_api::LogPanelTabKind::Terminal => BottomPanelTab::Terminal,
+            githunk_plugin_api::LogPanelTabKind::RepoLog => BottomPanelTab::RepoLog,
+            githunk_plugin_api::LogPanelTabKind::Reflog => BottomPanelTab::Reflog,
+            githunk_plugin_api::LogPanelTabKind::AppLog => BottomPanelTab::AppLog,
+        }
+    }
+
+    pub(crate) fn to_log_panel_drag_side(
+        side: DragInsertSide,
+    ) -> githunk_plugin_api::LogPanelDragSide {
+        match side {
+            DragInsertSide::Before => githunk_plugin_api::LogPanelDragSide::Before,
+            DragInsertSide::After => githunk_plugin_api::LogPanelDragSide::After,
+        }
+    }
+
+    pub(crate) fn from_log_panel_drag_side(
+        side: githunk_plugin_api::LogPanelDragSide,
+    ) -> DragInsertSide {
+        match side {
+            githunk_plugin_api::LogPanelDragSide::Before => DragInsertSide::Before,
+            githunk_plugin_api::LogPanelDragSide::After => DragInsertSide::After,
+        }
+    }
+
     pub(crate) fn build_log_panel_callbacks(
         app_weak: WeakEntity<AppShell>,
         host: Arc<dyn githunk_platform::AppHost>,
@@ -296,6 +332,7 @@ impl AppShell {
             on_select_tab: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |next, window, cx| {
+                    let next = Self::from_log_panel_tab(next);
                     app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
                         .ok();
                 }
@@ -352,6 +389,8 @@ impl AppShell {
             on_terminal_drag_indicator: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |indicator, cx| {
+                    let indicator =
+                        indicator.map(|(id, side)| (id, Self::from_log_panel_drag_side(side)));
                     app.update(cx, |app, cx| {
                         app.set_terminal_tab_drag_indicator(indicator, cx)
                     })
@@ -415,7 +454,13 @@ impl AppShell {
                 move |_, cx| {
                     app.update(cx, |app, cx| {
                         app.bottom_panel.log_panel_expanded_entry = None;
-                        app.bottom_panel.log_panel_cache = None;
+                        if let Some(svc) = app
+                            .plugins
+                            .services()
+                            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                        {
+                            svc.clear_repo_log_cache();
+                        }
                         app.ensure_repo_log_loaded(cx);
                         cx.notify();
                     })
@@ -452,9 +497,13 @@ impl AppShell {
                 move |cx| {
                     githunk_logger::app_log::clear();
                     app.update(cx, |app, cx| {
-                        app.bottom_panel.app_log_last_revision =
-                            githunk_logger::app_log::revision();
-                        app.bottom_panel.app_log_cache = None;
+                        if let Some(svc) = app
+                            .plugins
+                            .services()
+                            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                        {
+                            svc.clear_app_log_cache();
+                        }
                         app.ensure_app_log_loaded(cx);
                         cx.notify();
                     })
@@ -487,12 +536,19 @@ impl AppShell {
         let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
         let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
         let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
+        let Some(service) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        else {
+            return div().size_full().into_any_element();
+        };
         let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
-        ui::render_log_panel_list_body(
+        service.render_list_body(
             ui::LogPanelProps {
-                active_tab,
+                active_tab: Self::to_log_panel_tab(active_tab),
                 minimized: false,
-                repo_tab,
+                has_repo: repo_tab.is_some(),
                 terminal: None,
                 terminal_tabs: Vec::new(),
                 active_terminal_index: 0,
@@ -502,16 +558,12 @@ impl AppShell {
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
-                repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
-                repo_log_cache: &mut self.bottom_panel.log_panel_cache,
                 reflog_entries: &self.bottom_panel.reflog_entries,
                 reflog_loading: self.bottom_panel.reflog_loading,
                 reflog_error: self.bottom_panel.reflog_error.as_deref(),
                 reflog_scroll,
                 app_log_filter: self.bottom_panel.app_log_filter,
                 app_log_scroll,
-                app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
-                app_log_cache: &mut self.bottom_panel.app_log_cache,
                 cached_list_body: None,
             },
             callbacks,
@@ -545,8 +597,7 @@ impl AppShell {
         }
         let (terminal_tabs, active_terminal_index, terminal) =
             if !minimized && active_tab == BottomPanelTab::Terminal {
-                let (tabs, active_index, view) = self.active_terminal_tabs(cx);
-                (tabs, active_index, Some(view))
+                self.active_terminal_tabs(cx)
             } else {
                 (Vec::new(), 0, None)
             };
@@ -568,36 +619,39 @@ impl AppShell {
         let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
         let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
         let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
+        let Some(service) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        else {
+            return div().size_full().into_any_element();
+        };
         let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
-        ui::render_log_panel(
+        service.render_panel(
             ui::LogPanelProps {
-                active_tab,
+                active_tab: Self::to_log_panel_tab(active_tab),
                 minimized,
-                repo_tab,
+                has_repo: repo_tab.is_some(),
                 terminal: terminal.map(|view| div().size_full().child(view).into_any_element()),
                 terminal_tabs,
                 active_terminal_index,
                 terminal_tabs_scroll,
-                terminal_tab_drag_indicator,
+                terminal_tab_drag_indicator: terminal_tab_drag_indicator
+                    .map(|(id, side)| (id, Self::to_log_panel_drag_side(side))),
                 repo_log_directories,
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
-                repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
-                repo_log_cache: &mut self.bottom_panel.log_panel_cache,
                 reflog_entries: &self.bottom_panel.reflog_entries,
                 reflog_loading: self.bottom_panel.reflog_loading,
                 reflog_error: self.bottom_panel.reflog_error.as_deref(),
                 reflog_scroll,
                 app_log_filter: self.bottom_panel.app_log_filter,
                 app_log_scroll,
-                app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
-                app_log_cache: &mut self.bottom_panel.app_log_cache,
                 cached_list_body,
             },
             callbacks,
             cx,
         )
-        .into_any_element()
     }
 }

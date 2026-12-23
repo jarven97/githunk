@@ -336,8 +336,12 @@ impl AppShell {
                 }
             }
         }
-        if let Some(view) = self.activity_view.clone() {
-            view.update(cx, |view, cx| view.refresh_locale(window, cx));
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+        {
+            svc.refresh_locale(window, cx);
         }
     }
 
@@ -566,7 +570,7 @@ impl AppShell {
             .map(|row| AuthorAliasGroup {
                 id: row.id.clone(),
                 display_name: row.display_name.read(cx).value().to_string(),
-                emails: githunk_activity::parse_alias_emails(row.emails.read(cx).value().as_ref()),
+                emails: githunk_core::parse_alias_emails(row.emails.read(cx).value().as_ref()),
             })
             .collect();
         self.settings_form.settings.activity.author_alias_groups = groups;
@@ -614,11 +618,16 @@ impl AppShell {
         self.settings_form.storage_summary_loaded = true;
         let generation = self.settings_form.storage_summary_generation;
         let cache_dir = self.activity_cache_dir.clone();
+        let summary_fn = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .map(|svc| svc.disk_cache_summary_fn());
         #[cfg(any(test, feature = "test-support"))]
         {
             let _ = (generation, cx);
             self.settings_form.activity_cache_summary =
-                githunk_activity::cache::line_stats_cache_summary(&cache_dir);
+                summary_fn.map(|f| f(&cache_dir)).unwrap_or_default();
             self.settings_form.log_storage_summary = githunk_logger::oplog::storage_summary();
             self.settings_form.cli_install_status = Some(self.host.cli_install_status());
         }
@@ -630,7 +639,7 @@ impl AppShell {
                     .background_executor()
                     .spawn(async move {
                         (
-                            githunk_activity::cache::line_stats_cache_summary(&cache_dir),
+                            summary_fn.map(|f| f(&cache_dir)).unwrap_or_default(),
                             githunk_logger::oplog::storage_summary(),
                             host.cli_install_status(),
                         )
@@ -890,30 +899,29 @@ impl AppShell {
     }
 
     pub fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) =
-            githunk_activity::cache::clear_line_stats_cache(&self.activity_cache_dir)
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
         {
-            log::warn!(
-                "Failed to clear activity cache {}: {error}",
-                self.activity_cache_dir.display()
-            );
+            svc.clear_caches(&self.activity_cache_dir, cx);
         }
-        if let Some(view) = self.activity_view.clone() {
-            view.update(cx, |view, cx| view.clear_caches(cx));
-        }
-        self.activity_summary_cache = Default::default();
         self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
 
     pub fn sync_activity_view_preferences(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.activity_view.clone() {
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+        {
             let prefs = self
                 .settings_form
                 .settings
                 .activity
                 .to_activity_preferences();
-            view.update(cx, |view, cx| view.update_preferences(prefs, cx));
+            svc.update_preferences(prefs, cx);
         }
     }
 

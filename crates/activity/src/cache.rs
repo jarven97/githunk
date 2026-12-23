@@ -6,12 +6,7 @@ use githunk_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan}
 
 const MAX_CACHED_REPOS: usize = 16;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DiskCacheSummary {
-    pub files: usize,
-    pub commits: usize,
-    pub total_bytes: u64,
-}
+pub use githunk_core::DiskCacheSummary;
 
 #[derive(Default)]
 pub struct ActivityMemoryCache {

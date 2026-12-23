@@ -9,7 +9,6 @@ license.workspace = true
 chrono.workspace = true
 futures.workspace = true
 gix.workspace = true
-githunk-backend.workspace = true
 githunk-executor.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true

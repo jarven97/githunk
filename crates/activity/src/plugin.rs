@@ -1,22 +1,19 @@
 //! Microkernel [`WorkbenchPlugin`] adapter for the Activity statistics module.
 
-#[cfg(test)]
 use std::cell::RefCell;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::rc::Rc;
 
+pub use githunk_plugin_api::{ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID};
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
-    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin,
+    ACTIVITY_PLUGIN_ID, ActivationPolicy, ActivePluginRegistrar, ActivityRuntimeServiceKey,
+    CommandMarker, CommandProvider, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginShortcutSpec,
+    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, IntoElement as _, Window, div};
-
-pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
-pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
 
 pub struct ActivityOpenCommand;
 impl CommandMarker for ActivityOpenCommand {
@@ -82,12 +79,13 @@ impl CommandProvider for ActivityCommandProvider {
 /// cache invalidation listener.
 #[derive(Default)]
 pub struct ActivityPlugin {
+    runtime: RefCell<Option<Rc<crate::runtime::ActivityRuntimeController>>>,
     #[cfg(test)]
     invalidated_repos: RefCell<Vec<PathBuf>>,
 }
 
 impl ActivityPlugin {
-    pub const ID: &'static str = "activity";
+    pub const ID: &'static str = ACTIVITY_PLUGIN_ID;
 
     pub fn new() -> Self {
         Self::default()
@@ -128,6 +126,9 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        let controller = Rc::new(crate::runtime::ActivityRuntimeController::default());
+        *self.runtime.borrow_mut() = Some(Rc::clone(&controller));
+        registrar.provide_service::<ActivityRuntimeServiceKey>(controller);
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_ALL_REPOS_VIEW_ID,
@@ -165,6 +166,9 @@ impl WorkbenchPlugin for ActivityPlugin {
     }
 
     fn on_deactivate(&self, _cx: &mut App) {
+        if let Some(ctrl) = self.runtime.borrow_mut().take() {
+            ctrl.clear();
+        }
         #[cfg(test)]
         self.invalidated_repos.borrow_mut().clear();
     }

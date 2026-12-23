@@ -1,5 +1,8 @@
 use std::ops::Range;
 
+use githunk_util::text::clamp_char_boundary;
+pub use githunk_util::text::word_range;
+
 use super::DiffDocument;
 use crate::types::{DiffLinePosition, DiffLineRange, DiffSide};
 
@@ -104,14 +107,6 @@ impl DiffSelection {
     }
 }
 
-fn clamp_char_boundary(text: &str, mut byte_ix: usize) -> usize {
-    byte_ix = byte_ix.min(text.len());
-    while byte_ix > 0 && !text.is_char_boundary(byte_ix) {
-        byte_ix -= 1;
-    }
-    byte_ix
-}
-
 /// Extracts plain text for `selection` strictly from the single selected side
 /// of `doc` (never concatenating opposite Split columns or inline widgets).
 pub fn extract_selected_text(doc: &DiffDocument, selection: &DiffSelection) -> String {
@@ -142,122 +137,6 @@ pub fn extract_selected_text(doc: &DiffDocument, selection: &DiffSelection) -> S
         }
     }
     lines_out.join("\n")
-}
-
-#[derive(Clone, Copy)]
-enum WordKind {
-    Word,
-    Whitespace,
-    Break,
-}
-
-fn is_combining_mark(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0300}'..='\u{036F}'
-            | '\u{0591}'..='\u{05BD}'
-            | '\u{05BF}'
-            | '\u{05C1}'..='\u{05C2}'
-            | '\u{05C4}'..='\u{05C5}'
-            | '\u{05C7}'
-            | '\u{0610}'..='\u{061A}'
-            | '\u{064B}'..='\u{065F}'
-            | '\u{0670}'
-            | '\u{06D6}'..='\u{06DC}'
-            | '\u{06DF}'..='\u{06E4}'
-            | '\u{06E7}'..='\u{06E8}'
-            | '\u{06EA}'..='\u{06ED}'
-            | '\u{08D3}'..='\u{08E1}'
-            | '\u{08E3}'..='\u{08FF}'
-            | '\u{1AB0}'..='\u{1AFF}'
-            | '\u{1DC0}'..='\u{1DFF}'
-            | '\u{FE20}'..='\u{FE2F}'
-    )
-}
-
-fn is_word_character(character: char) -> bool {
-    let hebrew_or_arabic = matches!(
-        character,
-        '\u{0590}'..='\u{05FF}'
-            | '\u{0600}'..='\u{06FF}'
-            | '\u{0750}'..='\u{077F}'
-            | '\u{0870}'..='\u{08FF}'
-            | '\u{FB1D}'..='\u{FB4F}'
-            | '\u{FB50}'..='\u{FDFF}'
-            | '\u{FE70}'..='\u{FEFF}'
-            | '\u{10EC0}'..='\u{10EFF}'
-    ) && (character.is_alphanumeric() || is_combining_mark(character));
-
-    let greek = matches!(character, '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}')
-        && (character.is_alphanumeric() || is_combining_mark(character));
-
-    let latin_or_cyrillic = matches!(
-        character,
-        '\u{00C0}'..='\u{024F}'
-            | '\u{0400}'..='\u{04FF}'
-            | '\u{1E00}'..='\u{1EFF}'
-            | '\u{0300}'..='\u{036F}'
-    ) && (character.is_alphanumeric() || is_combining_mark(character));
-
-    character == '_'
-        || character.is_ascii_alphanumeric()
-        || latin_or_cyrillic
-        || hebrew_or_arabic
-        || greek
-        || matches!(
-            character,
-            '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}'
-        )
-}
-
-fn word_kind(character: char) -> WordKind {
-    if is_word_character(character) {
-        WordKind::Word
-    } else if character.is_whitespace() && !matches!(character, '\n' | '\r') {
-        WordKind::Whitespace
-    } else {
-        WordKind::Break
-    }
-}
-
-/// Computes a bounded VS Code / GPUI Base-compatible word range around `offset`.
-///
-/// Treats ASCII/Latin/Cyrillic/Greek/Hebrew/Arabic/Korean letters, digits,
-/// underscores, and combining marks as word characters while breaking on
-/// punctuation, math signs (`×`, `÷`), and CJK ideographs.
-pub fn word_range(text: &str, mut offset: usize) -> Option<Range<usize>> {
-    offset = offset.min(text.len());
-    while !text.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    if offset == text.len() {
-        let last = text
-            .chars()
-            .next_back()
-            .filter(|character| !matches!(character, '\n' | '\r'))?;
-        offset -= last.len_utf8();
-    }
-    let character = text[offset..].chars().next()?;
-    let kind = word_kind(character);
-    let connects = |character: &char| {
-        matches!(
-            (kind, word_kind(*character)),
-            (WordKind::Word, WordKind::Word) | (WordKind::Whitespace, WordKind::Whitespace)
-        )
-    };
-    let start = text[..offset]
-        .chars()
-        .rev()
-        .take(128)
-        .take_while(connects)
-        .fold(offset, |offset, character| offset - character.len_utf8());
-    let end = offset + character.len_utf8();
-    let end = text[end..]
-        .chars()
-        .take(128)
-        .take_while(connects)
-        .fold(end, |offset, character| offset + character.len_utf8());
-    Some(start..end)
 }
 
 #[cfg(test)]

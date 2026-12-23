@@ -1,0 +1,38 @@
+_version: 1
+graph.no_commits: 暂无提交
+graph.loading_more: 正在加载更多…
+graph.history_not_loaded: 提交历史尚未加载
+graph.search_commits: "搜索提交（since: until: author: no-merges）"
+graph.search_empty: 0/0
+graph.search_position: "%{position}/%{count}"
+graph.previous_match: 上一个提交匹配项
+graph.previous_match_tooltip: 上一个匹配项（Shift+Enter）
+graph.next_match: 下一个提交匹配项
+graph.next_match_tooltip: 下一个匹配项（Enter）
+graph.unknown_author: 未知作者
+graph.author_one_commit: "%{name} · 1 次提交"
+graph.author_commit_count: "%{name} · %{count} 次提交"
+graph.author_one_commit_detail: "%{name} · %{email} · 1 次提交"
+graph.author_detail: "%{name} · %{email} · %{count} 次提交"
+graph.clear_author_filter: 清除作者筛选
+graph.filter_by_author: 按作者姓名或邮箱筛选
+graph.solo_banner: "Solo：%{name}"
+graph.hidden_banner: "已隐藏：%{name}"
+graph.visibility_more: "%{names} 等 +%{count}"
+graph.column_refs: 引用
+graph.column_graph: 分支图
+graph.column_description: 描述
+graph.column_date: 日期
+graph.column_author: 作者
+graph.column_commit: 哈希
+graph.reset_columns: 重置列布局
+graph.wip_label: // WIP
+graph.merge_wip_label: // 合并中
+graph.wip_changed: "%{count} 个改动"
+graph.solo_exit: 退出 Solo
+graph.search_match_case: 区分大小写
+graph.search_whole_word: 全字匹配
+graph.search_regex: 使用正则表达式
+graph.worktree_main: 主工作树
+graph.worktree_linked: 关联工作树
+graph.worktree_uncommitted: "%{count} 个未提交变更"

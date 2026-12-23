@@ -27,9 +27,9 @@ export:
   include_code_excerpts: 包含代码片段
   include_code_excerpts_desc: 在每条审查批注下方附带对应的代码上下文片段。
   custom_report_template: 自定义报告模板
-  custom_report_template_desc: "预设为「自定义」时生效。可用变量：{{repo}}、{{target}}、{{verdict}}、{{blockers}}、{{majors}}、{{suggestions}}、{{notes}}、{{reviewer}}、{{authors}}、{{time}}、{{coverage}}、{{summary}}、{{comments}}、{{comment_count}}，支持 {{#if var}}...{{/if}}。"
+  custom_report_template_desc: "预设为「自定义」时生效。可用变量：{{repo}}、{{target}}、{{verdict}}、{{comment_count}}、{{unresolved_count}}、{{resolved_count}}、{{reviewer}}、{{authors}}、{{time}}、{{coverage}}、{{summary}}、{{comments}}，支持 {{#if var}}...{{/if}}。"
   custom_comment_template: 自定义批注模板
-  custom_comment_template_desc: "用于自定义模式下的每条批注与单条复制。可用变量：{{index}}、{{repo}}、{{target}}、{{file}}、{{location}}、{{lines}}、{{side}}、{{severity}}、{{category}}、{{resolved}}、{{body}}、{{body_quoted}}、{{excerpt}}、{{code_block}}。"
+  custom_comment_template_desc: "用于自定义模式下的每条批注与单条复制。可用变量：{{index}}、{{repo}}、{{target}}、{{file}}、{{location}}、{{lines}}、{{side}}、{{resolved}}、{{body}}、{{body_quoted}}、{{excerpt}}、{{code_block}}。"
 
 command:
   category: 代码审查
@@ -43,8 +43,6 @@ command:
 menu:
   add_comment: 添加批注
   add_comment_range: "添加批注 (%{range})"
-  append_comment: 追加到批注
-  append_comment_range: "追加到批注 (%{range})"
   branch_incremental: "增量审阅（自上次已审起）"
   branch_compare_base: "相对基准分支审阅…"
   branch_clear_bookmark: "清除分支审阅书签"
@@ -54,16 +52,11 @@ inspector:
   verdict_approved: 通过
   verdict_commented: 有意见通过
   verdict_changes_requested: 需修改
-  severity_blocker: 阻断
-  severity_major: 一般
-  severity_suggestion: 建议
-  severity_note: 备注
   comments_tab: 批注
   finish_tab: 完成评审
   filter_all: 全部
   filter_unresolved: 未解决
-  filter_blockers: 阻断
-  filter_majors: 一般
+  filter_resolved: 已解决
   comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
   comment_copy: 复制批注
   comment_resolve: 标记已解决
@@ -93,7 +86,7 @@ report:
   kpi_members: 参与人员
   kpi_output: 团队代码产出
   kpi_reviews: 完成 Review
-  kpi_issues: 审阅问题 (阻/般/建)
+  kpi_issues: 批注 (总/未解决)
   kpi_none: "—"
   me_chip: 我
   commits_count: "%{count} 次提交"
@@ -104,7 +97,7 @@ report:
   col_large_commits: 大提交
   col_reviewed: 被审次数
   col_approval_rate: 一次通过率
-  col_issues: 问题 (阻/般/建)
+  col_issues: 批注 (总/未解决)
   col_reviews_given: 审阅他人
   detail_output: 产出分解
   detail_received: 被 Review 记录
@@ -116,23 +109,17 @@ report:
   files_reviewed: "%{total} 文件 · +%{ins} / -%{del}"
   export_md_title: "产出与 Code Review 报表（%{start} ~ %{end}）"
   export_md_scope: "统计范围：%{scope}"
-  export_md_summary: "团队汇总：参与 **%{members}** 人 | 总提交 **%{commits}** | 代码 **+%{ins} / -%{del}** | 完成审阅 **%{reviews}** 次 | 问题 **%{blockers} 阻断 / %{majors} 一般 / %{suggestions} 建议** | 一次通过率 **%{rate}**"
-  export_md_table_header: "| 人员 | 提交数 | 代码变更 (+/-) | 活跃天数 | 大提交 | 被审次数 | 一次通过率 | 问题 (阻/般/建) | 审阅他人 |"
-  export_md_highlights_heading: "## 阻断 / 一般问题摘录"
+  export_md_summary: "团队汇总：参与 **%{members}** 人 | 总提交 **%{commits}** | 代码 **+%{ins} / -%{del}** | 完成审阅 **%{reviews}** 次 | 批注 **%{comments} 总 / %{unresolved} 未解决** | 一次通过率 **%{rate}**"
+  export_md_table_header: "| 人员 | 提交数 | 代码变更 (+/-) | 活跃天数 | 大提交 | 被审次数 | 一次通过率 | 批注 (总/未解决) | 审阅他人 |"
+  export_md_highlights_heading: "## 未解决批注摘录"
+  unresolved_tag: 未解决
 
 popover:
   comment_add: 添加批注
   comment_update: 更新批注
   comment_cancel: 取消
   comment_label: 批注内容
-  append_snippet: 追加代码块
-  category_bug: 缺陷
-  category_security: 安全
-  category_performance: 性能
-  category_design: 设计
-  category_style: 风格
-  category_test: 测试
-  category_general: 其他
+  suggestion_applied: 已将建议修改应用到工作区
 
 runtime:
   reviewer_me: 我
@@ -166,6 +153,6 @@ runtime:
   multi_export_select_all: 全选
   multi_export_clear_selection: 清空
   multi_export_selected_summary: "已选 %{selected} / %{total}"
-  multi_export_item_counts: "%{blockers}阻 / %{majors}般 / %{suggestions}建 / %{notes}注"
+  multi_export_item_counts: "%{total} 条批注 · %{unresolved} 未解决"
   multi_export_preview_name: 多仓库审阅报告
 

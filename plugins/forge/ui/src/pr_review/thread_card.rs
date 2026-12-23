@@ -1,19 +1,25 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use githunk_plugin_api::{
-    DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn, InlineWidgetRenderFn,
+use githunk_comment_ui::{
+    CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
+    CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps,
+    SuggestionActionCallback, render_comment_composer, render_comment_markdown,
 };
-use githunk_plugin_forge_api::{CommentBodySegment, PrReviewThread, split_comment_suggestions};
-use gpui_diff::{DiffInlineSlotAnchor, DiffLinePosition};
+use githunk_diff::{DiffInlineSlotAnchor, DiffLinePosition};
+use githunk_plugin_api::{
+    DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn, InlineWidgetRenderFn, WorkbenchDiffHost,
+};
+use githunk_plugin_forge_api::PrReviewThread;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FontWeight, SharedString, WeakEntity, div, px};
+use gpui_kit::{
+    AnyElement, App, ElementId, FontWeight, MouseButton, SharedString, WeakEntity, Window, div, px,
+};
 
 use super::state::{ActiveInlineComposer, PrReviewWorkspaceView};
 use super::{PendingInlineComment, pr_side_to_diff_side};
@@ -92,7 +98,7 @@ pub(super) fn build_pr_review_overlay(
     marker_positions.sort();
     marker_positions.dedup();
     let marker_counts_rc = Rc::new(marker_counts);
-    let render_gutter_marker: GutterMarkerRenderFn = Rc::new(move |pos, row_height, cx| {
+    let render_gutter_marker: GutterMarkerRenderFn = Rc::new(move |pos, _row_height, cx| {
         let count = marker_counts_rc.get(pos).copied().unwrap_or(0);
         if count == 0 {
             return None;
@@ -101,27 +107,32 @@ pub(super) fn build_pr_review_overlay(
         Some(
             div()
                 .relative()
-                .size(row_height)
+                .size(px(18.0))
+                .rounded_full()
+                .bg(colors.popover)
+                .border_1()
+                .border_color(colors.primary.opacity(0.65))
                 .flex()
                 .items_center()
                 .justify_center()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     Icon::new(AssetIconName::MessageSquare)
-                        .size_3()
+                        .size(px(10.0))
                         .text_color(colors.primary),
                 )
                 .when(count > 1, |el| {
                     el.child(
                         div()
                             .absolute()
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .px(px(2.0))
-                            .rounded_xs()
+                            .right(px(-2.0))
+                            .top(px(-2.0))
+                            .px(px(2.5))
+                            .rounded_full()
                             .bg(colors.primary)
                             .text_color(colors.primary_foreground)
                             .text_size(px(8.0))
-                            .line_height(px(9.0))
+                            .line_height(px(10.0))
                             .child(count.to_string()),
                     )
                 })
@@ -137,6 +148,7 @@ pub(super) fn build_pr_review_overlay(
     let reply_inputs = Rc::new(view.reply_inputs.clone());
     let authenticated = view.authenticated;
     let mono_font = cx.theme().mono_font_family.clone();
+    let diff_host = view.diff_host.clone();
 
     let original_by_thread: Rc<HashMap<String, Vec<String>>> = Rc::new(
         view.threads
@@ -157,8 +169,21 @@ pub(super) fn build_pr_review_overlay(
             })
             .collect(),
     );
+    let composer_original_lines: Rc<Vec<String>> = Rc::new(
+        view.active_composer
+            .as_ref()
+            .map(|c| {
+                let text = view.extract_lines_for_range(&c.range, cx);
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    text.split('\n').map(str::to_owned).collect()
+                }
+            })
+            .unwrap_or_default(),
+    );
 
-    let render_inline: InlineWidgetRenderFn = Rc::new(move |anchor, _window, cx| {
+    let render_inline: InlineWidgetRenderFn = Rc::new(move |anchor, window, cx| {
         let payload = payloads_rc.get(anchor.id())?;
         let colors = cx.theme().colors;
         let weak = view_weak.clone();
@@ -168,6 +193,11 @@ pub(super) fn build_pr_review_overlay(
                     .get(&thread.id)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
+                let can_apply = !thread.is_outdated
+                    && thread.display_line_range().is_some()
+                    && diff_host
+                        .as_ref()
+                        .is_some_and(|h| h.can_edit_working_tree_file(&thread.path, cx));
                 Some(render_thread_card(
                     thread,
                     orig_lines,
@@ -178,15 +208,26 @@ pub(super) fn build_pr_review_overlay(
                     active_reply.as_deref() == Some(thread.id.as_str()),
                     reply_inputs.get(&thread.id).cloned(),
                     authenticated,
+                    can_apply.then(|| diff_host.clone()).flatten(),
                     &mono_font,
                     colors,
                     weak,
+                    window,
+                    cx,
                 ))
             }
-            SlotPayload::Pending(pending) => {
-                Some(render_pending_card(pending, &mono_font, colors, weak))
-            }
-            SlotPayload::Composer(composer) => Some(render_composer_card(composer, colors, weak)),
+            SlotPayload::Pending(pending) => Some(render_pending_card(
+                pending, &mono_font, colors, weak, window, cx,
+            )),
+            SlotPayload::Composer(composer) => Some(render_composer_card(
+                composer,
+                composer_original_lines.as_slice(),
+                &mono_font,
+                colors,
+                weak,
+                window,
+                cx,
+            )),
         }
     });
 
@@ -204,9 +245,12 @@ fn render_thread_card(
     reply_open: bool,
     reply_input: Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>,
     authenticated: bool,
+    apply_host: Option<Rc<dyn WorkbenchDiffHost>>,
     mono_font: &SharedString,
     colors: ThemeColor,
     weak: WeakEntity<PrReviewWorkspaceView>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let tid = thread.id.clone();
     if thread.is_resolved && !resolved_expanded {
@@ -270,7 +314,7 @@ fn render_thread_card(
                             }),
                     )
                     .child(
-                        Button::new(ElementId::Name(format!("pr-unresolve:{tid}").into()))
+                        Button::new(ElementId::Name(format!("pr-res-reopen:{tid}").into()))
                             .ghost()
                             .xsmall()
                             .disabled(busy || !authenticated)
@@ -292,17 +336,26 @@ fn render_thread_card(
     } else {
         colors.primary
     };
-    let can_resolve = authenticated && !thread.id.starts_with("rest:");
+    let can_resolve = authenticated && !thread.id.is_empty();
     let can_reply = authenticated && thread.root_comment_id().is_some();
+    let range_text = thread
+        .display_line_range()
+        .map(|(lo, hi)| {
+            if lo == hi {
+                format!("L{lo}")
+            } else {
+                format!("L{lo}–L{hi}")
+            }
+        })
+        .unwrap_or_default();
 
-    let mut body = div().flex().flex_col().gap_2();
-
-    // Header row
-    let tid_hunk = tid.clone();
     let tid_res = tid.clone();
-    let weak_hunk = weak.clone();
     let weak_res = weak.clone();
-    body = body.child(
+    let tid_hunk = tid.clone();
+    let weak_hunk = weak.clone();
+    let md_labels = CommentMarkdownLabels::default();
+
+    let mut body = div().flex().flex_col().gap_2().child(
         div()
             .flex()
             .items_center()
@@ -313,38 +366,24 @@ fn render_thread_card(
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .when(thread.is_outdated, |r| {
-                        r.child(
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(mono_font.clone())
+                            .text_color(colors.muted_foreground)
+                            .child(range_text),
+                    )
+                    .when(thread.is_outdated, |row| {
+                        row.child(
                             Tag::new()
                                 .small()
                                 .text_color(colors.warning)
-                                .child(tr("已过期", "Outdated")),
+                                .child(tr("已过时 (Outdated)", "Outdated")),
                         )
                     })
-                    .when(thread.is_resolved, |r| {
-                        r.child(
-                            Tag::new()
-                                .small()
-                                .text_color(colors.success)
-                                .child(tr("已解决", "Resolved")),
-                        )
-                    })
-                    .when_some(thread.display_line_range(), |r, (lo, hi)| {
-                        let lbl = if lo == hi {
-                            format!("L{lo}")
-                        } else {
-                            format!("L{lo}–L{hi}")
-                        };
-                        r.child(
-                            div()
-                                .text_xs()
-                                .font_family(mono_font.clone())
-                                .text_color(colors.muted_foreground)
-                                .child(lbl),
-                        )
-                    })
-                    .when(thread.is_outdated && !thread.diff_hunk.is_empty(), |r| {
-                        r.child(
+                    .when(thread.is_outdated && !thread.diff_hunk.is_empty(), |row| {
+                        row.child(
                             Button::new(ElementId::Name(format!("pr-hunk-toggle:{tid}").into()))
                                 .ghost()
                                 .xsmall()
@@ -396,6 +435,62 @@ fn render_thread_card(
     }
 
     for comment in &thread.comments {
+        let on_apply_suggestion: Option<SuggestionActionCallback> =
+            apply_host.as_ref().and_then(|host| {
+                let (lo, hi) = thread.display_line_range()?;
+                let host = Rc::clone(host);
+                let path = thread.path.clone();
+                let expected = orig_lines.to_vec();
+                let weak_apply = weak.clone();
+                Some(Rc::new(
+                    move |replacement: String, _window: &mut Window, cx: &mut App| {
+                        let res = host.apply_working_tree_line_replacement(
+                            &path,
+                            lo as usize,
+                            hi as usize,
+                            &expected,
+                            &replacement,
+                            cx,
+                        );
+                        let _ = weak_apply.update(cx, |v, cx| {
+                            match res {
+                                Ok(()) => {
+                                    v.status = Some(
+                                        tr(
+                                            "已将建议修改应用到工作区",
+                                            "Suggestion applied to working tree",
+                                        )
+                                        .to_owned(),
+                                    );
+                                    v.error = None;
+                                }
+                                Err(err) => {
+                                    v.error = Some(err);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    },
+                ) as SuggestionActionCallback)
+            });
+        let md_callbacks = CommentMarkdownCallbacks {
+            on_copy_suggestion: None,
+            on_apply_suggestion,
+        };
+        let body_el = render_comment_markdown(
+            CommentMarkdownProps {
+                id_prefix: &format!("pr-c:{}", comment.id),
+                body: &comment.body,
+                original_lines: orig_lines,
+                mono_font,
+                colors,
+                labels: &md_labels,
+                apply_disabled: busy,
+            },
+            &md_callbacks,
+            window,
+            cx,
+        );
         body = body.child(
             div()
                 .p_2()
@@ -426,12 +521,7 @@ fn render_thread_card(
                                 .child(comment.created_at.chars().take(10).collect::<String>()),
                         ),
                 )
-                .child(render_comment_body_with_suggestions(
-                    &comment.body,
-                    orig_lines,
-                    mono_font,
-                    colors,
-                )),
+                .child(body_el),
         );
     }
 
@@ -439,44 +529,40 @@ fn render_thread_card(
         let tid_send = tid.clone();
         let weak_send = weak.clone();
         let weak_cancel = weak;
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .child(
-                    div()
-                        .h(px(72.0))
-                        .child(Textarea::new(&input).aria_label(tr("回复", "Reply"))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_1p5()
-                        .child(
-                            Button::new(ElementId::Name(format!("pr-reply-cancel:{tid}").into()))
-                                .ghost()
-                                .xsmall()
-                                .label(tr("取消", "Cancel"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_cancel.update(cx, |v, cx| v.close_reply_box(cx));
-                                }),
-                        )
-                        .child(
-                            Button::new(ElementId::Name(format!("pr-reply-send:{tid}").into()))
-                                .primary()
-                                .xsmall()
-                                .disabled(busy || !can_reply)
-                                .label(tr("发送回复", "Reply"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_send.update(cx, |v, cx| {
-                                        v.submit_reply(tid_send.clone(), cx);
-                                    });
-                                }),
-                        ),
-                ),
+        let labels = CommentComposerLabels {
+            submit: tr("发送回复", "Reply").into(),
+            cancel: tr("取消", "Cancel").into(),
+            ..Default::default()
+        };
+        let composer_el = render_comment_composer(
+            CommentComposerProps {
+                id_prefix: &format!("pr-reply:{tid}"),
+                input: &input,
+                suggestion_source: None,
+                original_lines: orig_lines,
+                mono_font,
+                colors,
+                labels: &labels,
+                submit_disabled: busy || !can_reply,
+                min_height_px: 72.0,
+                input_debug_selector: None,
+                submit_debug_selector: None,
+                cancel_debug_selector: None,
+            },
+            &CommentComposerCallbacks {
+                on_submit: Some(Rc::new(move |_, cx| {
+                    let _ = weak_send.update(cx, |v, cx| {
+                        v.submit_reply(tid_send.clone(), cx);
+                    });
+                })),
+                on_cancel: Some(Rc::new(move |_, cx| {
+                    let _ = weak_cancel.update(cx, |v, cx| v.close_reply_box(cx));
+                })),
+            },
+            window,
+            cx,
         );
+        body = body.child(composer_el);
     } else if can_reply {
         let tid_open = tid.clone();
         let weak_open = weak;
@@ -511,77 +597,30 @@ fn render_thread_card(
         .into_any_element()
 }
 
-fn render_comment_body_with_suggestions(
-    body: &str,
-    orig_lines: &[String],
-    mono_font: &SharedString,
-    colors: ThemeColor,
-) -> AnyElement {
-    let segments = split_comment_suggestions(body);
-    div()
-        .flex()
-        .flex_col()
-        .gap_1p5()
-        .children(segments.into_iter().map(|seg| {
-            match seg {
-                CommentBodySegment::Markdown(text) => div()
-                    .text_sm()
-                    .text_color(colors.foreground)
-                    .whitespace_normal()
-                    .child(text)
-                    .into_any_element(),
-                CommentBodySegment::Suggestion(suggested) => div()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(colors.border)
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .bg(colors.muted.opacity(0.6))
-                            .border_b_1()
-                            .border_color(colors.border)
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .child(tr("建议修改 (Suggested change)", "Suggested change")),
-                    )
-                    .children(orig_lines.iter().map(|line| {
-                        div()
-                            .px_2()
-                            .bg(colors.danger.opacity(0.12))
-                            .font_family(mono_font.clone())
-                            .text_xs()
-                            .text_color(colors.danger)
-                            .whitespace_normal()
-                            .child(format!("- {line}"))
-                    }))
-                    .children(suggested.lines().map(|line| {
-                        div()
-                            .px_2()
-                            .bg(colors.success.opacity(0.12))
-                            .font_family(mono_font.clone())
-                            .text_xs()
-                            .text_color(colors.success)
-                            .whitespace_normal()
-                            .child(format!("+ {line}"))
-                    }))
-                    .into_any_element(),
-            }
-        }))
-        .into_any_element()
-}
-
 fn render_pending_card(
     pending: &PendingInlineComment,
     mono_font: &SharedString,
     colors: ThemeColor,
     weak: WeakEntity<PrReviewWorkspaceView>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let pid = pending.id.clone();
+    let md_labels = CommentMarkdownLabels::default();
+    let body_el = render_comment_markdown(
+        CommentMarkdownProps {
+            id_prefix: &format!("pr-pending-md:{}", pending.id),
+            body: &pending.body,
+            original_lines: &[],
+            mono_font,
+            colors,
+            labels: &md_labels,
+            apply_disabled: true,
+        },
+        &CommentMarkdownCallbacks::default(),
+        window,
+        cx,
+    );
     div()
         .w_full()
         .my_1()
@@ -641,20 +680,19 @@ fn render_pending_card(
                             }),
                         ),
                 )
-                .child(render_comment_body_with_suggestions(
-                    &pending.body,
-                    &[],
-                    mono_font,
-                    colors,
-                )),
+                .child(body_el),
         )
         .into_any_element()
 }
 
 fn render_composer_card(
     composer: &ActiveInlineComposer,
+    original_lines: &[String],
+    mono_font: &SharedString,
     colors: ThemeColor,
     weak: WeakEntity<PrReviewWorkspaceView>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let lo = composer.range.start_line().min(composer.range.end_line());
     let hi = composer.range.start_line().max(composer.range.end_line());
@@ -663,9 +701,44 @@ fn render_composer_card(
     } else {
         format!("L{lo}–L{hi}")
     };
-    let weak_sug = weak.clone();
     let weak_cancel = weak.clone();
     let weak_add = weak;
+    let suggestion_source = (!original_lines.is_empty()).then(|| original_lines.join("\n"));
+    let labels = CommentComposerLabels {
+        submit: tr("加入本次评审", "Add to review").into(),
+        cancel: tr("取消", "Cancel").into(),
+        ..Default::default()
+    };
+    let composer_el = render_comment_composer(
+        CommentComposerProps {
+            id_prefix: "pr-inline-composer",
+            input: &composer.input,
+            suggestion_source: suggestion_source.as_deref(),
+            original_lines,
+            mono_font,
+            colors,
+            labels: &labels,
+            submit_disabled: false,
+            min_height_px: 88.0,
+            input_debug_selector: None,
+            submit_debug_selector: Some("pr-composer-add"),
+            cancel_debug_selector: Some("pr-composer-cancel"),
+        },
+        &CommentComposerCallbacks {
+            on_submit: Some(Rc::new(move |_, cx| {
+                let _ = weak_add.update(cx, |v, cx| {
+                    v.commit_pending_comment(cx);
+                });
+            })),
+            on_cancel: Some(Rc::new(move |_, cx| {
+                let _ = weak_cancel.update(cx, |v, cx| {
+                    v.cancel_inline_comment(cx);
+                });
+            })),
+        },
+        window,
+        cx,
+    );
     div()
         .w_full()
         .my_1()
@@ -687,63 +760,12 @@ fn render_composer_card(
                 .gap_2()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(colors.foreground)
-                                .child(format!("{} · {range_lbl}", composer.range.path())),
-                        )
-                        .child(
-                            Button::new("pr-composer-insert-suggestion")
-                                .secondary()
-                                .xsmall()
-                                .label(tr("插入修改建议", "Insert suggestion"))
-                                .on_click(move |_, window, cx| {
-                                    let _ = weak_sug.update(cx, |v, cx| {
-                                        v.insert_suggestion_template(window, cx);
-                                    });
-                                }),
-                        ),
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(format!("{} · {range_lbl}", composer.range.path())),
                 )
-                .child(
-                    div().h(px(88.0)).child(
-                        Textarea::new(&composer.input)
-                            .aria_label(tr("新增行内评审意见", "New inline review comment")),
-                    ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_1p5()
-                        .child(
-                            Button::new("pr-composer-cancel")
-                                .ghost()
-                                .xsmall()
-                                .label(tr("取消", "Cancel"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_cancel.update(cx, |v, cx| {
-                                        v.cancel_inline_comment(cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("pr-composer-add")
-                                .primary()
-                                .xsmall()
-                                .label(tr("加入本次评审", "Add to review"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = weak_add.update(cx, |v, cx| {
-                                        v.commit_pending_comment(cx);
-                                    });
-                                }),
-                        ),
-                ),
+                .child(composer_el),
         )
         .into_any_element()
 }

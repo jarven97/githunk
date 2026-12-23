@@ -20,3 +20,15 @@ pub use pool::{
     background_history_worker_threads, diff_worker_threads, init_git_executor,
     interactive_worker_threads, repo_load_worker_threads,
 };
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+/// Optional callback invoked when a background blocking operation finishes and
+/// wants to wake its [`BoxFuture`] waiter on a specific executor/dispatcher
+/// thread (for example, GPUI's `TestDispatcher` under `#[gpui_kit::test]`).
+pub type AsyncDeliveryRunner =
+    Arc<dyn Fn(Box<dyn FnOnce() + Send + 'static>) + Send + Sync + 'static>;

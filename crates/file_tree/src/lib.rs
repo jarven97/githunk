@@ -1,4 +1,11 @@
-pub mod file_order;
+rust_i18n::i18n!("locales", fallback = "en");
+pub(crate) use rust_i18n::t;
+
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
+pub use githunk_util::order as file_order;
 pub mod generic_tree;
 pub mod language_icons;
 pub mod search;

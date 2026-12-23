@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use githunk_core::RepoOrigin;
 use serde::{Deserialize, Serialize};
 
-pub use gpui_diff::DiffSide;
+pub use githunk_diff::DiffSide;
 
 /// Line-range anchor within a diff file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

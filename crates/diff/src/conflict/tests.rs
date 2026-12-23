@@ -141,6 +141,7 @@ fn side_panes_scroll_vertically_and_keep_hunk_buttons_sticky_horizontally(
                         incoming_scroll: &self.incoming_scroll,
                         span_highlights: &[],
                         search_overlays: Vec::new(),
+                        result_search_overlay: None,
                         font_size: px(12.0),
                         ui_zoom: 1.0,
                         labels: &ConflictEditorLabels::default(),
@@ -323,6 +324,93 @@ fn line_syntax_highlights_uses_line_relative_offsets_on_subsequent_lines() {
 }
 
 #[test]
+fn pathless_row_lookup_before_render_never_poisons_conflict_syntax_highlighting() {
+    let working = "fn alpha() {\n<<<<<<< HEAD\n    let ours: usize = 1;\n||||||| base\n    let base_val: usize = 0;\n=======\n    let theirs: usize = 2;\n>>>>>>> feat\n}\n";
+    let model = ThreeWayConflictModel::parse(working, None);
+    let path = Path::new("src/highlight_test.rs");
+    let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+
+    // Simulate `sync_conflict_editor_state` calling pathless lookup helpers first.
+    assert!(conflict_row_index_for_hunk(&model, ConflictSide::Current, true, 0).is_some());
+    assert!(conflict_row_index_for_hunk(&model, ConflictSide::Incoming, true, 0).is_some());
+    assert!(conflict_row_index_for_line(&model, ConflictSide::Current, true, 2).is_some());
+    assert!(conflict_inline_row_index_for_hunk(&model, true, 0).is_some());
+    assert!(!conflict_side_line_numbers(&model, ConflictSide::Current, true).is_empty());
+
+    let (curr_hl, curr_ranges, _) = side_highlighter_for(Some(path), ConflictSide::Current, &model);
+    let (inc_hl, inc_ranges, _) = side_highlighter_for(Some(path), ConflictSide::Incoming, &model);
+    let (base_hl, base_ranges) = base_highlighter_for(Some(path), &model);
+
+    let curr_hl = curr_hl.expect("current highlighter must not be poisoned");
+    let inc_hl = inc_hl.expect("incoming highlighter must not be poisoned");
+    let base_hl = base_hl.expect("base highlighter must initialize");
+
+    let empty_hidden = HashSet::new();
+    let (curr_rows, _, _, _) = side_display_rows_for(
+        ConflictSide::Current,
+        true,
+        &model,
+        &curr_ranges,
+        &base_ranges,
+        &empty_hidden,
+    );
+    let (inc_rows, _, _, _) = side_display_rows_for(
+        ConflictSide::Incoming,
+        true,
+        &model,
+        &inc_ranges,
+        &base_ranges,
+        &empty_hidden,
+    );
+    let (inline_rows, _, _, _) = inline_display_rows_for(
+        true,
+        &model,
+        &curr_ranges,
+        &inc_ranges,
+        &base_ranges,
+        &empty_hidden,
+        &empty_hidden,
+    );
+
+    let has_hl = |text: &SharedString,
+                  byte_range: Option<&std::ops::Range<usize>>,
+                  hl: &gpui_kit::component::highlighter::SyntaxHighlighter| {
+        !line_syntax_highlights(text.as_str(), byte_range, Some(hl), &theme).is_empty()
+    };
+
+    assert!(curr_rows.iter().any(|r| matches!(
+        r,
+        SideDisplayRow::HunkLine { text, byte_range, .. }
+            if text.contains("ours") && has_hl(text, byte_range.as_ref(), &curr_hl)
+    )));
+    assert!(curr_rows.iter().any(|r| matches!(
+        r,
+        SideDisplayRow::BaseLine { text, byte_range, .. }
+            if text.contains("base_val") && has_hl(text, byte_range.as_ref(), &base_hl)
+    )));
+    assert!(inc_rows.iter().any(|r| matches!(
+        r,
+        SideDisplayRow::HunkLine { text, byte_range, .. }
+            if text.contains("theirs") && has_hl(text, byte_range.as_ref(), &inc_hl)
+    )));
+    assert!(inline_rows.iter().any(|r| matches!(
+        r,
+        InlineDisplayRow::CurrentLine { text, byte_range, .. }
+            if text.contains("ours") && has_hl(text, byte_range.as_ref(), &curr_hl)
+    )));
+    assert!(inline_rows.iter().any(|r| matches!(
+        r,
+        InlineDisplayRow::IncomingLine { text, byte_range, .. }
+            if text.contains("theirs") && has_hl(text, byte_range.as_ref(), &inc_hl)
+    )));
+    assert!(inline_rows.iter().any(|r| matches!(
+        r,
+        InlineDisplayRow::BaseLine { text, byte_range, .. }
+            if text.contains("base_val") && has_hl(text, byte_range.as_ref(), &base_hl)
+    )));
+}
+
+#[test]
 fn conflict_row_index_maps_lines_and_hunks_accurately() {
     let working = "line1\nline2\n<<<<<<< HEAD\nours1\n=======\ntheirs1\n>>>>>>> feat\nline4\n";
     let model = ThreeWayConflictModel::parse(working, None);
@@ -399,9 +487,18 @@ fn inline_display_rows_and_hunk_index_reflect_resolved_and_base_states() {
         "ctx\n<<<<<<< HEAD\nours\n||||||| base\nbase_line\n=======\ntheirs\n>>>>>>> feat\nend\n";
     let mut model = ThreeWayConflictModel::parse(working, None);
     let empty_ranges = HashMap::new();
+    let empty_base = HashMap::new();
+    let empty_hidden = HashSet::new();
 
-    let (rows_no_base, _, _, _) =
-        inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
+    let (rows_no_base, _, _, _) = inline_display_rows_for(
+        false,
+        &model,
+        &empty_ranges,
+        &empty_ranges,
+        &empty_base,
+        &empty_hidden,
+        &empty_hidden,
+    );
     assert_eq!(
         conflict_inline_row_index_for_hunk(&model, false, 0),
         Some(1)
@@ -417,8 +514,15 @@ fn inline_display_rows_and_hunk_index_reflect_resolved_and_base_states() {
             .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. }))
     );
 
-    let (rows_with_base, _, _, _) =
-        inline_display_rows_for(true, &model, &empty_ranges, &empty_ranges);
+    let (rows_with_base, _, _, _) = inline_display_rows_for(
+        true,
+        &model,
+        &empty_ranges,
+        &empty_ranges,
+        &empty_base,
+        &empty_hidden,
+        &empty_hidden,
+    );
     assert!(
         rows_with_base
             .iter()
@@ -426,8 +530,15 @@ fn inline_display_rows_and_hunk_index_reflect_resolved_and_base_states() {
     );
 
     model.set_choice(0, ConflictHunkChoice::Incoming);
-    let (resolved_rows, _, _, _) =
-        inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
+    let (resolved_rows, _, _, _) = inline_display_rows_for(
+        false,
+        &model,
+        &empty_ranges,
+        &empty_ranges,
+        &empty_base,
+        &empty_hidden,
+        &empty_hidden,
+    );
     assert_eq!(
         conflict_inline_row_index_for_hunk(&model, false, 0),
         Some(1)
@@ -478,6 +589,7 @@ fn initial_conflict_scrolls_to_first_hunk_and_result_active_line_reaches_right_e
                         incoming_scroll: &self.incoming_scroll,
                         span_highlights: &[],
                         search_overlays: Vec::new(),
+                        result_search_overlay: None,
                         font_size: px(12.0),
                         ui_zoom: 1.0,
                         labels: &ConflictEditorLabels::default(),

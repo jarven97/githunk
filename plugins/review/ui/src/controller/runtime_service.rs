@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use githunk_plugin_api::DiffLinePosition;
+use githunk_plugin_api::{DiffLinePosition, InspectorRuntimeService};
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffOverlayLayer, DiffPopoverMode, ReviewCategory, ReviewComment,
-    ReviewRecord, ReviewRuntimeService, ReviewSeverity, ReviewVerdict,
+    ActiveDiffPopover, DiffOverlayLayer, DiffPopoverMode, ReviewComment, ReviewRecord,
+    ReviewRuntimeService, ReviewVerdict,
 };
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
@@ -132,16 +132,6 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
             .update(cx, |ctrl, cx| ctrl.set_verdict(verdict, cx));
     }
 
-    fn set_pending_severity(&self, severity: ReviewSeverity, cx: &mut App) {
-        self.controller
-            .update(cx, |ctrl, cx| ctrl.set_pending_severity(severity, cx));
-    }
-
-    fn set_pending_category(&self, category: ReviewCategory, cx: &mut App) {
-        self.controller
-            .update(cx, |ctrl, cx| ctrl.set_pending_category(category, cx));
-    }
-
     fn delete_comment(&self, id: String, cx: &mut App) {
         self.controller
             .update(cx, |ctrl, cx| ctrl.delete_comment(id, cx));
@@ -194,5 +184,41 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
 
     fn active_popover(&self, cx: &App) -> Option<ActiveDiffPopover> {
         self.controller.read(cx).active_popover.clone()
+    }
+}
+
+impl InspectorRuntimeService for PluginReviewRuntimeService {
+    fn render_inspector_pane_parts(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(AnyElement, AnyElement)> {
+        ReviewRuntimeService::render_inspector_pane_parts(self, window, cx)
+    }
+
+    fn is_panel_collapsed(&self, cx: &App) -> bool {
+        ReviewRuntimeService::is_panel_collapsed(self, cx)
+    }
+
+    fn toggle_panel_collapsed(&self, cx: &mut App) {
+        ReviewRuntimeService::toggle_panel_collapsed(self, cx);
+    }
+
+    fn comment_input_entity(&self, cx: &App) -> Option<Entity<TextareaState>> {
+        ReviewRuntimeService::comment_input_entity(self, cx)
+    }
+
+    fn open_multi_repo_export_dialog(
+        &self,
+        workspace_id: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        ReviewRuntimeService::open_multi_repo_export_dialog(self, workspace_id, window, cx);
+    }
+
+    fn on_repo_history_loaded(&self, tab_id: u64, cx: &mut App) {
+        self.controller
+            .update(cx, |ctrl, cx| ctrl.on_repo_history_loaded(tab_id, cx));
     }
 }

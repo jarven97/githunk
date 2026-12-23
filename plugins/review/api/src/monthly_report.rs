@@ -1,21 +1,20 @@
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use chrono::NaiveDate;
-use githunk_plugin_api::ServiceKey;
-use githunk_plugin_review_ledger::ReviewRecord;
+use githunk_plugin_api::{ActivityReportHostCallbacks, ActivityReportProps};
+use githunk_plugin_review_ledger::{AsyncReviewStore, ReviewLedgerStore, ReviewRecord};
 use gpui_kit::{AnyElement, App, Window};
 
-pub const REPORT_COLUMN_COUNT: usize = 9;
-pub const DEFAULT_REPORT_COLUMN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
-    [200.0, 84.0, 116.0, 76.0, 76.0, 84.0, 92.0, 108.0, 88.0];
-pub const REPORT_COLUMN_MIN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
-    [120.0, 56.0, 76.0, 52.0, 52.0, 56.0, 60.0, 72.0, 60.0];
-pub const REPORT_COLUMN_MAX_WIDTHS: [f32; REPORT_COLUMN_COUNT] = [
-    480.0, 200.0, 240.0, 180.0, 180.0, 180.0, 180.0, 220.0, 180.0,
-];
+pub use githunk_plugin_api::{
+    ACTIVITY_REPORT_COLUMN_COUNT as REPORT_COLUMN_COUNT,
+    ACTIVITY_REPORT_COLUMN_MAX_WIDTHS as REPORT_COLUMN_MAX_WIDTHS,
+    ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS,
+    DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS as DEFAULT_REPORT_COLUMN_WIDTHS,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonthlyMemberRepoBreakdown {
@@ -54,10 +53,8 @@ pub struct MonthlyReportRow {
     pub reviewed_count: u32,
     pub approved_count: u32,
     pub approval_rate: Option<f32>,
-    pub blockers: u32,
-    pub majors: u32,
-    pub suggestions: u32,
-    pub notes: u32,
+    pub comment_count: u32,
+    pub unresolved_count: u32,
     pub reviews_given_count: u32,
     pub reviews_given_files: u64,
     pub reviews_given_lines: u64,
@@ -75,9 +72,8 @@ pub struct MonthlyReportSummary {
     pub total_insertions: u64,
     pub total_deletions: u64,
     pub total_reviews: u32,
-    pub total_blockers: u32,
-    pub total_majors: u32,
-    pub total_suggestions: u32,
+    pub total_comments: u32,
+    pub total_unresolved: u32,
     pub overall_approval_rate: Option<f32>,
 }
 
@@ -101,9 +97,23 @@ pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type ResolveReviewRepoNameFn = Rc<dyn Fn(&ReviewRecord, &App) -> String>;
+pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
+pub type LedgerStoreFn = Rc<dyn Fn(&App) -> Option<Arc<dyn ReviewLedgerStore>>>;
+pub type AsyncReviewStoreFn = Rc<dyn Fn(&App) -> Option<Rc<dyn AsyncReviewStore>>>;
 pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
 pub type AsyncFormatReviewMarkdownFn =
     Rc<dyn Fn(ReviewRecord, &App) -> Pin<Box<dyn Future<Output = (String, String, String)>>>>;
+
+#[derive(Clone)]
+pub struct ReviewReportHostCallbacks {
+    pub ledger_store: LedgerStoreFn,
+    pub async_review_store: Option<AsyncReviewStoreFn>,
+    pub resolve_review_repo_name: ResolveReviewRepoNameFn,
+    pub resolve_repo_id_for_path: ResolveRepoIdForPathFn,
+    pub format_review_markdown: FormatReviewMarkdownFn,
+    pub format_review_markdown_async: Option<AsyncFormatReviewMarkdownFn>,
+    pub on_open_review_target: OpenReviewTargetFn,
+}
 
 pub struct MonthlyReportProps<'a> {
     pub report: &'a MonthlyReport,
@@ -132,17 +142,10 @@ pub struct MonthlyReportCallbacks {
 pub trait ReviewMonthlyReportRenderer {
     fn render_report(
         &self,
-        props: MonthlyReportProps<'_>,
-        callbacks: MonthlyReportCallbacks,
+        props: ActivityReportProps<'_>,
+        activity_callbacks: ActivityReportHostCallbacks,
+        review_callbacks: ReviewReportHostCallbacks,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement;
-}
-
-/// Service registry key exposing [`ReviewMonthlyReportRenderer`] when the
-/// Code Review plugin is active.
-pub struct ReviewMonthlyReportRendererKey;
-
-impl ServiceKey for ReviewMonthlyReportRendererKey {
-    type Service = dyn ReviewMonthlyReportRenderer;
 }

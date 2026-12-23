@@ -101,10 +101,6 @@ fn split_panes_scroll_horizontally_linked_and_headers_stay_fixed(cx: &mut TestAp
     let header_before = cx
         .debug_bounds("file-header")
         .expect("file header rendered");
-    let thumb = cx
-        .debug_bounds("diff-hscroll-thumb")
-        .expect("single rounded horizontal scrollbar thumb rendered");
-    assert!(thumb.size.width > px(0.0));
 
     // Scroll from left pane -> advances shared linked scroll_x.
     cx.simulate_event(ScrollEvent {
@@ -613,64 +609,6 @@ fn reprojection_preserves_scroll_anchor_across_fold_mode_inline_and_collapse(
         let header_row = s.projected().file_header_rows[0].0;
         assert_eq!(s.list_state().logical_scroll_top().item_ix, header_row);
     });
-}
-
-#[gpui_kit::test]
-fn hover_popover_shows_on_token_and_dismisses_past_eol(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-    });
-    let patch = "\
-diff --git a/hover.rs b/hover.rs
---- a/hover.rs
-+++ b/hover.rs
-@@ -1,1 +1,1 @@
--let old = 1;
-+let my_symbol = 2;
-";
-    let state = cx.new(|cx| {
-        let mut s = NativeDiffState::from_patch(patch, cx);
-        s.set_hover_provider(
-            Rc::new(|_, pos| Some(format!("**token** at line {}", pos.position().line()))),
-            cx,
-        );
-        s
-    });
-    let (_, cx) = cx.add_window_view({
-        let state = state.clone();
-        move |_, _| FixedHost { state }
-    });
-    for _ in 0..3 {
-        draw(cx);
-    }
-
-    let src = find_source_in_row(cx, ("new", 0usize).into());
-    cx.simulate_mouse_move(
-        point(src.left() + px(28.0), src.center().y),
-        None,
-        Modifiers::default(),
-    );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(300));
-    draw(cx);
-    let popover = cx.update(|_, cx| state.read(cx).hover_popover().cloned());
-    assert!(
-        popover.is_some_and(|p| p.markdown.contains("**token** at line 1")),
-        "hover popover should appear over token"
-    );
-
-    // Move past end of line -> dismisses popover.
-    cx.simulate_mouse_move(
-        point(src.left() + px(350.0), src.center().y),
-        None,
-        Modifiers::default(),
-    );
-    draw(cx);
-    assert!(
-        cx.update(|_, cx| state.read(cx).hover_popover().is_none()),
-        "hover popover dismisses past EOL"
-    );
 }
 
 #[gpui_kit::test]

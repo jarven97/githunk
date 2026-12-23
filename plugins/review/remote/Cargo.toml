@@ -1,0 +1,21 @@
+[package]
+name = "githunk-plugin-review-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Remote RPC client and server adapters for the GitHunk review ledger plugin"
+
+[dependencies]
+githunk-backend.workspace = true
+githunk-plugin-remote-client.workspace = true
+githunk-plugin-remote-proto = { workspace = true, features = ["git-types"] }
+githunk-plugin-review-ledger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+
+[lints]
+workspace = true

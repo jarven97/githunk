@@ -1,5 +1,5 @@
 [package]
-name = "gpui-diff"
+name = "githunk-diff"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,11 +7,14 @@ license.workspace = true
 description = "Variable-height virtualized Diff component and headless diff document engine for GPUI Kit"
 
 [dependencies]
+githunk-util.workspace = true
 gpui-kit.workspace = true
 lru.workspace = true
-regex.workspace = true
+rust-i18n.workspace = true
 serde.workspace = true
+similar.workspace = true
 smallvec.workspace = true
+web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }

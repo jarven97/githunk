@@ -32,20 +32,20 @@ pub struct DiffToolbarLabels {
 impl Default for DiffToolbarLabels {
     fn default() -> Self {
         Self {
-            search: "Search".into(),
-            previous_change: "Previous change".into(),
-            next_change: "Next change".into(),
-            expand_context: "Expand context".into(),
-            collapse_context: "Collapse context".into(),
-            inline_words: "Word diff".into(),
-            inline_chars: "Character diff".into(),
-            inline_lines: "Line diff".into(),
-            mode_split: "Split view".into(),
-            mode_unified: "Unified view".into(),
-            copy_patch: "Copy patch".into(),
-            multi_file_on: "All files".into(),
-            multi_file_off: "Single file".into(),
-            close: "Close".into(),
+            search: crate::t!("toolbar.search").to_string().into(),
+            previous_change: crate::t!("toolbar.previous_change").to_string().into(),
+            next_change: crate::t!("toolbar.next_change").to_string().into(),
+            expand_context: crate::t!("toolbar.expand_context").to_string().into(),
+            collapse_context: crate::t!("toolbar.collapse_context").to_string().into(),
+            inline_words: crate::t!("toolbar.inline_word").to_string().into(),
+            inline_chars: crate::t!("toolbar.inline_char").to_string().into(),
+            inline_lines: crate::t!("toolbar.inline_lines").to_string().into(),
+            mode_split: crate::t!("toolbar.mode_split").to_string().into(),
+            mode_unified: crate::t!("toolbar.mode_unified").to_string().into(),
+            copy_patch: crate::t!("toolbar.copy_patch").to_string().into(),
+            multi_file_on: crate::t!("toolbar.multi_file_on").to_string().into(),
+            multi_file_off: crate::t!("toolbar.multi_file_off").to_string().into(),
+            close: crate::t!("toolbar.close").to_string().into(),
         }
     }
 }

@@ -1,0 +1,10 @@
+_version: 1
+palette.placeholder: "输入文件名搜索文件，或以 > 开头搜索命令、分支、工作树、仓库…"
+palette.empty: 没有匹配的结果
+palette.count: "%{count} 项结果"
+palette.connecting: 正在连接…
+palette.hints: "> 命令与分支 · 文件名 · ↑↓ · ↵ · Esc"
+palette.mode.commands: 命令
+palette.mode.files: 文件
+palette.group.recent: 最近使用
+palette.group.unavailable: 当前不可用

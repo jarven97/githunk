@@ -7,7 +7,6 @@ pub mod assets;
 pub mod host;
 pub mod i18n;
 pub mod keymap;
-pub mod review;
 pub mod settings;
 pub mod state;
 pub mod sync_registry;
@@ -38,7 +37,7 @@ static EXTRA_LANGUAGES_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::ne
 
 pub fn set_extra_languages_hook(hook: fn()) {
     let _ = EXTRA_LANGUAGES_HOOK.set(hook);
-    gpui_diff::set_extra_languages_hook(hook);
+    githunk_diff::set_extra_languages_hook(hook);
 }
 
 pub(crate) fn register_extra_languages() {

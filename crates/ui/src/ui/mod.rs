@@ -3,18 +3,11 @@ pub mod commit_box;
 pub mod commit_detail;
 pub mod commit_graph;
 pub mod commit_menu;
-pub mod conflict_editor;
-pub mod diff_search;
 pub mod diff_viewer;
-pub mod editor_intelligence;
 pub mod external_apps;
 pub mod file_preview;
 pub mod file_tree;
 pub mod hub;
-pub mod image_viewer;
-pub mod language;
-pub mod log_panel;
-pub mod native_diff;
 pub mod pane_stack;
 pub mod rebase_dialog;
 pub mod remote_dialog;
@@ -35,15 +28,18 @@ pub const MONO_FONT_FAMILY: &str = "Menlo";
 #[cfg(all(not(target_family = "wasm"), not(target_os = "macos")))]
 pub const MONO_FONT_FAMILY: &str = "Consolas";
 
-pub use gpui_diff::RedrawCallback;
+pub use githunk_diff::{
+    DiffDocumentFile, FOLD_LANE_WIDTH, LINE_NUMBER_PAD_X, MIN_LINE_NUMBER_DIGITS, RedrawCallback,
+    editor_gutter_style, line_number_column_width, unified_line_number_column_width,
+};
 
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteCatalog,
     CommandPaletteCloseCallback, CommandPaletteExecuteCallback, CommandPaletteExternalApp,
-    CommandPaletteQueryProvider, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteSubmodule, CommandPaletteSwitchModeCallback, CommandPaletteView,
-    CommandPaletteWorktree, PaletteQueryMode, PluginCommandItem, create_inline_command_palette,
-    open_command_palette,
+    CommandPaletteQueryProvider, CommandPaletteRecentRepository, CommandPaletteRepoSnapshot,
+    CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteSwitchModeCallback,
+    CommandPaletteView, CommandPaletteWorktree, PaletteQueryMode, PluginCommandItem,
+    create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
@@ -62,27 +58,10 @@ pub use commit_graph::{
     resize_column_widths_for, reveal_commit_lane,
 };
 pub use commit_menu::CommitMenuHost;
-pub use conflict_editor::{
-    ConflictActionCallback, ConflictHunkChoice, ConflictHunkChoiceCallback,
-    ConflictHunkSideCallback, ConflictLineClickCallback, ConflictLineContextMenuCallback,
-    ConflictPaneScroll, ConflictSegment, ConflictSide, ConflictWordSelectCallback,
-    ConflictWorkspaceCallbacks, ConflictWorkspaceProps, ThreeWayConflictModel,
-    clear_conflict_editor_caches, configure_conflict_result_scrollbar,
-    conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
-    conflict_side_line_numbers, render_conflict_workspace,
-};
-pub use diff_search::{
-    DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
-    SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
-};
 pub use diff_viewer::{
     BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
     DiffOverlayLayer, DiffViewerCallbacks, DiffViewerProps, FileHistoryViewLayer,
-    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
-};
-pub use editor_intelligence::{
-    CONFLICT_DIAGNOSTICS_DEBOUNCE, compute_diff_line_hover, configure_editor_intelligence,
-    sync_editor_diagnostics,
+    clear_blame_render_cache, clear_diff_viewer_caches, render_diff,
 };
 pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub use file_tree::{
@@ -96,24 +75,27 @@ pub use file_tree::{
     repo_file_expansion_ids, repo_items_all_expanded, selected_file_id_for_section,
     selected_item_id_for_section, selected_tree_item_id, set_global_file_icon_registry,
 };
+pub use githunk_diff::conflict as conflict_editor;
+pub use githunk_diff::detect_language;
+pub use githunk_diff::search as diff_search;
+pub use githunk_diff::{
+    ConflictActionCallback, ConflictHunkChoice, ConflictHunkChoiceCallback,
+    ConflictHunkSideCallback, ConflictLineClickCallback, ConflictLineContextMenuCallback,
+    ConflictPaneScroll, ConflictSegment, ConflictSide, ConflictWordSelectCallback,
+    ConflictWorkspaceCallbacks, ConflictWorkspaceProps, ThreeWayConflictModel,
+    clear_conflict_editor_caches, clear_image_viewer_cache, configure_conflict_result_scrollbar,
+    conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
+    conflict_side_line_numbers, render_conflict_workspace,
+};
+pub use githunk_diff::{
+    DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
+    EditorSearchBarCallbacks, EditorSearchBarProps, SideLinesCache, files_fingerprint_fast,
+    normalize_selection_term, render_diff_search_overlays, render_editor_search_overlay,
+};
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
     HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, PluginActionItem,
     render as render_hub,
-};
-pub use image_viewer::{
-    ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
-    image_view_key_for_side,
-};
-pub use language::detect_language;
-pub use log_panel::{
-    AppLogCache, AppLogFilter, ClearAppLogCallback, ClearRepoLogCallback, DraggedTerminalTab,
-    LogPanelCallbacks, LogPanelProps, LogWindowCallback, OpenDirCallback, ReflogActionCallback,
-    ReflogRecoveryAction, ReflogRefreshCallback, SelectAppLogFilterCallback,
-    SelectBottomTabCallback, TerminalDragAutoScrollCallback, TerminalDragIndicatorCallback,
-    TerminalDropCallback, TerminalDropIndicatorCallback, TerminalIndexCallback, TerminalTabItem,
-    ToggleExpandEntryCallback, ToggleLogFilterCallback, build_app_log_cache, build_repo_log_cache,
-    render as render_log_panel, render_list_body as render_log_panel_list_body,
 };
 pub use pane_stack::{
     AccordionPane, AccordionPaneStackState, collapsible_section_header, render_accordion_pane_stack,

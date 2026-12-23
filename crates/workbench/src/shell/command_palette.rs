@@ -30,7 +30,10 @@ impl AppShell {
                 } else {
                     window.close_dialog(cx);
                 }
-                if !inline_overlay && window.focused(cx).is_none() && !window.has_active_dialog(cx)
+                if !inline_overlay
+                    && window.focused(cx).is_none()
+                    && !window.has_active_dialog(cx)
+                    && !window.has_active_sheet(cx)
                 {
                     self.focus_handle.focus(window, cx);
                 }
@@ -97,7 +100,8 @@ impl AppShell {
                                 app.command_palette_view = None;
                                 if target_id.is_none()
                                     || (window.focused(cx).is_none()
-                                        && !window.has_active_dialog(cx))
+                                        && !window.has_active_dialog(cx)
+                                        && !window.has_active_sheet(cx))
                                 {
                                     app.focus_handle.focus(window, cx);
                                 }
@@ -215,6 +219,7 @@ impl AppShell {
             });
             ui::CommandPaletteRepoSnapshot {
                 tab_id: tab.id,
+                origin: tab.origin.clone(),
                 busy: tab.busy.is_some(),
                 current_branch,
                 branches,
@@ -277,15 +282,84 @@ impl AppShell {
             Vec::new()
         };
 
-        let terminal_session_count = if let Some(tab) = self.active_tab() {
-            let tab = tab.read(cx);
-            let key = (tab.id, tab.active_worktree.clone());
-            self.bottom_panel
-                .terminal_sessions
-                .get(&key)
-                .map_or(0, |group| group.instances.len())
+        let terminal_session_count = {
+            let (scope, _) = self.active_terminal_scope(cx);
+            self.plugins
+                .services()
+                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .map_or(0, |svc| svc.session_count(scope.as_ref()))
+        };
+
+        let to_palette_repo =
+            |entry: &githunk_core::workspace::RepositoryEntry| -> ui::CommandPaletteRecentRepository {
+                ui::CommandPaletteRecentRepository {
+                    origin: entry.origin.clone(),
+                    path: entry.path.clone(),
+                    display_name: entry.display_name.clone(),
+                    display_path: self.plugins.origin_display_path(&entry.origin),
+                    icon_path: self
+                        .plugins
+                        .origin_tab_icon(&entry.origin)
+                        .map(|(path, _)| path),
+                }
+            };
+        let recent_repositories: Vec<ui::CommandPaletteRecentRepository> = self
+            .tab_state
+            .workspaces
+            .repositories()
+            .iter()
+            .map(to_palette_repo)
+            .collect();
+        let recent_workspace_groups = if self.tab_state.workspaces.should_group() {
+            let mut buckets: Vec<(
+                &str,
+                String,
+                Vec<&str>,
+                Vec<ui::CommandPaletteRecentRepository>,
+            )> = self
+                .tab_state
+                .workspaces
+                .workspaces()
+                .iter()
+                .map(|ws| {
+                    let mut seen_ids = Vec::new();
+                    let mut repos = Vec::new();
+                    for id in &ws.repositories {
+                        if let Some(entry) = self.tab_state.workspaces.repo_entry(id)
+                            && !seen_ids.contains(&entry.id.as_str())
+                        {
+                            seen_ids.push(entry.id.as_str());
+                            repos.push(to_palette_repo(entry));
+                        }
+                    }
+                    (ws.id.as_str(), ws.name.clone(), seen_ids, repos)
+                })
+                .collect();
+            let mut ungrouped = Vec::new();
+            for entry in self.tab_state.workspaces.repositories() {
+                if let Some(ws) = self.tab_state.workspaces.workspace_for_repo_id(&entry.id) {
+                    if let Some((_, _, seen_ids, repos)) =
+                        buckets.iter_mut().find(|(id, _, _, _)| *id == ws.id)
+                        && !seen_ids.contains(&entry.id.as_str())
+                    {
+                        seen_ids.push(entry.id.as_str());
+                        repos.push(to_palette_repo(entry));
+                    }
+                } else {
+                    ungrouped.push(to_palette_repo(entry));
+                }
+            }
+            let mut out: Vec<(String, Vec<ui::CommandPaletteRecentRepository>)> = buckets
+                .into_iter()
+                .filter(|(_, _, _, repos)| !repos.is_empty())
+                .map(|(_, name, _, repos)| (name, repos))
+                .collect();
+            if !ungrouped.is_empty() {
+                out.push((crate::t!("workspace.ungrouped").to_string(), ungrouped));
+            }
+            out
         } else {
-            self.bottom_panel.fallback_terminal_sessions.instances.len()
+            Vec::new()
         };
 
         ui::CommandPaletteSnapshot {
@@ -321,26 +395,8 @@ impl AppShell {
             bottom_panel_tab: self.bottom_panel.bottom_panel_tab,
             terminal_session_count,
             diff_mode: self.file_tree_diff.diff_mode,
-            recent_repositories: self.tab_state.workspaces.repository_paths(),
-            recent_workspace_groups: if self.tab_state.workspaces.should_group() {
-                let all_repos = self.tab_state.workspaces.repository_paths();
-                let grouped = self.tab_state.workspaces.group_repositories(&all_repos);
-                let mut out: Vec<(String, Vec<PathBuf>)> = grouped
-                    .groups
-                    .into_iter()
-                    .filter(|g| !g.repositories.is_empty())
-                    .map(|g| (g.workspace.name, g.repositories))
-                    .collect();
-                if !grouped.ungrouped.is_empty() {
-                    out.push((
-                        crate::t!("workspace.ungrouped").to_string(),
-                        grouped.ungrouped,
-                    ));
-                }
-                out
-            } else {
-                Vec::new()
-            },
+            recent_repositories,
+            recent_workspace_groups,
             current_theme: self.settings_form.settings.theme,
             mru_keys: self.settings_form.settings.command_palette_mru.clone(),
             shortcuts: githunk_ui::keymap::ACTION_REGISTRY
@@ -354,16 +410,17 @@ impl AppShell {
     }
 
     pub fn close_active_terminal_or_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active_terminal = if let Some(tab) = self.active_tab() {
-            let tab = tab.read(cx);
-            let key = (tab.id, tab.active_worktree.clone());
-            self.bottom_panel
-                .terminal_sessions
-                .get(&key)
-                .map(|group| (group.instances.len(), group.active_index))
-        } else {
-            let group = &self.bottom_panel.fallback_terminal_sessions;
-            Some((group.instances.len(), group.active_index))
+        let active_terminal = {
+            let (scope, _) = self.active_terminal_scope(cx);
+            self.plugins
+                .services()
+                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .map(|svc| {
+                    (
+                        svc.session_count(scope.as_ref()),
+                        svc.active_index(scope.as_ref()),
+                    )
+                })
         };
 
         if let Some((count, active_index)) = active_terminal
@@ -504,10 +561,14 @@ impl AppShell {
                 }
             }
             CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
-            CommandPaletteAction::SwitchWorktree { path, .. }
-            | CommandPaletteAction::EnterSubmodule { path, .. }
-            | CommandPaletteAction::ReturnToParentRepo { path, .. } => {
-                self.open_repository(path, cx);
+            CommandPaletteAction::SwitchWorktree { tab_id, path }
+            | CommandPaletteAction::EnterSubmodule { tab_id, path }
+            | CommandPaletteAction::ReturnToParentRepo { tab_id, path } => {
+                let origin = self
+                    .repository_tab(tab_id, cx)
+                    .map(|tab| tab.read(cx).origin.clone())
+                    .unwrap_or_else(|| self.default_origin());
+                self.open_repository_for_origin(origin, path, true, cx);
             }
             CommandPaletteAction::CloseCurrentTab => {
                 if let Some(index) = self.tab_state.active_tab {
@@ -619,7 +680,14 @@ impl AppShell {
             }
             CommandPaletteAction::ShowCommitGraph => self.show_graph(cx),
             CommandPaletteAction::OpenWorkspaceFile(path) => self.open_repo_file(path, cx),
-            CommandPaletteAction::OpenRecentRepository(path) => self.open_repository(path, cx),
+            CommandPaletteAction::OpenRecentRepository { origin, path } => {
+                let effective_origin = if origin.is_local() {
+                    self.default_origin()
+                } else {
+                    origin
+                };
+                self.open_repository_for_origin(effective_origin, path, true, cx);
+            }
             CommandPaletteAction::SetTheme(theme) => self.set_theme(theme, cx),
         }
     }

@@ -7,6 +7,7 @@ fn large_file_fingerprints_include_identity_size_and_mode() {
             size,
             identity,
             mode,
+            locator: None,
         }
     }
 

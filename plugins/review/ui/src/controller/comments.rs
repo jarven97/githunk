@@ -3,12 +3,11 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{DiffAnchor, DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewCategory,
-    ReviewCodeSnippet, ReviewComment, ReviewSeverity, format_review_markdown_with_options,
-    format_single_comment_markdown_with_options, markdown_export_options_from_settings,
-    new_ledger_id, suggested_review_markdown_filename,
+    ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewComment,
+    format_review_markdown_with_options, format_single_comment_markdown_with_options,
+    markdown_export_options_from_settings, new_ledger_id, suggested_review_markdown_filename,
 };
-use gpui_kit::{App, Context, Focusable, Window};
+use gpui_kit::{Context, Focusable, Window};
 
 use super::{
     CommentSelection, ReviewController, build_review_record_async,
@@ -70,8 +69,6 @@ impl ReviewController {
     pub fn close_popover(&mut self, cx: &mut Context<Self>) {
         self.active_popover = None;
         self.pending = None;
-        self.pending_extra_snippets.clear();
-        self.appending_snippet_target = None;
         self.editing_comment_id = None;
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
@@ -93,11 +90,7 @@ impl ReviewController {
             if let Some(host) = self.diff_host.as_ref() {
                 host.set_code_cursor(pos.path(), pos.side(), pos.line(), cx);
             }
-            if let Some(comment_id) = self.first_comment_covering(&pos, cx) {
-                self.begin_edit_comment_at(comment_id, Some(pos), window, cx);
-            } else {
-                self.open_popover(pos, DiffPopoverMode::View, window, cx);
-            }
+            self.open_popover(pos, DiffPopoverMode::View, window, cx);
         } else if self
             .active_popover
             .as_ref()
@@ -107,34 +100,76 @@ impl ReviewController {
         }
     }
 
-    fn first_comment_covering(&self, pos: &DiffLinePosition, cx: &App) -> Option<String> {
-        let context = self.review_context(cx)?;
-        let draft = self.drafts.get(&context.key)?;
-        let target_side = match pos.side() {
-            DiffSide::Original => "original",
-            DiffSide::Modified => "modified",
+    pub fn apply_comment_suggestion(
+        &mut self,
+        comment_id: String,
+        replacement: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
         };
-        let line = pos.line() as u32;
-        let path = pos.path();
-        let exact = draft.comments.iter().find(|c| {
-            c.all_snippets().iter().any(|s| {
-                let side = match s.side.as_deref() {
-                    Some("original") => "original",
-                    _ => "modified",
-                };
-                s.path == path
-                    && side == target_side
-                    && s.start_line.is_some_and(|st| st.max(1) == line)
-            })
-        });
-        exact
+        let Some(comment) = self
+            .drafts
+            .get(&context.key)
+            .and_then(|d| d.comments.iter().find(|c| c.id == comment_id))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(host) = self.diff_host.clone() else {
+            return;
+        };
+        let Some(raw_start) = comment.start_line else {
+            return;
+        };
+        let start = raw_start.max(1) as usize;
+        let end = comment.end_line.unwrap_or(raw_start).max(raw_start) as usize;
+        let excerpt = comment
+            .code_excerpt
+            .clone()
+            .filter(|s| !s.is_empty())
             .or_else(|| {
-                draft
-                    .comments
-                    .iter()
-                    .find(|c| c.covers_line(path, target_side, line))
+                host.capture_active_diff_excerpt(
+                    &comment.path,
+                    comment.side.as_deref(),
+                    comment.start_line,
+                    comment.end_line,
+                    cx,
+                )
+            });
+        let expected_lines: Vec<String> = excerpt
+            .as_deref()
+            .map(|text| {
+                text.replace("\r\n", "\n")
+                    .split('\n')
+                    .map(str::to_owned)
+                    .collect()
             })
-            .map(|c| c.id.clone())
+            .unwrap_or_default();
+        match host.apply_working_tree_line_replacement(
+            &comment.path,
+            start,
+            end,
+            &expected_lines,
+            &replacement,
+            cx,
+        ) {
+            Ok(()) => {
+                if let Some(draft) = self.drafts.get_mut(&context.key)
+                    && let Some(item) = draft.comments.iter_mut().find(|c| c.id == comment_id)
+                {
+                    item.resolved = true;
+                    draft.updated_at = now_ts();
+                }
+                host.show_tab_notice(rust_i18n::t!("popover.suggestion_applied").into_owned(), cx);
+                self.notify_all(cx);
+            }
+            Err(err) => {
+                host.show_tab_notice(err, cx);
+            }
+        }
     }
 
     pub fn begin_comment_for_anchor(
@@ -192,7 +227,48 @@ impl ReviewController {
     }
 
     pub fn jump_to_comment(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_edit_comment_at(id, None, window, cx);
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let Some(existing) = self
+            .drafts
+            .get(&context.key)
+            .and_then(|draft| draft.comments.iter().find(|comment| comment.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let active_path = self
+            .diff_host
+            .as_ref()
+            .and_then(|host| host.active_code_file_path(cx));
+        let switched_file = active_path.as_deref() != Some(existing.path.as_str());
+        if switched_file && let Some(host) = self.diff_host.as_ref() {
+            host.select_diff_file(PathBuf::from(&existing.path), context.pair.is_some(), cx);
+        }
+        let side = match existing.side.as_deref() {
+            Some("original") => DiffSide::Original,
+            _ => DiffSide::Modified,
+        };
+        let start = existing.start_line.unwrap_or(1).max(1);
+        let end = existing.end_line.unwrap_or(start).max(start) as usize;
+        let anchor = DiffLinePosition::new(existing.path, side, end);
+        let popover = ActiveDiffPopover {
+            anchor: anchor.clone(),
+            mode: DiffPopoverMode::View,
+        };
+        self.pending = None;
+        self.editing_comment_id = None;
+        if switched_file {
+            self.pending_jump_popover = Some(popover);
+        } else {
+            self.active_popover = Some(popover);
+            if let Some(host) = self.diff_host.as_ref() {
+                host.scroll_and_focus_code_line(anchor.path(), anchor.side(), anchor.line(), cx);
+            }
+        }
+        self.sync_pending_popover(window, cx);
+        self.notify_all(cx);
     }
 
     pub fn begin_comment(
@@ -210,18 +286,15 @@ impl ReviewController {
                 Some("original") => DiffSide::Original,
                 _ => DiffSide::Modified,
             };
-            let anchor_line = start.max(1) as usize;
+            let end = selection.end_line.unwrap_or(start).max(start);
+            let anchor_line = end.max(1) as usize;
             ActiveDiffPopover {
                 anchor: DiffLinePosition::new(selection.path.clone(), side, anchor_line),
                 mode: DiffPopoverMode::Compose,
             }
         });
         self.pending = Some(selection);
-        self.pending_extra_snippets.clear();
-        self.appending_snippet_target = None;
         self.editing_comment_id = None;
-        self.pending_severity = ReviewSeverity::Suggestion;
-        self.pending_category = ReviewCategory::General;
         self.active_popover = popover.clone();
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
@@ -275,15 +348,14 @@ impl ReviewController {
             end_line: existing.end_line,
         });
         self.editing_comment_id = Some(existing.id);
-        self.pending_severity = existing.severity;
-        self.pending_category = existing.category;
         let side = match existing.side.as_deref() {
             Some("original") => DiffSide::Original,
             _ => DiffSide::Modified,
         };
-        let start = existing.start_line.unwrap_or(1).max(1) as usize;
+        let start = existing.start_line.unwrap_or(1).max(1);
+        let end = existing.end_line.unwrap_or(start).max(start).max(1) as usize;
         let anchor =
-            anchor_override.unwrap_or_else(|| DiffLinePosition::new(existing.path, side, start));
+            anchor_override.unwrap_or_else(|| DiffLinePosition::new(existing.path, side, end));
         let popover = ActiveDiffPopover {
             anchor,
             mode: DiffPopoverMode::Compose,
@@ -301,8 +373,6 @@ impl ReviewController {
 
     pub fn cancel_comment(&mut self, cx: &mut Context<Self>) {
         self.pending = None;
-        self.pending_extra_snippets.clear();
-        self.appending_snippet_target = None;
         self.editing_comment_id = None;
         self.active_popover = None;
         self.pending_clear_comment_input = false;
@@ -331,8 +401,6 @@ impl ReviewController {
         let Some(context) = self.review_context(cx) else {
             return;
         };
-        let severity = self.pending_severity;
-        let category = self.pending_category;
         let captured_excerpt = self.diff_host.as_ref().and_then(|host| {
             host.capture_active_diff_excerpt(
                 &pending.path,
@@ -346,8 +414,6 @@ impl ReviewController {
             let draft = self.ensure_draft(&context);
             if let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id) {
                 comment.body = body;
-                comment.severity = severity;
-                comment.category = category;
                 if comment
                     .code_excerpt
                     .as_deref()
@@ -374,9 +440,6 @@ impl ReviewController {
                 start_line: pending.start_line,
                 end_line: pending.end_line,
                 code_excerpt: captured_excerpt,
-                extra_snippets: std::mem::take(&mut self.pending_extra_snippets),
-                severity,
-                category,
                 body,
                 target_author,
                 resolved: false,
@@ -387,8 +450,6 @@ impl ReviewController {
             draft.updated_at = now_ts();
         }
         self.pending = None;
-        self.pending_extra_snippets.clear();
-        self.appending_snippet_target = None;
         self.active_popover = None;
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
@@ -399,172 +460,6 @@ impl ReviewController {
         if let Some(input) = self.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.notify_all(cx);
-    }
-
-    pub fn start_append_snippet(&mut self, cx: &mut Context<Self>) {
-        if let Some(edit_id) = self.editing_comment_id.clone() {
-            self.appending_snippet_target = Some(edit_id);
-        } else if self.pending.is_some() {
-            self.appending_snippet_target = Some("__new__".to_owned());
-        } else {
-            return;
-        }
-        self.active_popover = None;
-        self.notify_all(cx);
-    }
-
-    pub fn append_snippet_for_anchor(
-        &mut self,
-        anchor: &DiffAnchor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(context) = self.review_context(cx) else {
-            return;
-        };
-        let raw_side = anchor.side;
-        let raw_start = anchor.start_line.max(1) as usize;
-        let raw_end = anchor.end_line.max(1) as usize;
-        let (side, start, end) = match self.diff_host.as_ref() {
-            Some(host) => {
-                host.normalize_diff_range(&anchor.file_path, raw_side, raw_start, raw_end, cx)
-            }
-            None => (raw_side, raw_start.min(raw_end), raw_start.max(raw_end)),
-        };
-        let side_str = match side {
-            DiffSide::Original => "original",
-            DiffSide::Modified => "modified",
-        };
-        let path = anchor.file_path.clone();
-        let start_u32 = start as u32;
-        let end_u32 = end as u32;
-        let excerpt = self.diff_host.as_ref().and_then(|host| {
-            host.capture_active_diff_excerpt(
-                &path,
-                Some(side_str),
-                Some(start_u32),
-                Some(end_u32),
-                cx,
-            )
-        });
-        let snippet = ReviewCodeSnippet {
-            path: path.clone(),
-            side: Some(side_str.to_owned()),
-            start_line: Some(start_u32),
-            end_line: Some(end_u32),
-            code_excerpt: excerpt,
-        };
-
-        let target = self.appending_snippet_target.take().or_else(|| {
-            self.editing_comment_id.clone().or_else(|| {
-                self.drafts
-                    .get(&context.key)
-                    .and_then(|d| d.comments.last())
-                    .map(|c| c.id.clone())
-            })
-        });
-
-        match target.as_deref() {
-            Some("__new__") => {
-                let already_present = self.pending.as_ref().is_some_and(|p| {
-                    p.path == snippet.path
-                        && p.side == snippet.side
-                        && p.start_line == snippet.start_line
-                        && p.end_line == snippet.end_line
-                }) || self.pending_extra_snippets.iter().any(|s| {
-                    s.path == snippet.path
-                        && s.side == snippet.side
-                        && s.start_line == snippet.start_line
-                        && s.end_line == snippet.end_line
-                });
-                if !already_present {
-                    self.pending_extra_snippets.push(snippet);
-                }
-                let anchor_pos = DiffLinePosition::new(path, side, start.max(1));
-                self.active_popover = Some(ActiveDiffPopover {
-                    anchor: anchor_pos,
-                    mode: DiffPopoverMode::Compose,
-                });
-                self.notify_all(cx);
-            }
-            Some(comment_id) => {
-                let cid = comment_id.to_owned();
-                if let Some(draft) = self.drafts.get_mut(&context.key)
-                    && let Some(comment) = draft.comments.iter_mut().find(|c| c.id == cid)
-                {
-                    let already_present = comment.all_snippets().iter().any(|s| {
-                        s.path == snippet.path
-                            && s.side == snippet.side
-                            && s.start_line == snippet.start_line
-                            && s.end_line == snippet.end_line
-                    });
-                    if !already_present {
-                        comment.extra_snippets.push(snippet);
-                        draft.updated_at = now_ts();
-                    }
-                }
-                let anchor_pos = DiffLinePosition::new(path, side, start.max(1));
-                self.begin_edit_comment_at(cid, Some(anchor_pos), window, cx);
-            }
-            None => {}
-        }
-    }
-
-    pub fn remove_snippet(&mut self, extra_index: usize, cx: &mut Context<Self>) {
-        if let Some(edit_id) = self.editing_comment_id.clone() {
-            if let Some(context) = self.review_context(cx)
-                && let Some(draft) = self.drafts.get_mut(&context.key)
-                && let Some(comment) = draft.comments.iter_mut().find(|c| c.id == edit_id)
-                && extra_index < comment.extra_snippets.len()
-            {
-                comment.extra_snippets.remove(extra_index);
-                draft.updated_at = now_ts();
-            }
-        } else if extra_index < self.pending_extra_snippets.len() {
-            self.pending_extra_snippets.remove(extra_index);
-        }
-        self.notify_all(cx);
-    }
-
-    pub fn jump_to_snippet(
-        &mut self,
-        path: String,
-        side: DiffSide,
-        start_line: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(context) = self.review_context(cx) else {
-            return;
-        };
-        let active_path = self
-            .diff_host
-            .as_ref()
-            .and_then(|host| host.active_code_file_path(cx));
-        let switched_file = active_path.as_deref() != Some(path.as_str());
-        if switched_file && let Some(host) = self.diff_host.as_ref() {
-            host.select_diff_file(PathBuf::from(&path), context.pair.is_some(), cx);
-        }
-        let anchor = DiffLinePosition::new(path, side, start_line.max(1));
-        let popover = ActiveDiffPopover {
-            anchor,
-            mode: DiffPopoverMode::Compose,
-        };
-        if switched_file {
-            self.pending_jump_popover = Some(popover);
-        } else {
-            self.active_popover = Some(popover.clone());
-            if let Some(host) = self.diff_host.as_ref() {
-                host.scroll_and_focus_code_line(
-                    popover.anchor.path(),
-                    popover.anchor.side(),
-                    popover.anchor.line(),
-                    cx,
-                );
-            }
-        }
-        self.sync_pending_popover(window, cx);
         self.notify_all(cx);
     }
 

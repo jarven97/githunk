@@ -233,3 +233,84 @@ fn interval_merge_handles_utf8_and_overlapping_layers() {
             .any(|l| l.word_diff && l.syntax_idx == Some(0))
     );
 }
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn inline_pair_diff_distinguishes_words_characters_and_multiple_edits() {
+    // Two edits on one line: unchanged middle `" * "` must not be highlighted.
+    let (w_old, w_new) = compute_inline_pair_diff(
+        "let total = price * count;",
+        "let total = cost * quantity;",
+        DiffInlineUnit::Word,
+    );
+    assert_eq!(w_old.as_slice(), &[12..17, 20..25]);
+    assert_eq!(w_new.as_slice(), &[12..16, 19..27]);
+    let (c_old, c_new) = compute_inline_pair_diff(
+        "let total = price * count;",
+        "let total = cost * quantity;",
+        DiffInlineUnit::Character,
+    );
+    assert!(!c_old.is_empty() && !c_new.is_empty());
+    assert_ne!(c_old.as_slice(), w_old.as_slice());
+
+    // Partial identifier edit: Word covers full identifier, Character covers only changed chars.
+    let (w_old, w_new) = compute_inline_pair_diff(
+        "let label = foo_bar;",
+        "let label = foo_baz;",
+        DiffInlineUnit::Word,
+    );
+    assert_eq!(w_old.as_slice(), &[12..19]);
+    assert_eq!(w_new.as_slice(), &[12..19]);
+    let (c_old, c_new) = compute_inline_pair_diff(
+        "let label = foo_bar;",
+        "let label = foo_baz;",
+        DiffInlineUnit::Character,
+    );
+    assert_eq!(c_old.as_slice(), &[18..19]);
+    assert_eq!(c_new.as_slice(), &[18..19]);
+
+    // Single-character deletion.
+    let (w_old, w_new) = compute_inline_pair_diff(
+        "let word = colour;",
+        "let word = color;",
+        DiffInlineUnit::Word,
+    );
+    assert_eq!(w_old.as_slice(), &[11..17]);
+    assert_eq!(w_new.as_slice(), &[11..16]);
+    let (c_old, c_new) = compute_inline_pair_diff(
+        "let word = colour;",
+        "let word = color;",
+        DiffInlineUnit::Character,
+    );
+    assert_eq!(c_old.as_slice(), &[15..16]);
+    assert!(c_new.is_empty());
+
+    // Adjacent changed words separated only by whitespace merge into one run.
+    let (w_old, w_new) = compute_inline_pair_diff("a b c", "a x y c", DiffInlineUnit::Word);
+    assert_eq!(w_new.as_slice(), &[2..5]);
+    assert!(w_old.is_empty() || w_old.as_slice() == [2..3]);
+
+    // Low-similarity lines skip noisy highlights.
+    let (low_old, low_new) = compute_inline_pair_diff("alpha", "zzzzzzzzz", DiffInlineUnit::Word);
+    assert!(low_old.is_empty() && low_new.is_empty());
+
+    // Overlong lines skip inline diff computation.
+    let long_a = format!("prefix {} suffix", "a".repeat(MAX_INLINE_DIFF_LINE_BYTES));
+    let long_b = format!("prefix {} suffix", "b".repeat(MAX_INLINE_DIFF_LINE_BYTES));
+    let (lo, ln) = compute_inline_pair_diff(&long_a, &long_b, DiffInlineUnit::Character);
+    assert!(lo.is_empty() && ln.is_empty());
+
+    // UTF-8 / CJK boundaries stay valid and highlight changed text.
+    let zh_old = "按词对比功能正常";
+    let zh_new = "按字符对比功能正常";
+    let (zo, zn) = compute_inline_pair_diff(zh_old, zh_new, DiffInlineUnit::Character);
+    assert!(!zo.is_empty() && !zn.is_empty());
+    for r in &zo {
+        assert!(zh_old.is_char_boundary(r.start) && zh_old.is_char_boundary(r.end));
+    }
+    for r in &zn {
+        assert!(zh_new.is_char_boundary(r.start) && zh_new.is_char_boundary(r.end));
+    }
+    assert_eq!(&zh_old[zo[0].clone()], "词");
+    assert_eq!(&zh_new[zn[0].clone()], "字符");
+}

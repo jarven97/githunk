@@ -1,14 +1,10 @@
 pub mod async_api;
-pub mod demo;
-#[cfg(not(target_family = "wasm"))]
-pub mod local_stores;
 pub mod snapshot_builder;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use async_api::*;
-pub use demo::{DemoAsyncGitService, DemoRepoBackend};
 pub use githunk_core::workspace;
 use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,

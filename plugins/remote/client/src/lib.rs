@@ -12,17 +12,16 @@ pub mod ws_native;
 pub mod wasm;
 
 pub use async_adapter::{
-    DemoAsyncGitService, RpcAsyncActivityBackend, build_commit_history, build_file_diff,
-    build_remote_snapshot, build_repo_badge_status, parse_oid_hex_str,
+    AsyncRpcCaller, RpcAsyncActivityBackend, build_commit_history, build_file_diff,
+    build_remote_snapshot, build_repo_badge_status, decode_rpc_json, encode_rpc_json,
+    parse_oid_hex_str, unexpected_rpc_response,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use async_adapter::{
-    RemoteAsyncActivityBackend, RemoteAsyncGitService, RemoteAsyncReviewStore,
-};
+pub use async_adapter::{NativeRpcCaller, RemoteAsyncActivityBackend, RemoteAsyncGitService};
 #[cfg(target_family = "wasm")]
 pub use async_adapter::{
     WebSocketAsyncActivityBackend, WebSocketAsyncGitService, WebSocketAsyncPersistenceStore,
-    WebSocketAsyncReviewStore, WebSocketAsyncTerminalExecutor,
+    WebSocketAsyncTerminalExecutor, WebSocketRpcCaller,
 };
 pub use client::{RemoteActivityBackend, RemoteClient, RemoteRepoBackend, RpcTransport};
 pub use githunk_plugin_remote_proto as proto;

@@ -1,11 +1,12 @@
 pub mod cache;
 pub mod charts;
-pub mod export;
 pub mod heatmap;
 pub mod model;
 pub mod plugin;
+mod runtime;
 pub mod scanner;
 pub mod sidebar;
+pub mod summary_cache;
 pub mod types;
 pub mod view;
 
@@ -23,16 +24,15 @@ pub fn set_locale(locale: &str) {
 pub use model::{
     ActivityDateBasis, ActivityDimension, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
-    AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, build_activity_summary_snapshot,
-    parse_alias_emails, validate_alias_groups,
+    AuthorIdentityResolver, build_activity_summary_snapshot, parse_alias_emails,
+    validate_alias_groups,
 };
 pub use sidebar::render_navigation_rail;
 pub use types::{
     ActivityExtraCardRendererFn, ActivityHost, ActivityLabels, ActivityLaunchTarget,
     ActivityPreferences, ActivityRepoSnapshotInput, ActivitySummaryFn, AsyncActivityBackend,
-    AsyncFormatReviewMarkdownFn, AsyncReviewStoreFn, BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS,
-    EnabledNavDimensionsFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
-    REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
+    BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS, EnabledNavDimensionsFn, REPORT_COLUMN_COUNT,
+    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, RenderActivityReportFn, format_bytes_human,
 };
 pub use view::ActivityView;
 
@@ -61,22 +61,16 @@ mod tests {
     use githunk_core::{
         ActivityCommitRecord, CommitLineStats, RawActivityAuthor, RepoActivityHeaderScan,
     };
-    use githunk_plugin_review_api::{
-        ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewSource,
-        ReviewTarget, ReviewVerdict,
-    };
 
     use super::cache::{
         ActivityMemoryCache, clear_line_stats_cache, line_stats_cache_summary,
         load_line_stats_cache, repo_cache_file_path, save_line_stats_cache,
     };
-    use super::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
     use super::model::{
         ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityMetric, ActivityTimeRange,
         ActivityWeekStart, AuthorAliasGroupConfig, AuthorIdentityResolver, HeatmapCellKind,
-        HeatmapLevel, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-        build_activity_summary_snapshot, build_monthly_report, compute_streaks, parse_alias_emails,
-        quantize_heatmap_level, validate_alias_groups,
+        HeatmapLevel, RepoActivityInput, aggregate_activity, build_activity_summary_snapshot,
+        compute_streaks, parse_alias_emails, quantize_heatmap_level, validate_alias_groups,
     };
 
     struct TempDir(PathBuf);
@@ -262,198 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn builds_monthly_report_with_commits_and_reviews_and_exports_markdown_and_csv() {
-        let _locale_guard = lock_locale_for_test();
-        super::set_locale("zh-CN");
-        let groups = vec![AuthorAliasGroupConfig {
-            id: "alice".to_owned(),
-            display_name: "Alice".to_owned(),
-            emails: vec!["alice@work.com".to_owned(), "alice@old.com".to_owned()],
-        }];
-        let resolver = AuthorIdentityResolver::new(&groups, &HashSet::new());
-
-        let scan = RepoActivityHeaderScan {
-            common_dir: PathBuf::from("/repos/app/.git"),
-            refs_fingerprint: 42,
-            tip_oids: Vec::new(),
-            authors: vec![
-                RawActivityAuthor {
-                    name: Arc::from("Alice W"),
-                    email: Arc::from("alice@work.com"),
-                },
-                RawActivityAuthor {
-                    name: Arc::from("Alice Old"),
-                    email: Arc::from("alice@old.com"),
-                },
-            ],
-            commits: vec![
-                ActivityCommitRecord {
-                    oid: oid(10),
-                    author_ix: 0,
-                    authored_ts: ts_at(2026, 12, 12, 11),
-                    committed_ts: ts_at(2026, 12, 12, 11),
-                    is_merge: false,
-                },
-                ActivityCommitRecord {
-                    oid: oid(11),
-                    author_ix: 1,
-                    authored_ts: ts_at(2026, 12, 13, 16),
-                    committed_ts: ts_at(2026, 12, 13, 16),
-                    is_merge: false,
-                },
-                ActivityCommitRecord {
-                    oid: oid(12),
-                    author_ix: 0,
-                    authored_ts: ts_at(2026, 12, 13, 17),
-                    committed_ts: ts_at(2026, 12, 13, 17),
-                    is_merge: true, // excluded by default
-                },
-            ],
-        };
-        let stats = HashMap::from([
-            (
-                oid(10),
-                CommitLineStats {
-                    insertions: 450,
-                    deletions: 120, // 570 > 500 -> large commit
-                    files_changed: 4,
-                },
-            ),
-            (
-                oid(11),
-                CommitLineStats {
-                    insertions: 30,
-                    deletions: 10,
-                    files_changed: 1,
-                },
-            ),
-        ]);
-        let input = RepoActivityInput {
-            common_dir: Path::new("/repos/app/.git"),
-            work_dir: Path::new("/repos/app"),
-            display_name: "app",
-            scan: &scan,
-            line_stats: &stats,
-        };
-
-        let review = ReviewRecord {
-            id: "rev-1".to_owned(),
-            source: ReviewSource::Local,
-            repo_id: "repo-app".to_owned(),
-            submodule_path: None,
-            target: ReviewTarget::CommitRange {
-                base_oid: "1111111".to_owned(),
-                target_oid: "2222222".to_owned(),
-                branch_name: Some("feat-a".to_owned()),
-            },
-            reviewer: ReviewAuthorRef {
-                name: "Bob".to_owned(),
-                email: "bob@work.com".to_owned(),
-            },
-            reviewees: vec![ReviewAuthorRef {
-                name: "Alice Old".to_owned(),
-                email: "alice@old.com".to_owned(),
-            }],
-            verdict: ReviewVerdict::ChangesRequested,
-            summary: "fix bug".to_owned(),
-            comments: vec![ReviewComment {
-                id: "c1".to_owned(),
-                path: "src/lib.rs".to_owned(),
-                side: Some("modified".to_owned()),
-                start_line: Some(12),
-                end_line: Some(18),
-                code_excerpt: None,
-                extra_snippets: Vec::new(),
-                severity: ReviewSeverity::Blocker,
-                category: ReviewCategory::Bug,
-                body: "Missing check, \"quoted\" line".to_owned(),
-                target_author: None,
-                resolved: false,
-                created_at: ts_at(2026, 12, 13, 10),
-            }],
-            total_files: 3,
-            covered_commits: 2,
-            covered_insertions: 480,
-            covered_deletions: 130,
-            created_at: ts_at(2026, 12, 13, 10),
-            updated_at: ts_at(2026, 12, 13, 10),
-        };
-
-        let report = build_monthly_report(
-            &[input],
-            &[review],
-            &resolver,
-            &MonthlyReportFilter {
-                start_date: NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
-                end_date: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
-                include_merges: false,
-                date_basis: ActivityDateBasis::AuthorDate,
-                large_commit_threshold: 500,
-                selected_repos: None,
-                selected_repo_ids: None,
-            },
-        );
-
-        assert_eq!(report.summary.member_count, 2); // Alice (merged) + Bob (reviewer-only)
-        assert_eq!(report.summary.total_commits, 2);
-        assert_eq!(report.summary.total_reviews, 1);
-        assert_eq!(report.summary.total_blockers, 1);
-
-        let alice = report
-            .rows
-            .iter()
-            .find(|r| r.canonical_id == "alias:alice")
-            .unwrap();
-        assert_eq!(alice.commit_count, 2);
-        assert_eq!(alice.insertions, 480);
-        assert_eq!(alice.deletions, 130);
-        assert_eq!(alice.active_days, 2);
-        assert_eq!(alice.large_commit_count, 1);
-        assert_eq!(alice.reviewed_count, 1);
-        assert_eq!(alice.blockers, 1);
-        assert_eq!(alice.approval_rate, Some(0.0));
-
-        let bob = report
-            .rows
-            .iter()
-            .find(|r| r.canonical_id == "email:bob@work.com")
-            .unwrap();
-        assert_eq!(bob.commit_count, 0);
-        assert_eq!(bob.reviews_given_count, 1);
-        assert_eq!(bob.reviews_given_lines, 610);
-
-        let md = format_monthly_report_markdown(&report, "全部仓库", |_| "app".to_owned());
-        assert!(md.contains("# 产出与 Code Review 报表（2026-12-12 ~ 2026-12-31）"));
-        assert!(md.contains("| Alice | 2 | +480 / -130 | 2 | 1 | 1 | 0% | 1 / 0 / 0 | 0 |"));
-        assert!(md.contains("## 阻断 / 一般问题摘录"));
-        assert!(md.contains("`src/lib.rs L12–L18`"));
-
-        let csv = format_monthly_report_csv_bytes(&report);
-        assert!(csv.starts_with(b"\xEF\xBB\xBF"));
-        let csv_text = String::from_utf8(csv[3..].to_vec()).unwrap();
-        assert!(csv_text.contains("alice@old.com; alice@work.com"));
-        assert!(
-            csv_text
-                .contains("Alice,alice@old.com; alice@work.com,2,480,130,5,2,1,1,0.0,1,0,0,0,0")
-        );
-        let mut quoted_report = report.clone();
-        quoted_report.rows[0].display_name = "Alice, \"Admin\"\nLine".to_owned();
-        let quoted_csv =
-            String::from_utf8(format_monthly_report_csv_bytes(&quoted_report)[3..].to_vec())
-                .unwrap();
-        assert!(quoted_csv.contains("\"Alice, \"\"Admin\"\"\nLine\""));
-
-        let mut formula_report = report.clone();
-        formula_report.rows[0].display_name = "=CMD|'/C calc'!A0".to_owned();
-        formula_report.rows[0].emails = vec![" @SUM(A1),\"x\"".to_owned(), "+123".to_owned()];
-        let formula_csv =
-            String::from_utf8(format_monthly_report_csv_bytes(&formula_report)[3..].to_vec())
-                .unwrap();
-        assert!(formula_csv.contains("'=CMD|'/C calc'!A0"));
-        assert!(formula_csv.contains("\"' @SUM(A1),\"\"x\"\"; +123\""));
-    }
-
-    #[test]
     fn activity_summary_snapshot_returns_zero_when_configured_self_has_no_commits() {
         let resolver = AuthorIdentityResolver::new(&[], &HashSet::from(["me@work.com".to_owned()]));
         let scan = RepoActivityHeaderScan {
@@ -565,25 +367,10 @@ mod tests {
             super::ActivityLabels::localized().tab_title.as_ref(),
             "活跃度"
         );
-        let sample_report = super::MonthlyReport {
-            start_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            end_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(),
-            days_in_range: 31,
-            rows: Vec::new(),
-            summary: super::MonthlyReportSummary::default(),
-        };
-        let md_zh = super::export::format_monthly_report_markdown(&sample_report, "All", |_| {
-            "repo".to_owned()
-        });
-        assert!(md_zh.contains("产出与 Code Review 报表"));
         super::set_locale("en");
         assert_eq!(
             super::ActivityLabels::localized().tab_title.as_ref(),
             "Activity"
         );
-        let md_en = super::export::format_monthly_report_markdown(&sample_report, "All", |_| {
-            "repo".to_owned()
-        });
-        assert!(md_en.contains("Output & Code Review Report"));
     }
 }

@@ -279,7 +279,7 @@ fn open_multi_repo_export_dialog_window(
             for (idx, candidate) in records_rc.iter().enumerate() {
                 let record = &candidate.record;
                 let checked = selected_set.contains(&idx);
-                let counts = record.issue_counts();
+                let counts = record.comment_counts();
                 let target_text = match &record.target {
                     ReviewTarget::Commit { oid } => oid.chars().take(7).collect::<String>(),
                     ReviewTarget::CommitRange {
@@ -307,10 +307,8 @@ fn open_multi_repo_export_dialog_window(
                     .unwrap_or_default();
                 let summary_counts = rust_i18n::t!(
                     "runtime.multi_export_item_counts",
-                    blockers = counts.blockers,
-                    majors = counts.majors,
-                    suggestions = counts.suggestions,
-                    notes = counts.notes
+                    total = counts.total,
+                    unresolved = counts.unresolved
                 )
                 .into_owned();
                 let label = format!(

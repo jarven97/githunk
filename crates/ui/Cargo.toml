@@ -8,18 +8,18 @@ description = "Shared cross-platform GitHunk UI components, state, themes, and i
 
 [dependencies]
 anyhow.workspace = true
-githunk-activity.workspace = true
+githunk-command-palette.workspace = true
 githunk-file-tree.workspace = true
 githunk-core.workspace = true
-githunk-logger.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
-gpui-diff.workspace = true
+githunk-util.workspace = true
+githunk-commit-graph.workspace = true
+githunk-diff.workspace = true
 gpui-kit.workspace = true
 chrono.workspace = true
 image.workspace = true
 log.workspace = true
-lsp-types.workspace = true
 lru.workspace = true
 regex.workspace = true
 rust-i18n.workspace = true

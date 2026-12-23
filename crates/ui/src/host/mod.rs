@@ -7,10 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::ui::native_diff::NativeDiffState as DiffState;
 use githunk_core::{CommitInfo, SearchOptions, SubmoduleConflictResolution, VisibilityTarget};
+use githunk_diff::{DiffMode, NativeDiffState as DiffState};
 use githunk_file_tree::FileTreeView;
-use gpui_diff::DiffMode;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, Pixels, Window};
 
@@ -516,14 +515,7 @@ impl Default for WindowChromeOptions {
 }
 
 /// Controls how the command palette is mounted inside the host window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CommandPalettePresentation {
-    /// Open as a window-level dialog via `window.open_dialog` (default).
-    #[default]
-    WindowDialog,
-    /// Mount as an inline overlay inside `AppShell`'s own element tree.
-    InlineOverlay,
-}
+pub use githunk_command_palette::PalettePresentation as CommandPalettePresentation;
 
 /// Optional platform integration callbacks injected by `apps/desktop`, `apps/web`,
 /// or embedded hosts into the shared `AppShell` (tray/dock recent lists, native menu

@@ -114,8 +114,9 @@ impl AppShell {
             ui::clear_diff_viewer_caches();
             ui::clear_conflict_editor_caches();
             ui::clear_image_viewer_cache();
+            self.file_tree_diff.custom_diff_view.clear();
+            self.file_tree_diff.custom_preview_view.clear();
         }
-        self.bottom_panel.terminal_visibility_dirty = true;
     }
 
     /// Returns the active cooperative cancellation token for `tab_id`.
@@ -257,13 +258,12 @@ impl AppShell {
             }
         }
         if !self.is_activity_visible()
-            && self.activity_view.is_some()
             && self
-                .activity_view_last_active_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= ACTIVITY_VIEW_IDLE_TTL)
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .is_some_and(|svc| svc.evict_if_idle(now, ACTIVITY_VIEW_IDLE_TTL))
         {
-            self.activity_view = None;
-            self.activity_view_last_active_at = None;
             parked += 1;
         }
         parked
@@ -300,8 +300,13 @@ impl AppShell {
         let was_active = self.tab_state.active_tab == Some(index);
         let closed = self.tab_state.tabs.remove(index);
         if closed.id == AppTabId::Activity {
-            self.activity_view = None;
-            self.activity_view_last_active_at = None;
+            if let Some(svc) = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            {
+                svc.clear_view();
+            }
         } else if closed.id == AppTabId::Settings {
             self.reset_settings_view_state();
         }
@@ -362,10 +367,13 @@ impl AppShell {
                 .collect::<HashSet<_>>();
             self.git_lfs_checked_repos
                 .retain(|path| open_worktrees.contains(path));
-            self.bottom_panel
-                .terminal_sessions
-                .retain(|(id, _), _| open_tab_ids.contains(id));
-            self.bottom_panel.terminal_visibility_dirty = true;
+            if let Some(svc) = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            {
+                svc.retain_open_tabs(&open_tab_ids);
+            }
             self.graph_ui
                 .commit_graph_view
                 .update(cx, |view, cx| view.clear_if_tab(tab_id, cx));
@@ -407,6 +415,8 @@ impl AppShell {
                 ui::clear_diff_viewer_caches();
                 ui::clear_conflict_editor_caches();
                 ui::clear_image_viewer_cache();
+                self.file_tree_diff.custom_diff_view.clear();
+                self.file_tree_diff.custom_preview_view.clear();
             }
             log::debug!("Closed repository tab {tab_id}");
         }

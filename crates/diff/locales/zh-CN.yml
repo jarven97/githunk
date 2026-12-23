@@ -1,0 +1,62 @@
+diff:
+  viewed: 已审阅
+  expand_up: "向上展开 %{count} 行"
+  expand_down: "向下展开 %{count} 行"
+  expand_all: "展开全部（%{count} 行）"
+  binary_file: 二进制文件，不显示差异
+  large_file: 文件过大，不显示差异
+  not_present: 此版本不存在
+  image_deleted: 图片已删除
+  visual: 预览
+  fold_block: 折叠代码块
+  unfold_block: 展开代码块
+
+toolbar:
+  search: 在差异中搜索
+  previous_change: 上一处变更
+  next_change: 下一处变更
+  expand_context: 展开上下文
+  collapse_context: 收起上下文
+  inline_word: 按词对比
+  inline_char: 按字符对比
+  inline_lines: 整行对比
+  mode_split: 并排
+  mode_unified: 统一
+  copy_patch: 复制补丁
+  multi_file_on: 显示全部变更文件
+  multi_file_off: 切换单文件视图
+  close: 关闭差异视图
+
+search:
+  no_results: 无结果
+  match_case: 区分大小写
+  whole_word: 全字匹配
+  regex: 使用正则表达式
+  previous: 上一个匹配项（Shift+Enter）
+  next: 下一个匹配项（Enter）
+  close: 关闭（Esc）
+  placeholder: 查找…
+
+image:
+  zoom_out: 缩小
+  reset_zoom: 重置缩放与位置
+  zoom_in: 放大
+
+conflict:
+  pane_current: 当前更改 (Ours)
+  pane_incoming: 传入更改 (Theirs)
+  pane_result: 合并结果（可编辑）
+  accept_current: 采用当前
+  accept_incoming: 采用传入
+  accepted_current: 已采用当前 ✓
+  accepted_incoming: 已采用传入 ✓
+  both_current_first: 保留双方 (C→I)
+  both_incoming_first: 保留双方 (I→C)
+  base_ancestor: 共同祖先 (Base)
+  base_empty: （Base 中为空）
+  empty_side: （空）
+  undo: 撤销
+  edit_inline: 手动编辑
+  manual_edited: 已手动编辑
+  back_to_hunks: 返回冲突块
+  sync_from_choices: 恢复为勾选结果

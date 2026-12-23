@@ -7,8 +7,9 @@ license.workspace = true
 description = "Pure UI file tree and list component with natural sorting, search, and language icons for GPUI Kit"
 
 [dependencies]
+githunk-util.workspace = true
 gpui-kit.workspace = true
-regex.workspace = true
+rust-i18n.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

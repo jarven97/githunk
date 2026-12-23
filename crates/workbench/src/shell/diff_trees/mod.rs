@@ -7,10 +7,12 @@ mod code_cursor;
 mod code_search;
 mod conflict_and_preview;
 mod helpers;
+mod media_input;
 mod multi_file;
 mod repo_ops;
 
 pub use helpers::*;
+pub use media_input::*;
 pub use multi_file::MultiFileDiffScope;
 
 /// Replaces a `TreeState`'s items while preserving its vertical/horizontal

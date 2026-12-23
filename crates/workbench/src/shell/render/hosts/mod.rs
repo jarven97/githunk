@@ -529,7 +529,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn open_author_activity(&self, email: String, name: String, window: &mut Window, cx: &mut App) {
-        let target = githunk_activity::ActivityLaunchTarget::Author { email, name };
+        let target = githunk_plugin_api::ActivityLaunchTarget::Author { email, name };
         self.app
             .update(cx, |app, cx| {
                 app.open_activity(Some(target), window, cx);

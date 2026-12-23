@@ -1,13 +1,10 @@
 use std::rc::Rc;
 
 use githunk_plugin_api::DiffLinePosition;
-use githunk_plugin_review_api::{
-    DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext, review_severity_color,
-    review_severity_rank,
-};
+use githunk_plugin_review_api::{DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, div};
+use gpui_kit::{AnyElement, App, Window, div};
 
 use super::popover::{render_review_compose_popover_body, render_review_view_popover_body};
 
@@ -18,7 +15,8 @@ pub fn render_review_inline_card(
     comments: &[ReviewAnnotationData],
     mode: DiffPopoverMode,
     overlay_ctx: &Rc<ReviewOverlayContext>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let accent = if mode == DiffPopoverMode::Compose {
@@ -29,16 +27,12 @@ pub fn render_review_inline_card(
                 if c.resolved {
                     colors.muted_foreground
                 } else {
-                    review_severity_color(c.severity, colors)
+                    colors.primary
                 }
             })
             .unwrap_or(colors.primary)
-    } else if let Some(highest) = comments
-        .iter()
-        .filter(|c| !c.resolved)
-        .max_by_key(|c| review_severity_rank(c.severity))
-    {
-        review_severity_color(highest.severity, colors)
+    } else if comments.iter().any(|c| !c.resolved) {
+        colors.primary
     } else {
         colors.muted_foreground
     };
@@ -46,9 +40,9 @@ pub fn render_review_inline_card(
     let body = if mode == DiffPopoverMode::Compose
         && let Some(composer) = overlay_ctx.composer.as_ref()
     {
-        render_review_compose_popover_body(pos, composer, overlay_ctx, colors, cx)
+        render_review_compose_popover_body(pos, composer, overlay_ctx, colors, window, cx)
     } else {
-        render_review_view_popover_body(pos, comments, overlay_ctx, colors, cx)
+        render_review_view_popover_body(pos, comments, overlay_ctx, colors, window, cx)
     };
 
     div()

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 githunk-logger.workspace = true
 githunk-plugin-core.workspace = true
+githunk-util.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

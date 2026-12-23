@@ -1,3 +1,7 @@
+mod caret;
+pub(crate) use caret::ConflictCaretState;
+mod selection;
+pub(crate) use selection::{ConflictSelectionPane, ConflictSelectionState};
 mod rows;
 pub use rows::*;
 mod workspace;
@@ -8,6 +12,8 @@ mod code_line;
 use code_line::*;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ux_tests;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
@@ -80,28 +86,28 @@ pub struct ConflictEditorLabels {
 impl Default for ConflictEditorLabels {
     fn default() -> Self {
         Self {
-            pane_current: SharedString::from("Current"),
-            pane_incoming: SharedString::from("Incoming"),
-            pane_result: SharedString::from("Result"),
-            accept_current: SharedString::from("Accept Current"),
-            accept_incoming: SharedString::from("Accept Incoming"),
-            accepted_current: SharedString::from("Accepted Current"),
-            accepted_incoming: SharedString::from("Accepted Incoming"),
-            both_current_first: SharedString::from("Both (Current first)"),
-            both_incoming_first: SharedString::from("Both (Incoming first)"),
-            base_ancestor: SharedString::from("Base (common ancestor)"),
-            base_empty: SharedString::from("(empty base)"),
-            empty_side: SharedString::from("(empty)"),
-            undo: SharedString::from("Undo"),
-            edit_inline: SharedString::from("Edit"),
-            manual_edited: SharedString::from("Edited manually"),
-            back_to_hunks: SharedString::from("Back to hunks"),
-            sync_from_choices: SharedString::from("Reset from choices"),
+            pane_current: crate::t!("conflict.pane_current").to_string().into(),
+            pane_incoming: crate::t!("conflict.pane_incoming").to_string().into(),
+            pane_result: crate::t!("conflict.pane_result").to_string().into(),
+            accept_current: crate::t!("conflict.accept_current").to_string().into(),
+            accept_incoming: crate::t!("conflict.accept_incoming").to_string().into(),
+            accepted_current: crate::t!("conflict.accepted_current").to_string().into(),
+            accepted_incoming: crate::t!("conflict.accepted_incoming").to_string().into(),
+            both_current_first: crate::t!("conflict.both_current_first").to_string().into(),
+            both_incoming_first: crate::t!("conflict.both_incoming_first").to_string().into(),
+            base_ancestor: crate::t!("conflict.base_ancestor").to_string().into(),
+            base_empty: crate::t!("conflict.base_empty").to_string().into(),
+            empty_side: crate::t!("conflict.empty_side").to_string().into(),
+            undo: crate::t!("conflict.undo").to_string().into(),
+            edit_inline: crate::t!("conflict.edit_inline").to_string().into(),
+            manual_edited: crate::t!("conflict.manual_edited").to_string().into(),
+            back_to_hunks: crate::t!("conflict.back_to_hunks").to_string().into(),
+            sync_from_choices: crate::t!("conflict.sync_from_choices").to_string().into(),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConflictSide {
     Current,
     Incoming,
@@ -768,6 +774,11 @@ pub fn changed_relative_to_base(base_lines: &[String], side_lines: &[String]) ->
 pub struct ConflictPaneScroll {
     pub vertical: UniformListScrollHandle,
     pub horizontal: ScrollHandle,
+    pub(crate) ongoing_scroll: Rc<std::cell::RefCell<gpui_kit::OngoingScroll>>,
+    pub(crate) caret: Rc<std::cell::RefCell<ConflictCaretState>>,
+    pub(crate) selection: Rc<std::cell::RefCell<ConflictSelectionState>>,
+    pub(crate) folded_lines: Rc<std::cell::RefCell<HashSet<(ConflictSide, usize)>>>,
+    pub(crate) gutter_hovered: Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for ConflictPaneScroll {
@@ -781,7 +792,20 @@ impl ConflictPaneScroll {
         Self {
             vertical: UniformListScrollHandle::new(),
             horizontal: ScrollHandle::new(),
+            ongoing_scroll: Rc::new(std::cell::RefCell::new(gpui_kit::OngoingScroll::default())),
+            caret: Rc::new(std::cell::RefCell::new(ConflictCaretState::default())),
+            selection: Rc::new(std::cell::RefCell::new(ConflictSelectionState::default())),
+            folded_lines: Rc::new(std::cell::RefCell::new(HashSet::new())),
+            gutter_hovered: Rc::new(std::cell::Cell::new(false)),
         }
+    }
+
+    pub fn selected_text(&self) -> String {
+        self.selection.borrow().selected_text()
+    }
+
+    pub fn selection_contains_line(&self, side: ConflictSide, line_no: usize) -> bool {
+        self.selection.borrow().contains_line(side, line_no)
     }
 }
 
@@ -820,6 +844,7 @@ pub struct ConflictWorkspaceProps<'a> {
     pub incoming_scroll: &'a ConflictPaneScroll,
     pub span_highlights: &'a [DiffSpanHighlight],
     pub search_overlays: Vec<AnyElement>,
+    pub result_search_overlay: Option<AnyElement>,
     pub font_size: Pixels,
     pub ui_zoom: f32,
     pub labels: &'a ConflictEditorLabels,

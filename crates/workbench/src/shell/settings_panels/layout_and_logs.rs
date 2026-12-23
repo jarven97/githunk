@@ -209,7 +209,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+            .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
         {
             svc.toggle_panel_collapsed(cx);
         }
@@ -252,6 +252,10 @@ impl AppShell {
             .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO);
         self.file_tree_diff.diff_full_context = defaults.diff_full_context;
         self.file_tree_diff.diff_inline_mode = defaults.diff_inline_mode;
+        let inline_unit = defaults.diff_inline_mode.to_inline_unit();
+        self.for_each_cached_diff_state(|s| {
+            s.update(cx, |s, cx| s.set_inline_unit(inline_unit, cx));
+        });
         self.file_tree_diff.diff_markdown_preview = defaults.diff_markdown_preview;
         self.file_tree_diff.expanded_tree_items = ui::change_expansion_ids(&[]);
         self.file_tree_diff.tree_expansion_generation += 1;
@@ -362,10 +366,15 @@ impl AppShell {
             log::warn!("Failed to clear disk logs: {error}");
         }
         self.bottom_panel.log_panel_expanded_entry = None;
-        self.bottom_panel.log_panel_last_revision = 0;
-        self.bottom_panel.log_panel_cache = None;
-        self.bottom_panel.app_log_last_revision = 0;
-        self.bottom_panel.app_log_cache = None;
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        {
+            svc.reset_revisions(true, true);
+            svc.clear_repo_log_cache();
+            svc.clear_app_log_cache();
+        }
         self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
@@ -400,21 +409,11 @@ impl AppShell {
     }
 
     pub fn running_terminal_commands(&self, cx: &App) -> Vec<String> {
-        let mut commands = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for instance in &group.instances {
-                for cmd in instance.view.read(cx).running_child_commands() {
-                    if !commands.contains(&cmd) {
-                        commands.push(cmd);
-                    }
-                }
-            }
-        };
-        for group in self.bottom_panel.terminal_sessions.values() {
-            collect(group);
-        }
-        collect(&self.bottom_panel.fallback_terminal_sessions);
-        commands
+        self.plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .map(|svc| svc.running_commands_all(cx))
+            .unwrap_or_default()
     }
 
     pub fn is_active_log_panel_open(&self) -> bool {
@@ -434,68 +433,73 @@ impl AppShell {
     }
 
     pub fn running_terminal_commands_for_active_scope(&self, cx: &App) -> Vec<String> {
-        let mut commands = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for instance in &group.instances {
-                for cmd in instance.view.read(cx).running_child_commands() {
-                    if !commands.contains(&cmd) {
-                        commands.push(cmd);
-                    }
-                }
-            }
-        };
-        if self.active_tab().is_some() {
-            for group in self.bottom_panel.terminal_sessions.values() {
-                collect(group);
-            }
-        } else {
-            collect(&self.bottom_panel.fallback_terminal_sessions);
-        }
-        commands
+        let has_repo = self.active_tab().is_some();
+        self.plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .map(|svc| svc.running_commands_for_scope(has_repo, cx))
+            .unwrap_or_default()
     }
 
     pub fn close_all_terminal_sessions(&mut self) {
-        self.bottom_panel.terminal_sessions.clear();
-        self.bottom_panel
-            .fallback_terminal_sessions
-            .instances
-            .clear();
-        self.bottom_panel.fallback_terminal_sessions.active_index = 0;
-        self.bottom_panel.last_visible_terminal_id = None;
-        self.bottom_panel.terminal_visibility_dirty = false;
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+        {
+            svc.clear_all_repo_sessions();
+            svc.clear_fallback_sessions();
+        }
     }
 
     pub(crate) fn release_hidden_log_caches(&mut self) {
-        self.bottom_panel.log_panel_cache = None;
-        self.bottom_panel.repo_log_loading = false;
-        self.bottom_panel.repo_log_loading_key = None;
-        self.bottom_panel.app_log_cache = None;
-        self.bottom_panel.app_log_loading = false;
-        self.bottom_panel.app_log_loading_key = None;
-        githunk_logger::oplog::release_disk_cache();
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        {
+            svc.release_hidden_caches();
+        } else {
+            githunk_logger::oplog::release_disk_cache();
+        }
     }
 
     pub fn force_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+        {
+            if self.active_tab().is_some() {
+                svc.clear_all_repo_sessions();
+            } else {
+                svc.clear_fallback_sessions();
+            }
+        }
         if self.active_tab().is_some() {
-            self.bottom_panel.terminal_sessions.clear();
             self.bottom_panel.log_panel_open = false;
             self.bottom_panel.log_panel_minimized = false;
             self.bottom_panel.log_panel_expanded_entry = None;
-            self.bottom_panel.log_panel_last_revision = 0;
+            if let Some(svc) = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            {
+                svc.reset_revisions(true, false);
+            }
             self.workspace_dock
                 .set_bottom_state(false, false, window, cx);
         } else {
-            self.bottom_panel
-                .fallback_terminal_sessions
-                .instances
-                .clear();
-            self.bottom_panel.fallback_terminal_sessions.active_index = 0;
             self.bottom_panel.non_repo_log_panel_open = false;
             self.bottom_panel.non_repo_log_panel_minimized = false;
         }
-        self.bottom_panel.last_visible_terminal_id = None;
-        self.bottom_panel.terminal_visibility_dirty = true;
-        self.bottom_panel.app_log_last_revision = 0;
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        {
+            svc.reset_revisions(false, true);
+        }
         self.release_hidden_log_caches();
         self.sync_terminal_visibility(cx);
         cx.notify();
@@ -604,35 +608,23 @@ impl AppShell {
             }
             return;
         }
-        let mut shell_pids = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for instance in &group.instances {
-                let view = instance.view.read(cx);
-                if let Some(pid) = view.shell_pid()
-                    && !shell_pids.contains(&pid)
-                {
-                    shell_pids.push(pid);
-                }
-            }
+        let has_repo = self.active_tab().is_some();
+        let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+        else {
+            self.force_close_log_panel(window, cx);
+            return;
         };
-        if self.active_tab().is_some() {
-            for group in self.bottom_panel.terminal_sessions.values() {
-                collect(group);
-            }
-        } else {
-            collect(&self.bottom_panel.fallback_terminal_sessions);
-        }
+        let shell_pids = svc.shell_pids_for_scope(has_repo, cx);
 
         if shell_pids.is_empty() {
             self.force_close_log_panel(window, cx);
             return;
         }
 
-        let pid_inspector = self
-            .plugins
-            .services()
-            .get::<githunk_terminal::TerminalBackendKey>()
-            .map(|factory| factory.pid_inspector());
+        let pid_inspector = svc.pid_inspector();
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
@@ -716,8 +708,10 @@ impl AppShell {
         }
         match self.bottom_panel.bottom_panel_tab {
             BottomPanelTab::Terminal => {
-                let terminal = self.active_terminal_view(cx);
-                window.focus(&terminal.read(cx).focus_handle(cx), cx);
+                let (scope, dir) = self.active_terminal_scope(cx);
+                if let Some(svc) = self.terminal_runtime(cx) {
+                    svc.focus_active(scope, dir, window, cx);
+                }
             }
             BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
             BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
@@ -735,56 +729,24 @@ impl AppShell {
         {
             return;
         }
+        let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        else {
+            return;
+        };
         let directories = self.active_tab_log_directories(cx);
-        let current_revision = githunk_logger::oplog::revision();
         let errors_only = self.bottom_panel.log_panel_errors_only;
-        let cache_hit = self.bottom_panel.log_panel_cache.as_ref().is_some_and(|c| {
-            c.revision == current_revision
-                && c.errors_only == errors_only
-                && c.directories == directories
-        });
-        if cache_hit {
-            self.bottom_panel.repo_log_loading = false;
-            self.bottom_panel.repo_log_loading_key = None;
-            return;
-        }
-        let key = (current_revision, directories, errors_only);
-        if self.bottom_panel.repo_log_loading
-            && self.bottom_panel.repo_log_loading_key.as_ref() == Some(&key)
-        {
-            return;
-        }
-        self.bottom_panel.repo_log_loading = true;
-        self.bottom_panel.repo_log_loading_key = Some(key.clone());
-        cx.spawn(async move |app, cx| {
-            let dirs_for_bg = key.1.clone();
-            let rev = key.0;
-            let errs = key.2;
-            let built = cx
-                .background_executor()
-                .spawn(async move { ui::build_repo_log_cache(rev, dirs_for_bg, errs) })
-                .await;
-            app.update(cx, |app, cx| {
-                let matches_current_target = app.bottom_panel.log_panel_errors_only == key.2
-                    && app.active_tab_log_directories(cx) == key.1;
-                let not_older_than_cached =
-                    app.bottom_panel.log_panel_cache.as_ref().is_none_or(|c| {
-                        c.revision <= key.0 || c.errors_only != key.2 || c.directories != key.1
-                    });
-                if matches_current_target && not_older_than_cached {
-                    app.bottom_panel.log_panel_cache = Some(built);
-                }
-                if app.bottom_panel.repo_log_loading_key.as_ref() == Some(&key) {
-                    app.bottom_panel.repo_log_loading = false;
-                    app.bottom_panel.repo_log_loading_key = None;
-                }
-                if matches_current_target && not_older_than_cached {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let app_weak = cx.weak_entity();
+        svc.ensure_repo_log_loaded(
+            directories,
+            errors_only,
+            std::rc::Rc::new(move |cx| {
+                let _ = app_weak.update(cx, |_, cx| cx.notify());
+            }),
+            cx,
+        );
     }
 
     pub fn ensure_app_log_loaded(&mut self, cx: &mut Context<Self>) {
@@ -797,52 +759,22 @@ impl AppShell {
         if !self.is_active_log_panel_open() || self.is_active_log_panel_minimized() || !is_app_log {
             return;
         }
-        let current_revision = githunk_logger::app_log::revision();
+        let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+        else {
+            return;
+        };
         let filter = self.bottom_panel.app_log_filter;
-        let cache_hit = self
-            .bottom_panel
-            .app_log_cache
-            .as_ref()
-            .is_some_and(|c| c.revision == current_revision && c.filter == filter);
-        if cache_hit {
-            self.bottom_panel.app_log_loading = false;
-            self.bottom_panel.app_log_loading_key = None;
-            return;
-        }
-        let key = (current_revision, filter);
-        if self.bottom_panel.app_log_loading
-            && self.bottom_panel.app_log_loading_key.as_ref() == Some(&key)
-        {
-            return;
-        }
-        self.bottom_panel.app_log_loading = true;
-        self.bottom_panel.app_log_loading_key = Some(key);
-        cx.spawn(async move |app, cx| {
-            let built = cx
-                .background_executor()
-                .spawn(async move { ui::build_app_log_cache(current_revision, filter) })
-                .await;
-            app.update(cx, |app, cx| {
-                let matches_current_filter = app.bottom_panel.app_log_filter == key.1;
-                let not_older_than_cached = app
-                    .bottom_panel
-                    .app_log_cache
-                    .as_ref()
-                    .is_none_or(|c| c.revision <= key.0 || c.filter != key.1);
-                if matches_current_filter && not_older_than_cached {
-                    app.bottom_panel.app_log_cache = Some(built);
-                }
-                if app.bottom_panel.app_log_loading_key.as_ref() == Some(&key) {
-                    app.bottom_panel.app_log_loading = false;
-                    app.bottom_panel.app_log_loading_key = None;
-                }
-                if matches_current_filter && not_older_than_cached {
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let app_weak = cx.weak_entity();
+        svc.ensure_app_log_loaded(
+            filter,
+            std::rc::Rc::new(move |cx| {
+                let _ = app_weak.update(cx, |_, cx| cx.notify());
+            }),
+            cx,
+        );
     }
 
     pub fn set_log_panel_minimized(
@@ -866,8 +798,10 @@ impl AppShell {
         } else {
             match self.bottom_panel.bottom_panel_tab {
                 BottomPanelTab::Terminal => {
-                    let terminal = self.active_terminal_view(cx);
-                    window.focus(&terminal.read(cx).focus_handle(cx), cx);
+                    let (scope, dir) = self.active_terminal_scope(cx);
+                    if let Some(svc) = self.terminal_runtime(cx) {
+                        svc.focus_active(scope, dir, window, cx);
+                    }
                 }
                 BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
                 BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),

@@ -2,28 +2,28 @@ mod detail;
 pub mod export;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use detail::render_member_inline_detail;
 use export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+use githunk_plugin_api::{ActivityReportHostCallbacks, ActivityReportProps};
 use githunk_plugin_review_api::{
-    MonthlyColumnWidthsChangedFn, MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportRow,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
-    ReviewMonthlyReportRenderer, SelectMonthlyMemberFn,
+    MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportRow, REPORT_COLUMN_COUNT,
+    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, ReviewMonthlyReportRenderer,
+    ReviewReportHostCallbacks,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::table::{
-    Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
-};
+use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use view::MonthlyReportView;
 
 pub(super) fn oid_hex(oid: &[u8; 20]) -> String {
     let mut hex = String::with_capacity(40);
@@ -38,8 +38,8 @@ pub(super) fn format_commits_count(count: u64) -> String {
     rust_i18n::t!("report.commits_count", count = count).into_owned()
 }
 
-pub(super) fn format_review_counts(b: u32, m: u32, s: u32) -> String {
-    format!("{b} / {m} / {s}")
+pub(super) fn format_review_counts(comments: u32, unresolved: u32) -> String {
+    format!("{comments} / {unresolved}")
 }
 
 pub(super) fn format_files_covered(total: u32, ins: u64, del: u64) -> String {
@@ -150,10 +150,10 @@ impl MonthlyReportTableDelegate {
                     .approval_rate
                     .unwrap_or(-1.0)
                     .total_cmp(&right.approval_rate.unwrap_or(-1.0)),
-                MonthlySortColumn::Issues => {
-                    (left.blockers * 100 + left.majors * 10 + left.suggestions)
-                        .cmp(&(right.blockers * 100 + right.majors * 10 + right.suggestions))
-                }
+                MonthlySortColumn::Issues => left
+                    .unresolved_count
+                    .cmp(&right.unresolved_count)
+                    .then_with(|| left.comment_count.cmp(&right.comment_count)),
                 MonthlySortColumn::ReviewsGiven => {
                     left.reviews_given_count.cmp(&right.reviews_given_count)
                 }
@@ -359,7 +359,7 @@ impl TableDelegate for MonthlyReportTableDelegate {
                         .approval_rate
                         .map(|rate| format!("{rate:.0}%"))
                         .unwrap_or_else(|| rust_i18n::t!("report.kpi_none").into_owned()),
-                    7 => format_review_counts(row.blockers, row.majors, row.suggestions),
+                    7 => format_review_counts(row.comment_count, row.unresolved_count),
                     _ => row.reviews_given_count.to_string(),
                 };
                 div()
@@ -393,199 +393,192 @@ impl TableDelegate for MonthlyReportTableDelegate {
     }
 }
 
-struct CachedReportTable {
-    table: Entity<TableState<MonthlyReportTableDelegate>>,
-    _subscription: Subscription,
-    on_select_member: Rc<RefCell<SelectMonthlyMemberFn>>,
-    on_column_widths_changed: Rc<RefCell<MonthlyColumnWidthsChangedFn>>,
-    last_rows: Vec<MonthlyReportRow>,
-    last_widths: [f32; REPORT_COLUMN_COUNT],
-    last_selected_member: Option<String>,
-    last_locale: String,
-}
+type ReportRuntimeHandle = (
+    std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+    githunk_plugin_api::PluginSettingsScope,
+    Entity<crate::controller::ReviewController>,
+);
 
 #[derive(Default)]
 pub(crate) struct PluginMonthlyReportRenderer {
-    table_cache: RefCell<Option<CachedReportTable>>,
+    view: RefCell<Option<Entity<MonthlyReportView>>>,
+    runtime: RefCell<Option<ReportRuntimeHandle>>,
 }
 
 impl PluginMonthlyReportRenderer {
-    pub(crate) fn reset(&self) {
-        self.table_cache.borrow_mut().take();
+    pub(crate) fn configure(
+        &self,
+        store: std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+        settings: githunk_plugin_api::PluginSettingsScope,
+        controller: Entity<crate::controller::ReviewController>,
+    ) {
+        *self.runtime.borrow_mut() = Some((store, settings, controller));
     }
 
-    fn ensure_table(
+    pub(crate) fn reset(&self) {
+        self.view.borrow_mut().take();
+        self.runtime.borrow_mut().take();
+    }
+}
+
+impl githunk_plugin_api::ActivityReportRendererService for PluginMonthlyReportRenderer {
+    fn render_report(
         &self,
-        props: &MonthlyReportProps<'_>,
-        callbacks: &MonthlyReportCallbacks,
+        props: ActivityReportProps<'_>,
+        activity_callbacks: ActivityReportHostCallbacks,
+        host_bridge: githunk_plugin_api::ActivityReportHostBridge,
         window: &mut Window,
         cx: &mut App,
-    ) -> Entity<TableState<MonthlyReportTableDelegate>> {
-        let current_locale = rust_i18n::locale().to_string();
-        let mut cache_guard = self.table_cache.borrow_mut();
+    ) -> AnyElement {
+        use std::rc::Rc;
+        let Some((store, settings, controller)) = self.runtime.borrow().clone() else {
+            return gpui_kit::div().into_any_element();
+        };
+        let resolve_name_bridge = host_bridge.clone();
+        let resolve_id_bridge = host_bridge.clone();
+        let format_sync_bridge = host_bridge.clone();
+        let format_sync_settings = settings.clone();
+        let format_async_bridge = host_bridge.clone();
+        let format_async_settings = settings;
+        let open_target_bridge = host_bridge;
+        let open_target_ctrl = controller;
 
-        if let Some(cache) = cache_guard.as_mut() {
-            *cache.on_select_member.borrow_mut() = Rc::clone(&callbacks.on_select_member);
-            *cache.on_column_widths_changed.borrow_mut() =
-                Rc::clone(&callbacks.on_column_widths_changed);
-
-            let rows_changed = cache.last_rows != props.report.rows;
-            let widths_changed = cache.last_widths != props.column_widths;
-            let locale_changed = cache.last_locale != current_locale;
-            let selection_changed = cache.last_selected_member.as_deref() != props.selected_member;
-
-            if rows_changed || widths_changed || locale_changed {
-                cache.last_rows = props.report.rows.clone();
-                cache.last_widths = props.column_widths;
-                cache.last_selected_member = props.selected_member.map(str::to_owned);
-                cache.last_locale = current_locale;
-
-                let rows = props.report.rows.clone();
-                let widths = props.column_widths;
-                let selected_member = props.selected_member.map(str::to_owned);
-                cache.table.update(cx, |state, cx| {
-                    state
-                        .delegate_mut()
-                        .sync(rows, widths, selected_member.as_deref());
-                    state.refresh(cx);
-                    if let Some(id) = selected_member.as_deref() {
-                        if let Some(ix) = state.delegate().row_index_of(id) {
-                            state.set_selected_row(ix, cx);
-                        } else {
-                            state.clear_selection(cx);
+        let review_callbacks = ReviewReportHostCallbacks {
+            ledger_store: Rc::new(|_| None),
+            async_review_store: Some(Rc::new(move |_| Some(Rc::clone(&store)))),
+            resolve_review_repo_name: Rc::new(move |record, cx| {
+                (resolve_name_bridge.resolve_repo_display_name)(
+                    &record.repo_id,
+                    record.submodule_path.as_deref(),
+                    cx,
+                )
+            }),
+            resolve_repo_id_for_path: Rc::new(move |path, cx| {
+                (resolve_id_bridge.resolve_repo_id_for_path)(path, cx)
+            }),
+            format_review_markdown: Rc::new(move |record, cx| {
+                let display_name = (format_sync_bridge.resolve_repo_display_name)(
+                    &record.repo_id,
+                    record.submodule_path.as_deref(),
+                    cx,
+                );
+                let excerpts = std::collections::HashMap::new();
+                let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+                    &format_sync_settings.read_only(),
+                    &rust_i18n::locale(),
+                );
+                let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+                    record,
+                    &display_name,
+                    &excerpts,
+                    &options,
+                );
+                let filename = githunk_plugin_review_api::suggested_review_markdown_filename(
+                    record,
+                    &display_name,
+                );
+                (display_name, filename, markdown)
+            }),
+            format_review_markdown_async: Some(Rc::new(move |record, cx| {
+                let display_name = (format_async_bridge.resolve_repo_display_name)(
+                    &record.repo_id,
+                    record.submodule_path.as_deref(),
+                    cx,
+                );
+                let resolved = (format_async_bridge.resolve_repo_work_dir_and_bundle)(
+                    &record.repo_id,
+                    record.submodule_path.as_deref(),
+                    cx,
+                );
+                let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+                    &format_async_settings.read_only(),
+                    &rust_i18n::locale(),
+                );
+                Box::pin(async move {
+                    let excerpts = match resolved {
+                        Some((work_dir, bundle)) => {
+                            githunk_plugin_review_api::extract_review_excerpts_async(
+                                bundle.as_ref(),
+                                Some(work_dir.as_path()),
+                                &record.target,
+                                &record.comments,
+                            )
+                            .await
                         }
-                    } else {
-                        state.clear_selection(cx);
+                        None => std::collections::HashMap::new(),
+                    };
+                    let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+                        &record,
+                        &display_name,
+                        &excerpts,
+                        &options,
+                    );
+                    let filename = githunk_plugin_review_api::suggested_review_markdown_filename(
+                        &record,
+                        &display_name,
+                    );
+                    (display_name, filename, markdown)
+                })
+            })),
+            on_open_review_target: Rc::new(move |record, first_path, _, cx| {
+                let bridge = open_target_bridge.clone();
+                let ctrl = open_target_ctrl.clone();
+                cx.defer(move |cx| {
+                    if let Some((tab_id, has_history)) = (bridge.open_repo_for_target)(
+                        &record.repo_id,
+                        record.submodule_path.as_deref(),
+                        cx,
+                    ) {
+                        ctrl.update(cx, |ctrl, cx| {
+                            ctrl.schedule_or_restore_record(
+                                tab_id,
+                                has_history,
+                                record,
+                                first_path,
+                                cx,
+                            );
+                        });
                     }
                 });
-            } else if selection_changed {
-                cache.last_selected_member = props.selected_member.map(str::to_owned);
-                let selected_member = props.selected_member.map(str::to_owned);
-                cache.table.update(cx, |state, cx| {
-                    state
-                        .delegate_mut()
-                        .set_selected_member(selected_member.as_deref());
-                    if let Some(id) = selected_member.as_deref() {
-                        if let Some(ix) = state.delegate().row_index_of(id) {
-                            state.set_selected_row(ix, cx);
-                        } else {
-                            state.clear_selection(cx);
-                        }
-                    } else {
-                        state.clear_selection(cx);
-                    }
-                });
-            }
+            }),
+        };
 
-            return cache.table.clone();
-        }
-
-        let on_select_member = Rc::new(RefCell::new(Rc::clone(&callbacks.on_select_member)));
-        let on_column_widths_changed =
-            Rc::new(RefCell::new(Rc::clone(&callbacks.on_column_widths_changed)));
-
-        let mut delegate = MonthlyReportTableDelegate::new(props.column_widths);
-        delegate.sync(
-            props.report.rows.clone(),
-            props.column_widths,
-            props.selected_member,
-        );
-        let selected_member = props.selected_member.map(str::to_owned);
-        let table = cx.new(|cx| {
-            let mut state = TableState::new(delegate, window, cx)
-                .col_movable(false)
-                .col_selectable(false)
-                .row_selectable(true)
-                .col_resizable(true)
-                .sortable(true);
-            if let Some(id) = selected_member.as_deref()
-                && let Some(ix) = state.delegate().row_index_of(id)
-            {
-                state.set_selected_row(ix, cx);
-            }
-            state
-        });
-
-        let on_select_sub = Rc::clone(&on_select_member);
-        let on_widths_sub = Rc::clone(&on_column_widths_changed);
-        let window_handle = window.window_handle();
-        let subscription = cx.subscribe(&table, move |table, event: &TableEvent, cx| match event {
-            TableEvent::SelectRow(row_ix) => {
-                let canonical_id = table
-                    .read(cx)
-                    .delegate()
-                    .row_canonical_id(*row_ix)
-                    .map(str::to_owned);
-                table.update(cx, |state, cx| {
-                    state
-                        .delegate_mut()
-                        .set_selected_member(canonical_id.as_deref());
-                    cx.notify();
-                });
-                let cb = Rc::clone(&on_select_sub.borrow());
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        cb(canonical_id, window, cx);
-                    });
-                });
-            }
-            TableEvent::ClearSelection => {
-                table.update(cx, |state, cx| {
-                    state.delegate_mut().set_selected_member(None);
-                    cx.notify();
-                });
-                let cb = Rc::clone(&on_select_sub.borrow());
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        cb(None, window, cx);
-                    });
-                });
-            }
-            TableEvent::ColumnWidthsChanged(widths) if widths.len() == REPORT_COLUMN_COUNT => {
-                let mut next = [0.0_f32; REPORT_COLUMN_COUNT];
-                for (i, w) in widths.iter().enumerate() {
-                    next[i] = f32::from(*w)
-                        .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
-                }
-                let cb = Rc::clone(&on_widths_sub.borrow());
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        cb(next, window, cx);
-                    });
-                });
-            }
-            _ => {}
-        });
-
-        let table_clone = table.clone();
-        *cache_guard = Some(CachedReportTable {
-            table,
-            _subscription: subscription,
-            on_select_member,
-            on_column_widths_changed,
-            last_rows: props.report.rows.clone(),
-            last_widths: props.column_widths,
-            last_selected_member: props.selected_member.map(str::to_owned),
-            last_locale: current_locale,
-        });
-        table_clone
+        ReviewMonthlyReportRenderer::render_report(
+            self,
+            props,
+            activity_callbacks,
+            review_callbacks,
+            window,
+            cx,
+        )
     }
 }
 
 impl ReviewMonthlyReportRenderer for PluginMonthlyReportRenderer {
     fn render_report(
         &self,
-        props: MonthlyReportProps<'_>,
-        callbacks: MonthlyReportCallbacks,
+        props: ActivityReportProps<'_>,
+        activity_callbacks: ActivityReportHostCallbacks,
+        review_callbacks: ReviewReportHostCallbacks,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let table_state = self.ensure_table(&props, &callbacks, window, cx);
-        render_monthly_report(&props, &table_state, callbacks, cx)
+        let mut slot = self.view.borrow_mut();
+        if let Some(view) = slot.as_ref() {
+            view.update(cx, |v, cx| {
+                v.sync(props, activity_callbacks, review_callbacks, cx);
+            });
+            return view.clone().into_any_element();
+        }
+        let view = cx.new(|cx| {
+            MonthlyReportView::new(props, activity_callbacks, review_callbacks, window, cx)
+        });
+        *slot = Some(view.clone());
+        view.into_any_element()
     }
 }
 
-fn render_monthly_report(
+pub(super) fn render_monthly_report(
     props: &MonthlyReportProps<'_>,
     table_state: &Entity<TableState<MonthlyReportTableDelegate>>,
     callbacks: MonthlyReportCallbacks,
@@ -753,9 +746,8 @@ fn render_monthly_report(
             "monthly-kpi-issues",
             rust_i18n::t!("report.kpi_issues").into_owned().into(),
             format_review_counts(
-                report.summary.total_blockers,
-                report.summary.total_majors,
-                report.summary.total_suggestions,
+                report.summary.total_comments,
+                report.summary.total_unresolved,
             ),
             None,
             cx,

@@ -3,21 +3,14 @@ use super::*;
 impl AppShell {
     pub fn sync_plugin_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (term_scope, _) = self.active_terminal_scope(cx);
-        let active_term_view = match term_scope {
-            Some(ref key) => self
-                .bottom_panel
-                .terminal_sessions
-                .get(key)
-                .and_then(TerminalSessionGroup::active_view),
-            None => self.bottom_panel.fallback_terminal_sessions.active_view(),
-        };
         self.bottom_panel.terminal_focused = self.is_active_log_panel_open()
             && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
-            && active_term_view.is_some_and(|view| {
-                use gpui_kit::Focusable;
-                view.read(cx).focus_handle(cx).is_focused(window)
-            });
+            && self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .is_some_and(|svc| svc.is_active_terminal_focused(term_scope.as_ref(), window, cx));
 
         let win_size = if let Some((_, _, w, h)) = self.embedded_bounds.get()
             && w > 1.0
@@ -211,14 +204,6 @@ impl AppShell {
             }
         }
         self.emit_plugin_event(WorkbenchEvent::GitOperationCompleted { kind }, cx);
-    }
-
-    pub fn notify_terminal_command_alert(
-        &mut self,
-        _view: &Entity<ui::TerminalView>,
-        cx: &mut Context<Self>,
-    ) {
-        self.trigger_terminal_command_alert(cx);
     }
 
     pub fn trigger_terminal_command_alert(&mut self, cx: &mut Context<Self>) {

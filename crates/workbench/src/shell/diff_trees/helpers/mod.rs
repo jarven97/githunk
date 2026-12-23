@@ -15,12 +15,12 @@ pub(crate) fn first_conflict_marker_offset(text: &str) -> Option<usize> {
 
 pub(crate) fn scroll_diff_to_first_change(
     state: &mut DiffState,
-    patch: &str,
+    _patch: &str,
     cx: &mut Context<DiffState>,
 ) {
-    if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
+    if let Some(pos) = githunk_diff::first_change_position(state.files()) {
         let lead_line = pos.line().saturating_sub(3).max(1);
-        let lead_pos = gpui_diff::DiffLinePosition::new(pos.path(), pos.side(), lead_line);
+        let lead_pos = githunk_diff::DiffLinePosition::new(pos.path(), pos.side(), lead_line);
         if state.has_line(&lead_pos) {
             state.scroll_to_line(lead_pos, cx);
         } else {
@@ -55,19 +55,21 @@ pub async fn load_worktree_changes_diff(
             let stages = read
                 .load_conflict_stages(context.clone(), change.path.clone())
                 .await
-                .ok();
+                .ok()
+                .or_else(|| {
+                    Some(githunk_core::ConflictStages {
+                        base: None,
+                        current: None,
+                        incoming: None,
+                        working: Arc::clone(&text),
+                    })
+                });
             let path_str = change.path.display().to_string();
             let display_text = ensure_display_trailing_newline(&text);
-            let diff_file = match DiffFile::parse_conflicts(path_str.clone(), display_text.as_ref())
-            {
-                Ok(parsed) if !parsed.conflicts().is_empty() => {
-                    apply_extra_language_override(parsed)
-                }
-                _ => apply_extra_language_override(DiffFile::unchanged(
-                    path_str,
-                    display_text.as_ref(),
-                )),
-            };
+            let diff_file = apply_extra_language_override(DiffFile::from_source(
+                path_str,
+                display_text.as_ref(),
+            ));
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hasher::write(&mut hasher, change.path.as_os_str().as_encoded_bytes());
             std::hash::Hasher::write(&mut hasher, text.as_bytes());
@@ -83,6 +85,7 @@ pub async fn load_worktree_changes_diff(
                     fingerprint: std::hash::Hasher::finish(&hasher),
                     submodule: None,
                     image: None,
+                    binary: None,
                     markdown_preview: None,
                     markdown_before: None,
                     conflict_stages: stages,
@@ -254,6 +257,7 @@ pub fn combine_change_diffs(
             fingerprint: std::hash::Hasher::finish(&fingerprint),
             submodule,
             image,
+            binary: None,
             markdown_preview,
             markdown_before,
             conflict_stages: None,
@@ -276,68 +280,10 @@ pub fn ensure_display_trailing_newline(text: &str) -> std::borrow::Cow<'_, str> 
     }
 }
 
-/// Maximum total source bytes before disabling Tree-sitter syntax highlighting
-/// in the diff viewer to keep rendering responsive on large/generated files.
-pub const MAX_SYNTAX_HIGHLIGHT_BYTES: usize = 512 * 1024;
-
-/// Maximum single-line byte length before disabling Tree-sitter syntax highlighting
-/// (e.g., minified JS/CSS/JSON bundles).
-pub const MAX_SYNTAX_HIGHLIGHT_LINE_BYTES: usize = 2048;
-
-pub fn exceeds_syntax_highlight_limits(text: &str) -> bool {
-    text.len() > MAX_SYNTAX_HIGHLIGHT_BYTES
-        || text
-            .lines()
-            .any(|line| line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES)
-}
-
-/// Returns `true` when every parsed file has displayable lines but zero
-/// additions and zero deletions (e.g., a pure rename with identical content).
-/// Keeping `context_lines` disabled for these files ensures both sides display
-/// the complete file identically instead of collapsing all lines.
-pub fn is_unchanged_two_sided_diff(files: &[DiffFile]) -> bool {
-    !files.is_empty()
-        && files.iter().all(|file| {
-            file.additions() == 0 && file.deletions() == 0 && !file.source_lines().is_empty()
-        })
-}
-
-pub fn should_bypass_syntax_highlighting(files: &[DiffFile]) -> bool {
-    let mut total_bytes = 0usize;
-    for file in files {
-        for (_, text) in file.source_lines() {
-            let line = text;
-            if line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES || line.contains("… [truncated ") {
-                return true;
-            }
-            total_bytes = total_bytes.saturating_add(line.len());
-            if total_bytes > MAX_SYNTAX_HIGHLIGHT_BYTES {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Strips `\ No newline at end of file` metadata lines from the unified patch
-/// string passed to `DiffFile::parse` for display, so `gpui-component` does not
-/// render the "No newline at end of file" row. The raw `FileDiff.patch` and
-/// `FileDiff.full_patch` remain intact for `git apply` / partial staging.
-#[cfg(any(test, feature = "test-support"))]
-pub fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::Cow<'_, str> {
-    const MARKER: &str = "\\ No newline at end of file";
-    if !patch.contains(MARKER) {
-        return std::borrow::Cow::Borrowed(patch);
-    }
-    let mut filtered = String::with_capacity(patch.len());
-    for line in patch.split_inclusive('\n') {
-        if line.trim_end_matches(['\r', '\n']) == MARKER {
-            continue;
-        }
-        filtered.push_str(line);
-    }
-    std::borrow::Cow::Owned(filtered)
-}
+pub use githunk_diff::{
+    MAX_SYNTAX_HIGHLIGHT_BYTES, MAX_SYNTAX_HIGHLIGHT_LINE_BYTES, exceeds_syntax_highlight_limits,
+    is_unchanged_two_sided_diff, should_bypass_syntax_highlighting,
+};
 
 /// Prepares a unified patch string for display-only `DiffFile::parse`:
 /// - strips `\ No newline at end of file` metadata lines;
@@ -426,184 +372,3 @@ pub fn apply_extra_language_override(file: DiffFile) -> DiffFile {
 }
 
 pub use githunk_ui::ui::conflict_editor::step_sorted_line_numbers;
-
-#[derive(Clone, Copy)]
-struct ParsedPatchLine {
-    old_line: Option<usize>,
-    new_line: Option<usize>,
-}
-
-fn parse_hunk_starts(header: &str) -> Option<(usize, usize)> {
-    let rest = header.strip_prefix("@@ -")?;
-    let end = rest.find(" @@")?;
-    let (old_part, new_part) = rest[..end].split_once(" +")?;
-    let old_start = old_part.split(',').next()?.parse::<usize>().ok()?;
-    let new_start = new_part.split(',').next()?.parse::<usize>().ok()?;
-    Some((old_start, new_start))
-}
-
-fn parse_patch_lines_for_file(patch: &str, target_path: &str) -> Vec<ParsedPatchLine> {
-    let mut section_matches = true;
-    let mut saw_diff_header = false;
-    let mut parsed = Vec::new();
-    let mut old_line: Option<usize> = None;
-    let mut new_line: Option<usize> = None;
-
-    for raw_line in patch.lines() {
-        if let Some(rest) = raw_line.strip_prefix("diff --git ") {
-            saw_diff_header = true;
-            let normalized = rest.split(" b/").nth(1).unwrap_or(rest);
-            section_matches = normalized == target_path;
-            old_line = None;
-            new_line = None;
-            continue;
-        }
-        if saw_diff_header && !section_matches {
-            continue;
-        }
-        if let Some((o, n)) = parse_hunk_starts(raw_line) {
-            old_line = Some(o);
-            new_line = Some(n);
-            continue;
-        }
-        let (Some(old), Some(new)) = (old_line, new_line) else {
-            continue;
-        };
-        if let Some(first) = raw_line.as_bytes().first().copied() {
-            match first {
-                b' ' => {
-                    parsed.push(ParsedPatchLine {
-                        old_line: Some(old.max(1)),
-                        new_line: Some(new.max(1)),
-                    });
-                    old_line = Some(old + 1);
-                    new_line = Some(new + 1);
-                }
-                b'-' => {
-                    parsed.push(ParsedPatchLine {
-                        old_line: Some(old.max(1)),
-                        new_line: None,
-                    });
-                    old_line = Some(old + 1);
-                }
-                b'+' => {
-                    parsed.push(ParsedPatchLine {
-                        old_line: None,
-                        new_line: Some(new.max(1)),
-                    });
-                    new_line = Some(new + 1);
-                }
-                _ => {}
-            }
-        }
-    }
-    parsed
-}
-
-pub fn next_diff_cursor_position(
-    state: &DiffState,
-    current: Option<&DiffLinePosition>,
-    patch: Option<&str>,
-    delta: isize,
-) -> Option<DiffLinePosition> {
-    let files = state.files();
-    if files.is_empty() {
-        return None;
-    }
-    let file = current
-        .and_then(|pos| files.iter().find(|f| f.path() == pos.path()))
-        .unwrap_or(&files[0]);
-    let path = file.path();
-    let parsed_lines = patch
-        .map(|raw| parse_patch_lines_for_file(raw, path))
-        .unwrap_or_default();
-
-    let single_column = matches!(
-        file.status(),
-        gpui_diff::DiffFileStatus::Unchanged | gpui_diff::DiffFileStatus::Conflicted
-    );
-    let ordered: Vec<DiffLinePosition> = if state.mode() == DiffMode::Split && !single_column {
-        let modified_lines: Vec<DiffLinePosition> = file
-            .source_lines()
-            .into_iter()
-            .filter(|(pos, _)| pos.side() == DiffSide::Modified)
-            .map(|(pos, _)| pos)
-            .collect();
-        let target_side = match current.map(DiffLinePosition::side) {
-            Some(side) => side,
-            None if !modified_lines.is_empty() => DiffSide::Modified,
-            None => DiffSide::Original,
-        };
-        if target_side == DiffSide::Modified {
-            modified_lines
-        } else if !parsed_lines.is_empty() {
-            let mut seen = HashSet::new();
-            parsed_lines
-                .iter()
-                .filter_map(|line| {
-                    let old_no = line.old_line?;
-                    if !seen.insert(old_no) {
-                        return None;
-                    }
-                    let pos = DiffLinePosition::new(path, DiffSide::Original, old_no);
-                    state.has_line(&pos).then_some(pos)
-                })
-                .collect()
-        } else {
-            let max_line = current
-                .map(DiffLinePosition::line)
-                .unwrap_or(1)
-                .max(
-                    modified_lines
-                        .last()
-                        .map(DiffLinePosition::line)
-                        .unwrap_or(0),
-                )
-                .saturating_add(64);
-            (1..=max_line)
-                .filter_map(|line| {
-                    let pos = DiffLinePosition::new(path, DiffSide::Original, line);
-                    state.has_line(&pos).then_some(pos)
-                })
-                .collect()
-        }
-    } else {
-        file.source_lines()
-            .into_iter()
-            .map(|(pos, _)| pos)
-            .collect()
-    };
-
-    if ordered.is_empty() {
-        return None;
-    }
-
-    let current_ix = current.filter(|pos| pos.path() == path).and_then(|pos| {
-        ordered
-            .iter()
-            .position(|candidate| candidate == pos)
-            .or_else(|| {
-                if state.mode() != DiffMode::Split && pos.side() == DiffSide::Original {
-                    let mapped_new = parsed_lines.iter().find_map(|entry| {
-                        (entry.old_line == Some(pos.line()))
-                            .then_some(entry.new_line)
-                            .flatten()
-                    });
-                    mapped_new.and_then(|new_no| {
-                        ordered.iter().position(|candidate| {
-                            candidate.side() == DiffSide::Modified && candidate.line() == new_no
-                        })
-                    })
-                } else {
-                    None
-                }
-            })
-    });
-
-    let next_ix = match current_ix {
-        Some(ix) => ix.saturating_add_signed(delta).min(ordered.len() - 1),
-        None if delta >= 0 => 0,
-        None => ordered.len() - 1,
-    };
-    Some(ordered[next_ix].clone())
-}

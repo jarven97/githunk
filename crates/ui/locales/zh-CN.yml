@@ -898,17 +898,6 @@ review.verdict_label: 审阅结论
 review.verdict.approved: 通过
 review.verdict.commented: 有意见通过
 review.verdict.changes_requested: 需修改
-review.severity.blocker: 阻断
-review.severity.major: 一般
-review.severity.suggestion: 建议
-review.severity.note: 备注
-review.category.bug: 缺陷
-review.category.security: 安全
-review.category.performance: 性能
-review.category.design: 设计
-review.category.style: 风格
-review.category.test: 测试
-review.category.general: 其他
 review.summary_label: 审阅总结
 review.summary_placeholder: "概述本次审阅的整体结论…"
 review.comment_label: 批注内容
@@ -1256,8 +1245,7 @@ review.comments_tab: 批注
 review.finish_tab: 完成评审
 review.filter.all: 全部
 review.filter.unresolved: 未解决
-review.filter.blockers: 阻断
-review.filter.majors: 一般
+review.filter.resolved: 已解决
 review.comment_update: 更新批注
 review.comment_edit: 编辑批注
 review.comment_copy: 复制批注
@@ -1277,7 +1265,7 @@ review.multi_export.description: 勾选需要合并成同一份 Markdown 的草�
 review.multi_export.title_label: 需求 / 报告标题（可选）
 review.multi_export.title_placeholder: 例如：订单重构联动需求 Review
 review.multi_export.preview_name: 多仓库合并批注
-review.multi_export.item_counts: "阻断 %{blockers} · 一般 %{majors} · 建议 %{suggestions} · 备注 %{notes}"
+review.multi_export.item_counts: "%{total} 条批注 · %{unresolved} 未解决"
 review.multi_export.empty: 暂无可合并的草稿批注记录。
 review.multi_export.select_all: 全选
 review.multi_export.clear_selection: 取消全选
@@ -1287,7 +1275,6 @@ zoom.out: 缩小界面
 zoom.reset: "重置缩放 (100%)"
 zoom.label: "界面缩放：%{percent}%"
 code_menu.add_comment_range: "添加批注 (%{range})"
-code_menu.append_comment_range: "追加到批注 (%{range})"
 code_menu.copy: 复制
 code_menu.copy_line: 复制当前行
 code_menu.copy_line_ref: "复制行引用 (%{line_ref})"

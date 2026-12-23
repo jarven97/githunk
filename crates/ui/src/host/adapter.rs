@@ -6,7 +6,6 @@ use crate::ui::diff_viewer::{
     CodePointerCallbacks, DiffLineClickCallback, DiffTextHoverCallback, DiffViewerCallbacks,
 };
 use crate::ui::file_tree::FileTreeCallbacks;
-use crate::ui::image_viewer::ImageViewCallbacks;
 use crate::ui::sidebar::SidebarHost;
 use std::rc::Rc;
 
@@ -374,7 +373,6 @@ impl WorkspaceHostAdapter {
     pub fn diff_viewer_callbacks(
         &self,
         pointer: CodePointerCallbacks,
-        image_view: ImageViewCallbacks,
         on_text_hover: DiffTextHoverCallback,
         on_line_click: DiffLineClickCallback,
     ) -> DiffViewerCallbacks {
@@ -453,7 +451,6 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |event, window, cx| h.close_diff(event, window, cx)
             }),
-            image_view,
             on_request_redraw: Some(Rc::new({
                 let h = Rc::clone(h);
                 move |cx| h.notify(cx)
@@ -464,16 +461,6 @@ impl WorkspaceHostAdapter {
     pub fn diff_viewer_callbacks_default(&self) -> DiffViewerCallbacks {
         self.diff_viewer_callbacks(
             CodePointerCallbacks::default(),
-            ImageViewCallbacks {
-                on_zoom_in: Rc::new(|_, _| {}),
-                on_zoom_out: Rc::new(|_, _| {}),
-                on_reset: Rc::new(|_, _| {}),
-                on_wheel_zoom: Rc::new(|_, _, _| {}),
-                on_pinch_zoom: Rc::new(|_, _, _| {}),
-                on_drag_start: Rc::new(|_, _, _, _| {}),
-                on_drag_move: Rc::new(|_, _, _, _| {}),
-                on_drag_end: Rc::new(|_, _| {}),
-            },
             Rc::new(|_, _, _| {}),
             Rc::new(|_, _, _| {}),
         )

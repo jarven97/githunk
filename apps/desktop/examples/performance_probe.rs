@@ -7,7 +7,7 @@ use githunk_git_core::{
     ChangeKind, FileChange, GitCli, RepoContext, commit_store, load_file_diff, load_history,
     load_history_page, load_snapshot,
 };
-use gpui_diff::DiffDocumentFile as DiffFile;
+use githunk_ui::ui::DiffDocumentFile as DiffFile;
 
 fn timed<T>(label: &str, operation: impl FnOnce() -> T) -> T {
     let started = Instant::now();

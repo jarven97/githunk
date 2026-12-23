@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::document::{DiffTextAnchor, word_range};
+use crate::indent_guides::RowGuides;
 use crate::types::{DiffLinePosition, DiffTextPosition};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -10,7 +11,7 @@ use gpui_kit::{
     TextRun, Window, canvas, div, px,
 };
 
-use super::line_render::NativeDiffRowContext;
+use super::row_chrome::NativeDiffRowContext;
 
 fn shape_code_line(
     text: &str,
@@ -94,12 +95,15 @@ fn compute_caret_x(
     shape_code_line(text, font_family, font_size, color, window).x_for_index(byte_offset)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_code_viewport(
     text: &str,
     styled: StyledText,
     pos: DiffLinePosition,
     scroll_x: Pixels,
     has_selection_on_line: bool,
+    guides: RowGuides,
+    tab_size: usize,
     ctx: &NativeDiffRowContext,
     window: &Window,
 ) -> AnyElement {
@@ -122,7 +126,8 @@ pub(crate) fn render_code_viewport(
     let on_text_hover_move = ctx.on_text_hover.clone();
     let on_line_hover = ctx.on_line_hover.clone();
 
-    let caret_el = if !has_selection_on_line
+    let caret_el = if ctx.caret_visible
+        && !has_selection_on_line
         && let Some(caret) = ctx.text_caret.as_ref()
         && caret.path == pos.path()
         && caret.side == pos.side()
@@ -150,13 +155,49 @@ pub(crate) fn render_code_viewport(
                 .debug_selector(|| "diff-text-caret".into())
                 .absolute()
                 .left(caret_x.max(px(0.0)))
-                .top(px(2.0))
-                .bottom(px(2.0))
-                .w(px(1.5))
-                .bg(ctx.colors.primary)
+                .top(px(1.0))
+                .bottom(px(1.0))
+                .w(px(1.0))
+                .bg(ctx.colors.caret)
         })
     } else {
         None
+    };
+
+    let indent_step = ctx.space_width * tab_size as f32;
+    let guide_els: Vec<AnyElement> = if indent_step > px(0.0) {
+        (0..guides.count)
+            .filter_map(|level| {
+                let x = indent_step * level as f32 - scroll_x;
+                if x < px(-1.0) {
+                    return None;
+                }
+                let is_active = guides.active == Some(level);
+                let color = if is_active {
+                    ctx.colors.muted_foreground.opacity(0.6)
+                } else {
+                    ctx.colors.border.opacity(0.85)
+                };
+                let selector = if is_active {
+                    "diff-indent-guide-active"
+                } else {
+                    "diff-indent-guide"
+                };
+                Some(
+                    div()
+                        .debug_selector(move || selector.into())
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(x)
+                        .w(px(1.0))
+                        .bg(color)
+                        .into_any_element(),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
 
     div()
@@ -170,6 +211,7 @@ pub(crate) fn render_code_viewport(
         .flex()
         .items_center()
         .cursor_text()
+        .children(guide_els)
         .child(
             canvas(
                 move |bounds, _, _| {
@@ -296,17 +338,8 @@ pub(crate) fn render_code_viewport(
                 if let Some(cb) = on_text_hover_move.as_ref() {
                     cb(Some(&text_pos), window, cx);
                 }
-                let wr = word_range(&text_for_move, off);
-                state_move.update(cx, |s, cx| {
-                    s.schedule_hover(Some(text_pos), event.position, wr, cx);
-                });
-            } else {
-                if let Some(cb) = on_text_hover_move.as_ref() {
-                    cb(None, window, cx);
-                }
-                state_move.update(cx, |s, cx| {
-                    s.schedule_hover(None, event.position, None, cx);
-                });
+            } else if let Some(cb) = on_text_hover_move.as_ref() {
+                cb(None, window, cx);
             }
         })
         .child(

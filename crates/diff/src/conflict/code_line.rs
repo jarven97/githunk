@@ -224,6 +224,7 @@ pub(super) fn render_code_line(
     hunk_index: Option<usize>,
     text: &SharedString,
     byte_range: Option<&Range<usize>>,
+    guides: crate::indent_guides::RowGuides,
     is_cursor: bool,
     bg: Option<gpui_kit::Hsla>,
     accent_bar: Option<gpui_kit::Hsla>,
@@ -233,48 +234,217 @@ pub(super) fn render_code_line(
     on_line_context_menu: Option<&ConflictLineContextMenuCallback>,
     style: &CodeLineStyle<'_>,
 ) -> AnyElement {
-    let mut highlights = line_syntax_highlights(
+    let syntax_spans = line_syntax_highlights(
         text.as_str(),
         byte_range,
         style.highlighter,
         style.highlight_theme,
     );
-    if let Some(spans) = search_spans {
-        let content_len = text.len();
-        for (span, span_bg) in spans {
-            let start = span.start.min(content_len);
-            let end = span.end.min(content_len);
-            if start < end && text.is_char_boundary(start) && text.is_char_boundary(end) {
-                highlights.push((
-                    start..end,
-                    gpui_kit::HighlightStyle {
-                        background_color: Some(
-                            span_bg.unwrap_or_else(|| style.colors.warning.opacity(0.45)),
-                        ),
-                        ..Default::default()
-                    },
-                ));
-            }
-        }
-    }
+    let row_ix = row_id.1;
+    let sel_pane = style.selection_pane;
+    let sel_range =
+        style
+            .selection
+            .borrow()
+            .selected_byte_range_for_row(sel_pane, row_ix, text.len());
+    let has_sel = sel_range.as_ref().is_some_and(|r| !r.is_empty());
+    let search_tuples: Vec<(Range<usize>, Option<gpui_kit::Hsla>, bool)> = search_spans
+        .map(|spans| {
+            spans
+                .iter()
+                .map(|(span, span_bg)| (span.clone(), *span_bg, false))
+                .collect()
+        })
+        .unwrap_or_default();
+    let code_el: AnyElement = crate::highlight::build_line_styled_text(
+        text.as_str(),
+        &syntax_spans,
+        &[],
+        &search_tuples,
+        sel_range,
+        None,
+        &style.colors,
+    )
+    .into_any_element();
 
-    let code_el: AnyElement = if text.is_empty() {
-        " ".into_any_element()
-    } else if highlights.is_empty() {
-        text.clone().into_any_element()
+    let left_pad = crate::viewport::CONFLICT_CODE_LEFT_PAD;
+    let indent_step = style.space_width * style.indent_tab_size as f32;
+    let guide_els: Vec<AnyElement> = if indent_step > px(0.0) {
+        (0..guides.count)
+            .map(|level| {
+                let is_active = guides.active == Some(level);
+                let color = if is_active {
+                    style.colors.muted_foreground.opacity(0.6)
+                } else {
+                    style.colors.border.opacity(0.85)
+                };
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(left_pad + indent_step * level as f32)
+                    .w(px(1.0))
+                    .bg(color)
+                    .into_any_element()
+            })
+            .collect()
     } else {
-        gpui_kit::StyledText::new(text.clone())
-            .with_highlights(highlights)
+        Vec::new()
+    };
+
+    let caret_el = if style.caret_visible
+        && !has_sel
+        && let Some((c_side, c_line, c_byte)) = style.caret_position
+        && c_side == side
+        && c_line == line_no
+    {
+        let caret_x = if text.is_empty() || c_byte == 0 {
+            px(0.0)
+        } else {
+            let mut clamped = c_byte.min(text.len());
+            while clamped > 0 && !text.is_char_boundary(clamped) {
+                clamped -= 1;
+            }
+            if clamped == 0 {
+                px(0.0)
+            } else {
+                gpui_kit::Window::text_system(style.window)
+                    .shape_line(
+                        text.clone(),
+                        style.font_size,
+                        &[gpui_kit::TextRun {
+                            len: text.len(),
+                            font: gpui_kit::Font {
+                                family: style.font_family.clone(),
+                                ..Default::default()
+                            },
+                            color: style.colors.foreground,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    )
+                    .x_for_index(clamped)
+            }
+        };
+        Some(
+            div()
+                .debug_selector(|| "conflict-text-caret".into())
+                .absolute()
+                .left(left_pad + caret_x)
+                .top(px(1.0))
+                .bottom(px(1.0))
+                .w(px(1.0))
+                .bg(style.colors.caret),
+        )
+    } else {
+        None
+    };
+
+    let fold_ranges = style.fold_ranges;
+    let is_foldable = fold_ranges.is_some_and(|f| f.is_foldable(line_no));
+    let is_folded = is_foldable && style.folded_lines.borrow().contains(&(side, line_no));
+    let show_fold_chevron = is_foldable && (is_folded || style.gutter_hovered);
+    let fold_lane_el: AnyElement = if show_fold_chevron {
+        let folded_lines = Rc::clone(&style.folded_lines);
+        let on_redraw = style.on_redraw.cloned();
+        let tooltip = if is_folded {
+            crate::t!("diff.unfold_block").to_string()
+        } else {
+            crate::t!("diff.fold_block").to_string()
+        };
+        div()
+            .id((row_id.0, row_id.1.wrapping_add(3_000_000)))
+            .debug_selector(|| "conflict-fold-toggle".into())
+            .w(crate::viewport::FOLD_LANE_WIDTH)
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(style.colors.muted_foreground)
+            .hover(|el| el.text_color(style.colors.foreground))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                {
+                    let mut set = folded_lines.borrow_mut();
+                    let key = (side, line_no);
+                    if !set.remove(&key) {
+                        set.insert(key);
+                    }
+                }
+                if let Some(cb) = on_redraw.as_ref() {
+                    cb(cx);
+                } else {
+                    window.refresh();
+                }
+            })
+            .child(
+                gpui_kit::component::Icon::new(if is_folded {
+                    gpui_kit::assets::IconName::ChevronRight
+                } else {
+                    gpui_kit::assets::IconName::ChevronDown
+                })
+                .size_3(),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .w(crate::viewport::FOLD_LANE_WIDTH)
+            .h_full()
+            .flex_shrink_0()
             .into_any_element()
     };
+    let fold_pill_el = is_folded.then(|| {
+        let folded_lines = Rc::clone(&style.folded_lines);
+        let on_redraw = style.on_redraw.cloned();
+        let tip = crate::t!("diff.unfold_block").to_string();
+        div()
+            .id((row_id.0, row_id.1.wrapping_add(4_000_000)))
+            .debug_selector(|| "conflict-fold-placeholder".into())
+            .ml_1p5()
+            .px_1p5()
+            .rounded_xs()
+            .bg(style.colors.muted)
+            .text_color(style.colors.muted_foreground)
+            .hover(|el| el.text_color(style.colors.foreground))
+            .text_xs()
+            .cursor_pointer()
+            .flex_shrink_0()
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                folded_lines.borrow_mut().remove(&(side, line_no));
+                if let Some(cb) = on_redraw.as_ref() {
+                    cb(cx);
+                } else {
+                    window.refresh();
+                }
+            })
+            .child("···")
+    });
 
     let code_text = div()
         .id((row_id.0, row_id.1.wrapping_add(1_000_000)))
+        .relative()
         .flex_1()
-        .px_1p5()
+        .h_full()
+        .flex()
+        .items_center()
+        .pl(left_pad)
+        .pr_1p5()
         .whitespace_nowrap()
         .text_color(style.colors.foreground)
-        .when(on_click_line.is_some() || on_select_word.is_some(), |d| {
+        .children(guide_els)
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, {
             let text_for_click = text.clone();
             let font_family = style.font_family.clone();
             let font_size = style.font_size;
@@ -283,54 +453,188 @@ pub(super) fn render_code_line(
             let on_word = on_select_word.cloned();
             let pane_origin_x = Rc::clone(&style.pane_origin_x);
             let horizontal_scroll = style.horizontal_scroll.clone();
-            let gutter_offset = style.line_number_width + px(3.0) + px(6.0);
-            d.cursor_text()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let caret_state = Rc::clone(&style.caret_state);
+            let selection = Rc::clone(&style.selection);
+            let focus_handle = style.focus_handle.cloned();
+            let on_redraw = style.on_redraw.cloned();
+            let gutter_offset =
+                style.line_number_width + crate::viewport::FOLD_LANE_WIDTH + left_pad;
+            move |event, window, cx| {
+                let scroll_x = (-horizontal_scroll.offset().x).max(px(0.0));
+                let local_x = (event.position.x - pane_origin_x.get() + scroll_x - gutter_offset)
+                    .max(px(0.0));
+                let byte_ix = if text_for_click.is_empty() {
+                    0
+                } else {
+                    let shaped = window.text_system().shape_line(
+                        text_for_click.clone(),
+                        font_size,
+                        &[gpui_kit::TextRun {
+                            len: text_for_click.len(),
+                            font: gpui_kit::Font {
+                                family: font_family.clone(),
+                                ..Default::default()
+                            },
+                            color: text_color,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    shaped.closest_index_for_x(local_x)
+                };
+                if let Some(fh) = focus_handle.as_ref() {
+                    fh.focus(window, cx);
+                }
+                let focused = focus_handle
+                    .as_ref()
+                    .map(|fh| fh.is_focused(window))
+                    .unwrap_or(false);
+                if event.click_count >= 3 {
+                    selection
+                        .borrow_mut()
+                        .begin_line_drag(sel_pane, row_ix, text_for_click.len());
+                    ConflictCaretState::place(
+                        &caret_state,
+                        side,
+                        line_no,
+                        byte_ix,
+                        focused,
+                        focus_handle.as_ref(),
+                        window,
+                        cx,
+                        on_redraw.as_ref(),
+                    );
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.click_count == 2 {
+                    let wr = crate::document::word_range(text_for_click.as_str(), byte_ix)
+                        .unwrap_or(0..text_for_click.len());
+                    selection.borrow_mut().begin_word_drag(sel_pane, row_ix, wr);
+                    ConflictCaretState::place(
+                        &caret_state,
+                        side,
+                        line_no,
+                        byte_ix,
+                        focused,
+                        focus_handle.as_ref(),
+                        window,
+                        cx,
+                        on_redraw.as_ref(),
+                    );
                     if let Some(cb) = on_click.as_ref() {
                         cb(side, line_no, window, cx);
                     }
                     if let Some(word_cb) = on_word.as_ref()
                         && !text_for_click.is_empty()
-                    {
-                        let scroll_x = (-horizontal_scroll.offset().x).max(px(0.0));
-                        let local_x = (event.position.x - pane_origin_x.get() + scroll_x
-                            - gutter_offset)
-                            .max(px(0.0));
-                        let shaped = window.text_system().shape_line(
-                            text_for_click.clone(),
-                            font_size,
-                            &[gpui_kit::TextRun {
-                                len: text_for_click.len(),
-                                font: gpui_kit::Font {
-                                    family: font_family.clone(),
-                                    ..Default::default()
-                                },
-                                color: text_color,
-                                background_color: None,
-                                underline: None,
-                                strikethrough: None,
-                            }],
-                            None,
-                        );
-                        let byte_ix = shaped.closest_index_for_x(local_x);
-                        if let Some((word_start, word)) =
+                        && let Some((word_start, word)) =
                             extract_word_at_offset(text_for_click.as_str(), byte_ix)
-                        {
-                            word_cb(side, line_no, word_start, word, window, cx);
-                        }
+                    {
+                        word_cb(side, line_no, word_start, word, window, cx);
                     }
-                })
+                    cx.stop_propagation();
+                    return;
+                }
+                selection.borrow_mut().begin_char_drag(
+                    sel_pane,
+                    row_ix,
+                    byte_ix,
+                    event.modifiers.shift,
+                );
+                ConflictCaretState::place(
+                    &caret_state,
+                    side,
+                    line_no,
+                    byte_ix,
+                    focused,
+                    focus_handle.as_ref(),
+                    window,
+                    cx,
+                    on_redraw.as_ref(),
+                );
+                if !event.modifiers.shift {
+                    if let Some(cb) = on_click.as_ref() {
+                        cb(side, line_no, window, cx);
+                    }
+                    if let Some(word_cb) = on_word.as_ref()
+                        && !text_for_click.is_empty()
+                        && let Some((word_start, word)) =
+                            extract_word_at_offset(text_for_click.as_str(), byte_ix)
+                    {
+                        word_cb(side, line_no, word_start, word, window, cx);
+                    }
+                }
+            }
         })
-        .child(code_el);
+        .on_mouse_move({
+            let text_for_move = text.clone();
+            let font_family = style.font_family.clone();
+            let font_size = style.font_size;
+            let text_color = style.colors.foreground;
+            let pane_origin_x = Rc::clone(&style.pane_origin_x);
+            let horizontal_scroll = style.horizontal_scroll.clone();
+            let selection = Rc::clone(&style.selection);
+            let on_redraw = style.on_redraw.cloned();
+            let gutter_offset =
+                style.line_number_width + crate::viewport::FOLD_LANE_WIDTH + left_pad;
+            move |event, window, cx| {
+                if event.pressed_button != Some(MouseButton::Left)
+                    || !selection.borrow().is_dragging()
+                {
+                    return;
+                }
+                let scroll_x = (-horizontal_scroll.offset().x).max(px(0.0));
+                let local_x = (event.position.x - pane_origin_x.get() + scroll_x - gutter_offset)
+                    .max(px(0.0));
+                let byte_ix = if text_for_move.is_empty() {
+                    0
+                } else {
+                    let shaped = window.text_system().shape_line(
+                        text_for_move.clone(),
+                        font_size,
+                        &[gpui_kit::TextRun {
+                            len: text_for_move.len(),
+                            font: gpui_kit::Font {
+                                family: font_family.clone(),
+                                ..Default::default()
+                            },
+                            color: text_color,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    shaped.closest_index_for_x(local_x)
+                };
+                if selection.borrow_mut().update_drag(
+                    sel_pane,
+                    row_ix,
+                    byte_ix,
+                    text_for_move.as_str(),
+                ) {
+                    if let Some(cb) = on_redraw.as_ref() {
+                        cb(cx);
+                    } else {
+                        window.refresh();
+                    }
+                }
+            }
+        })
+        .child(code_el)
+        .children(fold_pill_el)
+        .children(caret_el);
 
-    let effective_bar = if is_cursor {
-        Some(style.colors.primary)
-    } else {
-        accent_bar
-    };
-    let active_line_bg = style.highlight_theme.style.editor_active_line;
+    let effective_bar = accent_bar;
+    let active_line_bg = style
+        .highlight_theme
+        .style
+        .editor_active_line
+        .unwrap_or_else(|| style.colors.muted.opacity(0.45));
     let effective_bg = if is_cursor && bg.is_none() {
-        active_line_bg
+        Some(active_line_bg)
     } else {
         bg
     };
@@ -350,41 +654,56 @@ pub(super) fn render_code_line(
         .items_center()
         .when_some(effective_bg, |row, bg| row.bg(bg))
         .when(is_cursor && bg.is_some(), |row| {
-            row.when_some(active_line_bg, |row, active_bg| {
-                row.child(div().absolute().inset_0().bg(active_bg.opacity(0.45)))
-            })
+            row.child(div().absolute().inset_0().bg(active_line_bg.opacity(0.45)))
         })
         .font_family(style.font_family.clone())
         .text_size(style.font_size)
         .line_height(style.row_height)
         .child(
             div()
-                .w(px(3.0))
-                .h(style.row_height)
-                .flex_shrink_0()
-                .when_some(effective_bar, |bar, color| bar.bg(color)),
-        )
-        .child(
-            div()
                 .id((row_id.0, row_id.1.wrapping_add(2_000_000)))
                 .w(style.line_number_width)
+                .h_full()
                 .flex_shrink_0()
-                .pr_2()
-                .text_right()
+                .px(crate::viewport::LINE_NUMBER_PAD_X)
+                .flex()
+                .items_center()
+                .justify_end()
                 .text_color(if is_cursor {
-                    style.colors.primary
+                    style.colors.foreground
                 } else {
-                    style.colors.muted_foreground.opacity(0.75)
+                    style.colors.muted_foreground
                 })
                 .when_some(on_click_line.cloned(), |el, cb| {
+                    let selection = Rc::clone(&style.selection);
+                    let on_redraw = style.on_redraw.cloned();
                     el.cursor_pointer()
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            if selection.borrow_mut().clear_if_non_empty() {
+                                if let Some(redraw) = on_redraw.as_ref() {
+                                    redraw(cx);
+                                } else {
+                                    window.refresh();
+                                }
+                            }
                             cb(side, line_no, window, cx);
                         })
                 })
                 .child(line_no.to_string()),
         )
-        .child(code_text);
+        .child(fold_lane_el)
+        .child(code_text)
+        .when_some(effective_bar, |row, color| {
+            row.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(3.0))
+                    .bg(color),
+            )
+        });
     if let Some(build_menu) = on_line_context_menu.cloned() {
         use gpui_kit::component::menu::ContextMenuExt as _;
         let line_text = line_text_for_menu;

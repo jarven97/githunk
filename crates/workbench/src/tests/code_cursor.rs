@@ -1,8 +1,8 @@
-use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
-use gpui_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide};
+use githunk_diff::{
+    DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide, NativeDiffState as DiffState,
+};
 
 use super::*;
-use crate::app::next_diff_cursor_position;
 use crate::ui::{ConflictHunkChoice, ConflictSide};
 
 #[gpui_kit::test]
@@ -22,37 +22,31 @@ fn diff_cursor_steps_across_unified_hunks_and_maps_original_to_modified(
     let files = DiffFile::parse(patch).expect("parse sample patch");
     let state = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Unified));
 
-    state.read_with(cx, |state, _| {
-        let p0 = next_diff_cursor_position(state, None, Some(patch), 1)
-            .expect("first line when no cursor");
-        assert_eq!(p0, DiffLinePosition::new("demo.txt", DiffSide::Modified, 1));
+    let p0 = state
+        .update(cx, |s, cx| s.step_cursor(1, cx))
+        .expect("first line when no cursor");
+    assert_eq!(p0, DiffLinePosition::new("demo.txt", DiffSide::Modified, 1));
 
-        let p1 = next_diff_cursor_position(state, Some(&p0), Some(patch), 1)
-            .expect("step to deleted line");
-        assert_eq!(p1, DiffLinePosition::new("demo.txt", DiffSide::Original, 2));
+    let p1 = state
+        .update(cx, |s, cx| s.step_cursor(1, cx))
+        .expect("step to deleted line");
+    assert_eq!(p1, DiffLinePosition::new("demo.txt", DiffSide::Original, 2));
 
-        let p2 = next_diff_cursor_position(state, Some(&p1), Some(patch), 1)
-            .expect("step to added line");
-        assert_eq!(p2, DiffLinePosition::new("demo.txt", DiffSide::Modified, 2));
+    let p2 = state
+        .update(cx, |s, cx| s.step_cursor(1, cx))
+        .expect("step to added line");
+    assert_eq!(p2, DiffLinePosition::new("demo.txt", DiffSide::Modified, 2));
 
-        let p3 = next_diff_cursor_position(state, Some(&p2), Some(patch), 1)
-            .expect("step to trailing context");
-        assert_eq!(p3, DiffLinePosition::new("demo.txt", DiffSide::Modified, 3));
+    let p3 = state
+        .update(cx, |s, cx| s.step_cursor(1, cx))
+        .expect("step to trailing context");
+    assert_eq!(p3, DiffLinePosition::new("demo.txt", DiffSide::Modified, 3));
 
-        // Clamped at bottom.
-        let p3_clamped = next_diff_cursor_position(state, Some(&p3), Some(patch), 1)
-            .expect("clamped at last line");
-        assert_eq!(p3_clamped, p3);
-
-        // Clicking an unchanged line from old-gutter maps cleanly in unified order.
-        let old_unchanged = DiffLinePosition::new("demo.txt", DiffSide::Original, 1);
-        let from_old = next_diff_cursor_position(state, Some(&old_unchanged), Some(patch), 1)
-            .expect("step after unchanged original click");
-        assert_eq!(
-            from_old,
-            DiffLinePosition::new("demo.txt", DiffSide::Original, 2)
-        );
-    });
+    // Clamped at bottom.
+    let p3_clamped = state
+        .update(cx, |s, cx| s.step_cursor(1, cx))
+        .expect("clamped at last line");
+    assert_eq!(p3_clamped, p3);
 }
 
 #[gpui_kit::test]
@@ -71,29 +65,30 @@ fn diff_cursor_steps_independently_on_split_sides(cx: &mut gpui_kit::TestAppCont
     let files = DiffFile::parse(patch).expect("parse split patch");
     let state = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Split));
 
-    state.read_with(cx, |state, _| {
-        let orig_start = DiffLinePosition::new("demo.txt", DiffSide::Original, 1);
-        let orig_next = next_diff_cursor_position(state, Some(&orig_start), Some(patch), 1)
-            .expect("step on original split side");
-        assert_eq!(
-            orig_next,
-            DiffLinePosition::new("demo.txt", DiffSide::Original, 2)
-        );
-        let orig_end = next_diff_cursor_position(state, Some(&orig_next), Some(patch), 1)
-            .expect("step to original context line 3");
-        assert_eq!(
-            orig_end,
-            DiffLinePosition::new("demo.txt", DiffSide::Original, 3)
-        );
-
-        let mod_start = DiffLinePosition::new("demo.txt", DiffSide::Modified, 1);
-        let mod_next = next_diff_cursor_position(state, Some(&mod_start), Some(patch), 1)
-            .expect("step on modified split side");
-        assert_eq!(
-            mod_next,
-            DiffLinePosition::new("demo.txt", DiffSide::Modified, 2)
-        );
+    let orig_start = DiffLinePosition::new("demo.txt", DiffSide::Original, 1);
+    let orig_next = state.update(cx, |s, cx| {
+        s.set_cursor_silent(orig_start);
+        s.step_cursor(1, cx)
     });
+    assert_eq!(
+        orig_next,
+        Some(DiffLinePosition::new("demo.txt", DiffSide::Original, 2))
+    );
+    let orig_end = state.update(cx, |s, cx| s.step_cursor(1, cx));
+    assert_eq!(
+        orig_end,
+        Some(DiffLinePosition::new("demo.txt", DiffSide::Original, 3))
+    );
+
+    let mod_start = DiffLinePosition::new("demo.txt", DiffSide::Modified, 1);
+    let mod_next = state.update(cx, |s, cx| {
+        s.set_cursor_silent(mod_start);
+        s.step_cursor(1, cx)
+    });
+    assert_eq!(
+        mod_next,
+        Some(DiffLinePosition::new("demo.txt", DiffSide::Modified, 2))
+    );
 }
 
 #[test]

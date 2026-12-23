@@ -9,6 +9,12 @@ pub struct WebSocketRpcCaller {
     client: Rc<WebSocketRpcClient>,
 }
 
+impl WebSocketRpcCaller {
+    pub fn new(client: Rc<WebSocketRpcClient>) -> Self {
+        Self { client }
+    }
+}
+
 impl AsyncRpcCaller for WebSocketRpcCaller {
     fn call(&self, request: RpcRequest) -> BoxFuture<'static, Result<RpcResponse, BackendError>> {
         let client = Rc::clone(&self.client);
@@ -39,18 +45,6 @@ impl WebSocketAsyncGitService {
             origin,
             caller: WebSocketRpcCaller { client },
             capabilities,
-        }
-    }
-}
-
-/// Browser WebSocket implementation of [`AsyncReviewStore`] for `apps/web`.
-pub type WebSocketAsyncReviewStore = RpcAsyncReviewStore<WebSocketRpcCaller>;
-
-impl WebSocketAsyncReviewStore {
-    pub fn new(client: Rc<WebSocketRpcClient>, read_only: bool) -> Self {
-        Self {
-            caller: WebSocketRpcCaller { client },
-            read_only,
         }
     }
 }

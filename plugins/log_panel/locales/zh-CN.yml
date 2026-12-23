@@ -1,0 +1,56 @@
+_version: 1
+common.refresh: 刷新
+common.cancel: 取消
+log_panel.button: 控制台
+log_panel.tooltip: 切换控制台
+log_panel.title: 控制台
+log_panel.tab_terminal: 终端
+log_panel.tab_repo: 仓库日志
+log_panel.tab_app: APP 日志
+log_panel.filter_all: 全部
+log_panel.filter_errors: 错误
+log_panel.filter_warnings: 警告
+log_panel.app_empty_warnings: 暂无警告日志。
+log_panel.app_empty_errors: 暂无错误日志。
+log_panel.app_filter_alerts: 警告/错误
+log_panel.copy_all: 复制全部
+log_panel.copy_entry: 复制此条日志
+log_panel.copy_detail: 复制详情
+log_panel.copied: 日志已复制到剪贴板
+log_panel.entry_copied: 日志条目已复制到剪贴板
+log_panel.clear: 清空
+log_panel.close: 关闭控制台
+log_panel.empty: 当前仓库尚无执行日志。
+log_panel.empty_errors: 当前仓库没有失败的命令。
+log_panel.app_empty: 尚无应用运行日志。
+log_panel.app_empty_alerts: 尚无警告或错误日志。
+log_panel.no_repo: 请先打开一个仓库以查看仓库执行日志。
+log_panel.status_action: 操作
+log_panel.status_running: 运行中
+log_panel.status_ok: 成功
+log_panel.status_exit: "退出 %{code}"
+log_panel.status_failed: 失败
+log_panel.exit_terminated_by_signal: "进程被信号终止，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_no_output: "进程以退出码 %{code} 结束，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_failed_no_output: "命令执行失败，未输出任何 stdout 或 stderr 信息。"
+terminal.new: 新建终端
+terminal.close: 关闭终端
+terminal.restart: 重启
+terminal.clear: 清屏
+command_palette.category.logs: 日志
+command_palette.action.open_app_log: 打开应用日志
+command_palette.action.open_repo_log: 打开仓库 Git 日志
+command_palette.action.open_reflog: 打开 Git Reflog
+log_panel.minimize: 最小化控制台到头部
+log_panel.restore: 展开控制台
+reflog.button: Reflog
+reflog.tooltip: 打开 Git Reflog 浏览器以恢复丢失提交
+reflog.title: Git Reflog（HEAD 恢复日志）
+reflog.description: "最近的 HEAD 变更记录（共 %{count} 条）。可通过检出、创建恢复分支或重置找回丢失的提交。"
+reflog.empty: 当前仓库暂无 Reflog 记录。
+reflog.loading: 正在加载 Reflog…
+reflog.checkout: 检出
+reflog.create_branch: 建分支
+reflog.reset_mixed: 重置
+reflog.recovering: 正在从 Reflog 恢复…
+reflog.recovered: 已从 Reflog 恢复提交

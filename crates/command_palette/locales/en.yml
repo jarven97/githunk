@@ -1,0 +1,10 @@
+_version: 1
+palette.placeholder: "Search files, or type > for commands, branches, worktrees, repos…"
+palette.empty: No matching results
+palette.count: "%{count} results"
+palette.connecting: Connecting…
+palette.hints: "> Commands & Branches · File name · ↑↓ · ↵ · Esc"
+palette.mode.commands: Commands
+palette.mode.files: Files
+palette.group.recent: Recently Used
+palette.group.unavailable: Unavailable

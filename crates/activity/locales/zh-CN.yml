@@ -92,51 +92,8 @@ activity.weekday.thu: 周四
 activity.weekday.fri: 周五
 activity.weekday.sat: 周六
 activity.weekday.sun: 周日
-activity.monthly.title: 产出与 Code Review 报表
-activity.monthly.local_source_hint: "数据源：本地 Review（远程平台留占位）"
-activity.monthly.export: 导出报表
-activity.monthly.preview_markdown: 预览 Markdown
-activity.monthly.copy_markdown: 复制 Markdown 摘要
-activity.monthly.export_markdown: 导出 Markdown (.md)
-activity.monthly.delete_review: 删除审阅记录
-activity.monthly.review_deleted: 已删除审阅记录
-activity.monthly.export_csv: 导出 CSV (.csv)
-activity.monthly.copied: 已复制报表 Markdown
-activity.monthly.kpi_members: 参与人员
-activity.monthly.kpi_output: 团队代码产出
-activity.monthly.kpi_reviews: 完成 Review
-activity.monthly.kpi_issues: 审阅问题 (阻/般/建)
-activity.monthly.col_member: 人员
-activity.monthly.col_commits: 提交数
-activity.monthly.col_lines: 代码变更
-activity.monthly.col_active_days: 活跃天
-activity.monthly.col_large_commits: 大提交
-activity.monthly.col_reviewed: 被审次数
-activity.monthly.col_approval_rate: 一次通过率
-activity.monthly.col_issues: 问题 (阻/般/建)
-activity.monthly.col_reviews_given: 审阅他人
-activity.monthly.detail_output: 产出分解
-activity.monthly.detail_received: 被 Review 记录
-activity.monthly.detail_given: 审阅他人记录
-activity.monthly.large_commits_title: 大提交明细
-activity.monthly.empty: 所选时间范围内暂无提交或 Review 记录。
-activity.monthly.no_reviews: 暂无 Review 记录。
-activity.monthly.no_large_commits: 暂无大提交记录。
-activity.monthly.files_reviewed: "%{total} 文件 · +%{ins} / -%{del}"
-activity.review.verdict_approved: 通过
-activity.review.verdict_commented: 已批注
-activity.review.verdict_changes_requested: 需修改
-activity.review.severity_blocker: 阻断
-activity.review.severity_major: 一般
-activity.review.severity_suggestion: 建议
-activity.review.severity_note: 备注
 activity.progress.headers: "扫描提交头 %{done}/%{total}…"
 activity.progress.line_stats: "统计代码行 %{done}/%{total}…"
 activity.commits_count: "%{count} 次提交"
 activity.streak_days: "%{days} 天"
 activity.repos_count: "%{count} 个仓库"
-activity.export_md.title: "产出与 Code Review 报表（%{start} ~ %{end}）"
-activity.export_md.scope: "统计范围：%{scope}"
-activity.export_md.summary: "团队汇总：参与 **%{members}** 人 | 总提交 **%{commits}** | 代码 **+%{ins} / -%{del}** | 完成审阅 **%{reviews}** 次 | 问题 **%{blockers} 阻断 / %{majors} 一般 / %{suggestions} 建议** | 一次通过率 **%{rate}**"
-activity.export_md.table_header: "| 人员 | 提交数 | 代码变更 (+/-) | 活跃天数 | 大提交 | 被审次数 | 一次通过率 | 问题 (阻/般/建) | 审阅他人 |"
-activity.export_md.highlights_heading: "## 阻断 / 一般问题摘录"

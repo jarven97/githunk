@@ -4,29 +4,23 @@ mod content;
 mod file_history;
 mod header;
 mod hunk_bar;
-mod markdown;
-mod overview;
 mod submodule;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
-use gpui_diff::DiffMode;
+use githunk_diff::DiffMode;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, div};
 
 #[cfg(test)]
-use self::markdown::render_markdown_preview;
-#[cfg(test)]
 use self::submodule::render_submodule_diff;
 #[cfg(test)]
-use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
+use githunk_core::SubmoduleDiff;
 #[cfg(test)]
-use githunk_core::{ImageDiff, SubmoduleDiff};
-#[cfg(test)]
-use gpui_diff::{DiffLinePosition, DiffSide};
+use githunk_diff::{DiffLinePosition, DiffSide};
 #[cfg(test)]
 use gpui_kit::px;
 #[cfg(test)]
@@ -39,10 +33,6 @@ pub use self::blame::{
     render_idea_blame_container, render_idea_blame_view,
 };
 pub use self::file_history::render_file_history_panel;
-pub use self::markdown::cached_shared_markdown;
-pub use self::overview::{
-    DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
-};
 pub use self::types::{
     BlameAnnotatePreviousCallback, BlameCloseDetailCallback, BlameOpenCommitCallback,
     BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer, CodePointerCallbacks,
@@ -55,26 +45,26 @@ pub use self::types::{
     DiffViewerCallbacks, DiffViewerProps, FileHistoryRevisionCallback,
     FileHistorySelectionCallback, FileHistoryViewLayer,
 };
-pub use githunk_plugin_api::DiffOverlayLayer;
-pub use gpui_diff::{
+pub use githunk_diff::{
     DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, bottom_spacer_height_for, bottom_spacer_rows_for,
     compute_bottom_spacer_height, compute_bottom_spacer_rows, diff_row_height,
     render_viewport_height_observer,
 };
-pub use gpui_diff::{
+pub use githunk_diff::{
+    DIFF_OVERVIEW_MARKER_OPACITY, cached_shared_markdown, compute_overview_marker_fractions,
+};
+pub use githunk_diff::{
     compute_horizontal_auto_scroll_delta, compute_vertical_auto_scroll_delta, selection_auto_scroll,
 };
+pub use githunk_plugin_api::DiffOverlayLayer;
 
 pub(super) struct DiffViewFlags {
     pub(super) mode: DiffMode,
-    pub(super) has_markdown: bool,
-    pub(super) has_image: bool,
     pub(super) is_submodule_conflict: bool,
     pub(super) is_conflict_view: bool,
     pub(super) conflict_mode: crate::settings::ConflictViewMode,
     pub(super) showing_structured_conflict: bool,
-    pub(super) showing_markdown_preview: bool,
-    pub(super) showing_image_visual: bool,
+    pub(super) showing_custom_renderer: bool,
     pub(super) showing_text_diff: bool,
     pub(super) showing_blame_view: bool,
 }
@@ -82,8 +72,6 @@ pub(super) struct DiffViewFlags {
 impl DiffViewFlags {
     fn from_props(props: &DiffViewerProps, cx: &App) -> Self {
         let mode = props.diff_state.read(cx).mode();
-        let has_markdown = props.markdown_preview.is_some() || props.markdown_before.is_some();
-        let has_image = props.image.is_some();
         let is_submodule = props.submodule.is_some();
         let is_submodule_conflict =
             props.is_worktree && props.change_is_conflict && props.has_diff && is_submodule;
@@ -91,7 +79,8 @@ impl DiffViewFlags {
             && props.change_is_conflict
             && props.has_diff
             && !is_submodule
-            && !has_image;
+            && !(props.custom_renderer_view.is_some()
+                && !props.custom_renderer_supports_source_toggle);
         let conflict_mode = props
             .conflict
             .as_ref()
@@ -103,27 +92,24 @@ impl DiffViewFlags {
                 .as_ref()
                 .and_then(|c| c.model.as_ref())
                 .is_some();
-        let showing_markdown_preview =
-            props.has_diff && has_markdown && props.markdown_preview_active && !is_conflict_view;
-        let showing_image_visual = props.has_diff && has_image;
+        let showing_custom_renderer = props.has_diff
+            && props.custom_renderer_view.is_some()
+            && props.custom_renderer_active
+            && !is_conflict_view;
         let showing_text_diff = props.has_diff
             && !is_submodule
-            && !showing_markdown_preview
-            && !showing_image_visual
+            && !showing_custom_renderer
             && !showing_structured_conflict;
         let showing_blame_view =
             showing_text_diff && props.blame.as_ref().is_some_and(|b| b.enabled);
 
         Self {
             mode,
-            has_markdown,
-            has_image,
             is_submodule_conflict,
             is_conflict_view,
             conflict_mode,
             showing_structured_conflict,
-            showing_markdown_preview,
-            showing_image_visual,
+            showing_custom_renderer,
             showing_text_diff,
             showing_blame_view,
         }
@@ -132,20 +118,21 @@ impl DiffViewFlags {
 
 pub fn clear_diff_viewer_caches() {
     clear_blame_render_cache();
-    overview::clear_overview_caches();
-    markdown::clear_markdown_caches();
-    crate::ui::native_diff::clear_native_diff_highlight_cache();
+    hunk_bar::clear_parsed_patch_cache();
+    githunk_diff::clear_markdown_caches();
+    githunk_diff::clear_native_diff_highlight_cache();
 }
 
 pub fn render_diff(
-    props: DiffViewerProps,
+    mut props: DiffViewerProps,
     callbacks: DiffViewerCallbacks,
     cx: &App,
 ) -> impl IntoElement {
     let flags = DiffViewFlags::from_props(&props, cx);
     let colors = cx.theme().colors;
+    let toolbar_extras = std::mem::take(&mut props.custom_renderer_toolbar_extras);
 
-    let header = header::render_diff_header(&props, &callbacks, &flags, colors, cx);
+    let header = header::render_diff_header(&props, &callbacks, &flags, toolbar_extras, colors, cx);
     let conflict_bar = conflict_bar::render_conflict_bar(&props, &callbacks, &flags, colors, cx);
     let submodule_conflict_bar =
         conflict_bar::render_submodule_conflict_bar(&props, &callbacks, &flags, colors);

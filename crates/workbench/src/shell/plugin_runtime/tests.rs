@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate};
 
-use super::{digest_repo_activity_scan, merge_activity_digests};
+use githunk_activity::summary_cache::{digest_repo_activity_scan, merge_activity_digests};
 
 fn make_commit(
     oid_byte: u8,
@@ -374,11 +374,11 @@ fn background_pet_activity_scan_matches_inline_digest() {
             commits: vec![make_commit(1, 0, ts, false)],
         },
     };
-    let prefs = githunk_activity::ActivityPreferences::default();
-    let empty_cache = super::ActivityHeaderCache::default();
+    let prefs = githunk_core::ActivityPreferences::default();
+    let empty_cache = githunk_activity::summary_cache::ActivityHeaderCache::default();
 
-    let (inline_summary, inline_cache, inline_rescanned) =
-        futures::executor::block_on(super::scan_activity_summary_with_cache_async(
+    let (inline_summary, inline_cache, inline_rescanned) = futures::executor::block_on(
+        githunk_activity::summary_cache::scan_activity_summary_with_cache_async(
             &backend,
             None,
             std::slice::from_ref(&work_dir),
@@ -386,14 +386,15 @@ fn background_pet_activity_scan_matches_inline_digest() {
             None,
             &prefs,
             &empty_cache,
-        ));
+        ),
+    );
 
     let cx = TestAppContext::single();
     let bg = cx.background_executor.clone();
     let out = std::rc::Rc::new(std::cell::RefCell::new(None));
     let out_slot = std::rc::Rc::clone(&out);
     let task = cx.spawn(async move |_| {
-        let res = super::scan_activity_summary_with_cache_impl(
+        let res = githunk_activity::summary_cache::scan_activity_summary_with_cache_impl(
             &backend,
             None,
             std::slice::from_ref(&work_dir),

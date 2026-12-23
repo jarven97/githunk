@@ -4,8 +4,8 @@ use std::sync::Arc;
 use githunk_plugin_api::{PluginSettingsRead, PluginSettingsScope};
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState, ForgePluginConfig,
-    ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment, OAuthTokenSet, ReviewDecision,
-    SubmitReviewRequest, secret_key_for_account,
+    ForgeProvider, ForgeRegistry, ForgeRepoRef, OAuthTokenSet, resolve_account_for_repo,
+    secret_key_for_account,
 };
 
 use crate::ForgePlugin;
@@ -94,46 +94,6 @@ pub fn sync_custom_hosts_from_config(registry: &ForgeRegistry, config: &ForgePlu
     }
 }
 
-/// Pure helper converting `review_ledger` comments into Forge inline review comments.
-pub fn build_submit_review_request_from_comments(
-    summary_body: String,
-    decision: ReviewDecision,
-    commit_id: Option<String>,
-    comments: &[githunk_core::ReviewComment],
-) -> SubmitReviewRequest {
-    let inline_comments = comments
-        .iter()
-        .filter(|comment| !comment.resolved)
-        .filter_map(|comment| {
-            let line = comment.end_line.or(comment.start_line)?;
-            if line == 0 || comment.path.trim().is_empty() || comment.body.trim().is_empty() {
-                return None;
-            }
-            let side = Some(match comment.side.as_deref() {
-                Some("original") => githunk_plugin_forge_api::PrDiffSide::Left,
-                _ => githunk_plugin_forge_api::PrDiffSide::Right,
-            });
-            let start_line = comment.start_line.filter(|sl| *sl > 0 && *sl < line);
-            let start_side = start_line.and(side);
-            Some(InlineReviewComment {
-                path: comment.path.clone(),
-                line,
-                side,
-                start_line,
-                start_side,
-                body: format!("[{:?}] {}", comment.severity, comment.body.trim()),
-            })
-        })
-        .collect();
-
-    SubmitReviewRequest {
-        decision,
-        body: summary_body,
-        commit_id,
-        inline_comments,
-    }
-}
-
 fn extract_access_token(raw: String) -> Option<String> {
     let access_token = serde_json::from_str::<OAuthTokenSet>(&raw)
         .map(|set| set.access_token)
@@ -160,6 +120,49 @@ pub fn restore_account_token_from_host(
     }
     provider.set_token(host_name, None);
     false
+}
+
+/// Ensures custom hosts and the bound/default account token are hydrated before
+/// connecting a persisted Forge virtual repository. Does not clear an existing
+/// in-memory token when no account resolves, so public repos do not clobber an
+/// authenticated session on the same host.
+pub(crate) fn prepare_forge_virtual_origin(
+    origin: &githunk_core::RepoOrigin,
+    registry: &ForgeRegistry,
+    host: &dyn githunk_platform::AppHost,
+    settings: &impl PluginSettingsRead,
+) {
+    let githunk_core::RepoOrigin::Virtual {
+        provider_id,
+        locator,
+        ..
+    } = origin
+    else {
+        return;
+    };
+    if provider_id != githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID {
+        return;
+    }
+    let Some(repo_ref) = githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator) else {
+        return;
+    };
+    let config = load_forge_config(settings);
+    sync_custom_hosts_from_config(registry, &config);
+    let Some(provider) = registry.provider(&repo_ref.provider_id) else {
+        return;
+    };
+    provider.register_custom_host(&repo_ref.host);
+    let binding_key = repo_binding_key(&repo_ref);
+    if let Some(resolved) =
+        resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()], None, None)
+    {
+        restore_account_token_from_host(
+            host,
+            provider.as_ref(),
+            &repo_ref.host,
+            Some(resolved.account.id.as_str()),
+        );
+    }
 }
 
 /// Persists a per-account `OAuthTokenSet` to `host` and updates `provider`'s in-memory token.

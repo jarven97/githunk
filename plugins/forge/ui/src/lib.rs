@@ -9,7 +9,8 @@ use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActiveRepoInfo, CommandMarker, CommandProvider,
     CommandSpec, LocalizedText, OriginExtension, PluginContext, PluginError, PluginManifest,
     PluginReadContext, PluginRegistrar, PluginSettingsRead, PluginSettingsView, TextDecoration,
-    TextDecorator, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
+    TextDecorator, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
     AutolinkSpan, ForgeContextProvider, ForgePluginConfig, ForgeProvider, ForgeRegistry,
@@ -59,9 +60,8 @@ use commands::{build_forge_commands, has_active_forge_target};
 mod tests;
 
 pub use accounts::{
-    build_submit_review_request_from_comments, clear_account_token_from_host, load_forge_config,
-    persist_account_token_to_host, restore_account_token_from_host, save_forge_config,
-    sync_custom_hosts_from_config,
+    clear_account_token_from_host, load_forge_config, persist_account_token_to_host,
+    restore_account_token_from_host, save_forge_config, sync_custom_hosts_from_config,
 };
 pub use githunk_plugin_forge_api as api;
 pub use githunk_plugin_forge_api::ForgeContextKey;
@@ -838,8 +838,24 @@ impl WorkbenchPlugin for ForgePlugin {
         self.account_repos_cache.borrow_mut().clear();
     }
 
+    fn on_event(&self, event: &WorkbenchEvent, ctx: &PluginContext, _cx: &mut App) {
+        match event {
+            WorkbenchEvent::RepoOpened { origin, .. }
+            | WorkbenchEvent::TabActivated { origin, .. } => {
+                accounts::prepare_forge_virtual_origin(
+                    origin,
+                    &self.registry,
+                    ctx.host.as_ref(),
+                    &ctx.settings,
+                );
+            }
+            _ => {}
+        }
+    }
+
     fn set_locale(&self, locale: &str) {
         rust_i18n::set_locale(locale);
+        githunk_comment_ui::set_locale(locale);
     }
 
     fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {

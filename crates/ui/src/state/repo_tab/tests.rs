@@ -86,6 +86,7 @@ fn apply_refs_only_snapshot_preserves_worktree_comparison_when_worktree_unchange
             fingerprint: 42,
             submodule: None,
             image: None,
+            binary: None,
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,

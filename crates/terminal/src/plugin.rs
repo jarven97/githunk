@@ -6,17 +6,20 @@
 //! which `TerminalPlugin::on_activate` registers under [`TerminalBackendKey`] in
 //! `ServiceRegistry`.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
     KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginShortcutSpec, WorkbenchPlugin,
+    PluginReadContext, PluginShortcutSpec, TERMINAL_PLUGIN_ID, TerminalRuntimeService,
+    TerminalRuntimeServiceKey, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Window};
 
 use crate::backend::{TerminalBackendFactory, TerminalBackendKey};
+use crate::runtime::TerminalRuntimeController;
 
 pub struct TerminalToggleCommand;
 impl CommandMarker for TerminalToggleCommand {
@@ -85,14 +88,16 @@ impl CommandProvider for TerminalCommandProvider {
 #[derive(Default)]
 pub struct TerminalPlugin {
     backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
+    runtime: RefCell<Option<Rc<TerminalRuntimeController>>>,
 }
 
 impl TerminalPlugin {
-    pub const ID: &'static str = "terminal";
+    pub const ID: &'static str = TERMINAL_PLUGIN_ID;
 
     pub fn new() -> Self {
         Self {
             backend_factory: None,
+            runtime: RefCell::new(None),
         }
     }
 
@@ -136,6 +141,15 @@ impl WorkbenchPlugin for TerminalPlugin {
         if let Some(factory) = &self.backend_factory {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
+        let runtime = Rc::new(TerminalRuntimeController::new(self.backend_factory.clone()));
+        *self.runtime.borrow_mut() = Some(Rc::clone(&runtime));
+        registrar.provide_service::<TerminalRuntimeServiceKey>(
+            Rc::clone(&runtime) as Rc<dyn TerminalRuntimeService>
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        registrar.provide_service::<crate::runtime::TerminalTestServiceKey>(
+            runtime as Rc<dyn crate::runtime::TerminalTestService>,
+        );
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
         registrar.register_command_provider(Rc::new(TerminalCommandProvider));
         registrar.register_shortcut(
@@ -146,6 +160,12 @@ impl WorkbenchPlugin for TerminalPlugin {
             .with_default_keybinding(toggle_kb),
         );
         Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        if let Some(runtime) = self.runtime.borrow_mut().take() {
+            runtime.clear_all();
+        }
     }
 }
 

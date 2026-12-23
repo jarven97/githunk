@@ -12,6 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::selection::{ConflictKeyDownCtx, handle_conflict_workspace_key_down};
 use super::*;
 
 pub(super) struct CodeLineStyle<'a> {
@@ -19,11 +20,24 @@ pub(super) struct CodeLineStyle<'a> {
     pub(super) font_size: Pixels,
     pub(super) row_height: Pixels,
     pub(super) line_number_width: Pixels,
+    pub(super) space_width: Pixels,
+    pub(super) indent_tab_size: usize,
+    pub(super) fold_ranges: Option<&'a crate::folding::CodeFoldRanges>,
+    pub(super) folded_lines: Rc<std::cell::RefCell<HashSet<(ConflictSide, usize)>>>,
+    pub(super) gutter_hovered: bool,
     pub(super) pane_origin_x: Rc<std::cell::Cell<Pixels>>,
     pub(super) horizontal_scroll: ScrollHandle,
     pub(super) highlighter: Option<&'a gpui_kit::component::highlighter::SyntaxHighlighter>,
     pub(super) highlight_theme: &'a gpui_kit::component::highlighter::HighlightTheme,
     pub(super) colors: ThemeColor,
+    pub(super) caret_state: Rc<std::cell::RefCell<ConflictCaretState>>,
+    pub(super) caret_position: Option<(ConflictSide, usize, usize)>,
+    pub(super) caret_visible: bool,
+    pub(super) selection_pane: ConflictSelectionPane,
+    pub(super) selection: Rc<std::cell::RefCell<ConflictSelectionState>>,
+    pub(super) focus_handle: Option<&'a gpui_kit::FocusHandle>,
+    pub(super) on_redraw: Option<&'a crate::RedrawCallback>,
+    pub(super) window: &'a gpui_kit::Window,
 }
 
 pub fn render_conflict_workspace(
@@ -38,6 +52,10 @@ pub fn render_conflict_workspace(
     let incoming_cursor = props
         .cursor
         .and_then(|(side, line)| (side == ConflictSide::Incoming).then_some(line));
+    let shared_caret = Rc::clone(&props.current_scroll.caret);
+    let shared_selection = Rc::clone(&props.current_scroll.selection);
+    let shared_folds = Rc::clone(&props.current_scroll.folded_lines);
+    let focus_handle = props.focus_handle.cloned();
     let current_pane = render_side_pane(
         props.path,
         ConflictSide::Current,
@@ -46,7 +64,12 @@ pub fn render_conflict_workspace(
         props.busy,
         props.model,
         current_cursor,
+        props.cursor,
         props.current_scroll,
+        Rc::clone(&shared_caret),
+        Rc::clone(&shared_selection),
+        Rc::clone(&shared_folds),
+        focus_handle.clone(),
         props.span_highlights,
         props.font_size,
         props.ui_zoom,
@@ -63,7 +86,12 @@ pub fn render_conflict_workspace(
         props.busy,
         props.model,
         incoming_cursor,
+        props.cursor,
         props.incoming_scroll,
+        Rc::clone(&shared_caret),
+        Rc::clone(&shared_selection),
+        Rc::clone(&shared_folds),
+        focus_handle.clone(),
         props.span_highlights,
         props.font_size,
         props.ui_zoom,
@@ -77,6 +105,7 @@ pub fn render_conflict_workspace(
         props.busy,
         props.model,
         props.result_textarea,
+        props.result_search_overlay,
         props.font_size,
         props.labels,
         &callbacks,
@@ -85,9 +114,23 @@ pub fn render_conflict_workspace(
     );
 
     let zoom = props.ui_zoom;
-    let workspace = match props.mode {
-        ConflictViewMode::TwoPlusOne => div()
-            .debug_selector(|| "conflict-workspace-2plus1".into())
+    let sel_up = Rc::clone(&shared_selection);
+    let sel_up_out = Rc::clone(&shared_selection);
+    let sel_key = Rc::clone(&shared_selection);
+    let caret_key = Rc::clone(&shared_caret);
+    let fh_key = focus_handle.clone();
+    let mode_key = props.mode;
+    let cursor_key = props.cursor;
+    let redraw_key = callbacks.on_request_redraw.clone();
+    let base_root = |selector: &'static str| {
+        let sel_up = Rc::clone(&sel_up);
+        let sel_up_out = Rc::clone(&sel_up_out);
+        let sel_key = Rc::clone(&sel_key);
+        let caret_key = Rc::clone(&caret_key);
+        let fh_key = fh_key.clone();
+        let redraw_key = redraw_key.clone();
+        div()
+            .debug_selector(move || selector.into())
             .relative()
             .flex_1()
             .min_h_0()
@@ -98,6 +141,30 @@ pub fn render_conflict_workspace(
             .when_some(props.focus_handle, |el, handle| {
                 el.track_focus(handle).key_context("CodeCursorView")
             })
+            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, _, _| {
+                sel_up.borrow_mut().finish_drag();
+            })
+            .on_mouse_up_out(gpui_kit::MouseButton::Left, move |_, _, _| {
+                sel_up_out.borrow_mut().finish_drag();
+            })
+            .on_key_down(move |event, window, cx| {
+                handle_conflict_workspace_key_down(
+                    event,
+                    window,
+                    cx,
+                    ConflictKeyDownCtx {
+                        focus_handle: fh_key.as_ref(),
+                        mode: mode_key,
+                        cursor: cursor_key,
+                        caret: &caret_key,
+                        selection: &sel_key,
+                        on_redraw: redraw_key.as_ref(),
+                    },
+                );
+            })
+    };
+    let workspace = match props.mode {
+        ConflictViewMode::TwoPlusOne => base_root("conflict-workspace-2plus1")
             .child(
                 v_resizable("conflict-2plus1-v")
                     .child(
@@ -124,18 +191,7 @@ pub fn render_conflict_workspace(
                     ),
             )
             .children(props.search_overlays),
-        ConflictViewMode::ThreeColumn => div()
-            .debug_selector(|| "conflict-workspace-3col".into())
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .size_full()
-            .overflow_hidden()
-            .bg(colors.background)
-            .when_some(props.focus_handle, |el, handle| {
-                el.track_focus(handle).key_context("CodeCursorView")
-            })
+        ConflictViewMode::ThreeColumn => base_root("conflict-workspace-3col")
             .child(
                 h_resizable("conflict-3col-h")
                     .child(
@@ -166,6 +222,10 @@ pub fn render_conflict_workspace(
                     props.model,
                     props.cursor,
                     props.current_scroll,
+                    Rc::clone(&shared_caret),
+                    Rc::clone(&shared_selection),
+                    Rc::clone(&shared_folds),
+                    focus_handle.clone(),
                     props.span_highlights,
                     props.font_size,
                     props.labels,
@@ -174,20 +234,9 @@ pub fn render_conflict_workspace(
                     cx,
                 )
             };
-            div()
-                .debug_selector(|| "conflict-workspace-inline".into())
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .size_full()
-                .overflow_hidden()
-                .bg(colors.background)
+            base_root("conflict-workspace-inline")
                 .flex()
                 .flex_col()
-                .when_some(props.focus_handle, |el, handle| {
-                    el.track_focus(handle).key_context("CodeCursorView")
-                })
                 .child(inline_body)
                 .children(props.search_overlays)
         }
@@ -204,7 +253,12 @@ pub(super) fn render_side_pane(
     busy: bool,
     model: &ThreeWayConflictModel,
     cursor_line: Option<usize>,
+    workspace_cursor: Option<(ConflictSide, usize)>,
     scroll: &ConflictPaneScroll,
+    shared_caret: Rc<std::cell::RefCell<ConflictCaretState>>,
+    shared_selection: Rc<std::cell::RefCell<ConflictSelectionState>>,
+    shared_folds: Rc<std::cell::RefCell<HashSet<(ConflictSide, usize)>>>,
+    focus_handle: Option<gpui_kit::FocusHandle>,
     span_highlights: &[DiffSpanHighlight],
     font_size: Pixels,
     zoom: f32,
@@ -230,13 +284,40 @@ pub(super) fn render_side_pane(
     let labels = labels.clone();
     let row_height = font_size * 1.6;
     let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
-    let (display_rows, max_line_chars, _, _) =
-        side_display_rows_for(side, show_base, model, &line_ranges);
-    let line_digits = max_line_no.max(1).ilog10() as usize + 1;
-    let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0 * zoom);
-    let content_width =
-        (line_number_width + px(48.0 * zoom) + font_size * 0.64 * max_line_chars as f32)
-            .max(px(360.0 * zoom));
+    let (base_hl, base_ranges) = if show_base {
+        base_highlighter_for(path, model)
+    } else {
+        (None, Arc::new(HashMap::new()))
+    };
+    let (indent_meta, fold_ranges) = side_indent_meta_for(side, model);
+    let side_folded: HashSet<usize> = shared_folds
+        .borrow()
+        .iter()
+        .filter_map(|&(s, ln)| (s == side).then_some(ln))
+        .collect();
+    let hidden_lines = fold_ranges.hidden_lines(&side_folded);
+    let active_guide_block = cursor_line.and_then(|ln| indent_meta.active_block_for_line(ln));
+    let (display_rows, max_line_chars, _, _) = side_display_rows_for(
+        side,
+        show_base,
+        model,
+        &line_ranges,
+        &base_ranges,
+        &hidden_lines,
+    );
+    shared_selection
+        .borrow_mut()
+        .sync_side_rows(side, model.id, &display_rows);
+    let selection_pane = match side {
+        ConflictSide::Current => ConflictSelectionPane::Current,
+        ConflictSide::Incoming => ConflictSelectionPane::Incoming,
+    };
+    let line_number_width = crate::viewport::line_number_column_width(max_line_no, font_size);
+    let content_width = (line_number_width
+        + crate::viewport::FOLD_LANE_WIDTH
+        + px(48.0 * zoom)
+        + font_size * 0.64 * max_line_chars as f32)
+        .max(px(360.0 * zoom));
 
     type SideLineSpans = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
     let mut spans_by_line: HashMap<usize, SideLineSpans> = HashMap::new();
@@ -266,11 +347,23 @@ pub(super) fn render_side_pane(
     let spacer_rows = bottom_spacer_rows_for("conflict-side");
     let total_rows = row_count + spacer_rows;
 
-    let vertical_scroll = scroll.vertical.clone();
     let horizontal_scroll = scroll.horizontal.clone();
     let horizontal_for_rows = scroll.horizontal.clone();
+    let ongoing_scroll_for_canvas = Rc::clone(&scroll.ongoing_scroll);
+    let gutter_hovered_for_canvas = Rc::clone(&scroll.gutter_hovered);
+    let gutter_hovered_for_rows = Rc::clone(&scroll.gutter_hovered);
+    let horizontal_for_canvas = scroll.horizontal.clone();
+    let on_redraw_for_canvas = callbacks.on_request_redraw.clone();
+    let on_redraw_for_hover = callbacks.on_request_redraw.clone();
+    let on_redraw_for_exit = callbacks.on_request_redraw.clone();
     let pane_origin_x = Rc::new(std::cell::Cell::new(px(0.0)));
     let pane_origin_for_canvas = Rc::clone(&pane_origin_x);
+    let on_redraw_for_caret = callbacks.on_request_redraw.clone();
+    let on_redraw_for_rows = callbacks.on_request_redraw.clone();
+    let shared_caret_for_rows = Rc::clone(&shared_caret);
+    let shared_selection_for_rows = Rc::clone(&shared_selection);
+    let shared_folds_for_rows = Rc::clone(&shared_folds);
+    let focus_for_rows = focus_handle.clone();
     let on_toggle = callbacks.on_toggle_side.clone();
     let on_set_choice = callbacks.on_set_choice.clone();
     let on_click_line = callbacks.on_click_line.clone();
@@ -314,73 +407,110 @@ pub(super) fn render_side_pane(
                     callbacks.on_request_redraw.clone(),
                 ))
                 .child(
-                    gpui_kit::canvas(
-                        |_, _, _| {},
-                        move |bounds, _, _, _| {
-                            pane_origin_for_canvas.set(bounds.origin.x);
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                .child(
                     div()
                         .id(format!("{pane_id}-scroll"))
                         .debug_selector(move || format!("{pane_id}-scroll"))
                         .size_full()
                         .overflow_x_hidden()
                         .track_scroll(&horizontal_scroll)
-                        .on_scroll({
-                            let horizontal_scroll = horizontal_scroll.clone();
-                            let vertical_scroll = vertical_scroll.clone();
-                            let on_request_redraw = callbacks.on_request_redraw.clone();
-                            move |event, window, cx| {
-                                let delta = event.delta.pixel_delta(px(16.0));
-                                if delta.x != px(0.0) {
-                                    if delta.y == px(0.0) {
-                                        let inner = vertical_scroll.0.borrow();
-                                        let v_off = inner.base_handle.offset();
-                                        let max_y = inner.base_handle.max_offset().y;
-                                        inner.base_handle.set_offset(gpui_kit::point(
-                                            v_off.x,
-                                            (v_off.y - delta.x).clamp(-max_y, px(0.0)),
-                                        ));
-                                    }
-                                    let max_x = horizontal_scroll.max_offset().x;
-                                    let current = horizontal_scroll.offset();
-                                    let next_x = (current.x + delta.x).clamp(-max_x, px(0.0));
-                                    if next_x != current.x {
-                                        horizontal_scroll
-                                            .set_offset(gpui_kit::point(next_x, current.y));
-                                        if let Some(cb) = on_request_redraw.as_ref() {
-                                            cb(cx);
-                                        } else {
-                                            window.refresh();
-                                        }
-                                    }
-                                }
-                            }
-                        })
                         .child(
                             gpui_kit::uniform_list(
                                 format!("{pane_id}-list"),
                                 total_rows,
-                                move |range, _, cx| {
+                                move |range, window, cx| {
+                                    let focused = focus_for_rows
+                                        .as_ref()
+                                        .map(|fh| fh.is_focused(window))
+                                        .unwrap_or(false);
+                                    if side == ConflictSide::Current {
+                                        ConflictCaretState::sync_focus_and_cursor(
+                                            &shared_caret_for_rows,
+                                            focused,
+                                            focus_for_rows.as_ref(),
+                                            window,
+                                            workspace_cursor,
+                                            on_redraw_for_caret.as_ref(),
+                                            cx,
+                                        );
+                                    }
+                                    let (caret_position, caret_visible) = {
+                                        let st = shared_caret_for_rows.borrow();
+                                        (st.position(), focused && st.visible())
+                                    };
                                     let theme = cx.theme();
                                     let colors = theme.colors;
                                     let scroll_x =
                                         (-horizontal_for_rows.offset().x).max(px(0.0));
+                                    let space_width = window
+                                        .text_system()
+                                        .shape_line(
+                                            SharedString::from(" "),
+                                            font_size,
+                                            &[gpui_kit::TextRun {
+                                                len: 1,
+                                                font: gpui_kit::Font {
+                                                    family: theme.mono_font_family.clone(),
+                                                    ..Default::default()
+                                                },
+                                                color: colors.foreground,
+                                                background_color: None,
+                                                underline: None,
+                                                strikethrough: None,
+                                            }],
+                                            None,
+                                        )
+                                        .width;
                                     let line_style = CodeLineStyle {
                                         font_family: theme.mono_font_family.clone(),
                                         font_size,
                                         row_height,
                                         line_number_width,
+                                        space_width,
+                                        indent_tab_size: indent_meta.tab_size,
+                                        fold_ranges: Some(fold_ranges.as_ref()),
+                                        folded_lines: Rc::clone(&shared_folds_for_rows),
+                                        gutter_hovered: gutter_hovered_for_rows.get(),
                                         pane_origin_x: Rc::clone(&pane_origin_x),
                                         horizontal_scroll: horizontal_for_rows.clone(),
                                         highlighter: highlighter.as_deref(),
                                         highlight_theme: theme.highlight_theme.as_ref(),
                                         colors,
+                                        caret_state: Rc::clone(&shared_caret_for_rows),
+                                        caret_position,
+                                        caret_visible,
+                                        selection_pane,
+                                        selection: Rc::clone(&shared_selection_for_rows),
+                                        focus_handle: focus_for_rows.as_ref(),
+                                        on_redraw: on_redraw_for_rows.as_ref(),
+                                        window,
                                     };
+                                    let base_style = CodeLineStyle {
+                                        font_family: theme.mono_font_family.clone(),
+                                        font_size,
+                                        row_height,
+                                        line_number_width,
+                                        space_width,
+                                        indent_tab_size: indent_meta.tab_size,
+                                        fold_ranges: None,
+                                        folded_lines: Rc::clone(&shared_folds_for_rows),
+                                        gutter_hovered: false,
+                                        pane_origin_x: Rc::clone(&pane_origin_x),
+                                        horizontal_scroll: horizontal_for_rows.clone(),
+                                        highlighter: base_hl.as_deref(),
+                                        highlight_theme: theme.highlight_theme.as_ref(),
+                                        colors,
+                                        caret_state: Rc::clone(&shared_caret_for_rows),
+                                        caret_position: None,
+                                        caret_visible: false,
+                                        selection_pane,
+                                        selection: Rc::clone(&shared_selection_for_rows),
+                                        focus_handle: None,
+                                        on_redraw: None,
+                                        window,
+                                    };
+                                    let active_ref = active_guide_block
+                                        .as_ref()
+                                        .map(|(lvl, rng)| (*lvl, rng));
                                     range
                                         .map(|ix| {
                                             if ix >= row_count {
@@ -402,6 +532,8 @@ pub(super) fn render_side_pane(
                                                     None,
                                                     text,
                                                     byte_range.as_ref(),
+                                                    indent_meta
+                                                        .guides_for_line(*line_no, active_ref),
                                                     cursor_line == Some(*line_no),
                                                     None,
                                                     None,
@@ -631,13 +763,18 @@ pub(super) fn render_side_pane(
                                                     .text_color(colors.muted_foreground)
                                                     .child(labels.base_empty.clone())
                                                     .into_any_element(),
-                                                SideDisplayRow::BaseLine { line_no, text } => render_code_line(
+                                                SideDisplayRow::BaseLine {
+                                                    line_no,
+                                                    text,
+                                                    byte_range,
+                                                } => render_code_line(
                                                     (pane_id, ix),
                                                     side,
                                                     *line_no,
                                                     None,
                                                     text,
-                                                    None,
+                                                    byte_range.as_ref(),
+                                                    crate::indent_guides::RowGuides::default(),
                                                     false,
                                                     Some(colors.muted.opacity(0.22)),
                                                     Some(colors.muted_foreground),
@@ -645,7 +782,7 @@ pub(super) fn render_side_pane(
                                                     None,
                                                     None,
                                                     None,
-                                                    &line_style,
+                                                    &base_style,
                                                 ),
                                                 SideDisplayRow::HunkEmpty { hunk_index } => {
                                                     let choice = hunk_choices
@@ -715,6 +852,8 @@ pub(super) fn render_side_pane(
                                                         Some(*hunk_index),
                                                         text,
                                                         byte_range.as_ref(),
+                                                        indent_meta
+                                                            .guides_for_line(*line_no, active_ref),
                                                         cursor_line == Some(*line_no),
                                                         line_bg,
                                                         marker,
@@ -735,8 +874,110 @@ pub(super) fn render_side_pane(
                             .min_w_full()
                             .w(content_width)
                             .h_full()
-                            .track_scroll(&vertical_scroll),
+                            .track_scroll(&scroll.vertical),
                         ),
+                )
+                .child(
+                    gpui_kit::canvas(
+                        |bounds, window, _| {
+                            window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal)
+                        },
+                        move |bounds, hitbox, window, _| {
+                            pane_origin_for_canvas.set(bounds.origin.x);
+                            let ongoing_scroll = Rc::clone(&ongoing_scroll_for_canvas);
+                            let h_scroll = horizontal_for_canvas.clone();
+                            let h_scroll_hover = horizontal_for_canvas.clone();
+                            let on_redraw = on_redraw_for_canvas.clone();
+                            let on_redraw_hover = on_redraw_for_hover.clone();
+                            let on_redraw_exit = on_redraw_for_exit.clone();
+                            let gutter_hovered = Rc::clone(&gutter_hovered_for_canvas);
+                            let gutter_hovered_exit = Rc::clone(&gutter_hovered_for_canvas);
+                            let hitbox_id = hitbox.id;
+                            let hitbox_hover = hitbox.clone();
+                            window.on_mouse_event(
+                                move |event: &gpui_kit::ScrollEvent, phase, window, cx| {
+                                    use gpui_kit::base::OngoingScrollExt as _;
+                                    if phase != gpui_kit::DispatchPhase::Capture
+                                        || !hitbox_id.should_handle_scroll(window)
+                                    {
+                                        return;
+                                    }
+                                    let mut delta = event.delta.pixel_delta(row_height);
+                                    if event.modifiers.shift
+                                        && delta.x == px(0.0)
+                                        && delta.y != px(0.0)
+                                    {
+                                        delta = gpui_kit::point(delta.y, px(0.0));
+                                    }
+                                    if event.delta.precise() {
+                                        ongoing_scroll
+                                            .borrow_mut()
+                                            .lock_axis(&mut delta, event.touch_phase);
+                                    }
+                                    let abs_x = f32::from(delta.x).abs();
+                                    let abs_y = f32::from(delta.y).abs();
+                                    if abs_x > abs_y {
+                                        let max_x = h_scroll.max_offset().x;
+                                        if max_x > px(0.5) {
+                                            let current = h_scroll.offset();
+                                            let next_x =
+                                                (current.x + delta.x).clamp(-max_x, px(0.0));
+                                            if next_x != current.x {
+                                                h_scroll
+                                                    .set_offset(gpui_kit::point(next_x, current.y));
+                                                if let Some(cb) = on_redraw.as_ref() {
+                                                    cb(cx);
+                                                } else {
+                                                    window.refresh();
+                                                }
+                                            }
+                                        }
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            );
+                            window.on_mouse_event(
+                                move |event: &gpui_kit::MouseMoveEvent, phase, window, cx| {
+                                    if phase != gpui_kit::DispatchPhase::Bubble {
+                                        return;
+                                    }
+                                    let scroll_x = (-h_scroll_hover.offset().x).max(px(0.0));
+                                    let gutter_right = bounds.origin.x
+                                        + line_number_width
+                                        + crate::viewport::FOLD_LANE_WIDTH
+                                        - scroll_x;
+                                    let next = hitbox_hover.is_hovered(window)
+                                        && event.position.x >= bounds.origin.x
+                                        && event.position.x <= gutter_right;
+                                    if next != gutter_hovered.get() {
+                                        gutter_hovered.set(next);
+                                        if let Some(cb) = on_redraw_hover.as_ref() {
+                                            cb(cx);
+                                        } else {
+                                            window.refresh();
+                                        }
+                                    }
+                                },
+                            );
+                            window.on_mouse_event(
+                                move |_: &gpui_kit::MouseExitEvent, phase, window, cx| {
+                                    if phase == gpui_kit::DispatchPhase::Capture
+                                        && gutter_hovered_exit.replace(false)
+                                    {
+                                        if let Some(cb) = on_redraw_exit.as_ref() {
+                                            cb(cx);
+                                        } else {
+                                            window.refresh();
+                                        }
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
                 )
                 .children(render_conflict_overview_strip(
                     if side == ConflictSide::Current {
@@ -746,10 +987,10 @@ pub(super) fn render_side_pane(
                     },
                     total_rows,
                     &side_overview_markers,
-                    vertical_scroll.clone(),
+                    scroll.vertical.clone(),
                     colors,
                 ))
-                .vertical_scrollbar(&vertical_scroll)
+                .vertical_scrollbar(&scroll.vertical)
                 .horizontal_scrollbar(&horizontal_scroll),
         )
         .into_any_element()

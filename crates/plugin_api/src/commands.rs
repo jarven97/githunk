@@ -206,6 +206,7 @@ pub struct UiItemContribution {
     pub icon_path: Option<String>,
     pub tooltip: Option<String>,
     pub badge: Option<String>,
+    pub primary_in_code_menu: bool,
 }
 
 impl UiItemContribution {
@@ -217,11 +218,17 @@ impl UiItemContribution {
             icon_path: None,
             tooltip: None,
             badge: None,
+            primary_in_code_menu: false,
         }
     }
 
     pub fn with_icon_path(mut self, icon_path: impl Into<String>) -> Self {
         self.icon_path = Some(icon_path.into());
+        self
+    }
+
+    pub fn with_primary_in_code_menu(mut self, primary: bool) -> Self {
+        self.primary_in_code_menu = primary;
         self
     }
 }

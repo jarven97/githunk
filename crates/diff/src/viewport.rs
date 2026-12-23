@@ -2,14 +2,49 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::input::GutterStyle;
+use gpui_kit::component::{ActiveTheme, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, Window, px};
+use gpui_kit::{AnyElement, App, Pixels, SharedString, Window, px};
 
 pub type RedrawCallback = Rc<dyn Fn(&mut App)>;
 
 pub const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 320.0;
 const BLAME_BOTTOM_SPACER_ROWS_FALLBACK: usize = 12;
+
+pub const LINE_NUMBER_PAD_X: Pixels = px(8.0);
+pub const MIN_LINE_NUMBER_DIGITS: usize = 3;
+pub const FOLD_LANE_WIDTH: Pixels = px(16.0);
+pub(crate) const CONFLICT_CODE_LEFT_PAD: Pixels = px(4.0);
+
+/// Symmetrical single-column line-number width shared by Diff Split mode,
+/// Conflict Side/Inline panes, and Blame view (`8px` left padding + digits + `8px` right padding).
+pub fn line_number_column_width(max_line: usize, font_size: Pixels) -> Pixels {
+    let digits = (max_line.max(1).ilog10() as usize + 1).max(MIN_LINE_NUMBER_DIGITS);
+    px((digits as f32 * f32::from(font_size) * 0.62).ceil()) + LINE_NUMBER_PAD_X * 2.0
+}
+
+/// Per-column line-number width for Diff Unified mode's paired old/new columns
+/// (`8px` outer + `4px` inner per column -> `8px` left, `8px` gap, `8px` right).
+pub fn unified_line_number_column_width(max_line: usize, font_size: Pixels) -> Pixels {
+    let digits = (max_line.max(1).ilog10() as usize + 1).max(MIN_LINE_NUMBER_DIGITS);
+    px((digits as f32 * f32::from(font_size) * 0.62).ceil()) + LINE_NUMBER_PAD_X * 1.5
+}
+
+/// Shared `Editor` gutter styling so Conflict Result and File Preview editors
+/// match Diff, Conflict read panes, and Blame line numbers.
+pub fn editor_gutter_style(
+    font_family: SharedString,
+    font_size: Pixels,
+    colors: &ThemeColor,
+) -> GutterStyle {
+    GutterStyle::default()
+        .with_line_number_color(colors.muted_foreground)
+        .with_active_line_number_color(colors.foreground)
+        .with_line_number_font_family(font_family)
+        .with_line_number_font_size(font_size)
+        .with_gap(LINE_NUMBER_PAD_X)
+}
 
 #[derive(Clone, Copy)]
 struct ViewportMetrics {

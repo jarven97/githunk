@@ -609,11 +609,10 @@ pub(super) fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             app.tab_state.hub_section = crate::HubSection::Activity;
-            let view = app.ensure_activity_view(window, cx);
-            view.update(cx, |view, cx| {
-                view.select_dimension(githunk_activity::ActivityDimension::Author, window, cx);
-                view.refresh(false, cx);
-            });
+            let svc = app
+                .ensure_activity_configured(cx)
+                .expect("activity runtime service");
+            svc.select_dimension(githunk_plugin_api::ActivityDimension::Author, window, cx);
             cx.notify();
         });
     });
@@ -622,10 +621,10 @@ pub(super) fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     //    `set_sidebar_collapsed` while `&mut GitHunk` is leased.
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            let view = app.ensure_activity_view(window, cx);
-            view.update(cx, |view, cx| {
-                view.set_sidebar_collapsed(true, window, cx);
-            });
+            let svc = app
+                .ensure_activity_configured(cx)
+                .expect("activity runtime service");
+            svc.set_sidebar_collapsed(true, window, cx);
         });
     });
 
@@ -641,7 +640,7 @@ pub(super) fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             app.open_activity(
-                Some(githunk_activity::ActivityLaunchTarget::AllRepositories),
+                Some(githunk_plugin_api::ActivityLaunchTarget::AllRepositories),
                 window,
                 cx,
             );
@@ -662,17 +661,17 @@ pub(super) fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     //    and `activity_host_state` must remain readable synchronously inside `&mut GitHunk`.
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            let view = app.ensure_activity_view(window, cx);
+            let svc = app
+                .ensure_activity_configured(cx)
+                .expect("activity runtime service");
             let _ = app.activity_host_state.read(cx).repo_sources();
-            view.update(cx, |view, cx| {
-                view.select_dimension(
-                    githunk_activity::ActivityDimension::MonthlyReport,
-                    window,
-                    cx,
-                );
-            });
+            svc.select_dimension(
+                githunk_plugin_api::ActivityDimension::MonthlyReport,
+                window,
+                cx,
+            );
             app.open_activity(
-                Some(githunk_activity::ActivityLaunchTarget::MonthlyReport {
+                Some(githunk_plugin_api::ActivityLaunchTarget::MonthlyReport {
                     year: 2026,
                     month: 12,
                 }),
@@ -684,8 +683,13 @@ pub(super) fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     cx.run_until_parked();
 
     app.read_with(cx, |app, cx| {
-        let view = app.activity_view.as_ref().expect("activity view mounted");
-        assert!(!view.read(cx).is_sidebar_collapsed());
+        let svc = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .expect("activity runtime service mounted");
+        assert!(svc.has_mounted_view(), "activity view mounted");
+        assert_eq!(svc.is_sidebar_collapsed(cx), Some(false));
     });
 }
 

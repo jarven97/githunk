@@ -1,15 +1,14 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use githunk_diff::{
+    DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, NativeDiff, render_diff_toolbar,
+};
 use githunk_file_tree::{
     FileTreeLabels, FileTreeRowMeta, FileTreeTone, GenericFileTreeCallbacks, GenericFileTreeProps,
     render_generic_file_tree,
 };
 use githunk_plugin_forge_api::ReviewDecision;
-use gpui_diff::{
-    DiffLabels, DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, NativeDiff,
-    render_diff_toolbar,
-};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,50 +21,6 @@ use gpui_kit::{Context, ElementId, FontWeight, Window, div, px, rems};
 use super::state::PrReviewWorkspaceView;
 use super::thread_card::build_pr_review_overlay;
 use crate::{is_zh_locale, tr};
-
-fn pr_review_diff_labels() -> DiffLabels {
-    DiffLabels::default()
-        .viewed(tr("已阅", "Viewed"))
-        .expand_up(|n| {
-            if is_zh_locale() {
-                format!("↑ 展开 {n} 行").into()
-            } else {
-                format!("↑ Expand {n} lines").into()
-            }
-        })
-        .expand_down(|n| {
-            if is_zh_locale() {
-                format!("↓ 展开 {n} 行").into()
-            } else {
-                format!("↓ Expand {n} lines").into()
-            }
-        })
-        .expand_all(|n| {
-            if is_zh_locale() {
-                format!("展开全部 ({n})").into()
-            } else {
-                format!("Expand all ({n})").into()
-            }
-        })
-        .binary_file(tr("二进制文件不显示", "Binary file not shown"))
-        .large_file(tr("文件过大，差异已隐藏", "Large file diff hidden"))
-}
-
-fn pr_review_toolbar_labels() -> DiffToolbarLabels {
-    DiffToolbarLabels::default()
-        .previous_change(tr("上一个变更", "Previous change"))
-        .next_change(tr("下一个变更", "Next change"))
-        .expand_context(tr("展开上下文", "Expand context"))
-        .collapse_context(tr("收起上下文", "Compact context"))
-        .inline_words(tr("按词高亮", "Word diff"))
-        .inline_chars(tr("按字符高亮", "Character diff"))
-        .inline_lines(tr("整行高亮", "Line diff"))
-        .mode_split(tr("并排", "Split"))
-        .mode_unified(tr("统一", "Unified"))
-        .multi_file_on(tr("显示全部变更文件", "Show all changed files"))
-        .multi_file_off(tr("切换单文件视图", "Show single file"))
-        .close(tr("关闭评审", "Close review"))
-}
 
 impl Render for PrReviewWorkspaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -89,6 +44,7 @@ impl Render for PrReviewWorkspaceView {
         let weak_tree_toggle = cx.weak_entity();
         let weak_refresh = cx.weak_entity();
         let weak_finish = cx.weak_entity();
+        let weak_search = cx.weak_entity();
         let weak_mode = cx.weak_entity();
         let weak_ctx = cx.weak_entity();
         let weak_inline = cx.weak_entity();
@@ -179,14 +135,16 @@ impl Render for PrReviewWorkspaceView {
         let mut toolbar_props = DiffToolbarProps::new(&self.diff_state, current_mode);
         toolbar_props.inline_unit = self.inline_unit;
         toolbar_props.full_context = self.full_context;
+        toolbar_props.search_open = self.diff_search.is_any_open();
         toolbar_props.multi_file = self.multi_file;
         toolbar_props.show_multi_file_toggle = self.files.len() > 1;
+        toolbar_props.show_search_toggle = has_files;
         toolbar_props.show_change_nav = has_files;
         toolbar_props.show_context_toggle = has_files;
         toolbar_props.show_inline_unit_toggle = has_files;
         toolbar_props.show_mode_toggle = has_files;
         toolbar_props.show_close = on_close_cb.is_some();
-        toolbar_props.labels = pr_review_toolbar_labels();
+        toolbar_props.labels = DiffToolbarLabels::default().close(tr("关闭评审", "Close review"));
         toolbar_props.leading = leading;
         toolbar_props.trailing = trailing;
 
@@ -202,6 +160,11 @@ impl Render for PrReviewWorkspaceView {
                 on_set_inline_unit: Some(Rc::new(move |unit, _, cx| {
                     let _ = weak_inline.update(cx, |view, cx| view.set_inline_unit(unit, cx));
                 })),
+                on_toggle_search: Some(Rc::new(move |_, window, cx| {
+                    let _ = weak_search.update(cx, |view, cx| {
+                        view.open_or_toggle_search(window, cx);
+                    });
+                })),
                 on_toggle_multi_file: Some(Rc::new(move |_, _, cx| {
                     let _ = weak_multi.update(cx, |view, cx| view.toggle_multi_file(cx));
                 })),
@@ -212,7 +175,7 @@ impl Render for PrReviewWorkspaceView {
                               cx: &mut gpui_kit::App| {
                             cb(window, cx);
                         },
-                    ) as gpui_diff::toolbar::ToolbarClickCallback
+                    ) as githunk_diff::toolbar::ToolbarClickCallback
                 }),
                 ..Default::default()
             },
@@ -374,10 +337,6 @@ impl Render for PrReviewWorkspaceView {
                 .collect();
             let labels = FileTreeLabels::default()
                 .title(tr("变更文件", "Changed files"))
-                .tree_view_tooltip(tr("树视图", "Tree view"))
-                .list_view_tooltip(tr("列表视图", "List view"))
-                .expand_all_tooltip(tr("全部展开", "Expand all"))
-                .collapse_all_tooltip(tr("全部折叠", "Collapse all"))
                 .empty_label(tr("暂无变更文件", "No changed files"));
             let weak_select = cx.weak_entity();
             let weak_view = cx.weak_entity();
@@ -421,6 +380,8 @@ impl Render for PrReviewWorkspaceView {
         let weak_gutter = cx.weak_entity();
         let weak_viewed = cx.weak_entity();
         let weak_expand = cx.weak_entity();
+        let (search_overlays, search_spans, search_decorations) =
+            self.build_search_layer(colors, cx);
         let main_pane = if self.loading && self.files.is_empty() {
             div()
                 .flex_1()
@@ -448,15 +409,17 @@ impl Render for PrReviewWorkspaceView {
                 .into_any_element()
         } else {
             div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
                 .h_full()
                 .child(
                     NativeDiff::new(&self.diff_state)
-                        .labels(pr_review_diff_labels())
                         .show_add_comment_gutter(true)
                         .overlay(Some(overlay))
+                        .span_highlights(search_spans)
+                        .decorations(search_decorations)
                         .on_gutter_add_comment(Rc::new(move |range, window, cx| {
                             let _ = weak_gutter.update(cx, |v, cx| {
                                 v.begin_inline_comment(range, window, cx);
@@ -473,6 +436,7 @@ impl Render for PrReviewWorkspaceView {
                             });
                         })),
                 )
+                .children(search_overlays)
                 .into_any_element()
         };
 

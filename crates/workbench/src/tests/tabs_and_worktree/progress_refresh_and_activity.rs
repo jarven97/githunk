@@ -561,8 +561,13 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
     cx.run_until_parked();
 
     app.update(cx, |app, cx| {
+        let svc = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .expect("activity runtime service mounted");
         assert!(
-            app.activity_view.is_none(),
+            !svc.has_mounted_view(),
             "ActivityView must remain uncreated"
         );
         app.request_activity_summary(
@@ -573,9 +578,14 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
     cx.run_until_parked();
 
     app.read_with(cx, |app, _| {
-        assert!(app.activity_view.is_none());
+        let svc = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .expect("activity runtime service mounted");
+        assert!(!svc.has_mounted_view());
         assert!(
-            !app.activity_summary_cache.repos.is_empty(),
+            svc.has_summary_cache(),
             "background activity scan should populate header cache without opening ActivityView"
         );
     });
@@ -586,7 +596,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     let repo_a = test_repo();
     let repo_b = test_repo();
     let cli = githunk_git_core::GitCli::default();
-    let backend = githunk_git_core::LocalAsyncActivityBackend::new(cli.clone());
+    let backend = githunk_local_backend::LocalAsyncActivityBackend::new(cli.clone());
     let prefs = crate::settings::ActivitySettings::default().to_activity_preferences();
 
     let cache_dir = std::env::temp_dir().join(format!(
@@ -595,11 +605,11 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
     let open_paths = vec![repo_a.path.clone(), repo_b.path.clone()];
-    let empty_cache = crate::app::plugin_runtime::ActivityHeaderCache::default();
+    let empty_cache = githunk_activity::summary_cache::ActivityHeaderCache::default();
 
     // First scan populates both repositories and writes .hdr disk caches.
     let (summary_1, cache_1, rescanned_1) = futures::executor::block_on(
-        crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
+        githunk_activity::summary_cache::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -618,7 +628,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
 
     // Second scan with no ref changes hits cache for both repositories (0 rescans).
     let (summary_2, cache_2, rescanned_2) = futures::executor::block_on(
-        crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
+        githunk_activity::summary_cache::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -641,7 +651,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         .unwrap();
 
     let (summary_3, _cache_3, rescanned_3) = futures::executor::block_on(
-        crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
+        githunk_activity::summary_cache::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -666,7 +676,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
 
     // Simulated cold start with an empty in-memory cache reuses disk .hdr caches.
     let (summary_cold, _cache_cold, _) = futures::executor::block_on(
-        crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
+        githunk_activity::summary_cache::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,

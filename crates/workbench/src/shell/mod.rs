@@ -30,11 +30,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
-use githunk_plugin_api::DiffDecoration;
-use githunk_ui::ui::native_diff::{NativeDiffEvent as DiffEvent, NativeDiffState as DiffState};
-use gpui_diff::{
+use githunk_diff::{
     DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    NativeDiffEvent as DiffEvent, NativeDiffState as DiffState,
 };
+use githunk_plugin_api::DiffDecoration;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -81,9 +81,7 @@ use githunk_ui::actions::{
 use githunk_ui::{i18n, settings, state};
 
 #[cfg(any(test, feature = "test-support"))]
-pub use diff_trees::{
-    combine_change_diffs, next_diff_cursor_position, resolve_code_selection_range,
-};
+pub use diff_trees::{combine_change_diffs, resolve_code_selection_range};
 #[cfg(any(test, feature = "test-support"))]
 pub use settings_panels::is_conflict_error_message;
 pub use types::*;
@@ -255,13 +253,6 @@ pub struct CommitGraphUiState {
     /// (its row was not in the loaded history): retried once the history
     /// finishes loading.
     pub pending_reveal: Option<(u64, [u8; 20])>,
-    /// A saved review record clicked from Activity whose repository history
-    /// had not loaded yet: restored once history becomes available.
-    pub pending_review_restore: Option<(
-        u64,
-        githunk_plugin_review_api::ReviewRecord,
-        Option<PathBuf>,
-    )>,
     pub bisect_last_message: Option<String>,
 }
 
@@ -292,7 +283,6 @@ impl CommitGraphUiState {
             commit_graph_column_drag_indicator: None,
             commit_graph_resize_origin: None,
             pending_reveal: None,
-            pending_review_restore: None,
             bisect_last_message: None,
         }
     }
@@ -367,13 +357,11 @@ pub struct FileTreeDiffState {
     pub conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
     pub conflict_model: Option<ui::ThreeWayConflictModel>,
     pub conflict_result_textarea: Option<Entity<EditorState>>,
-    pub conflict_editor_language: std::rc::Rc<std::cell::RefCell<String>>,
     pub conflict_result_last_synced: String,
     pub conflict_current_scroll: ui::ConflictPaneScroll,
     pub conflict_incoming_scroll: ui::ConflictPaneScroll,
     pub conflict_advance_after_resolve: bool,
     pub _conflict_result_subscription: Option<Subscription>,
-    pub conflict_diagnostics_task: Option<Task<()>>,
     pub diff_split_ratio: f32,
     pub diff_markdown_preview: bool,
     pub diff_full_context: bool,
@@ -386,7 +374,7 @@ pub struct FileTreeDiffState {
     pub active_hunk_index: usize,
     pub diff_blame_enabled: bool,
     pub blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
-    pub blame_expanded_line: Option<gpui_diff::DiffLinePosition>,
+    pub blame_expanded_line: Option<githunk_diff::DiffLinePosition>,
     pub blame_rev_override: Option<(PathBuf, String)>,
     pub blame_rev_stack: Vec<(PathBuf, Option<String>)>,
     pub blame_scroll: gpui_kit::UniformListScrollHandle,
@@ -396,9 +384,9 @@ pub struct FileTreeDiffState {
     pub file_history_expanded_oid: Option<[u8; 20]>,
     pub empty_diff_state: Entity<DiffState>,
     pub file_preview_editor: Option<Entity<EditorState>>,
-    pub file_preview_editor_language: std::rc::Rc<std::cell::RefCell<String>>,
     pub file_preview_editor_key: Option<(u64, PathBuf, PathBuf, u64, usize)>,
-    pub image_view: ui::ImageViewState,
+    pub custom_diff_view: githunk_diff::DiffRendererViewSlot,
+    pub custom_preview_view: githunk_diff::DiffRendererViewSlot,
     pub comparison_diff_states: LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
     pub comparison_diffs: LruCache<(u64, PathBuf, PathBuf, Comparison), Arc<FileDiff>>,
     pub comparison_file_requests: HashSet<(u64, PathBuf, Comparison)>,
@@ -492,28 +480,6 @@ impl Drop for WatcherState {
     }
 }
 
-pub struct TerminalInstance {
-    pub id: u64,
-    pub view: Entity<ui::TerminalView>,
-    pub _subscription: Subscription,
-    pub _event_subscription: Subscription,
-}
-
-#[derive(Default)]
-pub struct TerminalSessionGroup {
-    pub instances: Vec<TerminalInstance>,
-    pub active_index: usize,
-}
-
-impl TerminalSessionGroup {
-    pub fn active_view(&self) -> Option<Entity<ui::TerminalView>> {
-        self.instances
-            .get(self.active_index)
-            .or_else(|| self.instances.first())
-            .map(|instance| instance.view.clone())
-    }
-}
-
 pub struct BottomPanelState {
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
@@ -523,26 +489,13 @@ pub struct BottomPanelState {
     pub log_panel_errors_only: bool,
     pub log_panel_expanded_entry: Option<u64>,
     pub log_panel_scroll: UniformListScrollHandle,
-    pub log_panel_last_revision: u64,
-    pub log_panel_cache: Option<ui::RepoLogCache>,
-    pub repo_log_loading: bool,
-    pub repo_log_loading_key: Option<(u64, Vec<PathBuf>, bool)>,
     pub app_log_filter: ui::AppLogFilter,
     pub app_log_scroll: UniformListScrollHandle,
-    pub app_log_last_revision: u64,
-    pub app_log_cache: Option<ui::AppLogCache>,
-    pub app_log_loading: bool,
-    pub app_log_loading_key: Option<(u64, ui::AppLogFilter)>,
     pub terminal_tabs_scroll: ScrollHandle,
     pub terminal_tab_drag_indicator: Option<(u64, DragInsertSide)>,
     pub terminal_tab_drag_cursor_x: Option<f32>,
     pub terminal_tab_drag_auto_scroll_task: Option<Task<()>>,
-    pub terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
-    pub fallback_terminal_sessions: TerminalSessionGroup,
-    pub next_terminal_id: u64,
     pub terminal_focused: bool,
-    pub last_visible_terminal_id: Option<gpui_kit::EntityId>,
-    pub terminal_visibility_dirty: bool,
     pub last_terminal_command_alert: Option<Instant>,
     pub last_handled_repo_error: Option<(u64, String)>,
     pub reflog_entries: Vec<githunk_core::ReflogEntry>,
@@ -564,26 +517,13 @@ impl Default for BottomPanelState {
             log_panel_errors_only: false,
             log_panel_expanded_entry: None,
             log_panel_scroll: UniformListScrollHandle::new(),
-            log_panel_last_revision: 0,
-            log_panel_cache: None,
-            repo_log_loading: false,
-            repo_log_loading_key: None,
             app_log_filter: ui::AppLogFilter::All,
             app_log_scroll: UniformListScrollHandle::new(),
-            app_log_last_revision: 0,
-            app_log_cache: None,
-            app_log_loading: false,
-            app_log_loading_key: None,
             terminal_tabs_scroll: ScrollHandle::new(),
             terminal_tab_drag_indicator: None,
             terminal_tab_drag_cursor_x: None,
             terminal_tab_drag_auto_scroll_task: None,
-            terminal_sessions: HashMap::new(),
-            fallback_terminal_sessions: TerminalSessionGroup::default(),
-            next_terminal_id: 1,
             terminal_focused: false,
-            last_visible_terminal_id: None,
-            terminal_visibility_dirty: false,
             last_terminal_command_alert: None,
             last_handled_repo_error: None,
             reflog_entries: Vec::new(),
@@ -606,7 +546,7 @@ pub struct SettingsFormState {
     pub author_alias_group_subscriptions: Vec<(String, Subscription)>,
     pub settings: AppSettings,
     pub settings_path: Option<PathBuf>,
-    pub activity_cache_summary: githunk_activity::cache::DiskCacheSummary,
+    pub activity_cache_summary: githunk_core::DiskCacheSummary,
     pub log_storage_summary: githunk_logger::LogStorageSummary,
     pub storage_summary_generation: u64,
     pub storage_summary_loaded: bool,
@@ -640,7 +580,7 @@ impl SettingsFormState {
             author_alias_group_subscriptions: Vec::new(),
             settings,
             settings_path,
-            activity_cache_summary: githunk_activity::cache::DiskCacheSummary::default(),
+            activity_cache_summary: githunk_core::DiskCacheSummary::default(),
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,
             storage_summary_loaded: false,
@@ -692,7 +632,6 @@ pub struct AppShell {
     pub tab_state: TabState,
     #[allow(clippy::type_complexity)]
     pub embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
-    pub activity_summary_cache: plugin_runtime::ActivityHeaderCache,
     pub activity_summary_scan_gen: u64,
     pub activity_summary_scan_task: Option<Task<()>>,
     pub last_plugin_runtime_sync: Option<plugin_runtime::PluginRuntimeSyncKey>,
@@ -718,13 +657,12 @@ pub struct AppShell {
     pub activity_bar_drag_indicator: Option<(String, ui::ActivityBarDropEdge)>,
     pub sidebar_panel_overrides: HashMap<(u64, PathBuf), settings::SidebarPanel>,
     pub focus_handle: FocusHandle,
+    pub _focus_lost_subscription: Subscription,
     pub _appearance_subscription: Subscription,
     pub _activation_subscription: Subscription,
     pub inspector_collapsed: bool,
     pub commit_box_collapsed: bool,
-    pub activity_view: Option<Entity<githunk_activity::ActivityView>>,
     pub activity_host_state: Entity<tabs::ActivityHostState>,
-    pub activity_view_last_active_at: Option<Instant>,
     pub activity_cache_dir: PathBuf,
     pub reviews_dir: PathBuf,
     pub remote_connection_badge: Option<githunk_ui::ui::status_bar::RemoteConnectionBadge>,

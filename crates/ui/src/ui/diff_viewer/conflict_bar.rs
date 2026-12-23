@@ -1,4 +1,3 @@
-use gpui_diff::{DiffConflictResolution, DiffFileStatus};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;
@@ -14,10 +13,9 @@ pub(super) fn render_conflict_bar(
     callbacks: &DiffViewerCallbacks,
     flags: &DiffViewFlags,
     colors: ThemeColor,
-    cx: &App,
+    _cx: &App,
 ) -> Option<AnyElement> {
     let selected_path = &props.selected_path;
-    let diff_state = &props.diff_state;
     let busy = props.busy;
     let saving_resolved = props.saving_resolved;
     let conflict = &props.conflict;
@@ -26,42 +24,15 @@ pub(super) fn render_conflict_bar(
     let showing_structured_conflict = flags.showing_structured_conflict;
 
     let conflict_bar = is_conflict_view.then(|| {
-        let state_ref = diff_state.read(cx);
-        let conflict_file = state_ref
-            .files()
-            .first()
-            .filter(|file| file.status() == DiffFileStatus::Conflicted);
-        let conflict_path_str = conflict_file
-            .map(|file| file.path().to_owned())
-            .unwrap_or_default();
-
         let (total_conflicts, resolved_conflicts, all_resolved, resolved_text) =
-            if showing_structured_conflict
-                && let Some(model) = conflict.as_ref().and_then(|c| c.model.as_ref())
-            {
+            if let Some(model) = conflict.as_ref().and_then(|c| c.model.as_ref()) {
                 let total = model.total_conflicts();
                 let resolved = model.resolved_conflicts();
                 let ready = model.is_ready_to_save();
                 let text = ready.then(|| model.live_result());
                 (total, resolved, ready, text)
             } else {
-                let total = conflict_file.map_or(0, |file| file.conflicts().len());
-                let resolved = if total > 0 {
-                    (0..total)
-                        .filter(|&ix| {
-                            state_ref
-                                .conflict_resolution(&conflict_path_str, ix)
-                                .is_some()
-                        })
-                        .count()
-                } else {
-                    0
-                };
-                let all = total == 0 || resolved == total;
-                let text = (total > 0 && all)
-                    .then(|| state_ref.resolved_text(&conflict_path_str))
-                    .flatten();
-                (total, resolved, all, text)
+                (0, 0, true, None)
             };
 
         let status_color = if all_resolved {
@@ -97,20 +68,11 @@ pub(super) fn render_conflict_bar(
             .and_then(|c| c.model.as_ref())
             .is_some_and(|m| m.has_base_stage);
 
-        let apply_all = |resolution: Option<DiffConflictResolution>,
-                         choice: crate::ui::ConflictHunkChoice| {
-            let state = diff_state.clone();
-            let path = conflict_path_str.clone();
+        let apply_all = |choice: crate::ui::ConflictHunkChoice| {
             let on_apply = conflict.as_ref().map(|c| c.on_apply_all.clone());
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                if showing_structured_conflict && let Some(on_apply) = on_apply.as_ref() {
+                if let Some(on_apply) = on_apply.as_ref() {
                     on_apply(choice, window, cx);
-                } else {
-                    state.update(cx, |state, cx| {
-                        for ix in 0..total_conflicts {
-                            state.resolve_conflict(&path, ix, resolution, cx);
-                        }
-                    });
                 }
             }
         };
@@ -332,10 +294,7 @@ pub(super) fn render_conflict_bar(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(
-                            Some(DiffConflictResolution::Current),
-                            crate::ui::ConflictHunkChoice::Current,
-                        )),
+                        .on_click(apply_all(crate::ui::ConflictHunkChoice::Current)),
                 )
                 .child(
                     Button::new("conflict-accept-all-incoming")
@@ -343,10 +302,7 @@ pub(super) fn render_conflict_bar(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(
-                            Some(DiffConflictResolution::Incoming),
-                            crate::ui::ConflictHunkChoice::Incoming,
-                        )),
+                        .on_click(apply_all(crate::ui::ConflictHunkChoice::Incoming)),
                 )
                 .child(
                     Button::new("conflict-accept-all-both")
@@ -354,10 +310,7 @@ pub(super) fn render_conflict_bar(
                         .ghost()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(
-                            Some(DiffConflictResolution::Both),
-                            crate::ui::ConflictHunkChoice::BothCurrentFirst,
-                        )),
+                        .on_click(apply_all(crate::ui::ConflictHunkChoice::BothCurrentFirst)),
                 )
                 .child(
                     Button::new("conflict-reset-all")
@@ -365,7 +318,7 @@ pub(super) fn render_conflict_bar(
                         .ghost()
                         .compact()
                         .disabled(busy || resolved_conflicts == 0)
-                        .on_click(apply_all(None, crate::ui::ConflictHunkChoice::Unresolved)),
+                        .on_click(apply_all(crate::ui::ConflictHunkChoice::Unresolved)),
                 )
             })
             .child({

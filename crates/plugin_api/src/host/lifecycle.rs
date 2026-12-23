@@ -518,6 +518,9 @@ impl PluginHost {
         if let Some(code_views) = self.services.get::<CodeViewExtensionServiceKey>() {
             code_views.unregister_by_owner(plugin_id);
         }
+        if let Some(diff_renderers) = self.services.get::<DiffRendererRegistryServiceKey>() {
+            diff_renderers.unregister_by_owner(plugin_id);
+        }
         if let Some(origins) = self.services.get::<OriginExtensionServiceKey>() {
             origins.unregister_runtime_by_owner(plugin_id);
         }
@@ -554,6 +557,9 @@ impl PluginHost {
         }
         if let Some(code_views) = self.services.get::<CodeViewExtensionServiceKey>() {
             code_views.unregister_by_owner(plugin_id);
+        }
+        if let Some(diff_renderers) = self.services.get::<DiffRendererRegistryServiceKey>() {
+            diff_renderers.unregister_by_owner(plugin_id);
         }
         if let Some(origins) = self.services.get::<OriginExtensionServiceKey>() {
             origins.unregister_by_owner(plugin_id);

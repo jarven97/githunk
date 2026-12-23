@@ -404,13 +404,17 @@ fn show_graph_and_tab_parking_release_heavy_graph_and_editor_caches(
     });
     app.update(cx, |app, cx| {
         app.activate_app_tab(repo_tab_idx, cx);
-        assert!(app.activity_view.is_some());
-        assert!(app.activity_view_last_active_at.is_some());
+        let svc = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .expect("activity runtime service mounted");
+        assert!(svc.has_mounted_view());
         let future =
             std::time::Instant::now() + crate::app::ACTIVITY_VIEW_IDLE_TTL + Duration::from_secs(1);
         app.park_idle_inactive_repositories(future, cx);
         assert!(
-            app.activity_view.is_none(),
+            !svc.has_mounted_view(),
             "hidden ActivityView must be evicted once ACTIVITY_VIEW_IDLE_TTL elapses"
         );
     });

@@ -117,6 +117,26 @@ pub trait WorkbenchDiffHost {
 
     fn notify_shell(&self, cx: &mut App);
 
+    /// Returns whether replacing lines directly in `rel_path` in the active
+    /// local working tree is supported on this host/origin.
+    fn can_edit_working_tree_file(&self, _rel_path: &str, _cx: &App) -> bool {
+        false
+    }
+
+    /// Safely replaces 1-based inclusive `start_line..=end_line` in `rel_path`
+    /// inside the active local working tree after verifying `expected_lines`.
+    fn apply_working_tree_line_replacement(
+        &self,
+        _rel_path: &str,
+        _start_line: usize,
+        _end_line: usize,
+        _expected_lines: &[String],
+        _replacement: &str,
+        _cx: &mut App,
+    ) -> Result<(), String> {
+        Err("Applying suggestions to the working tree is not supported here.".to_owned())
+    }
+
     fn host(&self) -> Arc<dyn AppHost>;
 
     fn router(&self) -> Rc<dyn BackendRouter>;

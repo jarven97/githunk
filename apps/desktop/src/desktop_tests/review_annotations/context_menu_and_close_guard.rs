@@ -1,4 +1,4 @@
-use gpui_diff::DiffLineRange;
+use githunk_plugin_api::DiffLineRange;
 
 use super::*;
 
@@ -145,7 +145,13 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
             // 2. Running terminal on the active tab blocks both tab close and window close.
             let term_view = cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
-                    let view = app.active_terminal_view(cx);
+                    let (scope, dir) = app.active_terminal_scope(cx);
+                    let view = app
+                        .plugins
+                        .services()
+                        .get::<githunk_terminal::TerminalTestServiceKey>()
+                        .expect("terminal test service")
+                        .active_view(scope, dir, cx);
                     view.update(cx, |v, _| {
                         v.set_test_running_commands(Some(vec!["cargo test".to_owned()]));
                     });

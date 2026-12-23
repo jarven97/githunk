@@ -1,8 +1,6 @@
 use std::rc::Rc;
 
-use gpui_diff::{
-    DiffInlineUnit, DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, render_diff_toolbar,
-};
+use githunk_diff::{DiffInlineUnit, DiffToolbarCallbacks, DiffToolbarProps, render_diff_toolbar};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable, ThemeColor};
 use gpui_kit::prelude::*;
@@ -15,6 +13,7 @@ pub(super) fn render_diff_header(
     props: &DiffViewerProps,
     callbacks: &DiffViewerCallbacks,
     flags: &DiffViewFlags,
+    toolbar_extras: Vec<AnyElement>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
@@ -30,7 +29,10 @@ pub(super) fn render_diff_header(
     let busy = props.busy;
     let staging_selected = props.staging_selected;
     let patch = &props.patch;
-    let markdown_preview_active = props.markdown_preview_active;
+    let has_custom_renderer = props.custom_renderer_view.is_some();
+    let custom_supports_toggle = props.custom_renderer_supports_source_toggle;
+    let custom_active = props.custom_renderer_active;
+    let is_visual_only = has_custom_renderer && !custom_supports_toggle;
     let full_context = props.full_context;
     let inline_mode = props.inline_mode;
     let search_open = props.search_open;
@@ -38,8 +40,6 @@ pub(super) fn render_diff_header(
     let blame = &props.blame;
     let file_history = &props.file_history;
     let mode = flags.mode;
-    let has_markdown = flags.has_markdown;
-    let has_image = flags.has_image;
     let showing_structured_conflict = flags.showing_structured_conflict;
     let showing_text_diff = flags.showing_text_diff;
     let showing_blame_view = flags.showing_blame_view;
@@ -117,56 +117,65 @@ pub(super) fn render_diff_header(
     let mut extra_controls = Vec::new();
     let mut trailing = Vec::new();
 
-    if has_diff && has_image && !is_multi_file {
-        extra_controls.push(
-            Button::new("diff-image-visual")
-                .label(crate::t!("diff.visual").to_string())
-                .secondary()
-                .toggled(true)
-                .into_any_element(),
-        );
-    }
-
-    if has_diff && has_markdown && !is_multi_file {
-        let on_toggle_md = callbacks.on_toggle_markdown_preview.clone();
-        extra_controls.push(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new("diff-markdown-diff")
-                        .label(crate::t!("diff.diff").to_string())
-                        .when(!markdown_preview_active, |b| b.secondary())
-                        .when(markdown_preview_active, |b| b.ghost())
-                        .toggled(!markdown_preview_active)
-                        .on_click({
-                            let on_toggle = on_toggle_md.clone();
-                            move |event, window, cx| {
-                                if markdown_preview_active {
-                                    on_toggle(event, window, cx);
+    if has_diff && has_custom_renderer && !is_multi_file && !flags.is_conflict_view {
+        if !custom_supports_toggle {
+            let label = props
+                .custom_renderer_label
+                .clone()
+                .unwrap_or_else(|| crate::t!("diff.visual").to_string().into());
+            extra_controls.push(
+                Button::new("diff-image-visual")
+                    .label(label)
+                    .secondary()
+                    .toggled(true)
+                    .into_any_element(),
+            );
+        } else {
+            let label = props
+                .custom_renderer_label
+                .clone()
+                .unwrap_or_else(|| crate::t!("diff.preview").to_string().into());
+            let on_toggle_md = callbacks.on_toggle_markdown_preview.clone();
+            extra_controls.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("diff-markdown-diff")
+                            .label(crate::t!("diff.diff").to_string())
+                            .when(!custom_active, |b| b.secondary())
+                            .when(custom_active, |b| b.ghost())
+                            .toggled(!custom_active)
+                            .on_click({
+                                let on_toggle = on_toggle_md.clone();
+                                move |event, window, cx| {
+                                    if custom_active {
+                                        on_toggle(event, window, cx);
+                                    }
                                 }
-                            }
-                        }),
-                )
-                .child(
-                    Button::new("diff-markdown-preview")
-                        .label(crate::t!("diff.preview").to_string())
-                        .when(markdown_preview_active, |b| b.secondary())
-                        .when(!markdown_preview_active, |b| b.ghost())
-                        .toggled(markdown_preview_active)
-                        .debug_selector(|| "diff-markdown-preview-btn".into())
-                        .on_click(move |event, window, cx| {
-                            if !markdown_preview_active {
-                                on_toggle_md(event, window, cx);
-                            }
-                        }),
-                )
-                .into_any_element(),
-        );
+                            }),
+                    )
+                    .child(
+                        Button::new("diff-markdown-preview")
+                            .label(label)
+                            .when(custom_active, |b| b.secondary())
+                            .when(!custom_active, |b| b.ghost())
+                            .toggled(custom_active)
+                            .debug_selector(|| "diff-markdown-preview-btn".into())
+                            .on_click(move |event, window, cx| {
+                                if !custom_active {
+                                    on_toggle_md(event, window, cx);
+                                }
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        extra_controls.extend(toolbar_extras);
     }
 
-    if has_diff && (!has_image || is_multi_file) {
+    if has_diff && (!is_visual_only || is_multi_file) {
         leading.push(
             div()
                 .flex()
@@ -254,24 +263,8 @@ pub(super) fn render_diff_header(
         );
     }
 
-    let labels = DiffToolbarLabels::default()
-        .search(crate::t!("diff.search").to_string())
-        .previous_change(crate::t!("diff.previous_change").to_string())
-        .next_change(crate::t!("diff.next_change").to_string())
-        .expand_context(crate::t!("diff.expand_context").to_string())
-        .collapse_context(crate::t!("diff.collapse_context").to_string())
-        .inline_words(crate::t!("diff.inline_word").to_string())
-        .inline_chars(crate::t!("diff.inline_char").to_string())
-        .inline_lines(crate::t!("diff.inline_lines").to_string())
-        .mode_split(crate::t!("diff.mode_split").to_string())
-        .mode_unified(crate::t!("diff.mode_unified").to_string())
-        .copy_patch(crate::t!("diff.copy_patch").to_string())
-        .multi_file_on(crate::t!("diff.multi_file_on").to_string())
-        .multi_file_off(crate::t!("diff.multi_file_off").to_string())
-        .close(crate::t!("diff.close").to_string());
-
     let show_text_controls = has_diff && showing_text_diff && !showing_blame_view;
-    let patch_for_copy = (has_diff && (!has_image || is_multi_file))
+    let patch_for_copy = (has_diff && (!is_visual_only || is_multi_file))
         .then(|| patch.clone())
         .flatten();
     let mut toolbar_props = DiffToolbarProps::new(diff_state, mode);
@@ -288,7 +281,6 @@ pub(super) fn render_diff_header(
     toolbar_props.show_mode_toggle = show_text_controls;
     toolbar_props.show_copy_patch = patch_for_copy.is_some();
     toolbar_props.show_close = true;
-    toolbar_props.labels = labels;
     toolbar_props.leading = leading;
     toolbar_props.extra_controls = extra_controls;
     toolbar_props.trailing = trailing;

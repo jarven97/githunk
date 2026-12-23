@@ -1,7 +1,7 @@
 pub use crate::error::DiffError;
 pub use githunk_core::diff::{
-    ConflictStages, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, RepoFilePreview,
-    RepoFilePreviewContent, SubmoduleDiff,
+    BinaryBlobLocator, BinaryDiffRef, BinarySideRef, ConflictStages, DiffImageFormat, FileDiff,
+    ImageDiff, ImageDiffSide, RepoFilePreview, RepoFilePreviewContent, SubmoduleDiff,
 };
 use std::hash::{Hash, Hasher};
 use std::io::Read;
@@ -24,6 +24,7 @@ enum BlobSource {
         size: u64,
         identity: u64,
         mode: u32,
+        locator: Option<BinaryBlobLocator>,
     },
     Gitlink {
         id: Option<gix::ObjectId>,
@@ -534,9 +535,39 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
         fingerprint: content_fingerprint(before, after),
         submodule: None,
         image,
+        binary: None,
         markdown_preview,
         markdown_before,
         conflict_stages: None,
+    })
+}
+
+fn binary_side_from_source(source: &BlobSource, include_inline: bool) -> Option<BinarySideRef> {
+    match source {
+        BlobSource::TooLarge { size, locator, .. } => Some(BinarySideRef {
+            size_bytes: *size,
+            mime: None,
+            locator: locator.clone()?,
+        }),
+        BlobSource::Content { content, .. } if include_inline => Some(BinarySideRef {
+            size_bytes: content.len() as u64,
+            mime: None,
+            locator: BinaryBlobLocator::InlineBytes(Arc::new(content.clone())),
+        }),
+        _ => None,
+    }
+}
+
+fn extract_binary_diff_ref(
+    before: &BlobSource,
+    after: &BlobSource,
+    is_binary: bool,
+) -> Option<BinaryDiffRef> {
+    let b = binary_side_from_source(before, is_binary);
+    let a = binary_side_from_source(after, is_binary);
+    (b.is_some() || a.is_some()).then_some(BinaryDiffRef {
+        before: b,
+        after: a,
     })
 }
 
@@ -580,6 +611,10 @@ fn diff_sources(
     diff.patch = patch_with_modes(diff.patch, before, after);
     diff.full_patch = patch_with_modes(diff.full_patch, before, after);
     let image = extract_image_diff(path, before, after);
+    let is_binary_payload = image.is_some()
+        || before.as_deref().is_some_and(|b| b.contains(&0))
+        || after.as_deref().is_some_and(|b| b.contains(&0));
+    let binary = extract_binary_diff_ref(before, after, is_binary_payload);
     let (markdown_before, markdown_preview) = if is_markdown_path(path) {
         (
             before
@@ -605,6 +640,7 @@ fn diff_sources(
         fingerprint: sources_fingerprint(before, after),
         submodule: None,
         image,
+        binary,
         markdown_preview,
         markdown_before,
         conflict_stages: None,
@@ -672,6 +708,7 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
             dirty,
         }),
         image: None,
+        binary: None,
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
@@ -748,6 +785,7 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
         fingerprint: sources_fingerprint(before, after),
         submodule: None,
         image: None,
+        binary: extract_binary_diff_ref(before, after, false),
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
@@ -783,6 +821,7 @@ fn hash_source(hasher: &mut impl Hasher, source: &BlobSource) {
             size,
             identity,
             mode,
+            ..
         } => {
             2u8.hash(hasher);
             mode.hash(hasher);
@@ -852,6 +891,7 @@ fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
             size,
             identity: worktree_identity(&metadata),
             mode,
+            locator: Some(BinaryBlobLocator::WorktreePath(file_path)),
         });
     }
     let mut content = Vec::with_capacity(size as usize);
@@ -864,6 +904,7 @@ fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
             size: metadata.len(),
             identity: worktree_identity(&metadata),
             mode,
+            locator: Some(BinaryBlobLocator::WorktreePath(file_path)),
         });
     }
     Ok(BlobSource::Content { content, mode })
@@ -897,10 +938,15 @@ fn read_blob(repo: &Repository, id: gix::ObjectId, mode: u32) -> Result<BlobSour
     if size > MAX_DIFF_BYTES as u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         id.as_slice().hash(&mut hasher);
+        let mut oid = [0u8; 20];
+        if id.as_bytes().len() == 20 {
+            oid.copy_from_slice(id.as_bytes());
+        }
         return Ok(BlobSource::TooLarge {
             size,
             identity: hasher.finish(),
             mode,
+            locator: (id.as_bytes().len() == 20).then_some(BinaryBlobLocator::GitBlobOid(oid)),
         });
     }
     let mut object = repo.find_object(id)?;

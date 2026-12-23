@@ -17,7 +17,7 @@ pub struct MarkdownDiffLabels {
 impl Default for MarkdownDiffLabels {
     fn default() -> Self {
         Self {
-            not_present: SharedString::from("Not present"),
+            not_present: crate::t!("diff.not_present").to_string().into(),
         }
     }
 }
@@ -452,6 +452,216 @@ pub fn clear_markdown_caches() {
     MARKDOWN_DIFF_CACHE.with(|cache| {
         *cache.borrow_mut() = None;
     });
+}
+
+fn is_markdown_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md")
+                || ext.eq_ignore_ascii_case("markdown")
+                || ext.eq_ignore_ascii_case("mdx")
+        })
+}
+
+fn markdown_text_from_resource(side: &crate::renderer::DiffSideResource) -> Option<Arc<String>> {
+    let bytes = side.bytes()?;
+    std::str::from_utf8(bytes)
+        .ok()
+        .map(|s| Arc::new(s.to_owned()))
+}
+
+/// Self-contained GPUI view rendering either a two-sided Markdown diff or a
+/// single-file rendered Markdown preview.
+pub struct MarkdownDiffView {
+    before: Option<Arc<String>>,
+    after: Option<Arc<String>>,
+    single_preview: bool,
+}
+
+impl MarkdownDiffView {
+    pub fn new_diff(before: Option<Arc<String>>, after: Option<Arc<String>>) -> Self {
+        Self {
+            before,
+            after,
+            single_preview: false,
+        }
+    }
+
+    pub fn new_preview(text: Arc<String>) -> Self {
+        Self {
+            before: None,
+            after: Some(text),
+            single_preview: true,
+        }
+    }
+
+    pub fn set_diff(
+        &mut self,
+        before: Option<Arc<String>>,
+        after: Option<Arc<String>>,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        self.before = before;
+        self.after = after;
+        self.single_preview = false;
+        cx.notify();
+    }
+
+    pub fn set_preview(&mut self, text: Arc<String>, cx: &mut gpui_kit::Context<Self>) {
+        self.before = None;
+        self.after = Some(text);
+        self.single_preview = true;
+        cx.notify();
+    }
+}
+
+impl gpui_kit::Render for MarkdownDiffView {
+    fn render(
+        &mut self,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::component::ActiveTheme as _;
+        let colors = cx.theme().colors;
+        if self.single_preview {
+            let text = self.after.as_ref();
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(colors.background)
+                .child(render_viewport_height_observer(
+                    "file-preview-markdown",
+                    None,
+                ))
+                .child(
+                    div()
+                        .debug_selector(|| "file-preview-markdown".into())
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_y_scrollbar()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .px_3()
+                                .py_2()
+                                .when_some(text, |el, text| {
+                                    el.child(
+                                        TextView::markdown(
+                                            "file-preview-markdown-body",
+                                            cached_shared_markdown(text),
+                                        )
+                                        .selectable(true),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .h(bottom_spacer_height_for("file-preview-markdown"))
+                                        .flex_shrink_0(),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            let labels = MarkdownDiffLabels::default();
+            render_markdown_diff(
+                self.before.as_ref(),
+                self.after.as_ref(),
+                &labels,
+                None,
+                colors,
+            )
+        }
+    }
+}
+
+/// Built-in [`crate::renderer::DiffRenderer`] for Markdown documents.
+pub struct MarkdownDiffRenderer;
+
+impl crate::renderer::DiffRenderer for MarkdownDiffRenderer {
+    fn descriptor(&self) -> crate::renderer::DiffRendererDescriptor {
+        crate::renderer::DiffRendererDescriptor {
+            id: "builtin.markdown",
+            label: crate::t!("diff.visual").to_string().into(),
+            priority: 100,
+            supports_source_toggle: true,
+            supports_single_preview: true,
+        }
+    }
+
+    fn supports(&self, input: &crate::renderer::DiffRenderInput) -> bool {
+        if !is_markdown_path(&input.path) {
+            return false;
+        }
+        input
+            .before
+            .as_ref()
+            .and_then(markdown_text_from_resource)
+            .is_some()
+            || input
+                .after
+                .as_ref()
+                .and_then(markdown_text_from_resource)
+                .is_some()
+    }
+
+    fn create_diff_view(
+        &self,
+        input: crate::renderer::DiffRenderInput,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::AnyView {
+        use gpui_kit::AppContext as _;
+        let before = input.before.as_ref().and_then(markdown_text_from_resource);
+        let after = input.after.as_ref().and_then(markdown_text_from_resource);
+        cx.new(|_| MarkdownDiffView::new_diff(before, after)).into()
+    }
+
+    fn update_diff_view(
+        &self,
+        view: &gpui_kit::AnyView,
+        input: crate::renderer::DiffRenderInput,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) {
+        if let Ok(entity) = view.clone().downcast::<MarkdownDiffView>() {
+            let before = input.before.as_ref().and_then(markdown_text_from_resource);
+            let after = input.after.as_ref().and_then(markdown_text_from_resource);
+            entity.update(cx, |v, cx| v.set_diff(before, after, cx));
+        }
+    }
+
+    fn create_preview_view(
+        &self,
+        side: crate::renderer::DiffSideResource,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> Option<gpui_kit::AnyView> {
+        use gpui_kit::AppContext as _;
+        let text = markdown_text_from_resource(&side)?;
+        Some(cx.new(|_| MarkdownDiffView::new_preview(text)).into())
+    }
+
+    fn update_preview_view(
+        &self,
+        view: &gpui_kit::AnyView,
+        side: crate::renderer::DiffSideResource,
+        _window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) {
+        if let Ok(entity) = view.clone().downcast::<MarkdownDiffView>()
+            && let Some(text) = markdown_text_from_resource(&side)
+        {
+            entity.update(cx, |v, cx| v.set_preview(text, cx));
+        }
+    }
 }
 
 #[cfg(test)]

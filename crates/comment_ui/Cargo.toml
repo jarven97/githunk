@@ -1,0 +1,16 @@
+[package]
+name = "githunk-comment-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared GitHub-flavored Markdown comment viewer and composer UI for GitHunk plugins"
+
+[dependencies]
+githunk-util.workspace = true
+gpui-kit.workspace = true
+rust-i18n.workspace = true
+similar.workspace = true
+
+[lints]
+workspace = true

@@ -419,11 +419,13 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     assert!(cx.debug_bounds("terminal-view").is_some());
     let term_b = with_app(cx, |cx| {
-        app.read(cx)
-            .bottom_panel
-            .terminal_sessions
-            .get(&(tab_b_id, repo_b_dir.clone()))
-            .and_then(|group| group.active_view())
+        let svc = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service");
+        svc.view_for_scope(Some(&(tab_b_id, repo_b_dir.clone())))
             .expect("terminal session for repo_b")
     });
 
@@ -434,15 +436,18 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     cx.simulate_click(new_term_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     let term_b_second = with_app(cx, |cx| {
-        let group = app
-            .read(cx)
-            .bottom_panel
-            .terminal_sessions
-            .get(&(tab_b_id, repo_b_dir.clone()))
-            .expect("terminal group for repo_b");
-        assert_eq!(group.instances.len(), 2);
-        assert_eq!(group.active_index, 1);
-        group.active_view().expect("second terminal view")
+        let services = app.read(cx).plugins.services();
+        let rt = services
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .expect("terminal runtime");
+        let scope = (tab_b_id, repo_b_dir.clone());
+        assert_eq!(rt.session_count(Some(&scope)), 2);
+        assert_eq!(rt.active_index(Some(&scope)), 1);
+        services
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service")
+            .view_for_scope(Some(&scope))
+            .expect("second terminal view")
     });
     assert_ne!(term_b.entity_id(), term_b_second.entity_id());
 
@@ -450,10 +455,11 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     let term_a = with_app(cx, |cx| {
         app.read(cx)
-            .bottom_panel
-            .terminal_sessions
-            .get(&(tab_a_id, repo_a_dir.clone()))
-            .and_then(|group| group.active_view())
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service")
+            .view_for_scope(Some(&(tab_a_id, repo_a_dir.clone())))
             .expect("terminal session for repo_a")
     });
     assert_ne!(term_a.entity_id(), term_b.entity_id());
@@ -477,17 +483,14 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     app.update(cx, |app, cx| app.close_tab(tab_b_index, cx));
     draw_frames(cx);
     with_app(cx, |cx| {
-        let app = app.read(cx);
-        assert!(
-            app.bottom_panel
-                .terminal_sessions
-                .contains_key(&(tab_a_id, repo_a_dir.clone()))
-        );
-        assert!(
-            !app.bottom_panel
-                .terminal_sessions
-                .contains_key(&(tab_b_id, repo_b_dir.clone()))
-        );
+        let rt = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .expect("terminal runtime");
+        assert!(rt.session_count(Some(&(tab_a_id, repo_a_dir.clone()))) > 0);
+        assert_eq!(rt.session_count(Some(&(tab_b_id, repo_b_dir.clone()))), 0);
     });
 }
 
@@ -583,10 +586,11 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
     let term_before = with_app(cx, |cx| {
         let app = app.read(cx);
         let tab = app.active_tab().unwrap().read(cx);
-        app.bottom_panel
-            .terminal_sessions
-            .get(&(tab.id, tab.active_worktree.clone()))
-            .and_then(|group| group.active_view())
+        app.plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service")
+            .view_for_scope(Some(&(tab.id, tab.active_worktree.clone())))
             .expect("terminal session created")
     });
 
@@ -599,8 +603,13 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
         let app = app.read(cx);
         assert!(app.bottom_panel.log_panel_open);
         assert!(app.bottom_panel.log_panel_minimized);
+        let total = app
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .map_or(0, |s| s.total_sessions());
         assert!(
-            !app.bottom_panel.terminal_sessions.is_empty(),
+            total > 0,
             "minimizing must preserve running terminal sessions"
         );
     });
@@ -617,10 +626,11 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
         let app = app.read(cx);
         assert!(!app.bottom_panel.log_panel_minimized);
         let tab = app.active_tab().unwrap().read(cx);
-        app.bottom_panel
-            .terminal_sessions
-            .get(&(tab.id, tab.active_worktree.clone()))
-            .and_then(|group| group.active_view())
+        app.plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service")
+            .view_for_scope(Some(&(tab.id, tab.active_worktree.clone())))
             .expect("terminal session preserved")
     });
     assert_eq!(term_before.entity_id(), term_after.entity_id());
@@ -639,7 +649,12 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
             app.bottom_panel.log_panel_open,
             "panel must stay open awaiting user confirmation while terminal task is running"
         );
-        assert!(!app.bottom_panel.terminal_sessions.is_empty());
+        let total = app
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .map_or(0, |s| s.total_sessions());
+        assert!(total > 0);
     });
     assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
 
@@ -652,8 +667,13 @@ pub(super) fn run_log_panel_minimize_preserves_terminals_and_close_confirms_runn
         let app = app.read(cx);
         assert!(!app.bottom_panel.log_panel_open);
         assert!(!app.bottom_panel.log_panel_minimized);
-        assert!(
-            app.bottom_panel.terminal_sessions.is_empty(),
+        let total = app
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .map_or(0, |s| s.total_sessions());
+        assert_eq!(
+            total, 0,
             "closing log panel must close all terminal sessions"
         );
     });

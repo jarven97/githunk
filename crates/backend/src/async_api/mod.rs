@@ -16,10 +16,7 @@ pub use self::router::{
 pub use self::write_service::{AsyncRepoWriteService, NoopRepoWriteService};
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
-use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use githunk_core::{
@@ -28,18 +25,11 @@ use githunk_core::{
     WatchScope,
 };
 use githunk_executor::CancellationToken;
+pub use githunk_executor::{AsyncDeliveryRunner, BoxFuture};
 
 use crate::BackendError;
 
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
-
 pub type GitUserIdentity = (Option<String>, Option<String>);
-
-/// Optional callback invoked when a background blocking operation finishes and
-/// wants to wake its [`BoxFuture`] waiter on a specific executor/dispatcher
-/// thread (for example, GPUI's `TestDispatcher` under `#[gpui_kit::test]`).
-pub type AsyncDeliveryRunner =
-    Arc<dyn Fn(Box<dyn FnOnce() + Send + 'static>) + Send + Sync + 'static>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RefreshSnapshotProbe {

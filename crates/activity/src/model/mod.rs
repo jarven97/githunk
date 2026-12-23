@@ -1,7 +1,7 @@
 mod aggregate;
 pub use aggregate::*;
-mod monthly_report;
-pub use monthly_report::*;
+mod output_report;
+pub use output_report::*;
 #[cfg(test)]
 mod tests;
 
@@ -12,13 +12,31 @@ use std::sync::Arc;
 use chrono::{Days, NaiveDate, Weekday};
 use githunk_core::{CommitLineStats, RepoActivityHeaderScan};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ActivityDimension {
-    #[default]
-    AllRepositories,
-    Repository,
-    Author,
-    MonthlyReport,
+pub use githunk_core::{
+    ActivityDateBasis, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
+    parse_alias_emails, validate_alias_groups,
+};
+pub use githunk_plugin_api::ActivityDimension;
+
+pub trait ActivityWeekStartExt {
+    fn first_weekday(self) -> Weekday;
+    fn last_weekday(self) -> Weekday;
+}
+
+impl ActivityWeekStartExt for ActivityWeekStart {
+    fn first_weekday(self) -> Weekday {
+        match self {
+            Self::Sunday => Weekday::Sun,
+            Self::Monday => Weekday::Mon,
+        }
+    }
+
+    fn last_weekday(self) -> Weekday {
+        match self {
+            Self::Sunday => Weekday::Sat,
+            Self::Monday => Weekday::Sun,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -89,36 +107,6 @@ pub enum ActivityMetric {
     Lines,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ActivityWeekStart {
-    #[default]
-    Sunday,
-    Monday,
-}
-
-impl ActivityWeekStart {
-    pub fn first_weekday(self) -> Weekday {
-        match self {
-            Self::Sunday => Weekday::Sun,
-            Self::Monday => Weekday::Mon,
-        }
-    }
-
-    pub fn last_weekday(self) -> Weekday {
-        match self {
-            Self::Sunday => Weekday::Sat,
-            Self::Monday => Weekday::Sun,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ActivityDateBasis {
-    #[default]
-    AuthorDate,
-    CommitterDate,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActivityLeaderboardSort {
     #[default]
@@ -126,56 +114,6 @@ pub enum ActivityLeaderboardSort {
     Insertions,
     TotalLines,
     ActiveDays,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuthorAliasGroupConfig {
-    pub id: String,
-    pub display_name: String,
-    pub emails: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AliasEmailConflict {
-    pub group_id: String,
-    pub email: String,
-    pub winning_group_id: String,
-    pub winning_group_name: String,
-}
-
-pub fn parse_alias_emails(raw: &str) -> Vec<String> {
-    let mut unique = Vec::new();
-    for token in raw.split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace()) {
-        let normalized = token.trim().to_lowercase();
-        if !normalized.is_empty() && !unique.contains(&normalized) {
-            unique.push(normalized);
-        }
-    }
-    unique
-}
-
-pub fn validate_alias_groups(groups: &[AuthorAliasGroupConfig]) -> Vec<AliasEmailConflict> {
-    let mut claimed: HashMap<String, (String, String)> = HashMap::new();
-    let mut conflicts = Vec::new();
-    for group in groups {
-        for raw_email in &group.emails {
-            let email = raw_email.trim().to_lowercase();
-            if email.is_empty() {
-                continue;
-            }
-            if let Some((win_id, win_name)) = claimed.get(&email) {
-                conflicts.push(AliasEmailConflict {
-                    group_id: group.id.clone(),
-                    email,
-                    winning_group_id: win_id.clone(),
-                    winning_group_name: win_name.clone(),
-                });
-            } else {
-                claimed.insert(email, (group.id.clone(), group.display_name.clone()));
-            }
-        }
-    }
-    conflicts
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

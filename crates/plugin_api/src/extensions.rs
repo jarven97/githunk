@@ -21,8 +21,6 @@ pub struct CodeMenuContext {
     pub diff_selection_available: bool,
     /// Whether the active code view is a merge conflict editor.
     pub diff_is_conflict: bool,
-    /// Whether appending a snippet to an existing comment is allowed (false in blame).
-    pub allow_append_snippet: bool,
     /// Active diff target when opening the menu.
     pub active_diff_target: Option<ActiveDiffTarget>,
 }

@@ -1,30 +1,36 @@
+mod accessors;
 mod interaction;
 
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
+use crate::blink::DiffCaretBlink;
 use crate::document::{
-    DiffConflictResolution, DiffDocument, DiffDocumentFile, DiffSelection, DiffSourceLine,
-    DiffTextAnchor, DisplayRow, DisplayRowKind, ExpandDirection, ProjectedDiff, ProjectionOptions,
-    extract_selected_text, project_document,
+    DiffDocument, DiffDocumentFile, DiffSelection, DiffSourceLine, DiffTextAnchor, ExpandDirection,
+    ProjectedDiff, ProjectionOptions, project_document,
 };
-use crate::hover_popover::{DiffHoverPopover, DiffHoverProviderFn};
+use crate::h_scrollbar::DiffHorizontalScrollHandle;
+use crate::highlight::PreparedDiffHighlighters;
 use crate::types::{
     DiffHunkHeaderMode, DiffInlineSlotAnchor, DiffInlineUnit, DiffLinePosition, DiffLineRange,
     DiffMode, DiffSide,
 };
 use gpui_kit::{
     Context, EventEmitter, FocusHandle, Focusable, HighlightStyle, ListAlignment, ListOffset,
-    ListState, Pixels, Task, px,
+    ListState, OngoingScroll, Pixels, Subscription, WindowId, px,
 };
+
+use self::accessors::row_line_anchors;
+pub(crate) use self::accessors::sanitize_split_ratio;
 
 pub const DEFAULT_DIFF_SPLIT_RATIO: f32 = 0.5;
 pub const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
 pub const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
-const HOVER_DEBOUNCE: Duration = Duration::from_millis(250);
+const DEFAULT_ESTIMATED_ROW_HEIGHT: Pixels = px(22.0);
+const DEFAULT_INLINE_MAX_LINE_LENGTH: usize = 1024;
+const LARGE_SPLICE_RESET_THRESHOLD: usize = 32;
 
 pub type CustomSyntaxHighlighterFn = Rc<dyn Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)>>;
 
@@ -42,14 +48,6 @@ enum TextDragMode {
         side: DiffSide,
         line: usize,
     },
-}
-
-#[derive(Clone, Debug)]
-struct HorizontalScrollbarDrag {
-    start_x: Pixels,
-    start_scroll: Pixels,
-    track_width: Pixels,
-    max_scroll: Pixels,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +86,7 @@ pub struct NativeDiffState {
     document: DiffDocument,
     mode: DiffMode,
     inline_unit: Option<DiffInlineUnit>,
+    inline_max_line_length: usize,
     split_ratio: f32,
     show_file_headers: bool,
     hunk_header_mode: DiffHunkHeaderMode,
@@ -98,7 +97,7 @@ pub struct NativeDiffState {
     min_collapsed_lines: usize,
     all_unchanged_expanded: bool,
     list_state: ListState,
-    horizontal_scroll_x: Pixels,
+    h_scroll: DiffHorizontalScrollHandle,
     selection: Option<DiffSelection>,
     text_caret: Option<DiffTextAnchor>,
     cursor: Option<DiffLinePosition>,
@@ -106,18 +105,24 @@ pub struct NativeDiffState {
     gutter_drag: Option<(DiffLinePosition, DiffLinePosition)>,
     line_number_drag: Option<(DiffLinePosition, DiffLinePosition)>,
     text_drag: Option<TextDragMode>,
-    h_scrollbar_drag: Option<HorizontalScrollbarDrag>,
     split_divider_dragging: bool,
-    conflict_resolutions: HashMap<(String, usize), DiffConflictResolution>,
     custom_highlighter: Option<CustomSyntaxHighlighterFn>,
-    hover_provider: Option<DiffHoverProviderFn>,
-    hover_popover: Option<DiffHoverPopover>,
-    hover_task: Option<Task<()>>,
     last_sticky_path: Option<String>,
     full_context: bool,
     projected: Arc<ProjectedDiff>,
+    files_snapshot: Arc<[DiffDocumentFile]>,
+    estimated_row_height: Pixels,
+    last_list_width: Pixels,
+    doc_revision: u64,
+    hl_cache: RefCell<Option<(u64, usize, PreparedDiffHighlighters)>>,
+    ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     inline_anchors_key: Vec<DiffInlineSlotAnchor>,
     focus_handle: FocusHandle,
+    pub(crate) caret_blink: DiffCaretBlink,
+    pub(crate) focus_sub_window: Option<WindowId>,
+    pub(crate) focus_subscriptions: Vec<Subscription>,
+    pub(crate) window_active_override: bool,
+    _blink_policy_sub: Subscription,
 }
 
 impl EventEmitter<NativeDiffEvent> for NativeDiffState {}
@@ -130,7 +135,12 @@ impl Focusable for NativeDiffState {
 
 impl NativeDiffState {
     pub fn new(document: impl Into<DiffDocument>, cx: &mut Context<Self>) -> Self {
-        let document = document.into();
+        let mut document = document.into();
+        let inline_unit = Some(DiffInlineUnit::Word);
+        let inline_max_line_length = DEFAULT_INLINE_MAX_LINE_LENGTH;
+        for file in document.files_mut() {
+            file.recompute_inline_highlights_with_limit(inline_unit, inline_max_line_length);
+        }
         let show_file_headers = document.files().len() > 1;
         let opts = ProjectionOptions {
             mode: DiffMode::Unified,
@@ -142,29 +152,34 @@ impl NativeDiffState {
             min_collapsed_lines: 4,
         };
         let projected = Arc::new(project_document(&document, &opts));
-        let list_state = ListState::new(projected.rows.len(), ListAlignment::Top, px(240.0));
+        let files_snapshot: Arc<[DiffDocumentFile]> = Arc::from(document.files().to_vec());
+        let list_state = ListState::new(projected.rows.len(), ListAlignment::Top, px(240.0))
+            .with_uniform_item_height(DEFAULT_ESTIMATED_ROW_HEIGHT);
         let weak = cx.entity().downgrade();
         list_state.set_scroll_handler(move |_, _, cx| {
             let weak = weak.clone();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |s, cx| {
-                    let had_popover = s.dismiss_hover_popover_silent();
                     let next_sticky = s.sticky_file().map(|(_, p)| p);
                     let sticky_changed = next_sticky != s.last_sticky_path;
                     if sticky_changed {
                         s.last_sticky_path = next_sticky;
                     }
                     cx.emit(NativeDiffEvent::Scrolled);
-                    if had_popover || sticky_changed {
+                    if sticky_changed {
                         cx.notify();
                     }
                 });
             });
         });
+        let caret_blink = DiffCaretBlink::new(cx);
+        let blink_policy_sub =
+            cx.observe_global::<gpui_kit::base::Theme>(|this, cx| this.on_blink_policy_changed(cx));
         Self {
             document,
             mode: DiffMode::Unified,
-            inline_unit: Some(DiffInlineUnit::Word),
+            inline_unit,
+            inline_max_line_length,
             split_ratio: DEFAULT_DIFF_SPLIT_RATIO,
             show_file_headers,
             hunk_header_mode: DiffHunkHeaderMode::Hidden,
@@ -175,7 +190,7 @@ impl NativeDiffState {
             min_collapsed_lines: 4,
             all_unchanged_expanded: false,
             list_state,
-            horizontal_scroll_x: px(0.0),
+            h_scroll: DiffHorizontalScrollHandle::default(),
             selection: None,
             text_caret: None,
             cursor: None,
@@ -183,18 +198,24 @@ impl NativeDiffState {
             gutter_drag: None,
             line_number_drag: None,
             text_drag: None,
-            h_scrollbar_drag: None,
             split_divider_dragging: false,
-            conflict_resolutions: HashMap::new(),
             custom_highlighter: None,
-            hover_provider: None,
-            hover_popover: None,
-            hover_task: None,
             last_sticky_path: None,
             full_context: false,
             projected,
+            files_snapshot,
+            estimated_row_height: DEFAULT_ESTIMATED_ROW_HEIGHT,
+            last_list_width: px(0.0),
+            doc_revision: 1,
+            hl_cache: RefCell::new(None),
+            ongoing_scroll: Rc::new(RefCell::new(OngoingScroll::default())),
             inline_anchors_key: Vec::new(),
             focus_handle: cx.focus_handle(),
+            caret_blink,
+            focus_sub_window: None,
+            focus_subscriptions: Vec::new(),
+            window_active_override: true,
+            _blink_policy_sub: blink_policy_sub,
         }
     }
 
@@ -215,8 +236,19 @@ impl NativeDiffState {
 
     pub fn with_inline_unit(mut self, unit: Option<DiffInlineUnit>) -> Self {
         self.inline_unit = unit;
+        let max_len = self.inline_max_line_length;
         for file in self.document.files_mut() {
-            file.recompute_inline_highlights(unit);
+            file.recompute_inline_highlights_with_limit(unit, max_len);
+        }
+        self.reproject_preserving_scroll(true);
+        self
+    }
+
+    pub fn with_inline_max_line_length(mut self, length: usize) -> Self {
+        self.inline_max_line_length = length;
+        let unit = self.inline_unit;
+        for file in self.document.files_mut() {
+            file.recompute_inline_highlights_with_limit(unit, length);
         }
         self.reproject_preserving_scroll(true);
         self
@@ -336,7 +368,8 @@ impl NativeDiffState {
         let old_rows = self.projected.rows.clone();
         let projected = project_document(&self.document, &self.projection_options());
         if reset_to_top {
-            self.list_state.reset(projected.rows.len());
+            self.list_state
+                .reset_with_uniform_height(projected.rows.len(), self.estimated_row_height);
         } else {
             let prefix = old_rows
                 .iter()
@@ -353,15 +386,42 @@ impl NativeDiffState {
             let old_len = old_rows.len();
             let new_len = projected.rows.len();
             if prefix < old_len || prefix < new_len {
-                self.list_state
-                    .splice(prefix..old_len - suffix, new_len - prefix - suffix);
+                let inserted = new_len - prefix - suffix;
+                if inserted > LARGE_SPLICE_RESET_THRESHOLD {
+                    self.list_state
+                        .reset_with_uniform_height(new_len, self.estimated_row_height);
+                } else {
+                    self.list_state.splice(prefix..old_len - suffix, inserted);
+                }
             }
         }
         self.projected = Arc::new(projected);
+        self.files_snapshot = Arc::from(self.document.files().to_vec());
+        self.doc_revision = self.doc_revision.wrapping_add(1);
         if let Some(anchor) = anchor {
             self.restore_scroll_anchor(&anchor);
         }
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+    }
+
+    /// Re-applies uniform height hints when row height changes or after GPUI's
+    /// `List::prepaint` wipes `size_hint` on first layout / width resize.
+    pub(crate) fn sync_layout_metrics(&mut self, row_height: Pixels, list_width: Pixels) -> bool {
+        let height_changed = (self.estimated_row_height - row_height).abs() > px(0.5);
+        let width_changed =
+            list_width > px(0.0) && (self.last_list_width - list_width).abs() > px(0.5);
+        if !height_changed && !width_changed {
+            return false;
+        }
+        let anchor = self.capture_scroll_anchor();
+        self.estimated_row_height = row_height;
+        if list_width > px(0.0) {
+            self.last_list_width = list_width;
+        }
+        self.list_state
+            .reset_with_uniform_height(self.projected.rows.len(), row_height);
+        self.restore_scroll_anchor(&anchor);
+        true
     }
 
     fn restore_scroll_anchor(&self, anchor: &ScrollAnchor) {
@@ -435,18 +495,31 @@ impl NativeDiffState {
         true
     }
 
-    pub fn set_document(&mut self, document: DiffDocument, cx: &mut Context<Self>) {
+    pub fn set_document(&mut self, mut document: DiffDocument, cx: &mut Context<Self>) {
+        let collapsed_paths: std::collections::HashSet<String> = self
+            .document
+            .files()
+            .iter()
+            .filter(|f| f.collapsed)
+            .map(|f| f.path.clone())
+            .collect();
+        let unit = self.inline_unit;
+        let max_len = self.inline_max_line_length;
+        for file in document.files_mut() {
+            if collapsed_paths.contains(&file.path) {
+                file.collapsed = true;
+            }
+            file.recompute_inline_highlights_with_limit(unit, max_len);
+        }
         self.show_file_headers = document.files().len() > 1;
         self.document = document;
-        self.horizontal_scroll_x = px(0.0);
+        self.h_scroll.reset();
         self.selection = None;
         self.text_caret = None;
         self.gutter_drag = None;
         self.line_number_drag = None;
         self.text_drag = None;
-        self.h_scrollbar_drag = None;
-        self.dismiss_hover_popover_silent();
-        self.conflict_resolutions.clear();
+        self.caret_blink.stop(cx);
         self.reproject_preserving_scroll(true);
         cx.notify();
     }
@@ -460,8 +533,22 @@ impl NativeDiffState {
             return;
         }
         self.inline_unit = unit;
+        let max_len = self.inline_max_line_length;
         for file in self.document.files_mut() {
-            file.recompute_inline_highlights(unit);
+            file.recompute_inline_highlights_with_limit(unit, max_len);
+        }
+        self.reproject_preserving_scroll(false);
+        cx.notify();
+    }
+
+    pub fn set_inline_max_line_length(&mut self, length: usize, cx: &mut Context<Self>) {
+        if self.inline_max_line_length == length {
+            return;
+        }
+        self.inline_max_line_length = length;
+        let unit = self.inline_unit;
+        for file in self.document.files_mut() {
+            file.recompute_inline_highlights_with_limit(unit, length);
         }
         self.reproject_preserving_scroll(false);
         cx.notify();
@@ -527,11 +614,13 @@ impl NativeDiffState {
         F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
     {
         self.custom_highlighter = Some(Rc::new(highlighter));
+        self.doc_revision = self.doc_revision.wrapping_add(1);
         cx.notify();
     }
 
     pub fn clear_syntax_highlighter(&mut self, cx: &mut Context<Self>) {
         if self.custom_highlighter.take().is_some() {
+            self.doc_revision = self.doc_revision.wrapping_add(1);
             cx.notify();
         }
     }
@@ -708,241 +797,4 @@ impl NativeDiffState {
         cx.notify();
         true
     }
-
-    pub fn document(&self) -> &DiffDocument {
-        &self.document
-    }
-
-    pub fn files(&self) -> &[DiffDocumentFile] {
-        self.document.files()
-    }
-
-    pub fn mode(&self) -> DiffMode {
-        self.mode
-    }
-
-    pub fn inline_unit(&self) -> Option<DiffInlineUnit> {
-        self.inline_unit
-    }
-
-    pub fn split_ratio(&self) -> f32 {
-        self.split_ratio
-    }
-
-    pub fn show_file_headers(&self) -> bool {
-        self.show_file_headers
-    }
-
-    pub fn hunk_header_mode(&self) -> DiffHunkHeaderMode {
-        self.hunk_header_mode
-    }
-
-    pub fn set_hunk_header_mode(&mut self, mode: DiffHunkHeaderMode, cx: &mut Context<Self>) {
-        if self.hunk_header_mode == mode {
-            return;
-        }
-        self.hunk_header_mode = mode;
-        self.reproject_preserving_scroll(false);
-        cx.notify();
-    }
-
-    pub fn is_sticky_header_enabled(&self) -> bool {
-        self.sticky_header
-    }
-
-    pub fn context_lines(&self) -> Option<usize> {
-        self.context_lines
-    }
-
-    pub fn expansion_lines(&self) -> usize {
-        self.expansion_lines
-    }
-
-    pub fn min_collapsed_lines(&self) -> usize {
-        self.min_collapsed_lines
-    }
-
-    pub fn projected(&self) -> &Arc<ProjectedDiff> {
-        &self.projected
-    }
-
-    pub fn list_state(&self) -> &ListState {
-        &self.list_state
-    }
-
-    pub fn horizontal_scroll_x(&self) -> Pixels {
-        self.horizontal_scroll_x
-    }
-
-    pub fn selection(&self) -> Option<&DiffSelection> {
-        self.selection.as_ref()
-    }
-
-    pub fn text_caret(&self) -> Option<&DiffTextAnchor> {
-        self.text_caret.as_ref()
-    }
-
-    pub fn selected_lines(&self) -> Option<DiffLineRange> {
-        match self.selection.as_ref()? {
-            DiffSelection::Lines(range) => Some(range.clone()),
-            DiffSelection::Text { anchor, focus } => (anchor != focus)
-                .then(|| DiffSelection::text(anchor.clone(), focus.clone()).line_range()),
-        }
-    }
-
-    pub fn selected_text(&self) -> String {
-        self.selection
-            .as_ref()
-            .map(|sel| extract_selected_text(&self.document, sel))
-            .unwrap_or_default()
-    }
-
-    pub fn cursor(&self) -> Option<&DiffLinePosition> {
-        self.cursor.as_ref()
-    }
-
-    pub fn hovered_line(&self) -> Option<&DiffLinePosition> {
-        self.hovered_line.as_ref()
-    }
-
-    pub fn is_gutter_dragging(&self) -> bool {
-        self.gutter_drag.is_some()
-    }
-
-    pub fn set_split_divider_dragging(&mut self, dragging: bool) {
-        self.split_divider_dragging = dragging;
-    }
-
-    pub fn is_split_divider_dragging(&self) -> bool {
-        self.split_divider_dragging
-    }
-
-    pub fn has_line(&self, pos: &DiffLinePosition) -> bool {
-        self.document.has_line(pos)
-    }
-
-    pub fn top_visible_line(&self, side: DiffSide) -> Option<DiffLinePosition> {
-        let top = self
-            .list_state
-            .logical_scroll_top()
-            .item_ix
-            .min(self.projected.rows.len());
-        let viewport_bottom = self.list_state.viewport_bounds().bottom();
-        let has_viewport = viewport_bottom > px(0.0);
-        let carried = |row: &DisplayRow| -> Option<DiffLinePosition> {
-            let file = self.document.files().get(row.file_ix)?;
-            match &row.kind {
-                DisplayRowKind::UnifiedLine {
-                    old_line, new_line, ..
-                } => {
-                    let line = match side {
-                        DiffSide::Original => *old_line,
-                        DiffSide::Modified => *new_line,
-                    };
-                    line.map(|n| DiffLinePosition::new(file.path.as_str(), side, n))
-                }
-                DisplayRowKind::SplitLine { left, right, .. } => {
-                    let cell = match side {
-                        DiffSide::Original => left.as_ref(),
-                        DiffSide::Modified => right.as_ref(),
-                    };
-                    cell.map(|c| DiffLinePosition::new(file.path.as_str(), side, c.line_no))
-                }
-                _ => None,
-            }
-        };
-        for (ix, row) in self.projected.rows.iter().enumerate().skip(top) {
-            if has_viewport {
-                let Some(bounds) = self.list_state.bounds_for_item(ix) else {
-                    break;
-                };
-                if bounds.top() >= viewport_bottom {
-                    break;
-                }
-            }
-            if let Some(pos) = carried(row) {
-                return Some(pos);
-            }
-        }
-        self.projected.rows[..top].iter().rev().find_map(carried)
-    }
-
-    pub fn selected_text_for_compat(&self, _cx: &gpui_kit::App) -> String {
-        self.selected_text()
-    }
-
-    pub fn sticky_file(&self) -> Option<(usize, String)> {
-        if !self.sticky_header || !self.show_file_headers || self.document.files().len() <= 1 {
-            return None;
-        }
-        let top = self.list_state.logical_scroll_top().item_ix;
-        let (header_row, path) = self.projected.sticky_file_for_row(top)?;
-        (top > header_row).then(|| (header_row, path.to_owned()))
-    }
-
-    pub fn focus_handle(&self) -> &FocusHandle {
-        &self.focus_handle
-    }
-
-    pub fn custom_highlighter(&self) -> Option<&CustomSyntaxHighlighterFn> {
-        self.custom_highlighter.as_ref()
-    }
-
-    pub fn full_context(&self) -> bool {
-        self.full_context
-    }
-
-    pub fn set_scroll_handler_notify(&self) {
-        // Handled natively via `ListState::set_scroll_handler`.
-    }
-}
-
-fn row_line_anchors(
-    row: &DisplayRow,
-    file_path: Option<&str>,
-) -> Option<(Option<DiffLinePosition>, Option<DiffLinePosition>)> {
-    let path = file_path?;
-    match &row.kind {
-        DisplayRowKind::UnifiedLine {
-            old_line, new_line, ..
-        } => {
-            let p = new_line
-                .map(|n| DiffLinePosition::new(path, DiffSide::Modified, n))
-                .or_else(|| old_line.map(|o| DiffLinePosition::new(path, DiffSide::Original, o)));
-            let a = (new_line.is_some() && old_line.is_some())
-                .then(|| old_line.map(|o| DiffLinePosition::new(path, DiffSide::Original, o)))
-                .flatten();
-            Some((p, a))
-        }
-        DisplayRowKind::SplitLine { left, right, .. } => {
-            let p = right
-                .as_ref()
-                .map(|r| DiffLinePosition::new(path, DiffSide::Modified, r.line_no))
-                .or_else(|| {
-                    left.as_ref()
-                        .map(|l| DiffLinePosition::new(path, DiffSide::Original, l.line_no))
-                });
-            let a = (right.is_some() && left.is_some())
-                .then(|| {
-                    left.as_ref()
-                        .map(|l| DiffLinePosition::new(path, DiffSide::Original, l.line_no))
-                })
-                .flatten();
-            Some((p, a))
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn sanitize_split_ratio(ratio: f32) -> f32 {
-    if ratio.is_finite() {
-        ratio.clamp(DIFF_SPLIT_RATIO_MIN, DIFF_SPLIT_RATIO_MAX)
-    } else {
-        DEFAULT_DIFF_SPLIT_RATIO
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn side_tag(side: DiffSide) -> &'static str {
-    side.as_str()
 }

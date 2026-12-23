@@ -24,19 +24,19 @@ impl AppShell {
                     .map(str::to_owned),
             })
             .collect();
-        let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
+        let alias_configs: Vec<githunk_core::AuthorAliasGroupConfig> = self
             .settings_form
             .settings
             .activity
             .author_alias_groups
             .iter()
-            .map(|group| githunk_activity::AuthorAliasGroupConfig {
+            .map(|group| githunk_core::AuthorAliasGroupConfig {
                 id: group.id.clone(),
                 display_name: group.display_name.clone(),
                 emails: group.emails.clone(),
             })
             .collect();
-        let alias_conflicts = githunk_activity::validate_alias_groups(&alias_configs);
+        let alias_conflicts = githunk_core::validate_alias_groups(&alias_configs);
         let author_alias_groups = self
             .settings_form
             .author_alias_group_inputs

@@ -2,13 +2,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::ui::native_diff::NativeDiffState as DiffState;
-use githunk_core::{ImageDiff, SubmoduleDiff};
+use githunk_core::SubmoduleDiff;
+use githunk_diff::{
+    DiffLinePosition, DiffLineRange, DiffMode, DiffTextPosition, NativeDiffState as DiffState,
+};
 use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
-use gpui_diff::{DiffLinePosition, DiffLineRange, DiffMode, DiffTextPosition};
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Window};
-
-use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Entity, SharedString, Window};
 
 pub struct DiffViewerProps {
     pub selected_path: Option<PathBuf>,
@@ -27,14 +26,15 @@ pub struct DiffViewerProps {
     pub saving_resolved: bool,
     pub submodule: Option<SubmoduleDiff>,
     pub submodule_exists: bool,
-    pub image: Option<ImageDiff>,
-    pub markdown_preview: Option<Arc<String>>,
-    pub markdown_before: Option<Arc<String>>,
+    pub custom_renderer_view: Option<AnyView>,
+    pub custom_renderer_label: Option<SharedString>,
+    pub custom_renderer_supports_source_toggle: bool,
+    pub custom_renderer_active: bool,
+    pub custom_renderer_toolbar_extras: Vec<AnyElement>,
     pub patch: Option<Arc<String>>,
     pub overview_patch: Option<Arc<String>>,
     pub active_hunk_index: usize,
     pub split_ratio: f32,
-    pub markdown_preview_active: bool,
     pub full_context: bool,
     pub multi_file: bool,
     pub can_toggle_multi_file: bool,
@@ -45,7 +45,6 @@ pub struct DiffViewerProps {
     pub decorations: Vec<DiffDecoration>,
     pub selected_range: Option<DiffLineRange>,
     pub search_overlays: Vec<AnyElement>,
-    pub image_view: ImageViewState,
     pub annotations: Option<DiffOverlayLayer>,
     pub blame: Option<BlameViewLayer>,
     pub file_history: Option<FileHistoryViewLayer>,
@@ -58,7 +57,6 @@ pub type ConflictStepCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type ConflictApplyAllCallback =
     Rc<dyn Fn(crate::ui::ConflictHunkChoice, &mut Window, &mut App)>;
 
-#[derive(Clone)]
 pub struct ConflictViewLayer {
     pub mode: crate::settings::ConflictViewMode,
     pub show_base: bool,
@@ -70,6 +68,7 @@ pub struct ConflictViewLayer {
     pub focus_handle: Option<gpui_kit::FocusHandle>,
     pub current_scroll: crate::ui::ConflictPaneScroll,
     pub incoming_scroll: crate::ui::ConflictPaneScroll,
+    pub result_search_overlay: Option<AnyElement>,
     pub on_set_mode: ConflictModeCallback,
     pub on_toggle_show_base: DiffClickCallback,
     pub on_toggle_inline_editing: crate::ui::ConflictActionCallback,
@@ -215,6 +214,5 @@ pub struct DiffViewerCallbacks {
     pub on_discard_patch: DiffPatchCallback,
     pub on_save_resolved: DiffSaveResolvedCallback,
     pub on_close: DiffClickCallback,
-    pub image_view: ImageViewCallbacks,
     pub on_request_redraw: Option<super::super::RedrawCallback>,
 }

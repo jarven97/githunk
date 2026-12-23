@@ -3,9 +3,7 @@ use std::fmt::Write as _;
 
 use chrono::{Local, TimeZone, Utc};
 
-use crate::model::{
-    ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict,
-};
+use crate::model::{ReviewComment, ReviewRecord, ReviewTarget, ReviewVerdict};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MarkdownLocale {
@@ -59,7 +57,7 @@ impl MarkdownTemplatePreset {
 
 pub const DEFAULT_CUSTOM_REPORT_TEMPLATE: &str = "\
 ### Code Review — `{{repo}}` ({{target}})
-- Verdict: **{{verdict}}** (Blocker {{blockers}} · Major {{majors}} · Suggestion {{suggestions}} · Note {{notes}})
+- Verdict: **{{verdict}}** ({{comment_count}} comments, {{unresolved_count}} unresolved)
 {{#if reviewer}}- Reviewer: {{reviewer}}
 {{/if}}{{#if authors}}- Author: {{authors}}
 {{/if}}{{#if time}}- Time: {{time}}
@@ -69,9 +67,11 @@ pub const DEFAULT_CUSTOM_REPORT_TEMPLATE: &str = "\
 {{comments}}{{/if}}";
 
 pub const DEFAULT_CUSTOM_COMMENT_TEMPLATE: &str = "\
-- **[{{severity}}][{{category}}]** `{{file}}`{{#if location}} ({{location}}){{/if}}{{#if resolved}} [{{resolved}}]{{/if}}
-{{#if body_quoted}}{{body_quoted}}
-{{/if}}{{#if code_block}}{{code_block}}
+- `{{file}}`{{#if location}} ({{location}}){{/if}}{{#if resolved}} [{{resolved}}]{{/if}}
+
+{{body}}
+{{#if code_block}}
+{{code_block}}
 {{/if}}";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +131,6 @@ fn render_template_slice(template: &str, vars: &HashMap<&str, String>) -> String
                 }
                 rest = tail;
             } else {
-                // Unclosed {{#if ...}}; emit literally to avoid silent data loss.
                 out.push_str(&rest[open_idx..open_idx + 2 + close_idx + 2]);
                 rest = after_tag;
             }
@@ -302,19 +301,19 @@ fn format_review_standard(
         );
     }
 
-    let counts = record.issue_counts();
+    let counts = record.comment_counts();
     let verdict_label = verdict_label(record.verdict, locale);
     if locale.is_zh() {
         let _ = writeln!(
             out,
-            "- 结论：**{verdict_label}**（阻断 {} · 一般 {} · 建议 {} · 备注 {}）",
-            counts.blockers, counts.majors, counts.suggestions, counts.notes
+            "- 结论：**{verdict_label}**（共 {} 条批注 · {} 条未解决）",
+            counts.total, counts.unresolved
         );
     } else {
         let _ = writeln!(
             out,
-            "- Verdict: **{verdict_label}** (Blocker {} · Major {} · Suggestion {} · Note {})",
-            counts.blockers, counts.majors, counts.suggestions, counts.notes
+            "- Verdict: **{verdict_label}** ({} comments · {} unresolved)",
+            counts.total, counts.unresolved
         );
     }
     if !record.reviewer.name.trim().is_empty() {
@@ -401,8 +400,6 @@ fn format_review_standard(
         let _ = writeln!(out, "#### `{path}`");
         for (ix, comment) in comments.iter().enumerate() {
             let line_label = format_line_range(comment.start_line, comment.end_line);
-            let sev = severity_label(comment.severity, locale);
-            let cat = category_label(comment.category);
             let resolved_suffix = if comment.resolved {
                 if locale.is_zh() {
                     " [已解决]"
@@ -412,37 +409,29 @@ fn format_review_standard(
             } else {
                 ""
             };
-            let extra_refs = format_extra_snippet_refs(comment);
-            let extra_suffix = if extra_refs.is_empty() {
-                String::new()
-            } else {
-                format!(" + {}", extra_refs.join(", "))
-            };
             if line_label.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "{}. **[{sev}][{cat}]**{extra_suffix}{resolved_suffix}",
-                    ix + 1
-                );
+                let _ = writeln!(out, "{}. **File level**{resolved_suffix}", ix + 1);
             } else {
-                let _ = writeln!(
-                    out,
-                    "{}. **[{sev}][{cat}] {line_label}**{extra_suffix}{resolved_suffix}",
-                    ix + 1
-                );
+                let _ = writeln!(out, "{}. **{line_label}**{resolved_suffix}", ix + 1);
             }
-            for line in comment.body.trim().lines() {
-                let _ = writeln!(out, "   > {line}");
+            let body = comment.body.trim();
+            if !body.is_empty() {
+                let _ = writeln!(out);
+                let _ = writeln!(out, "{body}");
             }
             let primary_excerpt =
                 resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
-            out.push_str(&render_comment_code_blocks(
+            let code_blocks = render_comment_code_blocks(
                 comment,
                 primary_excerpt,
                 options.include_code_excerpts,
-                "   ",
+                "",
                 true,
-            ));
+            );
+            if !code_blocks.is_empty() {
+                let _ = writeln!(out);
+                out.push_str(&code_blocks);
+            }
         }
     }
 
@@ -470,17 +459,11 @@ fn format_review_compact(
     if !visible.is_empty() {
         let _ = writeln!(out);
         for comment in visible {
-            let sev = severity_label(comment.severity, locale);
-            let cat = category_label(comment.category);
-            let loc = if comment.extra_snippets.is_empty() {
-                let line_label = format_line_range(comment.start_line, comment.end_line);
-                if line_label.is_empty() {
-                    format!("`{}`", comment.path)
-                } else {
-                    format!("`{}:{line_label}`", comment.path)
-                }
+            let line_label = format_line_range(comment.start_line, comment.end_line);
+            let loc = if line_label.is_empty() {
+                format!("`{}`", comment.path)
             } else {
-                format_all_comment_locations_backticked(comment)
+                format!("`{}:{line_label}`", comment.path)
             };
             let resolved_suffix = if comment.resolved {
                 if locale.is_zh() {
@@ -499,10 +482,7 @@ fn format_review_compact(
                 .filter(|l| !l.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let _ = writeln!(
-                out,
-                "- [{sev}][{cat}] {loc}{resolved_suffix}: {body_one_line}"
-            );
+            let _ = writeln!(out, "- {loc}{resolved_suffix}: {body_one_line}");
             let primary_excerpt =
                 resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
             out.push_str(&render_comment_code_blocks(
@@ -535,22 +515,15 @@ fn format_review_ai_agent(
         let _ = writeln!(out, "<summary>{}</summary>", record.summary.trim());
     }
     for comment in filtered_comments(record, options.include_resolved) {
-        let sev = severity_label(comment.severity, locale);
-        let cat = category_label(comment.category);
         let location = format_comment_location(comment);
         let resolved_attr = if comment.resolved {
             " resolved=\"true\""
         } else {
             ""
         };
-        let locations_attr = if comment.extra_snippets.is_empty() {
-            String::new()
-        } else {
-            format!(" locations=\"{}\"", format_all_comment_locations(comment))
-        };
         let _ = writeln!(
             out,
-            "<comment file=\"{}\" location=\"{location}\"{locations_attr} severity=\"{sev}\" category=\"{cat}\"{resolved_attr}>",
+            "<comment file=\"{}\" location=\"{location}\"{resolved_attr}>",
             comment.path
         );
         let body = comment.body.trim();
@@ -605,7 +578,7 @@ fn format_review_custom(
         rendered_comments.push_str(&render_template(comment_tpl, &vars));
     }
 
-    let counts = record.issue_counts();
+    let counts = record.comment_counts();
     let reviewees: Vec<&str> = record
         .reviewees
         .iter()
@@ -642,10 +615,9 @@ fn format_review_custom(
     vars.insert("repo", repo_display_name.to_owned());
     vars.insert("target", format_target_label(&record.target));
     vars.insert("verdict", verdict_label(record.verdict, locale).to_owned());
-    vars.insert("blockers", counts.blockers.to_string());
-    vars.insert("majors", counts.majors.to_string());
-    vars.insert("suggestions", counts.suggestions.to_string());
-    vars.insert("notes", counts.notes.to_string());
+    vars.insert("comment_count", visible.len().to_string());
+    vars.insert("unresolved_count", counts.unresolved.to_string());
+    vars.insert("resolved_count", counts.resolved.to_string());
     vars.insert("reviewer", record.reviewer.name.trim().to_owned());
     vars.insert("authors", reviewees.join(", "));
     vars.insert(
@@ -655,7 +627,6 @@ fn format_review_custom(
     vars.insert("coverage", coverage);
     vars.insert("summary", record.summary.trim().to_owned());
     vars.insert("comments", rendered_comments);
-    vars.insert("comment_count", visible.len().to_string());
 
     render_template(report_tpl, &vars)
 }
@@ -685,12 +656,7 @@ pub(super) fn build_comment_template_vars<'a>(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let include_code = excerpt.is_some()
-        || comment.extra_snippets.iter().any(|s| {
-            s.code_excerpt
-                .as_deref()
-                .is_some_and(|e| !e.trim().is_empty())
-        });
+    let include_code = excerpt.is_some();
     let excerpt_str = excerpt
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_default()
@@ -714,70 +680,14 @@ pub(super) fn build_comment_template_vars<'a>(
     vars.insert("target", format_target_label(target));
     vars.insert("file", comment.path.clone());
     vars.insert("location", location);
-    vars.insert("locations", format_all_comment_locations(comment));
-    vars.insert("snippet_count", comment.snippet_count().to_string());
     vars.insert("lines", lines);
     vars.insert("side", side);
-    vars.insert(
-        "severity",
-        severity_label(comment.severity, locale).to_owned(),
-    );
-    vars.insert("category", category_label(comment.category).to_owned());
     vars.insert("resolved", resolved);
     vars.insert("body", body);
     vars.insert("body_quoted", body_quoted);
     vars.insert("excerpt", excerpt_str);
     vars.insert("code_block", code_block);
     vars
-}
-
-pub(super) fn format_snippet_ref(
-    path: &str,
-    start_line: Option<u32>,
-    end_line: Option<u32>,
-) -> String {
-    let line_range = format_line_range(start_line, end_line);
-    if line_range.is_empty() {
-        path.to_owned()
-    } else {
-        format!("{path}:{line_range}")
-    }
-}
-
-pub(super) fn format_extra_snippet_refs(comment: &ReviewComment) -> Vec<String> {
-    comment
-        .extra_snippets
-        .iter()
-        .map(|s| {
-            format!(
-                "`{}`",
-                format_snippet_ref(&s.path, s.start_line, s.end_line)
-            )
-        })
-        .collect()
-}
-
-pub(super) fn format_all_comment_locations(comment: &ReviewComment) -> String {
-    comment
-        .all_snippets()
-        .into_iter()
-        .map(|s| format_snippet_ref(&s.path, s.start_line, s.end_line))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-pub(super) fn format_all_comment_locations_backticked(comment: &ReviewComment) -> String {
-    comment
-        .all_snippets()
-        .into_iter()
-        .map(|s| {
-            format!(
-                "`{}`",
-                format_snippet_ref(&s.path, s.start_line, s.end_line)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 pub(super) fn render_comment_code_blocks(
@@ -790,51 +700,36 @@ pub(super) fn render_comment_code_blocks(
     if !include_code_excerpts {
         return String::new();
     }
-    let is_multi = !comment.extra_snippets.is_empty();
-    let mut out = String::new();
-    let snippets = comment.all_snippets();
-    for (idx, snippet) in snippets.iter().enumerate() {
-        let raw = if idx == 0 {
-            primary_excerpt
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| {
-                    snippet
-                        .code_excerpt
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                })
-        } else {
-            snippet
+    let Some(raw) = primary_excerpt
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            comment
                 .code_excerpt
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-        };
-        let Some(raw) = raw else {
-            continue;
-        };
-        if is_multi {
-            let label = format_snippet_ref(&snippet.path, snippet.start_line, snippet.end_line);
-            let _ = writeln!(out, "{indent}`{label}`");
+        })
+    else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let lang = fence_language(&comment.path);
+    let fence = if !clean_diff_prefix && looks_like_diff_excerpt(raw, lang) {
+        "diff"
+    } else {
+        lang
+    };
+    let marker = backtick_fence(raw);
+    let _ = writeln!(out, "{indent}{marker}{fence}");
+    if clean_diff_prefix {
+        for line in clean_code_excerpt_lines(raw, lang) {
+            let _ = writeln!(out, "{indent}{line}");
         }
-        let lang = fence_language(&snippet.path);
-        let fence = if !clean_diff_prefix && looks_like_diff_excerpt(raw, lang) {
-            "diff"
-        } else {
-            lang
-        };
-        let marker = backtick_fence(raw);
-        let _ = writeln!(out, "{indent}{marker}{fence}");
-        if clean_diff_prefix {
-            for line in clean_code_excerpt_lines(raw, lang) {
-                let _ = writeln!(out, "{indent}{line}");
-            }
-        } else {
-            for line in raw.lines() {
-                let _ = writeln!(out, "{indent}{line}");
-            }
+    } else {
+        for line in raw.lines() {
+            let _ = writeln!(out, "{indent}{line}");
         }
-        let _ = writeln!(out, "{indent}{marker}");
     }
+    let _ = writeln!(out, "{indent}{marker}");
     out
 }
 

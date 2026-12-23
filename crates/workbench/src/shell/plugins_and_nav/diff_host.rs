@@ -5,13 +5,12 @@ use std::sync::Arc;
 
 use githunk_backend::BackendRouter;
 use githunk_core::{CommitPair, FileBlame, oid_hex};
+use githunk_diff::{DiffLinePosition, DiffLineRange, NativeDiffState as DiffState};
 use githunk_platform::AppHost;
 use githunk_plugin_api::{
     ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, DiffSide, ResolvedRepoInfo,
     WorkbenchDiffHost, WorkbenchEvent,
 };
-use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
-use gpui_diff::{DiffLinePosition, DiffLineRange};
 use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
 
 use crate::shell::diff_trees::normalize_diff_line_range;
@@ -487,7 +486,12 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             .into_iter()
             .map(|(pos, text)| (pos.side(), pos.line(), text))
             .collect();
-        gpui_diff::extract_code_excerpt_from_source_lines(&source_lines, side, start_line, end_line)
+        githunk_diff::extract_code_excerpt_from_source_lines(
+            &source_lines,
+            side,
+            start_line,
+            end_line,
+        )
     }
 
     fn branch_ref_info(&self, branch_name: &str, cx: &App) -> Option<BranchRefInfo> {
@@ -698,8 +702,13 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         let run = move |cx: &mut App| {
             let _ = app.update(cx, |app, cx| {
                 app.emit_plugin_event(event, cx);
-                if is_activity_invalidated && let Some(view) = app.activity_view.clone() {
-                    view.update(cx, |view, cx| view.notify_data_invalidated(cx));
+                if is_activity_invalidated
+                    && let Some(svc) = app
+                        .plugins
+                        .services()
+                        .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                {
+                    svc.notify_data_invalidated(cx);
                 }
             });
         };
@@ -719,6 +728,90 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             return;
         }
         let _ = self.app.update(cx, |_, cx| cx.notify());
+    }
+
+    fn can_edit_working_tree_file(&self, _rel_path: &str, cx: &App) -> bool {
+        if !self.host.capabilities().is_desktop {
+            return false;
+        }
+        let tab = if let Some(snap) = self.leased.borrow().as_ref() {
+            snap.active_tab.clone()
+        } else {
+            self.app
+                .upgrade()
+                .and_then(|entity| entity.read(cx).active_tab())
+        };
+        tab.is_some_and(|tab| tab.read(cx).origin.is_local())
+    }
+
+    fn apply_working_tree_line_replacement(
+        &self,
+        rel_path: &str,
+        start_line: usize,
+        end_line: usize,
+        expected_lines: &[String],
+        replacement: &str,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        if !self.host.capabilities().is_desktop {
+            return Err("Editing working tree files is only supported on desktop.".to_owned());
+        }
+        let tab = if let Some(snap) = self.leased.borrow().as_ref() {
+            snap.active_tab.clone()
+        } else {
+            self.app
+                .upgrade()
+                .and_then(|entity| entity.read(cx).active_tab())
+        }
+        .ok_or_else(|| "No active repository tab.".to_owned())?;
+        let (is_local, work_dir) = {
+            let t = tab.read(cx);
+            let dir = t.snapshot.as_ref().map(|s| s.context.work_dir.clone());
+            (t.origin.is_local(), dir)
+        };
+        if !is_local {
+            return Err("Editing files in remote repositories is not supported.".to_owned());
+        }
+        let work_dir =
+            work_dir.ok_or_else(|| "Repository worktree path is unavailable.".to_owned())?;
+        let bytes = self
+            .host
+            .read_workspace_file(&work_dir, Path::new(rel_path))
+            .map_err(|err| err.to_string())?;
+        let source = String::from_utf8(bytes)
+            .map_err(|_| "File is not valid UTF-8 and cannot be patched in place.".to_owned())?;
+        let updated = githunk_platform::replace_lines_in_text(
+            &source,
+            start_line,
+            end_line,
+            expected_lines,
+            replacement,
+        )
+        .map_err(|err| match err {
+            githunk_platform::TextLineReplaceError::OutOfRange {
+                start_line,
+                end_line,
+                total_lines,
+            } => format!(
+                "Line range {start_line}-{end_line} is out of range (file has {total_lines} lines)."
+            ),
+            githunk_platform::TextLineReplaceError::ContentMismatch { line } => {
+                format!(
+                    "File changed on disk at line {line}; replacement could not be applied safely."
+                )
+            }
+        })?;
+        self.host
+            .write_workspace_file(&work_dir, Path::new(rel_path), updated.as_bytes())
+            .map_err(|err| err.to_string())?;
+        let app = self.app.clone();
+        let tab_for_refresh = tab.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.refresh_tab_inner(tab_for_refresh, cx, false, false, false);
+            });
+        });
+        Ok(())
     }
 
     fn host(&self) -> Arc<dyn AppHost> {

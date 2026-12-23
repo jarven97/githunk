@@ -8,7 +8,8 @@ use githunk_backend::{
     BoxFuture, OriginConnectionState, RepoServiceBundle,
 };
 use githunk_core::RepoOrigin;
-use githunk_git_core::{GitCli, LocalAsyncGitService};
+use githunk_git_core::GitCli;
+use githunk_local_backend::LocalAsyncGitService;
 use githunk_platform::{
     AppHost, CliInstallSummary, ExternalAppCategory, ExternalAppDescriptor, ExternalAppsSnapshot,
     HostCapabilities, PlatformError,
@@ -108,7 +109,7 @@ pub(crate) fn new_desktop_app(
         Arc::clone(&runner),
     ));
     let persistence_store: Rc<dyn AsyncPersistenceStore> = Rc::new(
-        githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+        githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
             settings_store_path,
             keymap_store_path,
             workspaces_store_path,
@@ -127,7 +128,7 @@ pub(crate) fn new_desktop_app(
         terminal: None,
     };
     let host: Arc<dyn AppHost> = Arc::new(DesktopAppHost);
-    let mut app = crate::AppShell::new_with_services(
+    let app = crate::AppShell::new_with_services(
         startup,
         paths,
         services,
@@ -136,6 +137,10 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     );
+    let mut app = app
+        .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
+        .with_plugin(Rc::new(githunk_plugin_log_panel::LogPanelPlugin::new()))
+        .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()));
     app.mount_plugins(cx);
     app
 }
@@ -214,6 +219,19 @@ impl AppHost for DesktopAppHost {
                 .map_err(|err| PlatformError::Failed(err.to_string()))?;
         }
         std::fs::write(path, contents).map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn read_workspace_file(&self, root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+        githunk_platform::read_workspace_file_native(root, rel_path)
+    }
+
+    fn write_workspace_file(
+        &self,
+        root: &Path,
+        rel_path: &Path,
+        contents: &[u8],
+    ) -> Result<(), PlatformError> {
+        githunk_platform::write_workspace_file_native(root, rel_path, contents)
     }
 
     fn default_config_dir(&self) -> Option<PathBuf> {

@@ -52,22 +52,28 @@ impl AppShell {
         }
     }
 
-    pub fn enabled_hub_navigation_dimensions(&self) -> Vec<githunk_activity::ActivityDimension> {
-        self.plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
+    pub fn enabled_hub_navigation_dimensions(&self) -> Vec<githunk_plugin_api::ActivityDimension> {
+        let mut dims: Vec<_> = self
+            .plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
             .into_iter()
             .filter_map(|view| match view.id {
-                githunk_activity::ACTIVITY_ALL_REPOS_VIEW_ID => {
-                    Some(githunk_activity::ActivityDimension::AllRepositories)
+                githunk_plugin_api::ACTIVITY_ALL_REPOS_VIEW_ID => {
+                    Some(githunk_plugin_api::ActivityDimension::AllRepositories)
                 }
-                githunk_activity::ACTIVITY_AUTHOR_VIEW_ID => {
-                    Some(githunk_activity::ActivityDimension::Author)
-                }
-                githunk_plugin_review_api::REVIEW_REPORT_VIEW_ID => {
-                    Some(githunk_activity::ActivityDimension::MonthlyReport)
+                githunk_plugin_api::ACTIVITY_AUTHOR_VIEW_ID => {
+                    Some(githunk_plugin_api::ActivityDimension::Author)
                 }
                 _ => None,
             })
-            .collect()
+            .collect();
+        if self
+            .plugins
+            .services()
+            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>()
+        {
+            dims.push(githunk_plugin_api::ActivityDimension::MonthlyReport);
+        }
+        dims
     }
 
     pub fn sync_activity_host_state(&self, cx: &mut App) {
@@ -83,16 +89,11 @@ impl AppShell {
             })
             .collect();
         let services = self.services.clone();
-        let review_store = self
-            .plugins
-            .services()
-            .get::<githunk_plugin_review_api::ReviewStoreServiceKey>();
         let enabled_nav_dimensions = self.enabled_hub_navigation_dimensions();
         let host = Arc::clone(&self.host);
         let workspaces = self.tab_state.workspaces.clone();
         self.activity_host_state.update(cx, |state, _| {
             state.services = services;
-            state.review_store = review_store;
             state.enabled_nav_dimensions = enabled_nav_dimensions;
             state.host = host;
             state.open_repo_tabs = open_repo_tabs;
@@ -100,63 +101,28 @@ impl AppShell {
         });
     }
 
-    pub fn ensure_activity_view(
+    pub fn ensure_activity_configured(
         &mut self,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<githunk_activity::ActivityView> {
-        self.activity_view_last_active_at = Some(Instant::now());
+    ) -> Option<std::rc::Rc<dyn githunk_plugin_api::ActivityRuntimeService>> {
         self.sync_activity_host_state(cx);
-        if let Some(view) = &self.activity_view {
-            return view.clone();
+        let svc = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()?;
+        if svc.is_configured() {
+            return Some(svc);
         }
         let app_weak = cx.weak_entity();
         let host_state = self.activity_host_state.clone();
-        let host = githunk_activity::ActivityHost {
+        let bridge = githunk_plugin_api::ActivityHostBridge {
             repo_sources: std::rc::Rc::new({
                 let host_state = host_state.clone();
                 move |cx| host_state.read(cx).repo_sources()
             }),
-            activity_backend: std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |cx| host_state.read(cx).activity_backend()
-            }),
             async_activity_backend: Some(std::rc::Rc::new({
                 let host_state = host_state.clone();
                 move |cx| host_state.read(cx).services.activity.clone()
-            })),
-            ledger_store: std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |cx| host_state.read(cx).ledger_store()
-            }),
-            async_review_store: Some(std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |cx| host_state.read(cx).review_store.clone()
-            })),
-            resolve_review_repo_name: std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |record, cx| {
-                    host_state.read(cx).resolve_review_repo_display_name(
-                        &record.repo_id,
-                        record.submodule_path.as_deref(),
-                    )
-                }
-            }),
-            resolve_repo_id_for_path: std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |path, cx| host_state.read(cx).resolve_repo_id_for_path(path)
-            }),
-            format_review_markdown: std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |record, cx| host_state.read(cx).format_review_record_markdown(record)
-            }),
-            format_review_markdown_async: Some(std::rc::Rc::new({
-                let host_state = host_state.clone();
-                move |record, cx| {
-                    host_state
-                        .read(cx)
-                        .format_review_record_markdown_async(record)
-                }
             })),
             on_open_hub: std::rc::Rc::new({
                 let app = app_weak.clone();
@@ -165,9 +131,12 @@ impl AppShell {
                     cx.defer(move |cx| {
                         app.update(cx, |app, cx| {
                             app.tab_state.hub_section = HubSection::Workspaces;
-                            if let Some(view) = app.activity_view.clone() {
-                                app.activity_view_last_active_at = Some(Instant::now());
-                                view.update(cx, |view, cx| view.set_visible(false, cx));
+                            if let Some(svc) =
+                                app.plugins
+                                    .services()
+                                    .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                            {
+                                svc.set_visible(false, cx);
                             }
                             app.open_hub(cx);
                         })
@@ -192,18 +161,6 @@ impl AppShell {
                     cx.defer(move |cx| {
                         app.update(cx, |app, cx| app.open_and_reveal_commit(work_dir, oid, cx))
                             .ok();
-                    });
-                }
-            }),
-            on_open_review_target: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |record, first_path, _, cx| {
-                    let app = app.clone();
-                    cx.defer(move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.open_review_record_target(&record, first_path, cx)
-                        })
-                        .ok();
                     });
                 }
             }),
@@ -341,7 +298,7 @@ impl AppShell {
                             menu_context: Default::default(),
                         };
                         Some((render)(&read_ctx, window, cx))
-                    }) as githunk_activity::ActivityExtraCardRendererFn
+                    }) as githunk_plugin_api::ActivityHostExtraCardFn
                 })
                 .collect(),
             on_activity_summary: Some(std::rc::Rc::new({
@@ -362,15 +319,48 @@ impl AppShell {
             })),
             render_monthly_report: Some(std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |props, callbacks, window, cx| {
+                let host_state = host_state.clone();
+                move |props, activity_callbacks, window, cx| {
                     let renderer = app.upgrade().and_then(|entity| {
                         entity
                             .read(cx)
                             .plugins
                             .services()
-                            .get::<githunk_plugin_review_api::ReviewMonthlyReportRendererKey>()
-                    });
-                    renderer.map(|r| r.render_report(props, callbacks, window, cx))
+                            .get::<githunk_plugin_api::ActivityReportRendererServiceKey>()
+                    })?;
+                    let host_bridge = githunk_plugin_api::ActivityReportHostBridge {
+                        resolve_repo_display_name: std::rc::Rc::new({
+                            let host_state = host_state.clone();
+                            move |repo_id, submodule_path, cx| {
+                                host_state
+                                    .read(cx)
+                                    .resolve_review_repo_display_name(repo_id, submodule_path)
+                            }
+                        }),
+                        resolve_repo_id_for_path: std::rc::Rc::new({
+                            let host_state = host_state.clone();
+                            move |path, cx| host_state.read(cx).resolve_repo_id_for_path(path)
+                        }),
+                        resolve_repo_work_dir_and_bundle: std::rc::Rc::new({
+                            let host_state = host_state.clone();
+                            move |repo_id, submodule_path, cx| {
+                                host_state
+                                    .read(cx)
+                                    .resolve_review_work_dir_and_bundle(repo_id, submodule_path)
+                            }
+                        }),
+                        open_repo_for_target: std::rc::Rc::new({
+                            let app = app.clone();
+                            move |repo_id, submodule_path, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.open_repo_for_report_target(repo_id, submodule_path, cx)
+                                })
+                                .ok()
+                                .flatten()
+                            }
+                        }),
+                    };
+                    Some(renderer.render_report(props, activity_callbacks, host_bridge, window, cx))
                 }
             })),
         };
@@ -381,40 +371,44 @@ impl AppShell {
             .activity
             .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
-        let view =
-            cx.new(|cx| githunk_activity::ActivityView::new(prefs, cache_dir, host, window, cx));
-        view.update(cx, |view, cx| view.refresh(false, cx));
-        self.activity_view = Some(view.clone());
-        view
+        svc.configure_host(cache_dir, prefs, bridge);
+        Some(svc)
+    }
+
+    pub fn render_activity_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.ensure_activity_configured(cx) {
+            Some(svc) => svc.ensure_view_element(window, cx),
+            None => div().size_full().into_any_element(),
+        }
     }
 
     pub fn open_activity(
         &mut self,
-        target: Option<githunk_activity::ActivityLaunchTarget>,
+        target: Option<githunk_plugin_api::ActivityLaunchTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = self.ensure_activity_view(window, cx);
+        let Some(svc) = self.ensure_activity_configured(cx) else {
+            return;
+        };
         self.tab_state.hub_section = HubSection::Activity;
         self.open_tool_tab(AppTabId::Hub, cx);
-        view.update(cx, |view, cx| {
-            view.set_visible(true, cx);
-            if let Some(target) = target {
-                view.open_target(target, cx);
-            } else {
-                view.refresh_if_needed(cx);
-            }
-        });
+        svc.open_target(target, window, cx);
     }
 
     pub fn invalidate_activity_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
         self.sync_activity_host_state(cx);
-        if let Some(view) = self.activity_view.clone() {
-            if self.is_activity_visible() {
-                view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
-            } else {
-                view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
-            }
+        let is_visible = self.is_activity_visible();
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+        {
+            svc.invalidate_repo(common_dir, is_visible, cx);
         }
     }
 
@@ -438,15 +432,15 @@ impl AppShell {
         }
     }
 
-    pub fn open_review_record_target(
+    pub fn open_repo_for_report_target(
         &mut self,
-        record: &githunk_plugin_review_api::ReviewRecord,
-        first_path: Option<PathBuf>,
+        repo_id: &str,
+        submodule_path: Option<&str>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<(u64, bool)> {
         let open_match = self.repository_tabs().find(|tab| {
             let t = tab.read(cx);
-            t.session_id == record.repo_id
+            t.session_id == repo_id
                 || self.tab_state.workspaces.repo_id_for_origin_and_path_with(
                     &t.origin,
                     &self.persisted_tab_path_for(t),
@@ -457,7 +451,7 @@ impl AppShell {
                             githunk_platform::normalize_lexical_path(p)
                         }
                     },
-                ) == Some(record.repo_id.as_str())
+                ) == Some(repo_id)
         });
         if let Some(tab) = open_match {
             let (tab_id, origin, root_path) = {
@@ -468,7 +462,7 @@ impl AppShell {
                 self.activate_app_tab(index, cx);
             }
             let canonical_root = self.normalize_path_for_origin(&origin, &root_path);
-            if let Some(sub) = record.submodule_path.as_deref() {
+            if let Some(sub) = submodule_path {
                 if let Some(sub_path) = Self::resolve_submodule_entry_path(
                     self.host.as_ref(),
                     &origin,
@@ -487,16 +481,9 @@ impl AppShell {
                 self.switch_view(tab_id, canonical_root, Vec::new(), cx);
             }
         } else {
-            let Some(entry) = self
-                .tab_state
-                .workspaces
-                .repo_entry(&record.repo_id)
-                .cloned()
-            else {
-                return;
-            };
+            let entry = self.tab_state.workspaces.repo_entry(repo_id).cloned()?;
             let canonical_root = self.normalize_path_for_origin(&entry.origin, &entry.path);
-            if let Some(sub) = record.submodule_path.as_deref()
+            if let Some(sub) = submodule_path
                 && let Some(sub_path) = Self::resolve_submodule_entry_path(
                     self.host.as_ref(),
                     &entry.origin,
@@ -514,23 +501,10 @@ impl AppShell {
             }
         }
 
-        if let Some(tab) = self.active_tab() {
-            let (tab_id, has_history) = {
-                let tab = tab.read(cx);
-                (tab.id, tab.history().is_some())
-            };
-            if has_history {
-                if let Some(svc) = self
-                    .plugins
-                    .services()
-                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
-                {
-                    svc.restore_record(record, first_path, cx);
-                }
-            } else {
-                self.graph_ui.pending_review_restore = Some((tab_id, record.clone(), first_path));
-            }
-        }
+        self.active_tab().map(|tab| {
+            let tab = tab.read(cx);
+            (tab.id, tab.history().is_some())
+        })
     }
 
     pub fn set_tool_return_tab(&mut self, id: AppTabId, active: AppTabId) {
@@ -564,16 +538,21 @@ impl AppShell {
             );
         }
         if self.is_activity_visible() {
-            self.activity_view_last_active_at = Some(Instant::now());
-            if let Some(view) = self.activity_view.clone() {
-                view.update(cx, |view, cx| {
-                    view.set_visible(true, cx);
-                    view.refresh_if_needed(cx);
-                });
+            if let Some(svc) = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            {
+                svc.set_visible(true, cx);
+                svc.refresh_if_needed(cx);
             }
-        } else if was_activity_visible && let Some(view) = self.activity_view.clone() {
-            self.activity_view_last_active_at = Some(Instant::now());
-            view.update(cx, |view, cx| view.set_visible(false, cx));
+        } else if was_activity_visible
+            && let Some(svc) = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+        {
+            svc.set_visible(false, cx);
         }
         self.graph_ui.pending_reveal = None;
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
@@ -655,6 +634,8 @@ impl AppShell {
                 ui::clear_diff_viewer_caches();
                 ui::clear_conflict_editor_caches();
                 ui::clear_image_viewer_cache();
+                self.file_tree_diff.custom_diff_view.clear();
+                self.file_tree_diff.custom_preview_view.clear();
                 if self
                     .file_tree_diff
                     .conflict_model

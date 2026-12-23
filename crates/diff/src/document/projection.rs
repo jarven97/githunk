@@ -113,6 +113,11 @@ pub struct ProjectedDiff {
     pub line_to_row: HashMap<(String, DiffSide, usize), usize>,
     pub file_header_rows: Vec<(usize, String)>,
     pub hunk_rows: Vec<(usize, usize, usize)>,
+    pub seq_indices: Vec<usize>,
+    pub max_line_number: usize,
+    pub overview_total_rows: usize,
+    pub overview_markers: Vec<crate::overview::DiffOverviewMarker>,
+    pub(crate) side_indents: HashMap<(usize, DiffSide), Arc<crate::indent_guides::SideIndentMeta>>,
     pub max_code_chars: usize,
     pub max_left_chars: usize,
     pub max_right_chars: usize,
@@ -774,6 +779,46 @@ pub fn project_document(doc: &DiffDocument, opts: &ProjectionOptions) -> Project
             file_ix: doc.files().len().saturating_sub(1),
             kind: DisplayRowKind::BottomSpacer,
         });
+    }
+
+    let mut seq_indices = vec![0usize; out.rows.len()];
+    let mut next_seq = 0usize;
+    for (ix, row) in out.rows.iter().enumerate() {
+        if matches!(
+            row.kind,
+            DisplayRowKind::UnifiedLine { .. } | DisplayRowKind::SplitLine { .. }
+        ) {
+            seq_indices[ix] = next_seq;
+            next_seq += 1;
+        }
+    }
+    out.seq_indices = seq_indices;
+    out.max_line_number = doc
+        .files()
+        .iter()
+        .map(DiffDocumentFile::max_line_number)
+        .max()
+        .unwrap_or(1);
+    let (overview_total_rows, overview_markers) =
+        crate::overview::extract_overview_markers(&out, doc.files());
+    out.overview_total_rows = overview_total_rows;
+    out.overview_markers = overview_markers;
+
+    for (file_ix, file) in doc.files().iter().enumerate() {
+        if file.is_binary || file.is_large || file.collapsed {
+            continue;
+        }
+        for side in [DiffSide::Original, DiffSide::Modified] {
+            let side_lines = file.side_source_lines(side);
+            if !side_lines.is_empty() {
+                out.side_indents.insert(
+                    (file_ix, side),
+                    Arc::new(crate::indent_guides::SideIndentMeta::from_numbered_lines(
+                        side_lines,
+                    )),
+                );
+            }
+        }
     }
 
     out

@@ -1,15 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{Local, NaiveDate, TimeZone};
 use githunk_backend::ActivityBackend;
 use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
     RepoContext,
 };
-use githunk_plugin_review_api::ReviewLedgerStore;
-use githunk_plugin_review_api::{ReviewQuery, ReviewRecord};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::cache::{
@@ -378,38 +375,6 @@ pub fn load_day_commit_details(
         .collect()
 }
 
-pub fn load_reviews_in_range(
-    store: &dyn ReviewLedgerStore,
-    start_date: NaiveDate,
-    end_date: NaiveDate,
-) -> Vec<ReviewRecord> {
-    let (start, end) = if start_date <= end_date {
-        (start_date, end_date)
-    } else {
-        (end_date, start_date)
-    };
-    let since_ts = Local
-        .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
-        .earliest()
-        .map(|dt| dt.timestamp());
-    let until_ts = Local
-        .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
-        .latest()
-        .map(|dt| dt.timestamp());
-
-    match store.query_records(&ReviewQuery {
-        since_ts,
-        until_ts,
-        repo_ids: None,
-    }) {
-        Ok(records) => records,
-        Err(error) => {
-            log::warn!("Failed to load review records: {error}");
-            Vec::new()
-        }
-    }
-}
-
 pub async fn resolve_repos_and_self_emails_async(
     backend: &dyn crate::types::AsyncActivityBackend,
     open_paths: &[PathBuf],
@@ -522,41 +487,6 @@ pub async fn scan_repo_headers_or_cached_async(
     RepoHeaderTaskOutcome {
         common_dir: context.common_dir.clone(),
         result,
-    }
-}
-
-pub async fn load_reviews_in_range_async(
-    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
-    start_date: NaiveDate,
-    end_date: NaiveDate,
-) -> Vec<ReviewRecord> {
-    let (start, end) = if start_date <= end_date {
-        (start_date, end_date)
-    } else {
-        (end_date, start_date)
-    };
-    let since_ts = Local
-        .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
-        .earliest()
-        .map(|dt| dt.timestamp());
-    let until_ts = Local
-        .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
-        .latest()
-        .map(|dt| dt.timestamp());
-
-    match store
-        .query_records(ReviewQuery {
-            since_ts,
-            until_ts,
-            repo_ids: None,
-        })
-        .await
-    {
-        Ok(records) => records,
-        Err(error) => {
-            log::warn!("Failed to load async review records: {error}");
-            Vec::new()
-        }
     }
 }
 

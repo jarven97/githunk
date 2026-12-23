@@ -441,7 +441,7 @@ impl AppShell {
             on_export_workspace_reviews: self
                 .plugins
                 .services()
-                .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
                 .map(|svc| {
                     Rc::new(move |ws_id, window: &mut Window, cx: &mut App| {
                         svc.open_multi_repo_export_dialog(Some(ws_id), window, cx);

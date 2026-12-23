@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use githunk_plugin_api::ShellNavigator;
+use githunk_diff::{
+    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffLineRange, DiffSide, parse_unified_patch,
+};
+use githunk_plugin_api::{ShellNavigator, WorkbenchDiffHost};
 use githunk_plugin_forge_api::{
     ForgeProvider, ForgeRepoRef, PrChangedFile, PrDiffSide, PullRequestSummary,
-};
-use gpui_diff::{
-    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffLineRange, DiffSide, parse_unified_patch,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Window};
 
+mod search;
 mod state;
 mod thread_card;
 mod view;
@@ -152,8 +153,6 @@ fn empty_notice_file(file: &PrChangedFile, status: DiffFileStatus) -> DiffDocume
         full_new_lines: None,
         expanded_gaps: HashMap::new(),
         expanded_hunk_folds: HashMap::new(),
-        conflicts: Vec::new(),
-        raw_conflict_text: None,
         language: None,
     }
 }
@@ -171,6 +170,7 @@ pub fn open_pr_review_workspace(
     on_open_auth: OnOpenAuthFn,
     on_submitted: OnPrReviewSubmittedFn,
     navigator: Option<Rc<dyn ShellNavigator>>,
+    diff_host: Option<Rc<dyn WorkbenchDiffHost>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -183,7 +183,7 @@ pub fn open_pr_review_workspace(
         }) as OnClosePrReviewFn
     });
     let workspace = cx.new(|cx| {
-        PrReviewWorkspaceView::new(
+        let mut ws = PrReviewWorkspaceView::new(
             provider,
             repo,
             pr,
@@ -195,7 +195,9 @@ pub fn open_pr_review_workspace(
             on_close,
             window,
             cx,
-        )
+        );
+        ws.diff_host = diff_host;
+        ws
     });
     if let Some(nav) = navigator {
         nav.open_center_view(

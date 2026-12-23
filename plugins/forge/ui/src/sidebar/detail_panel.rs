@@ -383,6 +383,7 @@ impl ForgeSidebarPanelView {
                                         on_open_auth,
                                         on_submitted,
                                         view.navigator.clone(),
+                                        view.diff_host.clone(),
                                         window,
                                         cx,
                                     );

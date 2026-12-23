@@ -45,55 +45,6 @@ fn keychain_token_persist_restore_and_clear_roundtrip() {
 }
 
 #[test]
-fn review_ledger_comments_convert_to_forge_inline_review_submission() {
-    let comments = vec![
-        ReviewComment {
-            id: "1".into(),
-            path: "src/lib.rs".into(),
-            side: Some("modified".into()),
-            start_line: Some(10),
-            end_line: Some(14),
-            code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Blocker,
-            category: ReviewCategory::Bug,
-            body: "Avoid unwrap here".into(),
-            target_author: None,
-            resolved: false,
-            created_at: 1,
-        },
-        ReviewComment {
-            id: "2".into(),
-            path: "src/lib.rs".into(),
-            side: Some("modified".into()),
-            start_line: Some(20),
-            end_line: Some(20),
-            code_excerpt: None,
-            extra_snippets: Vec::new(),
-            severity: ReviewSeverity::Note,
-            category: ReviewCategory::General,
-            body: "Already fixed".into(),
-            target_author: None,
-            resolved: true,
-            created_at: 2,
-        },
-    ];
-
-    let req = build_submit_review_request_from_comments(
-        "Looks close".into(),
-        ReviewDecision::RequestChanges,
-        Some("abc1234".into()),
-        &comments,
-    );
-    assert_eq!(req.decision, ReviewDecision::RequestChanges);
-    assert_eq!(req.commit_id.as_deref(), Some("abc1234"));
-    assert_eq!(req.inline_comments.len(), 1);
-    assert_eq!(req.inline_comments[0].path, "src/lib.rs");
-    assert_eq!(req.inline_comments[0].line, 14);
-    assert!(req.inline_comments[0].body.contains("Avoid unwrap here"));
-}
-
-#[test]
 fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
     let plugin = ForgePlugin::new()
         .with_provider(Rc::new(DummyForgeProvider::new()))

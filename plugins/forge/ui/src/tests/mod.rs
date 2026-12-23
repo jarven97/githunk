@@ -1,10 +1,9 @@
 use super::*;
-use githunk_core::{ReviewCategory, ReviewComment, ReviewSeverity};
 use githunk_plugin_api::PluginSettingsStore;
 use githunk_plugin_forge_api::{
     CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeAuthMethod, ForgeError,
     ForgeItemState, ForgePluginConfig, ForgeRepositorySummary, IssueSummary, ListIssueQuery,
-    ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
+    ListPrQuery, OAuthTokenSet, PullRequestSummary, SubmitReviewRequest,
 };
 use gpui_kit::AppContext as _;
 use std::path::PathBuf;

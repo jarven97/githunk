@@ -9,11 +9,10 @@ use githunk_core::{
     ParsedPatch, PartialPatchMode, PatchLineKind, PatchSelectionSide, build_hunk_patch,
     build_line_selection_patch, has_line_selection_changes,
 };
-use gpui_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
+use githunk_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Focusable as _, Window};
 
-use crate::plugin::CommandMarker as _;
 use crate::shell::diff_trees::{format_line_range_label, normalize_diff_line_range};
 use crate::shell::{AppShell, BlameCacheEntry, PartialPatchKind};
 use crate::shell_ui::{ConflictHunkChoice, ConflictSide};
@@ -25,9 +24,7 @@ pub struct CodeContextTarget {
     pub preserve_selection: bool,
 }
 
-pub fn format_line_reference(path: &str, start: usize, end: usize) -> String {
-    format!("{path}:{}", format_line_range_label(start, end))
-}
+pub use githunk_util::format_line_reference;
 
 pub fn resolve_context_menu_target(
     active_selection: Option<DiffLineRange>,
@@ -116,7 +113,6 @@ pub struct DiffContextMenuSnapshot {
     pub target: Option<DiffLineRange>,
     pub range_label: Option<String>,
     pub can_review: bool,
-    pub can_append_review_snippet: bool,
     pub copy_text: Option<String>,
     pub copy_is_selection: bool,
     pub line_ref: Option<String>,
@@ -163,7 +159,8 @@ pub struct ConflictLineMenuTarget {
 pub struct ConflictContextMenuSnapshot {
     pub path: String,
     pub line_no: usize,
-    pub line_text: String,
+    pub copy_text: String,
+    pub copy_is_selection: bool,
     pub line_ref: String,
     pub hunk_index: Option<usize>,
     pub busy: bool,
@@ -346,22 +343,15 @@ impl AppShell {
             diff_selection_range_label: range_label.clone(),
             diff_selection_available: normalized_range.is_some(),
             diff_is_conflict: change_is_conflict,
-            allow_append_snippet: true,
             active_diff_target,
         };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
-        let can_review = plugin_items
-            .iter()
-            .any(|item| item.id == githunk_plugin_review_api::ReviewAddCommentCommand::ID);
-        let can_append_review_snippet = plugin_items
-            .iter()
-            .any(|item| item.id == githunk_plugin_review_api::ReviewAppendCommentCommand::ID);
+        let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
         Some(DiffContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
             range_label,
             can_review,
-            can_append_review_snippet,
             copy_text,
             copy_is_selection,
             line_ref,

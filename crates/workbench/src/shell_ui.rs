@@ -1,15 +1,16 @@
+pub use githunk_diff::clear_image_viewer_cache;
+pub use githunk_diff::conflict as conflict_editor;
 pub use githunk_ui::ui::{
-    command_palette, commit_box, commit_detail, commit_graph, conflict_editor, diff_search,
-    diff_viewer, editor_intelligence, file_preview, file_tree, hub, image_viewer, language,
-    log_panel, pane_stack, rebase_dialog, repo_dialogs, settings, sidebar, workspace_dialog,
-    workspace_dock,
+    command_palette, commit_box, commit_detail, commit_graph, diff_search, diff_viewer,
+    file_preview, file_tree, hub, pane_stack, rebase_dialog, repo_dialogs, settings, sidebar,
+    workspace_dialog, workspace_dock,
 };
 
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPaletteQueryProvider, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree, PluginCommandItem,
-    create_inline_command_palette, open_command_palette,
+    CommandPaletteQueryProvider, CommandPaletteRecentRepository, CommandPaletteRepoSnapshot,
+    CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree,
+    PluginCommandItem, create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
@@ -36,16 +37,13 @@ pub use conflict_editor::{
 };
 pub use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
-    SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
+    EditorSearchBarCallbacks, EditorSearchBarProps, SideLinesCache, files_fingerprint_fast,
+    normalize_selection_term, render_diff_search_overlays, render_editor_search_overlay,
 };
 pub use diff_viewer::{
     BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
     DiffOverlayLayer, DiffViewerProps, FileHistoryViewLayer, clear_blame_render_cache,
-    clear_diff_viewer_caches, first_diff_change_position, render_diff,
-};
-pub use editor_intelligence::{
-    CONFLICT_DIAGNOSTICS_DEBOUNCE, compute_diff_line_hover, configure_editor_intelligence,
-    sync_editor_diagnostics,
+    clear_diff_viewer_caches, render_diff,
 };
 pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub use file_tree::{
@@ -59,20 +57,15 @@ pub use file_tree::{
     repo_items_all_expanded, selected_file_id_for_section, selected_item_id_for_section,
     selected_tree_item_id, set_global_file_icon_registry,
 };
-pub use githunk_terminal::{TerminalView, TerminalViewEvent};
+pub use githunk_diff::detect_language;
+pub use githunk_plugin_api::{
+    LogPanelAppLogFilter as AppLogFilter, LogPanelHostCallbacks as LogPanelCallbacks,
+    LogPanelReflogAction as ReflogRecoveryAction, LogPanelRenderInput as LogPanelProps,
+    LogPanelTerminalTab as TerminalTabItem,
+};
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
     HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
-};
-pub use image_viewer::{
-    ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
-    image_view_key_for_side,
-};
-pub use language::detect_language;
-pub use log_panel::{
-    AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
-    RepoLogCache, TerminalTabItem, build_app_log_cache, build_repo_log_cache,
-    render as render_log_panel, render_list_body as render_log_panel_list_body,
 };
 pub use pane_stack::{AccordionPane, AccordionPaneStackState, render_accordion_pane_stack};
 pub use rebase_dialog::open_interactive_rebase_dialog;

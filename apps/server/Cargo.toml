@@ -7,8 +7,9 @@ license.workspace = true
 description = "Headless RPC daemon, SSH stdio proxy, and Web HTTP/WebSocket server for GitHunk"
 
 [features]
-default = []
+default = ["plugin-review"]
 embedded-web = []
+plugin-review = ["dep:githunk-plugin-review-remote"]
 
 [dependencies]
 anyhow.workspace = true
@@ -19,10 +20,11 @@ getrandom.workspace = true
 lru.workspace = true
 githunk-backend.workspace = true
 githunk-git-core.workspace = true
+githunk-local-backend.workspace = true
 githunk-core.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-remote-proto = { workspace = true, features = ["compression", "deflate", "git-types"] }
-githunk-plugin-review-ledger.workspace = true
+githunk-plugin-review-remote = { workspace = true, optional = true }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 log.workspace = true

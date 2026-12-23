@@ -7,13 +7,15 @@ license.workspace = true
 
 [dependencies]
 githunk-backend.workspace = true
+githunk-comment-ui.workspace = true
 githunk-plugin-forge-api.workspace = true
 githunk-plugin-forge-vfs.workspace = true
 githunk-core.workspace = true
 githunk-file-tree.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
-gpui-diff.workspace = true
+githunk-util.workspace = true
+githunk-diff.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 lru.workspace = true

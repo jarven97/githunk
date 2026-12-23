@@ -1,33 +1,37 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::rc::Rc;
 
 use crate::document::DisplayRowKind;
 use crate::labels::DiffLabels;
 use crate::overlay::{DiffDecoration, DiffOverlayLayer, DiffSpanHighlight};
-use crate::types::{DiffMode, DiffSide, InlineSlotLayout};
-use gpui_kit::base::ScrollBounce;
+use crate::types::{DiffMode, InlineSlotLayout};
+use crate::viewport::{
+    LINE_NUMBER_PAD_X, line_number_column_width, unified_line_number_column_width,
+};
+use gpui_kit::base::{OngoingScrollExt as _, ScrollBounce};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, DispatchPhase, ElementId, Entity, MouseButton, Pixels, ScrollDelta,
-    ScrollEvent, Window, canvas, div, list, px, relative, rems,
+    App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, Empty, Entity, Font,
+    HitboxBehavior, MouseButton, Pixels, ScrollEvent, SharedString, TextRun, Window, canvas, div,
+    list, px, relative, rems,
 };
 
 use super::auto_scroll::selection_auto_scroll;
-use super::h_scrollbar::{linked_horizontal_metrics, render_horizontal_scrollbar};
-use super::highlight::file_line_syntax_spans;
-use super::hover_popover::render_hover_popover;
+use super::h_scrollbar::linked_horizontal_metrics;
 use super::line_render::{
     ExpandContextCallback, FileViewedCallback, GutterAddCommentCallback, HunkActionRenderFn,
-    LineClickCallback, LineHoverCallback, NativeDiffRowContext, SearchByLineMap,
-    SplitRatioChangeCallback, SyntaxByLineMap, TextHoverCallback, render_collapsed_context,
-    render_file_header, render_hunk_header, render_inline_widget_row, render_notice_row,
+    LineClickCallback, LineHoverCallback, SplitRatioChangeCallback, TextHoverCallback,
     render_split_line, render_unified_line,
 };
 use super::overview::render_overview_strip;
+use super::row_chrome::{
+    NativeDiffRowContext, SearchByLineMap, render_collapsed_context, render_file_header,
+    render_hunk_header, render_inline_widget_row, render_notice_row,
+};
 use super::state::NativeDiffState;
 
 /// Stateless `RenderOnce` element backed by retained [`NativeDiffState`].
@@ -162,21 +166,45 @@ impl NativeDiff {
 
 impl RenderOnce for NativeDiff {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let anchors = self
-            .overlay
-            .as_ref()
-            .map(|o| o.inline_anchors.as_slice())
-            .unwrap_or(&[]);
-        self.state.update(cx, |s, _| {
-            s.sync_inline_anchors(anchors);
-        });
-
         let theme = cx.theme();
         let colors = theme.colors;
         let font_family = theme.mono_font_family.clone();
         let font_size = self.font_size.unwrap_or(theme.mono_font_size);
         let row_height = (font_size * 1.6).max(px(18.0));
         let hl_theme_arc = theme.highlight_theme.clone();
+        let space_width = window
+            .text_system()
+            .shape_line(
+                SharedString::from(" "),
+                font_size,
+                &[TextRun {
+                    len: 1,
+                    font: Font {
+                        family: font_family.clone(),
+                        ..Default::default()
+                    },
+                    color: colors.foreground,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+            .width;
+
+        let anchors = self
+            .overlay
+            .as_ref()
+            .map(|o| o.inline_anchors.as_slice())
+            .unwrap_or(&[]);
+        self.state.update(cx, |s, cx| {
+            s.sync_inline_anchors(anchors);
+            let list_width = s.list_state().viewport_bounds().size.width;
+            s.sync_layout_metrics(row_height, list_width);
+            s.ensure_focus_subscriptions(window, cx);
+            let focused = s.focus_handle().is_focused(window);
+            s.sync_caret_focus(focused);
+        });
 
         let (
             projected,
@@ -185,15 +213,18 @@ impl RenderOnce for NativeDiff {
             split_ratio,
             expansion_lines,
             horizontal_scroll_x,
+            h_scroll,
             hovered_line,
             selection,
             text_caret,
+            caret_blink_visible,
             cursor,
             focus_handle,
-            custom_highlighter,
-            hover_popover,
+            highlighters,
+            ongoing_scroll,
             sticky_info,
-            files_snapshot,
+            files_rc,
+            last_list_width,
         ) = {
             let s = self.state.read(cx);
             let sticky_info = s.sticky_file().and_then(|(row_ix, path)| {
@@ -216,17 +247,21 @@ impl RenderOnce for NativeDiff {
                 s.split_ratio(),
                 s.expansion_lines(),
                 s.horizontal_scroll_x(),
+                s.horizontal_scroll_handle(),
                 s.hovered_line().cloned(),
                 s.selection().cloned(),
                 s.text_caret().cloned(),
+                s.is_caret_visible(),
                 s.cursor().cloned(),
                 s.focus_handle().clone(),
-                s.custom_highlighter().cloned(),
-                s.hover_popover().cloned(),
+                s.prepared_highlighters(&hl_theme_arc),
+                s.ongoing_scroll(),
                 sticky_info,
-                s.files().to_vec(),
+                s.files_arc(),
+                s.last_list_width(),
             )
         };
+        let caret_visible = focus_handle.is_focused(window) && caret_blink_visible;
 
         let mut decorations = self.decorations;
         let mut marker_set = HashSet::new();
@@ -257,91 +292,25 @@ impl RenderOnce for NativeDiff {
                 .push((h.span().clone(), h.background(), h.is_active()));
         }
 
-        let mut syntax_by_file_line: SyntaxByLineMap = HashMap::new();
-        for file in &files_snapshot {
-            if file.is_binary || file.is_large || file.collapsed {
-                continue;
-            }
-            for side in [DiffSide::Original, DiffSide::Modified] {
-                let side_lines = file.side_source_lines(side);
-                if side_lines.is_empty() {
-                    continue;
-                }
-                let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
-                let spans = if let Some(custom) = custom_highlighter.as_ref() {
-                    let lang = file
-                        .language
-                        .clone()
-                        .or_else(|| crate::language::detect_language(Path::new(&file.path)))
-                        .unwrap_or_default();
-                    let mut full = String::new();
-                    let mut ranges = Vec::with_capacity(texts.len());
-                    for t in &texts {
-                        let s = full.len();
-                        full.push_str(t);
-                        ranges.push(s..full.len());
-                        full.push('\n');
-                    }
-                    let raw = custom(&lang, &full);
-                    ranges
-                        .into_iter()
-                        .zip(texts.iter())
-                        .map(|(r, t)| {
-                            let start = r.start;
-                            let len = t.len();
-                            raw.iter()
-                                .filter_map(|(sr, st)| {
-                                    let lo = sr.start.saturating_sub(start);
-                                    let hi = sr.end.saturating_sub(start);
-                                    (sr.start < r.end && sr.end > start && lo < hi && hi <= len)
-                                        .then_some((lo..hi, *st))
-                                })
-                                .collect()
-                        })
-                        .collect()
-                } else {
-                    let cache_key = format!("{}:{}", file.path, side.as_str());
-                    file_line_syntax_spans(&cache_key, Path::new(&file.path), &texts, &hl_theme_arc)
-                };
-                for ((line_no, _), line_spans) in side_lines.into_iter().zip(spans) {
-                    if !line_spans.is_empty() {
-                        syntax_by_file_line.insert((file.path.clone(), side, line_no), line_spans);
-                    }
-                }
-            }
-        }
+        let active_guide_block = cursor.as_ref().and_then(|c| {
+            let file_ix = files_rc.iter().position(|f| f.path == c.path())?;
+            let meta = projected.side_indents.get(&(file_ix, c.side()))?;
+            let (level, range) = meta.active_block_for_line(c.line())?;
+            Some((file_ix, c.side(), level, range))
+        });
 
-        let mut seq_indices: Vec<usize> = vec![0; projected.rows.len()];
-        let mut next_seq = 0usize;
-        for (ix, row) in projected.rows.iter().enumerate() {
-            if matches!(
-                row.kind,
-                DisplayRowKind::UnifiedLine { .. } | DisplayRowKind::SplitLine { .. }
-            ) {
-                seq_indices[ix] = next_seq;
-                next_seq += 1;
-            }
-        }
-        let seq_indices = Rc::new(seq_indices);
-
-        let max_line = files_snapshot
-            .iter()
-            .map(crate::document::DiffDocumentFile::max_line_number)
-            .max()
-            .unwrap_or(1);
-        let digits = ((max_line as f32).log10().floor() as usize + 1).max(2);
-        let line_num_w = font_size * 0.62 * digits as f32 + px(10.0);
-        let show_marker_lane = show_add_comment_gutter || !marker_set.is_empty();
+        let max_line = projected.max_line_number.max(1);
+        let line_num_w = line_number_column_width(max_line, font_size);
+        let unified_line_num_w = unified_line_number_column_width(max_line, font_size);
+        let (is_gutter_dragging, is_text_dragging) = {
+            let s = self.state.read(cx);
+            (s.is_gutter_dragging(), s.is_text_dragging())
+        };
         let extra_lanes_w: Pixels = gutter_lanes
             .iter()
             .fold(px(0.0), |acc, lane| acc + lane.width);
-        let marker_lane_w = if show_marker_lane {
-            row_height
-        } else {
-            px(0.0)
-        };
-        let gutter_unified_w = extra_lanes_w + marker_lane_w + line_num_w * 2.0 + px(14.0);
-        let gutter_split_w = extra_lanes_w + marker_lane_w + line_num_w + px(14.0);
+        let gutter_unified_w = extra_lanes_w + unified_line_num_w * 2.0 + px(14.0);
+        let gutter_split_w = extra_lanes_w + line_num_w + px(14.0);
         let total_w_for_bar = list_state.viewport_bounds().size.width;
 
         let row_ctx = Rc::new(NativeDiffRowContext {
@@ -349,13 +318,18 @@ impl RenderOnce for NativeDiff {
             row_height,
             font_family,
             font_size,
+            space_width,
             labels: self.labels,
             colors,
+            active_line_bg: hl_theme_arc.style.editor_active_line,
             mode,
             horizontal_scroll_x,
             split_ratio,
             line_num_w,
-            show_marker_lane,
+            unified_line_num_w,
+            line_num_pad_x: LINE_NUMBER_PAD_X,
+            is_gutter_dragging,
+            is_text_dragging,
             inline_slot_layout: self.inline_slot_layout,
             viewport_width: total_w_for_bar,
             expansion_lines,
@@ -363,6 +337,7 @@ impl RenderOnce for NativeDiff {
             hovered_line,
             selection,
             text_caret,
+            caret_visible,
             cursor,
             marker_set: Rc::new(marker_set),
             render_gutter_marker,
@@ -377,7 +352,9 @@ impl RenderOnce for NativeDiff {
             on_text_hover: self.on_text_hover,
             decorations: Rc::new(decorations),
             search_by_line: Rc::new(search_by_line),
-            syntax_by_file_line: Rc::new(syntax_by_file_line),
+            highlighters,
+            projected: projected.clone(),
+            active_guide_block,
         });
 
         let sticky_header_el = sticky_info.map(
@@ -402,7 +379,7 @@ impl RenderOnce for NativeDiff {
         let content_unified_w = px(projected.max_code_chars as f32 * approx_char_w + 16.0);
         let content_left_w = px(projected.max_left_chars as f32 * approx_char_w + 16.0);
         let content_right_w = px(projected.max_right_chars as f32 * approx_char_w + 16.0);
-        let (max_scroll_bar, eff_viewport_w) = linked_horizontal_metrics(
+        let (max_scroll_bar, _) = linked_horizontal_metrics(
             content_unified_w,
             content_left_w,
             content_right_w,
@@ -412,18 +389,11 @@ impl RenderOnce for NativeDiff {
             mode,
             split_ratio,
         );
-        let h_scrollbar_el = render_horizontal_scrollbar(
-            horizontal_scroll_x,
-            max_scroll_bar,
-            eff_viewport_w,
-            &self.state,
-            colors,
-        );
+        h_scroll.sync_metrics(list_state.viewport_bounds(), max_scroll_bar);
 
-        let files_rc = Rc::new(files_snapshot);
         let row_ctx_for_list = Rc::clone(&row_ctx);
         let projected_for_list = projected.clone();
-        let files_for_list = Rc::clone(&files_rc);
+        let files_for_list = files_rc;
         let list_el = list(list_state.clone(), move |ix, window, cx| {
             let Some(row) = projected_for_list.rows.get(ix) else {
                 return div().into_any_element();
@@ -431,7 +401,7 @@ impl RenderOnce for NativeDiff {
             let Some(file) = files_for_list.get(row.file_ix) else {
                 return div().into_any_element();
             };
-            let seq_ix = seq_indices[ix];
+            let seq_ix = projected_for_list.seq_indices.get(ix).copied().unwrap_or(0);
             match &row.kind {
                 DisplayRowKind::FileHeader {
                     path,
@@ -491,6 +461,7 @@ impl RenderOnce for NativeDiff {
                     ..
                 } => render_unified_line(
                     &row.key,
+                    row.file_ix,
                     seq_ix,
                     file,
                     *kind,
@@ -504,6 +475,7 @@ impl RenderOnce for NativeDiff {
                 ),
                 DisplayRowKind::SplitLine { left, right, .. } => render_split_line(
                     &row.key,
+                    row.file_ix,
                     file,
                     left.as_ref(),
                     right.as_ref(),
@@ -532,6 +504,7 @@ impl RenderOnce for NativeDiff {
         let split_bounds_canvas = Rc::clone(&split_bounds);
         let split_bounds_move = Rc::clone(&split_bounds);
         let split_bounds_up = Rc::clone(&split_bounds);
+        let split_bounds_divider_up = Rc::clone(&split_bounds);
         let ratio_from_bounds = |x: Pixels, bounds: Bounds<Pixels>| {
             let width = f32::from(bounds.size.width);
             if width <= 1.0 {
@@ -543,10 +516,6 @@ impl RenderOnce for NativeDiff {
             }
         };
 
-        let hover_popover_el = hover_popover.as_ref().map(|popover| {
-            let root_bounds = list_state.viewport_bounds();
-            render_hover_popover(popover, root_bounds, colors)
-        });
         let has_bottom_spacer = matches!(
             projected.rows.last().map(|r| &r.kind),
             Some(DisplayRowKind::BottomSpacer)
@@ -558,39 +527,36 @@ impl RenderOnce for NativeDiff {
         };
         let overview_strip_el = self
             .show_overview_strip
-            .then(|| {
-                render_overview_strip(
-                    &projected,
-                    &files_rc,
-                    &self.state,
-                    bottom_spacer_rows,
-                    colors,
-                )
-            })
+            .then(|| render_overview_strip(&projected, &self.state, bottom_spacer_rows, colors))
             .flatten();
 
         let state_bounce = self.state.clone();
         let bounce_el =
             ScrollBounce::new("nd-scroll-bounce", &list_state, list_el).on_scroll(move |_, cx| {
-                state_bounce.update(cx, |s, cx| {
-                    if s.dismiss_hover_popover_silent() {
-                        cx.notify();
-                    }
+                state_bounce.update(cx, |_, cx| {
                     cx.emit(super::state::NativeDiffEvent::Scrolled);
                 });
             });
 
         let state_wheel = self.state.clone();
+        let h_scroll_for_canvas = h_scroll.clone();
         let state_up = self.state.clone();
         let state_root_move = self.state.clone();
         let state_key = self.state.clone();
         let on_gutter_add = effective_gutter_add;
         let state_divider = self.state.clone();
+        let state_divider_up = self.state.clone();
         let on_split_change = self.on_split_ratio_change.clone();
         let on_split_move = self.on_split_ratio_change.clone();
-        let on_split_up = self.on_split_ratio_change;
+        let on_split_up = self.on_split_ratio_change.clone();
+        let on_split_divider_up = self.on_split_ratio_change;
         let on_hover_exit = self.on_line_hover;
         let state_hover_exit = self.state.clone();
+
+        let state_up_out = state_up.clone();
+        let split_bounds_up_out = split_bounds_up.clone();
+        let on_split_up_out = on_split_up.clone();
+        let on_gutter_add_out = on_gutter_add.clone();
 
         div()
             .id("native-diff-root")
@@ -607,6 +573,10 @@ impl RenderOnce for NativeDiff {
             .on_key_down(move |event, _, cx| {
                 let mods = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
+                if key == "escape" && state_key.update(cx, |s, cx| s.cancel_gutter_drag(cx)) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if (mods.platform || mods.control) && !mods.alt && key.eq_ignore_ascii_case("c") {
                     let text = state_key.read(cx).selected_text();
                     if !text.is_empty() {
@@ -618,17 +588,12 @@ impl RenderOnce for NativeDiff {
                 if (mods.platform || mods.control) && !mods.alt && key.eq_ignore_ascii_case("a") {
                     state_key.update(cx, |s, cx| s.select_all_active_side(cx));
                     cx.stop_propagation();
-                    return;
-                }
-                if key.eq_ignore_ascii_case("escape") {
-                    state_key.update(cx, |s, cx| s.dismiss_hover_popover(cx));
                 }
             })
             .on_hover(move |hovered, window, cx| {
                 if !*hovered {
                     state_hover_exit.update(cx, |s, cx| {
                         s.set_hovered_line(None, cx);
-                        s.dismiss_hover_popover(cx);
                     });
                     if let Some(cb) = on_hover_exit.as_ref() {
                         cb(None, window, cx);
@@ -636,29 +601,21 @@ impl RenderOnce for NativeDiff {
                 }
             })
             .on_mouse_move(move |event, window, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    let handled_hscroll = state_root_move
-                        .update(cx, |s, cx| s.update_h_scrollbar_drag(event.position.x, cx));
-                    if handled_hscroll {
-                        return;
-                    }
-                    if mode == DiffMode::Split
-                        && state_root_move.read(cx).is_split_divider_dragging()
-                        && let Some(next) =
-                            ratio_from_bounds(event.position.x, split_bounds_move.get())
-                    {
-                        state_root_move.update(cx, |s, cx| {
-                            s.set_split_ratio(next, cx);
-                        });
-                        if let Some(cb) = on_split_move.as_ref() {
-                            cb(next, false, window, cx);
-                        }
+                if event.pressed_button == Some(MouseButton::Left)
+                    && mode == DiffMode::Split
+                    && state_root_move.read(cx).is_split_divider_dragging()
+                    && let Some(next) = ratio_from_bounds(event.position.x, split_bounds_move.get())
+                {
+                    state_root_move.update(cx, |s, cx| {
+                        s.set_split_ratio(next, cx);
+                    });
+                    if let Some(cb) = on_split_move.as_ref() {
+                        cb(next, false, window, cx);
                     }
                 }
             })
             .on_mouse_up(MouseButton::Left, move |event, window, cx| {
                 let (finished, was_splitting, ratio) = state_up.update(cx, |s, cx| {
-                    s.finish_h_scrollbar_drag();
                     let was_splitting = s.is_split_divider_dragging();
                     s.set_split_divider_dragging(false);
                     let ratio = if was_splitting {
@@ -685,6 +642,34 @@ impl RenderOnce for NativeDiff {
                     cb(range, window, cx);
                 }
             })
+            .on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
+                let (finished, was_splitting, ratio) = state_up_out.update(cx, |s, cx| {
+                    let was_splitting = s.is_split_divider_dragging();
+                    s.set_split_divider_dragging(false);
+                    let ratio = if was_splitting {
+                        if let Some(next) =
+                            ratio_from_bounds(event.position.x, split_bounds_up_out.get())
+                        {
+                            s.set_split_ratio(next, cx);
+                            next
+                        } else {
+                            s.split_ratio()
+                        }
+                    } else {
+                        s.split_ratio()
+                    };
+                    let gutter = s.finish_gutter_drag(cx);
+                    s.finish_line_number_drag(cx);
+                    s.finish_text_drag(cx);
+                    (gutter, was_splitting, ratio)
+                });
+                if was_splitting && let Some(cb) = on_split_up_out.as_ref() {
+                    cb(ratio, true, window, cx);
+                }
+                if let (Some(range), Some(cb)) = (finished, on_gutter_add_out.as_ref()) {
+                    cb(range, window, cx);
+                }
+            })
             .children(sticky_header_el)
             .child(
                 div()
@@ -692,42 +677,63 @@ impl RenderOnce for NativeDiff {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(mode == DiffMode::Split, |container| {
-                        container.child(
-                            div()
-                                .id("nd-split-seam")
-                                .debug_selector(|| "diff-split-seam".into())
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(relative(split_ratio))
-                                .w(px(1.0))
-                                .bg(colors.border),
-                        )
-                    })
+                    .child(bounce_el)
                     .child(
                         canvas(
-                            move |bounds, _, _| {
+                            move |bounds, window, _| {
                                 split_bounds_canvas.set(bounds);
+                                window.insert_hitbox(bounds, HitboxBehavior::Normal)
                             },
-                            move |bounds, _, window, _| {
+                            move |bounds, hitbox, window, cx| {
+                                if bounds.size.width > px(0.0)
+                                    && (last_list_width - bounds.size.width).abs() > px(0.5)
+                                {
+                                    let state_metrics = state_wheel.clone();
+                                    cx.defer(move |cx| {
+                                        state_metrics.update(cx, |s, cx| {
+                                            let list_w =
+                                                s.list_state().viewport_bounds().size.width;
+                                            if s.sync_layout_metrics(row_height, list_w) {
+                                                cx.notify();
+                                            }
+                                        });
+                                    });
+                                }
+                                let (max_x, _) = linked_horizontal_metrics(
+                                    content_unified_w,
+                                    content_left_w,
+                                    content_right_w,
+                                    bounds.size.width,
+                                    gutter_unified_w,
+                                    gutter_split_w,
+                                    mode,
+                                    split_ratio,
+                                );
+                                h_scroll_for_canvas.sync_metrics(bounds, max_x);
                                 let state_wheel = state_wheel.clone();
-                                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                                let ongoing_scroll = Rc::clone(&ongoing_scroll);
+                                let hitbox_id = hitbox.id;
+                                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                                     if phase != DispatchPhase::Capture
-                                        || !bounds.contains(&event.position)
+                                        || !hitbox_id.should_handle_scroll(window)
                                     {
                                         return;
                                     }
-                                    let delta = match event.delta {
-                                        ScrollDelta::Pixels(p) => p,
-                                        ScrollDelta::Lines(l) => {
-                                            gpui_kit::point(l.x * px(24.0), l.y * px(24.0))
-                                        }
-                                    };
-                                    let shift_wheel =
-                                        event.modifiers.shift && delta.x.abs() < px(0.5);
-                                    let dx = if shift_wheel { -delta.y } else { -delta.x };
-                                    if dx.abs() >= px(0.5) {
+                                    let mut delta = event.delta.pixel_delta(row_height);
+                                    if event.modifiers.shift
+                                        && delta.x == px(0.0)
+                                        && delta.y != px(0.0)
+                                    {
+                                        delta = gpui_kit::point(delta.y, px(0.0));
+                                    }
+                                    if event.delta.precise() {
+                                        ongoing_scroll
+                                            .borrow_mut()
+                                            .lock_axis(&mut delta, event.touch_phase);
+                                    }
+                                    let abs_x = f32::from(delta.x).abs();
+                                    let abs_y = f32::from(delta.y).abs();
+                                    if abs_x > abs_y {
                                         let (max_x, _) = linked_horizontal_metrics(
                                             content_unified_w,
                                             content_left_w,
@@ -738,56 +744,115 @@ impl RenderOnce for NativeDiff {
                                             mode,
                                             split_ratio,
                                         );
-                                        state_wheel.update(cx, |s, cx| {
-                                            s.scroll_horizontal_by(dx, max_x, cx);
-                                        });
-                                        if shift_wheel {
-                                            cx.stop_propagation();
+                                        if max_x > px(0.5) {
+                                            state_wheel.update(cx, |s, cx| {
+                                                s.scroll_horizontal_by(-delta.x, max_x, cx);
+                                            });
                                         }
+                                        // Always consume horizontal-dominant swipes so `gpui::list`
+                                        // never converts residual `delta.y` into vertical scrolling.
+                                        cx.stop_propagation();
                                     }
                                 });
                             },
                         )
                         .absolute()
+                        .top_0()
+                        .left_0()
                         .size_full(),
                     )
-                    .child(bounce_el)
                     .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
                     .child(Scrollbar::vertical(&list_state))
+                    .child(Scrollbar::horizontal(&h_scroll))
                     .children(overview_strip_el)
                     .when(mode == DiffMode::Split, |container| {
                         container.child(
                             div()
-                                .id("native-diff-split-divider")
-                                .debug_selector(|| "diff-split-divider".into())
+                                .id("nd-split-seam")
+                                .debug_selector(|| "diff-split-seam".into())
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
                                 .left(relative(split_ratio))
-                                .ml(px(-4.0))
-                                .w(px(8.0))
-                                .cursor_col_resize()
-                                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                    cx.stop_propagation();
-                                    if event.click_count >= 2 {
-                                        let default_ratio = crate::state::DEFAULT_DIFF_SPLIT_RATIO;
-                                        state_divider.update(cx, |s, cx| {
-                                            s.set_split_divider_dragging(false);
-                                            s.set_split_ratio(default_ratio, cx);
-                                        });
-                                        if let Some(cb) = on_split_change.as_ref() {
-                                            cb(default_ratio, true, window, cx);
-                                        }
-                                    } else {
-                                        state_divider.update(cx, |s, _| {
-                                            s.set_split_divider_dragging(true);
-                                        });
-                                    }
-                                }),
+                                .w(px(1.0))
+                                .child(
+                                    div()
+                                        .debug_selector(|| "diff-split-divider".into())
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(px(-4.0))
+                                        .w(px(9.0))
+                                        .child(
+                                            div().relative().size_full().left(px(4.0)).child(
+                                                resize_handle::<(), Empty>(
+                                                    "native-diff-split-divider",
+                                                    Axis::Horizontal,
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    move |event, window, cx| {
+                                                        if event.click_count >= 2 {
+                                                            let default_ratio =
+                                                                crate::state::DEFAULT_DIFF_SPLIT_RATIO;
+                                                            state_divider.update(cx, |s, cx| {
+                                                                s.set_split_divider_dragging(false);
+                                                                s.set_split_ratio(
+                                                                    default_ratio,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                            if let Some(cb) =
+                                                                on_split_change.as_ref()
+                                                            {
+                                                                cb(default_ratio, true, window, cx);
+                                                            }
+                                                        } else {
+                                                            state_divider.update(cx, |s, _| {
+                                                                s.set_split_divider_dragging(true);
+                                                            });
+                                                        }
+                                                    },
+                                                )
+                                                .on_mouse_up(
+                                                    MouseButton::Left,
+                                                    move |event, window, cx| {
+                                                        let (was_splitting, ratio) =
+                                                            state_divider_up.update(cx, |s, cx| {
+                                                                let was_splitting =
+                                                                    s.is_split_divider_dragging();
+                                                                s.set_split_divider_dragging(false);
+                                                                let ratio = if was_splitting {
+                                                                    if let Some(next) =
+                                                                        ratio_from_bounds(
+                                                                            event.position.x,
+                                                                            split_bounds_divider_up
+                                                                                .get(),
+                                                                        )
+                                                                    {
+                                                                        s.set_split_ratio(next, cx);
+                                                                        next
+                                                                    } else {
+                                                                        s.split_ratio()
+                                                                    }
+                                                                } else {
+                                                                    s.split_ratio()
+                                                                };
+                                                                (was_splitting, ratio)
+                                                            });
+                                                        if was_splitting
+                                                            && let Some(cb) =
+                                                                on_split_divider_up.as_ref()
+                                                        {
+                                                            cb(ratio, true, window, cx);
+                                                        }
+                                                    },
+                                                ),
+                                            ),
+                                        ),
+                                ),
                         )
-                    })
-                    .children(hover_popover_el),
+                    }),
             )
-            .children(h_scrollbar_el)
     }
 }

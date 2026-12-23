@@ -6,11 +6,15 @@ mod tests;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_activity::{
-    ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
+use githunk_core::{
+    ActivityBranchScope, ActivityDateBasis, ActivityPreferences, ActivityWeekStart,
+    AuthorAliasGroupConfig,
 };
-use githunk_core::ActivityBranchScope;
+use githunk_plugin_api::{
+    ACTIVITY_REPORT_COLUMN_COUNT as REPORT_COLUMN_COUNT,
+    ACTIVITY_REPORT_COLUMN_MAX_WIDTHS as REPORT_COLUMN_MAX_WIDTHS,
+    ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize, Serializer};
 

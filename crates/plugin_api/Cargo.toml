@@ -10,12 +10,13 @@ githunk-backend.workspace = true
 githunk-core.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-core.workspace = true
-gpui-diff.workspace = true
+githunk-diff.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+web-time.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

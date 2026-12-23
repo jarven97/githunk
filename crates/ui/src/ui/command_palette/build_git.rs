@@ -1,6 +1,5 @@
 use super::*;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
@@ -12,7 +11,7 @@ use crate::settings::{PullAction, ThemePreference};
 pub(super) fn push_git_recent_pet_theme_groups(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
-    groups: &mut Vec<PaletteGroup>,
+    groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
     lazy_branches: &mut Option<LazyBranchCatalog>,
     lazy_files: &mut Option<LazyFileCatalog>,
     branch_mru_ranks: &HashMap<String, usize>,
@@ -326,26 +325,22 @@ pub(super) fn push_git_recent_pet_theme_groups(
                         detail.as_deref(),
                         &kws,
                     ));
-                    PaletteEntry {
-                        mru_key: action.mru_key(),
-                        kind: PaletteEntryKind::Worktree,
-                        category: cat_worktree.clone(),
+                    PaletteEntry::new(
+                        action.mru_key(),
+                        PaletteEntryKind::Worktree.scope(),
+                        cat_worktree.clone(),
                         label,
-                        detail,
-                        shortcut: None,
-                        icon: if wt.is_main {
+                        if wt.is_main {
                             AssetIconName::House
                         } else {
                             AssetIconName::FolderGit2
                         },
-                        icon_path: None,
-                        search: Some(search),
-                        checked: wt.is_current,
-                        disabled: wt.is_current,
-                        async_keep_open: false,
-                        priority_bonus: 0,
                         action,
-                    }
+                    )
+                    .with_optional_detail(detail)
+                    .with_search_index(search)
+                    .checked(wt.is_current)
+                    .disabled(wt.is_current)
                 })
                 .collect();
             groups.push(PaletteGroup {
@@ -395,22 +390,19 @@ pub(super) fn push_git_recent_pet_theme_groups(
                     detail.as_deref(),
                     &kws,
                 ));
-                submodule_items.push(PaletteEntry {
-                    mru_key: action.mru_key(),
-                    kind: PaletteEntryKind::Submodule,
-                    category: cat_submodule.clone(),
-                    label,
-                    detail,
-                    shortcut: None,
-                    icon: AssetIconName::CornerUpLeft,
-                    icon_path: None,
-                    search: Some(search),
-                    checked: false,
-                    disabled: false,
-                    async_keep_open: false,
-                    priority_bonus: 5,
-                    action,
-                });
+                submodule_items.push(
+                    PaletteEntry::new(
+                        action.mru_key(),
+                        PaletteEntryKind::Submodule.scope(),
+                        cat_submodule.clone(),
+                        label,
+                        AssetIconName::CornerUpLeft,
+                        action,
+                    )
+                    .with_optional_detail(detail)
+                    .with_search_index(search)
+                    .with_priority_bonus(5),
+                );
             }
             for sub in &repo.submodules {
                 let path_display = sub.path.display().to_string();
@@ -434,22 +426,18 @@ pub(super) fn push_git_recent_pet_theme_groups(
                     detail.as_deref(),
                     &kws,
                 ));
-                submodule_items.push(PaletteEntry {
-                    mru_key: action.mru_key(),
-                    kind: PaletteEntryKind::Submodule,
-                    category: cat_submodule.clone(),
-                    label,
-                    detail,
-                    shortcut: None,
-                    icon: AssetIconName::FolderGit2,
-                    icon_path: None,
-                    search: Some(search),
-                    checked: false,
-                    disabled: false,
-                    async_keep_open: false,
-                    priority_bonus: 0,
-                    action,
-                });
+                submodule_items.push(
+                    PaletteEntry::new(
+                        action.mru_key(),
+                        PaletteEntryKind::Submodule.scope(),
+                        cat_submodule.clone(),
+                        label,
+                        AssetIconName::FolderGit2,
+                        action,
+                    )
+                    .with_optional_detail(detail)
+                    .with_search_index(search),
+                );
             }
             groups.push(PaletteGroup {
                 label: crate::t!("command_palette.group.submodules")
@@ -461,15 +449,57 @@ pub(super) fn push_git_recent_pet_theme_groups(
     }
 
     // 5. Recent Repositories
-    let active_worktree = snapshot.repo.as_ref().map(|repo| &repo.active_worktree);
-    let build_recent_entry = |path: &PathBuf, ws_label: Option<&str>| -> PaletteEntry {
-        let path_display = path.display().to_string();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
+    let active_repo = snapshot
+        .repo
+        .as_ref()
+        .map(|repo| (&repo.origin, &repo.active_worktree));
+    let build_recent_entry = |repo: &CommandPaletteRecentRepository,
+                              ws_label: Option<&str>|
+     -> PaletteEntry<CommandPaletteAction> {
+        let path_display = repo.path.display().to_string();
+        let name = repo
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                repo.path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| path_display.clone());
-        let is_active = active_worktree.is_some_and(|active| active == path);
-        let action = CommandPaletteAction::OpenRecentRepository(path.clone());
+        let is_active = active_repo
+            .is_some_and(|(origin, active)| origin == &repo.origin && active == &repo.path);
+        let action = CommandPaletteAction::OpenRecentRepository {
+            origin: repo.origin.clone(),
+            path: repo.path.clone(),
+        };
+        let detail = repo
+            .display_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| match &repo.origin {
+                githunk_core::RepoOrigin::Local | githunk_core::RepoOrigin::Demo => {
+                    shorten_path_for_display(&repo.path)
+                }
+                githunk_core::RepoOrigin::RemoteSsh { destination, .. } => {
+                    format!("SSH · {destination} · {path_display}")
+                }
+                githunk_core::RepoOrigin::RemoteWeb { endpoint } => {
+                    format!("{endpoint} · {path_display}")
+                }
+                githunk_core::RepoOrigin::Virtual { .. } => {
+                    if let Some(badge) = repo.origin.short_badge_label() {
+                        format!("{badge} · {path_display}")
+                    } else {
+                        path_display.clone()
+                    }
+                }
+            });
+        let origin_badge = repo.origin.short_badge_label();
         let mut kws: Vec<&str> = vec![
             "open",
             "recent",
@@ -478,40 +508,48 @@ pub(super) fn push_git_recent_pet_theme_groups(
             "打开",
             "最近仓库",
             name.as_str(),
+            detail.as_str(),
             path_display.as_str(),
         ];
         if let Some(ws) = ws_label {
             kws.push(ws);
         }
-        let detail = shorten_path_for_display(path);
+        if let Some(badge) = origin_badge.as_deref() {
+            kws.push(badge);
+        }
+        if repo.origin.is_remote() {
+            kws.push("remote");
+            kws.push("远程");
+        }
+        let icon = if repo.origin.is_remote() {
+            AssetIconName::Globe
+        } else {
+            AssetIconName::FolderGit2
+        };
         let search = Arc::new(PaletteEntrySearchIndex::new(
             cat_repo.as_ref(),
             name.as_str(),
             Some(detail.as_str()),
             &kws,
         ));
-        PaletteEntry {
-            mru_key: action.mru_key(),
-            kind: PaletteEntryKind::RecentRepository,
-            category: cat_repo.clone(),
-            label: name.into(),
-            detail: Some(detail.into()),
-            shortcut: None,
-            icon: AssetIconName::FolderGit2,
-            icon_path: None,
-            search: Some(search),
-            checked: is_active,
-            disabled: false,
-            async_keep_open: false,
-            priority_bonus: 0,
+        PaletteEntry::new(
+            action.mru_key(),
+            PaletteEntryKind::RecentRepository.scope(),
+            cat_repo.clone(),
+            name,
+            icon,
             action,
-        }
+        )
+        .with_detail(detail)
+        .with_icon_path(repo.icon_path.clone().map(SharedString::from))
+        .with_search_index(search)
+        .checked(is_active)
     };
     if !snapshot.recent_workspace_groups.is_empty() {
-        for (ws_name, paths) in &snapshot.recent_workspace_groups {
-            let items: Vec<PaletteEntry> = paths
+        for (ws_name, repos) in &snapshot.recent_workspace_groups {
+            let items: Vec<PaletteEntry<CommandPaletteAction>> = repos
                 .iter()
-                .map(|path| build_recent_entry(path, Some(ws_name.as_str())))
+                .map(|repo| build_recent_entry(repo, Some(ws_name.as_str())))
                 .collect();
             if !items.is_empty() {
                 groups.push(PaletteGroup {
@@ -521,11 +559,11 @@ pub(super) fn push_git_recent_pet_theme_groups(
             }
         }
     } else {
-        let recent_items: Vec<PaletteEntry> = snapshot
+        let recent_items: Vec<PaletteEntry<CommandPaletteAction>> = snapshot
             .recent_repositories
             .iter()
             .take(10)
-            .map(|path| build_recent_entry(path, None))
+            .map(|repo| build_recent_entry(repo, None))
             .collect();
         if !recent_items.is_empty() {
             groups.push(PaletteGroup {

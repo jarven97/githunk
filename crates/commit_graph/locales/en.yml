@@ -1,0 +1,38 @@
+_version: 1
+graph.no_commits: No commits yet
+graph.loading_more: Loading more…
+graph.history_not_loaded: Commit history is not loaded
+graph.search_commits: "Search commits (since: until: author: no-merges)"
+graph.search_empty: 0 of 0
+graph.search_position: "%{position} of %{count}"
+graph.previous_match: Previous commit match
+graph.previous_match_tooltip: Previous match (Shift+Enter)
+graph.next_match: Next commit match
+graph.next_match_tooltip: Next match (Enter)
+graph.unknown_author: Unknown author
+graph.author_one_commit: "%{name} · 1 commit"
+graph.author_commit_count: "%{name} · %{count} commits"
+graph.author_one_commit_detail: "%{name} · %{email} · 1 commit"
+graph.author_detail: "%{name} · %{email} · %{count} commits"
+graph.clear_author_filter: Clear author filter
+graph.filter_by_author: Filter by author name or email
+graph.solo_banner: "Soloing: %{name}"
+graph.hidden_banner: "Hidden: %{name}"
+graph.visibility_more: "%{names} +%{count}"
+graph.column_refs: Refs
+graph.column_graph: Graph
+graph.column_description: Description
+graph.column_date: Date
+graph.column_author: Author
+graph.column_commit: Hash
+graph.reset_columns: Reset Columns
+graph.wip_label: // WIP
+graph.merge_wip_label: // Merging
+graph.wip_changed: "%{count} changed"
+graph.solo_exit: Stop Soloing
+graph.search_match_case: Match Case
+graph.search_whole_word: Match Whole Word
+graph.search_regex: Use Regular Expression
+graph.worktree_main: Main worktree
+graph.worktree_linked: Linked worktree
+graph.worktree_uncommitted: "%{count} uncommitted changes"

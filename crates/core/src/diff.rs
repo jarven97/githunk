@@ -53,6 +53,28 @@ pub struct ImageDiff {
     pub after: Option<ImageDiffSide>,
 }
 
+/// Generic locator for binary/media diff blobs (images, PDF, Word, video, audio).
+/// Avoids eagerly loading large files into memory or RPC frames.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BinaryBlobLocator {
+    WorktreePath(PathBuf),
+    GitBlobOid([u8; 20]),
+    InlineBytes(Arc<Vec<u8>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinarySideRef {
+    pub size_bytes: u64,
+    pub mime: Option<String>,
+    pub locator: BinaryBlobLocator,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinaryDiffRef {
+    pub before: Option<BinarySideRef>,
+    pub after: Option<BinarySideRef>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictStages {
     /// Stage 1: Common ancestor (Base), if present in the Git index.
@@ -78,6 +100,8 @@ pub struct FileDiff {
     pub fingerprint: u64,
     pub submodule: Option<SubmoduleDiff>,
     pub image: Option<ImageDiff>,
+    #[serde(default)]
+    pub binary: Option<BinaryDiffRef>,
     pub markdown_preview: Option<Arc<String>>,
     pub markdown_before: Option<Arc<String>>,
     pub conflict_stages: Option<ConflictStages>,
@@ -97,6 +121,7 @@ impl FileDiff {
                 || *self.full_patch == *other.full_patch)
             && self.submodule == other.submodule
             && self.image == other.image
+            && self.binary == other.binary
             && self.conflict_stages == other.conflict_stages
     }
 }

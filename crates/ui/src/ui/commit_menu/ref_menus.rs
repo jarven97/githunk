@@ -2,12 +2,7 @@ use super::*;
 
 /// A specific Git reference (Tag, Local Branch, or Remote Branch) targeted
 /// either from the Graph `BRANCH / TAG` dropdown or from the Left Sidebar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RefMenuTarget {
-    Tag(String),
-    LocalBranch(String),
-    RemoteBranch(String),
-}
+pub use githunk_commit_graph::GraphRefTarget as RefMenuTarget;
 
 fn copy_text_item(label: String, icon: IconName, value: String, disabled: bool) -> PopupMenuItem {
     PopupMenuItem::new(label)

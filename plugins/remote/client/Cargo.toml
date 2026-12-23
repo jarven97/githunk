@@ -13,7 +13,6 @@ githunk-executor.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-plugin-remote-proto = { workspace = true, features = ["deflate", "git-types"] }
-githunk-plugin-review-ledger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

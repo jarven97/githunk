@@ -1,25 +1,7 @@
 use super::*;
 
 pub(super) fn sanitize_filename_segment(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_dash = false;
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-            out.push(ch);
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.is_empty() {
-        "repo".to_owned()
-    } else {
-        out
-    }
+    githunk_util::sanitize_filename_segment(raw, "repo")
 }
 
 pub(super) fn format_timestamp(ts: i64) -> Option<String> {
@@ -53,7 +35,7 @@ pub(super) fn short_oid(oid: &str) -> &str {
 }
 
 pub(super) fn format_line_range(start: Option<u32>, end: Option<u32>) -> String {
-    githunk_core::format_optional_line_range_label(start, end)
+    githunk_util::format_optional_line_range_label(start, end)
 }
 
 pub(super) fn verdict_label(verdict: ReviewVerdict, locale: MarkdownLocale) -> &'static str {
@@ -69,36 +51,6 @@ pub(super) fn verdict_label(verdict: ReviewVerdict, locale: MarkdownLocale) -> &
             ReviewVerdict::Commented => "Commented",
             ReviewVerdict::ChangesRequested => "Changes Requested",
         }
-    }
-}
-
-pub(super) fn severity_label(severity: ReviewSeverity, locale: MarkdownLocale) -> &'static str {
-    if locale.is_zh() {
-        match severity {
-            ReviewSeverity::Blocker => "阻断",
-            ReviewSeverity::Major => "一般",
-            ReviewSeverity::Suggestion => "建议",
-            ReviewSeverity::Note => "备注",
-        }
-    } else {
-        match severity {
-            ReviewSeverity::Blocker => "Blocker",
-            ReviewSeverity::Major => "Major",
-            ReviewSeverity::Suggestion => "Suggestion",
-            ReviewSeverity::Note => "Note",
-        }
-    }
-}
-
-pub(super) fn category_label(category: ReviewCategory) -> &'static str {
-    match category {
-        ReviewCategory::Bug => "Bug",
-        ReviewCategory::Security => "Security",
-        ReviewCategory::Performance => "Performance",
-        ReviewCategory::Design => "Design",
-        ReviewCategory::Style => "Style",
-        ReviewCategory::Test => "Test",
-        ReviewCategory::General => "General",
     }
 }
 
@@ -143,21 +95,11 @@ pub(super) fn fence_language(path: &str) -> &'static str {
 }
 
 pub(super) fn backtick_fence(excerpt: &str) -> String {
-    let mut max_run = 0usize;
-    let mut run = 0usize;
-    for ch in excerpt.chars() {
-        if ch == '`' {
-            run += 1;
-            max_run = max_run.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    "`".repeat(max_run.max(2) + 1)
+    githunk_util::markdown::backtick_fence(excerpt, 3)
 }
 
 pub(super) fn escape_markdown_table_cell(value: &str) -> String {
-    value.replace('|', "\\|").replace(['\r', '\n'], " ")
+    githunk_util::markdown::escape_markdown_table_cell(value)
 }
 
 pub(super) fn clean_code_excerpt_lines<'a>(excerpt: &'a str, lang: &str) -> Vec<&'a str> {

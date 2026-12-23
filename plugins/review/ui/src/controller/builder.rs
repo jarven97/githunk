@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use githunk_core::{RepoContext, default_review_base_branch};
 use githunk_plugin_review_api::{
-    AsyncReviewStore, ReviewAuthorRef, ReviewComment, ReviewDraft, ReviewRecord, ReviewSeverity,
-    ReviewSource, ReviewTarget, ReviewVerdict, new_ledger_id,
+    AsyncReviewStore, ReviewAuthorRef, ReviewComment, ReviewDraft, ReviewRecord, ReviewSource,
+    ReviewTarget, ReviewVerdict, new_ledger_id,
 };
 use gpui_kit::{App, Window};
 
@@ -272,12 +272,7 @@ pub enum BranchReviewMode {
 }
 
 pub fn smart_default_verdict(comments: &[ReviewComment]) -> ReviewVerdict {
-    if comments
-        .iter()
-        .any(|comment| !comment.resolved && comment.severity == ReviewSeverity::Blocker)
-    {
-        ReviewVerdict::ChangesRequested
-    } else if comments.is_empty() {
+    if comments.is_empty() {
         ReviewVerdict::Approved
     } else {
         ReviewVerdict::Commented
@@ -383,20 +378,10 @@ pub(crate) fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
     githunk_core::parse_oid(hex.trim())
 }
 
-pub(crate) fn count_issues(comments: &[ReviewComment]) -> (usize, usize, usize, usize) {
-    let mut blockers = 0;
-    let mut majors = 0;
-    let mut suggestions = 0;
-    let mut notes = 0;
-    for comment in comments {
-        match comment.severity {
-            ReviewSeverity::Blocker => blockers += 1,
-            ReviewSeverity::Major => majors += 1,
-            ReviewSeverity::Suggestion => suggestions += 1,
-            ReviewSeverity::Note => notes += 1,
-        }
-    }
-    (blockers, majors, suggestions, notes)
+pub(crate) fn count_comments(comments: &[ReviewComment]) -> (usize, usize) {
+    let total = comments.len();
+    let unresolved = comments.iter().filter(|comment| !comment.resolved).count();
+    (total, unresolved)
 }
 
 pub(crate) fn new_draft(context: &ReviewContext) -> ReviewDraft {

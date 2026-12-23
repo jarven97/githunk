@@ -20,15 +20,21 @@ default = [
 plugin-pet = ["dep:githunk-pet"]
 plugin-activity = ["dep:githunk-activity"]
 plugin-terminal = ["dep:githunk-terminal"]
-plugin-log-panel = []
-plugin-review = ["dep:githunk-plugin-review-api", "dep:githunk-plugin-review-ui"]
+plugin-log-panel = ["dep:githunk-plugin-log-panel"]
+plugin-review = [
+    "dep:githunk-plugin-review-api",
+    "dep:githunk-plugin-review-remote",
+    "dep:githunk-plugin-review-ui",
+]
 
 [dependencies]
 githunk-activity = { workspace = true, optional = true }
 githunk-backend.workspace = true
 githunk-core.workspace = true
+githunk-demo-backend.workspace = true
 githunk-pet = { workspace = true, optional = true }
 githunk-platform.workspace = true
+githunk-plugin-log-panel = { workspace = true, optional = true }
 githunk-plugin-review-api = { workspace = true, optional = true }
 githunk-plugin-review-ui = { workspace = true, optional = true }
 githunk-terminal = { workspace = true, optional = true }
@@ -41,6 +47,7 @@ log.workspace = true
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }
 githunk-plugin-remote-client.workspace = true
+githunk-plugin-review-remote = { workspace = true, optional = true }
 gpui-kit = { workspace = true, features = ["syntect"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"

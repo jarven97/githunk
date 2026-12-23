@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use githunk_core::{DiffRow, LineKind};
 use githunk_plugin_review_api::{
-    ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewSource,
-    ReviewTarget, ReviewVerdict,
+    ReviewAuthorRef, ReviewComment, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
 };
 
 use super::{
@@ -144,29 +143,21 @@ fn extracts_excerpt_from_full_patch_outside_three_line_hunk() {
 }
 
 #[test]
-fn smart_default_verdict_reflects_unresolved_blockers() {
+fn smart_default_verdict_distinguishes_empty_and_commented() {
     assert_eq!(smart_default_verdict(&[]), ReviewVerdict::Approved);
-    let mut blocker = ReviewComment {
+    let comment = ReviewComment {
         id: "1".into(),
         path: "a.rs".into(),
         side: None,
         start_line: Some(1),
         end_line: Some(1),
         code_excerpt: None,
-        extra_snippets: Vec::new(),
-        severity: ReviewSeverity::Blocker,
-        category: ReviewCategory::Bug,
         body: "fix".into(),
         target_author: None,
         resolved: false,
         created_at: 1,
     };
-    assert_eq!(
-        smart_default_verdict(&[blocker.clone()]),
-        ReviewVerdict::ChangesRequested
-    );
-    blocker.resolved = true;
-    assert_eq!(smart_default_verdict(&[blocker]), ReviewVerdict::Commented);
+    assert_eq!(smart_default_verdict(&[comment]), ReviewVerdict::Commented);
 }
 
 #[test]
@@ -205,9 +196,6 @@ fn extract_excerpts_from_git_falls_back_cleanly_when_repo_missing(
         start_line: Some(1),
         end_line: Some(2),
         code_excerpt: None,
-        extra_snippets: Vec::new(),
-        severity: ReviewSeverity::Suggestion,
-        category: ReviewCategory::General,
         body: "note".into(),
         target_author: None,
         resolved: false,

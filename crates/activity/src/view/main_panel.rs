@@ -5,7 +5,7 @@ use crate::heatmap::{
 };
 use crate::model::{ActivityDimension, AggregatedActivity};
 use crate::scanner::ScanPhase;
-use githunk_plugin_review_api::{MonthlyReportCallbacks, MonthlyReportProps};
+use githunk_plugin_api::{ActivityReportHostCallbacks, ActivityReportProps};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
@@ -65,45 +65,22 @@ impl ActivityView {
                 Some(set) => (self.labels.format_repos_count)(set.len()),
                 None => self.labels.nav_all_repos.to_string(),
             };
-            let view_member = cx.weak_entity();
-            let view_tab = cx.weak_entity();
+            let resolver = Arc::new(self.identity_resolver());
             let view_widths = cx.weak_entity();
-            let view_delete = cx.weak_entity();
-            let on_reveal = Rc::clone(&self.host.on_reveal_commit);
-            let on_review_target = Rc::clone(&self.host.on_open_review_target);
-            let on_toast_for_delete = Rc::clone(&self.host.on_notify_toast);
-            let deleted_msg = self.labels.monthly_review_deleted.to_string();
-            let on_export = Rc::clone(&self.host.on_export_file);
-            let on_preview_md = Rc::clone(&self.host.on_preview_markdown);
-            let on_toast = Rc::clone(&self.host.on_notify_toast);
-
             let Some(report_el) = render_report(
-                MonthlyReportProps {
-                    report: &self.monthly_report,
+                ActivityReportProps {
+                    output: &self.output_report,
                     scope_label: &scope_label,
-                    selected_member: self.selected_monthly_member.as_deref(),
-                    detail_tab: self.monthly_detail_tab,
                     column_widths: self.report_column_widths,
                 },
-                MonthlyReportCallbacks {
-                    on_select_member: Rc::new(move |member, _, cx| {
-                        view_member
-                            .update(cx, |v, cx| {
-                                if v.selected_monthly_member != member {
-                                    v.selected_monthly_member = member;
-                                    v.monthly_detail_tab = 0;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                    }),
-                    on_select_detail_tab: Rc::new(move |tab_ix, _, cx| {
-                        view_tab
-                            .update(cx, |v, cx| {
-                                v.monthly_detail_tab = tab_ix;
-                                cx.notify();
-                            })
-                            .ok();
+                ActivityReportHostCallbacks {
+                    resolve_author: Rc::new(move |name, email| {
+                        let resolved = resolver.resolve(name, email);
+                        ActivityResolvedAuthor {
+                            canonical_id: resolved.canonical_id,
+                            preferred_display_name: resolved.preferred_display_name,
+                            is_me: resolved.is_me,
+                        }
                     }),
                     on_column_widths_changed: Rc::new(move |next, window, cx| {
                         view_widths
@@ -114,93 +91,10 @@ impl ActivityView {
                             })
                             .ok();
                     }),
-                    on_reveal_commit: on_reveal,
-                    on_open_review_target: on_review_target,
-                    on_delete_review_record: Rc::new(move |id, created_at, window, cx| {
-                        let deleted_msg = deleted_msg.clone();
-                        let on_toast = Rc::clone(&on_toast_for_delete);
-                        let async_store = view_delete
-                            .read_with(cx, |v, cx| {
-                                v.host.async_review_store.as_ref().and_then(|f| f(cx))
-                            })
-                            .ok()
-                            .flatten();
-                        if let Some(async_store) = async_store {
-                            let view = view_delete.clone();
-                            let window_handle = window.window_handle();
-                            cx.spawn(async move |cx| {
-                                let ok = async_store
-                                    .delete_record(id.clone(), created_at)
-                                    .await
-                                    .unwrap_or(false);
-                                if ok {
-                                    let _ = window_handle.update(cx, |_, window, cx| {
-                                        let _ = view.update(cx, |v, cx| {
-                                            v.monthly_reviews.retain(|r| r.id != id);
-                                            v.recompute_aggregation_async(false, false, cx);
-                                            cx.notify();
-                                        });
-                                        on_toast(deleted_msg, window, cx);
-                                    });
-                                }
-                            })
-                            .detach();
-                        } else if cfg!(test) {
-                            let deleted = view_delete
-                                .update(cx, |v, cx| {
-                                    let Some(store) = (v.host.ledger_store)(cx) else {
-                                        return false;
-                                    };
-                                    let ok = store.delete_record(&id, created_at).unwrap_or(false);
-                                    if ok {
-                                        v.monthly_reviews.retain(|r| r.id != id);
-                                        v.recompute_aggregation_async(false, false, cx);
-                                        cx.notify();
-                                    }
-                                    ok
-                                })
-                                .unwrap_or(false);
-                            if deleted {
-                                on_toast(deleted_msg, window, cx);
-                            }
-                        } else {
-                            let Some(store) = view_delete
-                                .read_with(cx, |v, cx| (v.host.ledger_store)(cx))
-                                .ok()
-                                .flatten()
-                            else {
-                                return;
-                            };
-                            let view = view_delete.clone();
-                            let window_handle = window.window_handle();
-                            cx.spawn(async move |cx| {
-                                let id_bg = id.clone();
-                                let ok = cx
-                                    .background_executor()
-                                    .spawn(async move {
-                                        store.delete_record(&id_bg, created_at).unwrap_or(false)
-                                    })
-                                    .await;
-                                if ok {
-                                    let _ = window_handle.update(cx, |_, window, cx| {
-                                        let _ = view.update(cx, |v, cx| {
-                                            v.monthly_reviews.retain(|r| r.id != id);
-                                            v.recompute_aggregation_async(false, false, cx);
-                                            cx.notify();
-                                        });
-                                        on_toast(deleted_msg, window, cx);
-                                    });
-                                }
-                            })
-                            .detach();
-                        }
-                    }),
-                    on_export_file: on_export,
-                    on_preview_markdown: on_preview_md,
-                    on_notify_toast: on_toast,
-                    resolve_review_repo_name: Rc::clone(&self.host.resolve_review_repo_name),
-                    format_review_markdown: Rc::clone(&self.host.format_review_markdown),
-                    format_review_markdown_async: self.host.format_review_markdown_async.clone(),
+                    on_reveal_commit: Rc::clone(&self.host.on_reveal_commit),
+                    on_export_file: Rc::clone(&self.host.on_export_file),
+                    on_preview_markdown: Rc::clone(&self.host.on_preview_markdown),
+                    on_notify_toast: Rc::clone(&self.host.on_notify_toast),
                 },
                 window,
                 cx,
