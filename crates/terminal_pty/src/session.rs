@@ -20,27 +20,8 @@ impl Dimensions for GridDimensions {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum TerminalEvent {
-    Wakeup,
-    Title(String),
-    ResetTitle,
-    PtyWrite(String),
-    ClipboardStore(String),
-    Bell,
-    Exit,
-    ChildExit(i32),
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub(super) type EventSender = UnboundedSender<TerminalEvent>;
-#[cfg(not(any(test, feature = "test-support")))]
-pub(super) type EventReceiver = UnboundedReceiver<TerminalEvent>;
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) type EventSender = std::sync::mpsc::Sender<TerminalEvent>;
-#[cfg(any(test, feature = "test-support"))]
-pub(super) type EventReceiver = std::sync::mpsc::Receiver<TerminalEvent>;
+pub(super) type EventSender = futures::channel::mpsc::UnboundedSender<PtyEvent>;
+pub type PtyEventReceiver = futures::channel::mpsc::UnboundedReceiver<PtyEvent>;
 
 #[derive(Clone)]
 pub(super) struct TerminalEventProxy {
@@ -50,27 +31,24 @@ pub(super) struct TerminalEventProxy {
 impl EventListener for TerminalEventProxy {
     fn send_event(&self, event: AlacEvent) {
         let mapped = match event {
-            AlacEvent::Wakeup => TerminalEvent::Wakeup,
-            AlacEvent::Title(title) => TerminalEvent::Title(title),
-            AlacEvent::ResetTitle => TerminalEvent::ResetTitle,
-            AlacEvent::PtyWrite(text) => TerminalEvent::PtyWrite(text),
-            AlacEvent::ClipboardStore(_, text) => TerminalEvent::ClipboardStore(text),
-            AlacEvent::Exit => TerminalEvent::Exit,
+            AlacEvent::Wakeup => PtyEvent::Wakeup,
+            AlacEvent::Title(title) => PtyEvent::Title(title),
+            AlacEvent::ResetTitle => PtyEvent::ResetTitle,
+            AlacEvent::PtyWrite(text) => PtyEvent::PtyWrite(text),
+            AlacEvent::ClipboardStore(_, text) => PtyEvent::ClipboardStore(text),
+            AlacEvent::Exit => PtyEvent::Exit,
             AlacEvent::ChildExit(status) => match status.code() {
-                Some(code) => TerminalEvent::ChildExit(code),
-                None => TerminalEvent::Exit,
+                Some(code) => PtyEvent::ChildExit(code),
+                None => PtyEvent::Exit,
             },
-            AlacEvent::Bell => TerminalEvent::Bell,
+            AlacEvent::Bell => PtyEvent::Bell,
             AlacEvent::MouseCursorDirty
             | AlacEvent::ClipboardLoad(_, _)
             | AlacEvent::ColorRequest(_, _)
             | AlacEvent::TextAreaSizeRequest(_)
             | AlacEvent::CursorBlinkingChange => return,
         };
-        #[cfg(not(any(test, feature = "test-support")))]
         let _ = self.tx.unbounded_send(mapped);
-        #[cfg(any(test, feature = "test-support"))]
-        let _ = self.tx.send(mapped);
     }
 }
 
@@ -83,12 +61,9 @@ pub(super) struct TerminalSession {
 }
 
 impl TerminalSession {
-    pub(super) fn spawn(working_dir: &Path) -> std::io::Result<(Self, EventReceiver)> {
+    pub(super) fn spawn(working_dir: &Path) -> std::io::Result<(Self, PtyEventReceiver)> {
         let started = Instant::now();
-        #[cfg(not(any(test, feature = "test-support")))]
-        let (event_tx, event_rx) = unbounded();
-        #[cfg(any(test, feature = "test-support"))]
-        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let (event_tx, event_rx) = futures::channel::mpsc::unbounded();
         let proxy = TerminalEventProxy { tx: event_tx };
         let dimensions = GridDimensions {
             columns: DEFAULT_COLUMNS,
@@ -151,12 +126,12 @@ impl TerminalSession {
         }
     }
 
-    pub(super) fn resize(&self, cols: u16, rows: u16, cell_size: Size<Pixels>) {
+    pub(super) fn resize(&self, cols: u16, rows: u16, cell_width_px: f32, cell_height_px: f32) {
         let window_size = WindowSize {
             num_lines: rows,
             num_cols: cols,
-            cell_width: (f32::from(cell_size.width).round().max(1.0)) as u16,
-            cell_height: (f32::from(cell_size.height).round().max(1.0)) as u16,
+            cell_width: cell_width_px.round().max(1.0) as u16,
+            cell_height: cell_height_px.round().max(1.0) as u16,
         };
         let _ = self.tx.send(Msg::Resize(window_size));
         self.term.lock().resize(GridDimensions {
@@ -277,7 +252,7 @@ pub(super) fn pty_options(working_dir: &Path) -> PtyOptions {
     }
 }
 
-pub(super) fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
+pub fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
     #[cfg(unix)]
     {
         child_commands_for_ppids(parent_pids)

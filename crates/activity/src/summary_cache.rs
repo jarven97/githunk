@@ -367,3 +367,293 @@ pub async fn scan_activity_summary_with_cache_impl(
     };
     (summary, next_cache, rescanned_count)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_commit(
+        oid_byte: u8,
+        author_ix: u32,
+        ts: i64,
+        is_merge: bool,
+    ) -> githunk_core::ActivityCommitRecord {
+        let mut oid = [0u8; 20];
+        oid[0] = oid_byte;
+        githunk_core::ActivityCommitRecord {
+            oid,
+            author_ix,
+            authored_ts: ts,
+            committed_ts: ts,
+            is_merge,
+        }
+    }
+
+    #[test]
+    fn activity_digest_matches_build_activity_summary() {
+        let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+        let ts_for = |date: NaiveDate, h: u32, m: u32| -> i64 {
+            date.and_hms_opt(h, m, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp()
+                .saturating_sub(local_offset_secs)
+        };
+
+        let day_a = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let day_b = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let day_c = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+
+        let scan_a = RepoActivityHeaderScan {
+            common_dir: PathBuf::from("/tmp/repo-a/.git"),
+            refs_fingerprint: 111,
+            tip_oids: Vec::new(),
+            authors: vec![
+                githunk_core::RawActivityAuthor {
+                    name: "Me".into(),
+                    email: "me@example.com".into(),
+                },
+                githunk_core::RawActivityAuthor {
+                    name: "Other".into(),
+                    email: "other@example.com".into(),
+                },
+            ],
+            commits: vec![
+                make_commit(1, 0, ts_for(day_a, 7, 15), false),
+                make_commit(2, 0, ts_for(day_a, 23, 30), false),
+                make_commit(3, 0, ts_for(day_a, 12, 0), true),
+                make_commit(4, 1, ts_for(day_b, 10, 0), false),
+                make_commit(5, 0, ts_for(day_c, 14, 0), false),
+            ],
+        };
+
+        let scan_b = RepoActivityHeaderScan {
+            common_dir: PathBuf::from("/tmp/repo-b/.git"),
+            refs_fingerprint: 222,
+            tip_oids: Vec::new(),
+            authors: vec![githunk_core::RawActivityAuthor {
+                name: "Me".into(),
+                email: "me@example.com".into(),
+            }],
+            commits: vec![
+                make_commit(6, 0, ts_for(day_b, 8, 30), false),
+                make_commit(7, 0, ts_for(day_b, 2, 59), false),
+            ],
+        };
+
+        let self_emails = HashSet::from(["me@example.com".to_string()]);
+        let resolver = AuthorIdentityResolver::new(&[], &self_emails);
+        let empty_stats = HashMap::new();
+        let inputs = vec![
+            crate::model::RepoActivityInput {
+                common_dir: scan_a.common_dir.as_path(),
+                work_dir: Path::new("/tmp/repo-a"),
+                display_name: "repo-a",
+                scan: &scan_a,
+                line_stats: &empty_stats,
+            },
+            crate::model::RepoActivityInput {
+                common_dir: scan_b.common_dir.as_path(),
+                work_dir: Path::new("/tmp/repo-b"),
+                display_name: "repo-b",
+                scan: &scan_b,
+                line_stats: &empty_stats,
+            },
+        ];
+
+        let expected = crate::build_activity_summary_snapshot(
+            &inputs,
+            &resolver,
+            ActivityDateBasis::AuthorDate,
+            None,
+        );
+
+        let digest_a = digest_repo_activity_scan(
+            &scan_a,
+            &resolver,
+            ActivityDateBasis::AuthorDate,
+            local_offset_secs,
+        );
+        let digest_b = digest_repo_activity_scan(
+            &scan_b,
+            &resolver,
+            ActivityDateBasis::AuthorDate,
+            local_offset_secs,
+        );
+        let actual = merge_activity_digests(&[&digest_a, &digest_b]);
+
+        assert_eq!(actual, expected);
+        assert_eq!(actual.early_bird_commits, 2);
+        assert_eq!(actual.night_owl_commits, 2);
+        assert_eq!(actual.max_weekly_repos, 2);
+    }
+
+    #[test]
+    fn background_pet_activity_scan_matches_inline_digest() {
+        use gpui_kit::TestAppContext;
+
+        struct StubActivityBackend {
+            context: githunk_core::RepoContext,
+            scan: RepoActivityHeaderScan,
+        }
+
+        impl AsyncActivityBackend for StubActivityBackend {
+            fn resolve_repositories(
+                &self,
+                _roots: Vec<PathBuf>,
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_core::ActivityRepoEntry>> {
+                let context = self.context.clone();
+                Box::pin(async move {
+                    vec![githunk_core::ActivityRepoEntry {
+                        input_path: context.work_dir.clone(),
+                        status: ActivityRepoStatus::Ready {
+                            context,
+                            display_name: "stub".to_owned(),
+                            local_branches: Vec::new(),
+                        },
+                    }]
+                })
+            }
+
+            fn read_configured_user_emails(
+                &self,
+                _repo_roots: Vec<PathBuf>,
+            ) -> githunk_backend::BoxFuture<'_, HashSet<String>> {
+                Box::pin(async { HashSet::from(["me@example.com".to_owned()]) })
+            }
+
+            fn scan_headers_incremental(
+                &self,
+                _context: githunk_core::RepoContext,
+                _scope: ActivityBranchScope,
+                _use_mailmap: bool,
+                cached_fingerprint: Option<u64>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<IncrementalHeaderScanOutcome, githunk_backend::BackendError>,
+            > {
+                let scan = self.scan.clone();
+                Box::pin(async move {
+                    if cached_fingerprint == Some(scan.refs_fingerprint) {
+                        Ok(IncrementalHeaderScanOutcome::Unchanged)
+                    } else {
+                        Ok(IncrementalHeaderScanOutcome::Updated(scan))
+                    }
+                })
+            }
+
+            fn scan_line_stats_for_oids(
+                &self,
+                _context: githunk_core::RepoContext,
+                _oids: Vec<[u8; 20]>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<
+                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
+                    githunk_backend::BackendError,
+                >,
+            > {
+                Box::pin(async { Ok(HashMap::new()) })
+            }
+
+            fn scan_line_stats_since(
+                &self,
+                _context: githunk_core::RepoContext,
+                _scope: ActivityBranchScope,
+                _since_ts: Option<i64>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<
+                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
+                    githunk_backend::BackendError,
+                >,
+            > {
+                Box::pin(async { Ok(HashMap::new()) })
+            }
+
+            fn load_commits_summary(
+                &self,
+                _context: githunk_core::RepoContext,
+                _oids: Vec<[u8; 20]>,
+                _use_mailmap: bool,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<Vec<githunk_core::ActivityCommitDetail>, githunk_backend::BackendError>,
+            > {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+        }
+
+        let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let ts = day
+            .and_hms_opt(7, 30, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp()
+            .saturating_sub(local_offset_secs);
+        let common_dir = PathBuf::from("/tmp/stub-bg-pet/.git");
+        let work_dir = PathBuf::from("/tmp/stub-bg-pet");
+        let backend = StubActivityBackend {
+            context: githunk_core::RepoContext {
+                work_dir: work_dir.clone(),
+                git_dir: common_dir.clone(),
+                common_dir: common_dir.clone(),
+                parent_stack: Vec::new(),
+            },
+            scan: RepoActivityHeaderScan {
+                common_dir: common_dir.clone(),
+                refs_fingerprint: 777,
+                tip_oids: Vec::new(),
+                authors: vec![githunk_core::RawActivityAuthor {
+                    name: "Me".into(),
+                    email: "me@example.com".into(),
+                }],
+                commits: vec![make_commit(1, 0, ts, false)],
+            },
+        };
+        let prefs = ActivityPreferences::default();
+        let empty_cache = ActivityHeaderCache::default();
+
+        let (inline_summary, inline_cache, inline_rescanned) =
+            futures::executor::block_on(scan_activity_summary_with_cache_async(
+                &backend,
+                None,
+                std::slice::from_ref(&work_dir),
+                &[],
+                None,
+                &prefs,
+                &empty_cache,
+            ));
+
+        let cx = TestAppContext::single();
+        let bg = cx.background_executor.clone();
+        let out = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let out_slot = std::rc::Rc::clone(&out);
+        let task = cx.spawn(async move |_| {
+            let res = scan_activity_summary_with_cache_impl(
+                &backend,
+                None,
+                std::slice::from_ref(&work_dir),
+                &[],
+                None,
+                &prefs,
+                &empty_cache,
+                Some(&bg),
+            )
+            .await;
+            *out_slot.borrow_mut() = Some(res);
+        });
+        cx.run_until_parked();
+        drop(task);
+        let (bg_summary, bg_cache, bg_rescanned) = out
+            .borrow_mut()
+            .take()
+            .expect("background pet activity scan should complete");
+
+        assert_eq!(bg_summary, inline_summary);
+        assert_eq!(bg_cache.repos, inline_cache.repos);
+        assert_eq!(bg_rescanned, 1);
+        assert_eq!(inline_rescanned, 1);
+    }
+}

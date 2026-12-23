@@ -14,7 +14,7 @@ fn first_diff_change_position_locates_first_hunk_in_full_context_patch() {
             after.push_str(&format!("line {i}\n"));
         }
     }
-    let diff = githunk_git_core::diff_contents(
+    let diff = githunk_core::diff_contents(
         Path::new("src/demo.rs"),
         before.as_bytes(),
         after.as_bytes(),
@@ -132,9 +132,8 @@ fn empty_file_additions_and_deletions_are_accepted_by_native_diff() {
 
 #[test]
 fn generated_patch_is_accepted_by_native_diff() {
-    let diff =
-        githunk_git_core::diff_contents(Path::new("src/a b.rs"), b"one\ntwo\n", b"one\nthree\n")
-            .unwrap();
+    let diff = githunk_core::diff_contents(Path::new("src/a b.rs"), b"one\ntwo\n", b"one\nthree\n")
+        .unwrap();
     let files = DiffFile::parse(&diff.patch).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path(), "src/a b.rs");
@@ -142,7 +141,7 @@ fn generated_patch_is_accepted_by_native_diff() {
 
 #[test]
 fn generated_binary_patch_is_accepted_by_native_diff() {
-    let diff = githunk_git_core::diff_contents(Path::new("image.png"), b"abc", b"a\0c").unwrap();
+    let diff = githunk_core::diff_contents(Path::new("image.png"), b"abc", b"a\0c").unwrap();
     let files = DiffFile::parse(&diff.patch).unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].is_binary());
@@ -150,7 +149,7 @@ fn generated_binary_patch_is_accepted_by_native_diff() {
 
 #[gpui_kit::test]
 fn native_diff_state_switches_modes_without_replacing_files(cx: &mut gpui_kit::TestAppContext) {
-    let diff = githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+    let diff = githunk_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
     let files = DiffFile::parse(&diff.patch).unwrap();
     let state = cx.new(|cx| DiffState::new(files, cx));
     assert_eq!(cx.update(|cx| state.read(cx).mode()), DiffMode::Unified);
@@ -392,7 +391,7 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
     }
 
     cx.update(gpui_kit::init);
-    let diff = githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+    let diff = githunk_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
     let files = DiffFile::parse(&diff.patch).unwrap();
     let diff_state = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Split));
     let (view, vcx) = cx.add_window_view(|_, _| Harness {
@@ -614,7 +613,7 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
     }
 
     cx.update(gpui_kit::init);
-    let diff = githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+    let diff = githunk_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
     let files = DiffFile::parse(&diff.patch).unwrap();
     let diff_state = cx.new(|cx| DiffState::new(files, cx));
     let oid = [0xAB; 20];

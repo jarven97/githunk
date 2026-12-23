@@ -4,11 +4,11 @@ impl AppShell {
     pub(crate) fn terminal_runtime(
         &self,
         cx: &mut Context<Self>,
-    ) -> Option<Rc<dyn githunk_plugin_api::TerminalRuntimeService>> {
+    ) -> Option<Rc<dyn githunk_shell_services::TerminalRuntimeService>> {
         let svc = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()?;
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()?;
         if !svc.has_callbacks() {
             let app_weak = cx.weak_entity();
             let app_alert = cx.weak_entity();
@@ -34,25 +34,28 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.bottom_panel.bottom_panel_tab != tab {
-            self.bottom_panel.bottom_panel_tab = tab;
+            self.bottom_panel.bottom_panel_tab = tab.clone();
             app_log::info("ui", "switch-bottom-panel-tab", format!("{tab:?}"));
         }
         if self.settings_form.settings.dock.bottom_tab != tab {
-            self.settings_form.settings.dock.bottom_tab = tab;
+            self.settings_form.settings.dock.bottom_tab = tab.clone();
             self.save_settings();
         }
         if self.is_active_log_panel_minimized() {
             self.set_log_panel_minimized(false, window, cx);
             return;
         }
-        match tab {
-            BottomPanelTab::Terminal => {
+        match &tab {
+            BottomPanelTab::Plugin(id)
+                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
+            {
                 self.release_hidden_log_caches();
                 let (scope, dir) = self.active_terminal_scope(cx);
                 if let Some(svc) = self.terminal_runtime(cx) {
                     svc.focus_active(scope, dir, window, cx);
                 }
             }
+            BottomPanelTab::Plugin(_) => {}
             BottomPanelTab::Reflog => {
                 self.release_hidden_log_caches();
                 self.ensure_reflog_loaded(false, cx);
@@ -61,7 +64,7 @@ impl AppShell {
                 if let Some(svc) = self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                    .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
                 {
                     svc.clear_app_log_cache();
                 }
@@ -71,7 +74,7 @@ impl AppShell {
                 if let Some(svc) = self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                    .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
                 {
                     svc.clear_repo_log_cache();
                 }
@@ -102,9 +105,9 @@ impl AppShell {
     pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
         let terminal_visible = self.is_active_log_panel_open()
             && !self.is_active_log_panel_minimized()
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
+            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab);
         if terminal_visible {
-            self.notify_plugin_view_opened(githunk_plugin_api::TERMINAL_PLUGIN_ID, cx);
+            self.notify_plugin_view_opened(githunk_shell_services::TERMINAL_PLUGIN_ID, cx);
         }
         let (scope, _) = self.active_terminal_scope(cx);
         if let Some(svc) = self.terminal_runtime(cx) {

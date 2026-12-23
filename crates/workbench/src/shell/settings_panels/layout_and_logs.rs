@@ -209,7 +209,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+            .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
         {
             svc.toggle_panel_collapsed(cx);
         }
@@ -238,8 +238,6 @@ impl AppShell {
                     .push(subscription);
             }
         }
-        self.settings_form.author_alias_group_inputs.clear();
-        self.settings_form.author_alias_group_subscriptions.clear();
         self.restart_auto_refresh_timer(cx);
 
         apply_code_diff_font_size_to_window(defaults.code_diff_font_size, window, cx);
@@ -270,7 +268,7 @@ impl AppShell {
         self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.non_repo_log_panel_open = false;
         self.bottom_panel.non_repo_log_panel_minimized = false;
-        self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
+        self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab.clone();
         self.workspace_dock.set_sidebar_width(
             defaults.dock.left_collapsed,
             self.sidebar_expanded_width,
@@ -369,7 +367,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         {
             svc.reset_revisions(true, true);
             svc.clear_repo_log_cache();
@@ -411,7 +409,7 @@ impl AppShell {
     pub fn running_terminal_commands(&self, cx: &App) -> Vec<String> {
         self.plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             .map(|svc| svc.running_commands_all(cx))
             .unwrap_or_default()
     }
@@ -436,7 +434,7 @@ impl AppShell {
         let has_repo = self.active_tab().is_some();
         self.plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             .map(|svc| svc.running_commands_for_scope(has_repo, cx))
             .unwrap_or_default()
     }
@@ -445,7 +443,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
         {
             svc.clear_all_repo_sessions();
             svc.clear_fallback_sessions();
@@ -456,7 +454,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         {
             svc.release_hidden_caches();
         } else {
@@ -468,7 +466,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
         {
             if self.active_tab().is_some() {
                 svc.clear_all_repo_sessions();
@@ -483,7 +481,7 @@ impl AppShell {
             if let Some(svc) = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
             {
                 svc.reset_revisions(true, false);
             }
@@ -496,7 +494,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         {
             svc.reset_revisions(false, true);
         }
@@ -612,7 +610,7 @@ impl AppShell {
         let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
         else {
             self.force_close_log_panel(window, cx);
             return;
@@ -703,16 +701,20 @@ impl AppShell {
             self.bottom_panel.non_repo_log_panel_minimized = false;
         }
         if self.settings_form.settings.dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
-            self.settings_form.settings.dock.bottom_tab = self.bottom_panel.bottom_panel_tab;
+            self.settings_form.settings.dock.bottom_tab =
+                self.bottom_panel.bottom_panel_tab.clone();
             self.save_settings();
         }
-        match self.bottom_panel.bottom_panel_tab {
-            BottomPanelTab::Terminal => {
+        match &self.bottom_panel.bottom_panel_tab {
+            BottomPanelTab::Plugin(id)
+                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
+            {
                 let (scope, dir) = self.active_terminal_scope(cx);
                 if let Some(svc) = self.terminal_runtime(cx) {
                     svc.focus_active(scope, dir, window, cx);
                 }
             }
+            BottomPanelTab::Plugin(_) => {}
             BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
             BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
             BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
@@ -732,7 +734,7 @@ impl AppShell {
         let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         else {
             return;
         };
@@ -762,7 +764,7 @@ impl AppShell {
         let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         else {
             return;
         };
@@ -796,13 +798,16 @@ impl AppShell {
         if minimized {
             self.release_hidden_log_caches();
         } else {
-            match self.bottom_panel.bottom_panel_tab {
-                BottomPanelTab::Terminal => {
+            match &self.bottom_panel.bottom_panel_tab {
+                BottomPanelTab::Plugin(id)
+                    if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
+                {
                     let (scope, dir) = self.active_terminal_scope(cx);
                     if let Some(svc) = self.terminal_runtime(cx) {
                         svc.focus_active(scope, dir, window, cx);
                     }
                 }
+                BottomPanelTab::Plugin(_) => {}
                 BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
                 BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
                 BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),

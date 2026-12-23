@@ -23,7 +23,7 @@ pub(crate) use githunk_logger::oplog::{
     format_entry, format_entry_detail, log_directory,
 };
 
-pub use githunk_plugin_api::{
+pub use githunk_shell_services::{
     LogPanelAppLogFilter as AppLogFilter, LogPanelClearAppLogCallback as ClearAppLogCallback,
     LogPanelClearRepoLogCallback as ClearRepoLogCallback, LogPanelDragSide as DragInsertSide,
     LogPanelHostCallbacks as LogPanelCallbacks, LogPanelOpenDirCallback as OpenDirCallback,

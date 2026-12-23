@@ -91,7 +91,7 @@ impl AppShell {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, tab)| !matches!(tab.id, AppTabId::Hub | AppTabId::Activity))
+            .filter(|(_, tab)| !matches!(tab.id, AppTabId::Hub | AppTabId::Plugin(_)))
             .map(|(index, tab)| {
                 if let Some(repository) = &tab.repository {
                     let repo = repository.read(cx);
@@ -142,7 +142,10 @@ impl AppShell {
                     let name = match tab.id {
                         AppTabId::Hub => t!("hub.tab").to_string(),
                         AppTabId::Settings => t!("settings.title").to_string(),
-                        AppTabId::Activity => t!("activity.tab").to_string(),
+                        AppTabId::Plugin(id) if id == githunk_core::ACTIVITY_TAB_ID => {
+                            t!("activity.tab").to_string()
+                        }
+                        AppTabId::Plugin(id) => id.to_owned(),
                         AppTabId::Repository(_) => unreachable!(),
                     };
                     (
@@ -441,7 +444,7 @@ impl AppShell {
             on_export_workspace_reviews: self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+                .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
                 .map(|svc| {
                     Rc::new(move |ws_id, window: &mut Window, cx: &mut App| {
                         svc.open_multi_repo_export_dialog(Some(ws_id), window, cx);

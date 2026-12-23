@@ -282,14 +282,6 @@ impl AppShell {
             Vec::new()
         };
 
-        let terminal_session_count = {
-            let (scope, _) = self.active_terminal_scope(cx);
-            self.plugins
-                .services()
-                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
-                .map_or(0, |svc| svc.session_count(scope.as_ref()))
-        };
-
         let to_palette_repo =
             |entry: &githunk_core::workspace::RepositoryEntry| -> ui::CommandPaletteRecentRepository {
                 ui::CommandPaletteRecentRepository {
@@ -370,30 +362,14 @@ impl AppShell {
                 .plugins
                 .collect_commands(&self.plugin_read_context(cx))
                 .into_iter()
-                // Built-in shell commands already represented with dedicated
-                // localized CommandPaletteAction entries are skipped here to
-                // avoid duplicate/unlocalized palette items.
-                .filter(|spec| {
-                    !matches!(
-                        spec.id.as_str(),
-                        "activity.open" | "terminal.toggle" | "terminal.new_session"
-                    )
-                })
-                .map(|mut spec| {
-                    if spec.id == "activity.refresh" {
-                        spec.category = crate::t!("command_palette.category.view").to_string();
-                        spec.label =
-                            crate::t!("command_palette.action.refresh_activity").to_string();
-                    }
-                    crate::plugin::command_spec_to_palette_item(spec)
+                .map(|spec| {
+                    let shortcut = githunk_ui::keymap::display_shortcut(&spec.id, cx);
+                    crate::plugin::command_spec_to_palette_item(spec, shortcut)
                 })
                 .collect(),
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
-            log_panel_open: self.is_active_log_panel_open(),
-            bottom_panel_tab: self.bottom_panel.bottom_panel_tab,
-            terminal_session_count,
             diff_mode: self.file_tree_diff.diff_mode,
             recent_repositories,
             recent_workspace_groups,
@@ -414,7 +390,7 @@ impl AppShell {
             let (scope, _) = self.active_terminal_scope(cx);
             self.plugins
                 .services()
-                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
                 .map(|svc| {
                     (
                         svc.session_count(scope.as_ref()),
@@ -428,7 +404,7 @@ impl AppShell {
         {
             self.close_terminal_session(active_index, window, cx);
         } else if self.is_active_log_panel_open()
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
         {
             self.set_log_panel_open(false, window, cx);
         }
@@ -587,7 +563,7 @@ impl AppShell {
             }
             CommandPaletteAction::CloseAllTabs => self.request_close_all_tabs(window, cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
-            CommandPaletteAction::PluginCommand(id) => {
+            CommandPaletteAction::PluginCommand { id, .. } => {
                 self.execute_plugin_command(&id, window, cx);
             }
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
@@ -614,7 +590,6 @@ impl AppShell {
             CommandPaletteAction::DiffDiscardHunk => {
                 self.diff_active_hunk_action(PartialPatchKind::Discard, window, cx);
             }
-            CommandPaletteAction::OpenActivity => self.open_activity(None, window, cx),
             CommandPaletteAction::OpenSettings => self.open_settings(cx),
             CommandPaletteAction::OpenSettingsSection(section) => {
                 self.open_settings_section(section, cx);
@@ -642,26 +617,11 @@ impl AppShell {
             CommandPaletteAction::SetInspectorCollapsed(collapsed) => {
                 self.set_inspector_collapsed(collapsed, window, cx);
             }
-            CommandPaletteAction::SetLogPanelOpen(open) => {
-                self.set_log_panel_open(open, window, cx);
-            }
             CommandPaletteAction::ToggleTabBarDisplayMode => {
                 self.toggle_tab_bar_display_mode(cx);
             }
             CommandPaletteAction::ResetCommitGraphColumns => {
                 self.reset_commit_graph_columns(cx);
-            }
-            CommandPaletteAction::OpenTerminal => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-            }
-            CommandPaletteAction::NewTerminal => {
-                self.set_log_panel_open(true, window, cx);
-                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                self.add_terminal_session(window, cx);
-            }
-            CommandPaletteAction::CloseTerminal => {
-                self.close_active_terminal_or_panel(window, cx);
             }
             CommandPaletteAction::ToggleDiffMode => {
                 let next_mode = match self.file_tree_diff.diff_mode {

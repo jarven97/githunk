@@ -194,7 +194,6 @@ pub(super) fn build_keymap_and_plugin_pages(
     sidebar_width: Pixels,
     general_page: SettingPage,
     repository_page: SettingPage,
-    activity_page: SettingPage,
 ) -> Settings {
     // ── Page: Shortcuts ──
     let locale = crate::i18n::current();
@@ -345,8 +344,7 @@ pub(super) fn build_keymap_and_plugin_pages(
         .sidebar_size_range(px(180.0)..px(320.0))
         .with_group_variant(GroupBoxVariant::Normal)
         .page(general_page)
-        .page(repository_page)
-        .page(activity_page);
+        .page(repository_page);
     for page in plugin_pages {
         settings_widget = settings_widget.page(page);
     }

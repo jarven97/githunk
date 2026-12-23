@@ -16,7 +16,10 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
     );
     assert_eq!(
         empty.action_at(IndexPath::new(1).section(0)),
-        Some(CommandPaletteAction::OpenTerminal)
+        Some(CommandPaletteAction::PluginCommand {
+            id: "terminal.toggle".into(),
+            mru_key: Some("terminal.open".into()),
+        })
     );
     let labels = empty.group_labels();
     assert_eq!(
@@ -99,12 +102,12 @@ fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
     let open_terminal = catalog.filter("> open terminal");
-    assert!(
-        open_terminal
-            .all_actions()
-            .iter()
-            .any(|(a, disabled)| *a == CommandPaletteAction::OpenTerminal && !disabled)
-    );
+    assert!(open_terminal.all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::PluginCommand {
+            id: "terminal.toggle".into(),
+            mru_key: Some("terminal.open".into()),
+        } && !disabled
+    }));
 
     let close_sidebar = catalog.filter("> close sidebar");
     assert!(
@@ -483,7 +486,7 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
                 app.bottom_panel.last_terminal_command_alert = None;
                 app.bottom_panel.log_panel_open = true;
                 app.bottom_panel.log_panel_minimized = false;
-                app.bottom_panel.bottom_panel_tab = BottomPanelTab::Terminal;
+                app.bottom_panel.bottom_panel_tab = BottomPanelTab::plugin("terminal");
                 app.bottom_panel.terminal_focused = true;
                 app.trigger_terminal_command_alert(cx);
             });

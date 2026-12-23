@@ -5,6 +5,16 @@ pub use githunk_ui::types::{
     SIDEBAR_COLLAPSE_THRESHOLD, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SettingsSection,
 };
 
+pub(crate) const ACTIVITY_PLUGIN_TAB: AppTabId = AppTabId::plugin(githunk_core::ACTIVITY_TAB_ID);
+
+pub(crate) fn terminal_bottom_tab() -> BottomPanelTab {
+    BottomPanelTab::plugin(githunk_shell_services::TERMINAL_PLUGIN_ID)
+}
+
+pub(crate) fn is_terminal_bottom_tab(tab: &BottomPanelTab) -> bool {
+    tab.is_plugin(githunk_shell_services::TERMINAL_PLUGIN_ID)
+}
+
 pub type CommitFileTreeRevision = (
     u64,
     u64,
@@ -65,7 +75,7 @@ impl AppTab {
 
     pub fn activity() -> Self {
         Self {
-            id: AppTabId::Activity,
+            id: ACTIVITY_PLUGIN_TAB,
             repository: None,
         }
     }
@@ -90,26 +100,6 @@ impl BranchGroupingRuleInput {
 
     pub fn pattern(&self) -> &Entity<InputState> {
         &self.pattern
-    }
-}
-
-pub struct AuthorAliasGroupInput {
-    pub id: String,
-    pub display_name: Entity<InputState>,
-    pub emails: Entity<InputState>,
-}
-
-impl AuthorAliasGroupInput {
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    pub fn display_name(&self) -> &Entity<InputState> {
-        &self.display_name
-    }
-
-    pub fn emails(&self) -> &Entity<InputState> {
-        &self.emails
     }
 }
 

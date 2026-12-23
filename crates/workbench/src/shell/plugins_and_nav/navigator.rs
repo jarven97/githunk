@@ -154,22 +154,6 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
             .unwrap_or_default()
     }
 
-    fn open_activity(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx.active_window() {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| app.open_activity(None, window, cx));
-                });
-            } else {
-                let _ = app.update(cx, |app, cx| {
-                    app.tab_state.hub_section = HubSection::Activity;
-                    app.open_tool_tab(AppTabId::Hub, cx);
-                });
-            }
-        });
-    }
-
     fn open_settings_page(&self, page_id: &str, cx: &mut App) {
         let app = self.app.clone();
         let page_id = page_id.to_owned();
@@ -232,77 +216,6 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         });
     }
 
-    fn open_terminal(&self, cx: &mut App) {
-        self.open_bottom_panel_tab("terminal", cx);
-    }
-
-    fn open_bottom_panel_tab(&self, tab_id: &str, cx: &mut App) {
-        let Some(tab) = (match tab_id {
-            "app_log" => Some(BottomPanelTab::AppLog),
-            "repo_log" => Some(BottomPanelTab::RepoLog),
-            "reflog" => Some(BottomPanelTab::Reflog),
-            "terminal" => Some(BottomPanelTab::Terminal),
-            _ => None,
-        }) else {
-            return;
-        };
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx
-                .active_window()
-                .or_else(|| cx.windows().into_iter().next())
-            {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.set_log_panel_open(true, window, cx);
-                        app.set_bottom_panel_tab(tab, window, cx);
-                    });
-                });
-            }
-        });
-    }
-
-    fn toggle_terminal(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx
-                .active_window()
-                .or_else(|| cx.windows().into_iter().next())
-            {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        if app.is_active_log_panel_open()
-                            && app.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
-                        {
-                            app.set_log_panel_open(false, window, cx);
-                        } else {
-                            app.set_log_panel_open(true, window, cx);
-                            app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                        }
-                    });
-                });
-            }
-        });
-    }
-
-    fn new_terminal_session(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx
-                .active_window()
-                .or_else(|| cx.windows().into_iter().next())
-            {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.set_log_panel_open(true, window, cx);
-                        app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                        app.add_terminal_session(window, cx);
-                    });
-                });
-            }
-        });
-    }
-
     fn execute_command(&self, command_id: &str, cx: &mut App) {
         let app = self.app.clone();
         let command_id = command_id.to_owned();
@@ -335,6 +248,126 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         let app = self.app.clone();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.set_plugin_enabled(plugin_id, enabled, cx));
+        });
+    }
+}
+
+impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
+    fn open_activity(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx.active_window() {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.open_activity(None, window, cx));
+                });
+            } else {
+                let _ = app.update(cx, |app, cx| {
+                    app.tab_state.hub_section = HubSection::Activity;
+                    app.open_tool_tab(AppTabId::Hub, cx);
+                });
+            }
+        });
+    }
+
+    fn open_terminal(&self, cx: &mut App) {
+        self.open_bottom_panel_tab(githunk_shell_services::TERMINAL_PLUGIN_ID, cx);
+    }
+
+    fn open_bottom_panel_tab(&self, tab_id: &str, cx: &mut App) {
+        let tab = match tab_id.trim() {
+            "" => return,
+            "app_log" => BottomPanelTab::AppLog,
+            "repo_log" => BottomPanelTab::RepoLog,
+            "reflog" => BottomPanelTab::Reflog,
+            other => BottomPanelTab::Plugin(other.to_owned().into()),
+        };
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.set_log_panel_open(true, window, cx);
+                        app.set_bottom_panel_tab(tab, window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn toggle_terminal(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.is_active_log_panel_open()
+                            && is_terminal_bottom_tab(&app.bottom_panel.bottom_panel_tab)
+                        {
+                            app.set_log_panel_open(false, window, cx);
+                        } else {
+                            app.set_log_panel_open(true, window, cx);
+                            app.set_bottom_panel_tab(terminal_bottom_tab(), window, cx);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    fn new_terminal_session(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.set_log_panel_open(true, window, cx);
+                        app.set_bottom_panel_tab(terminal_bottom_tab(), window, cx);
+                        app.add_terminal_session(window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn close_terminal(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.close_active_terminal_or_panel(window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn toggle_log_panel(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        let next = !app.is_active_log_panel_open();
+                        app.set_log_panel_open(next, window, cx);
+                    });
+                });
+            }
         });
     }
 }

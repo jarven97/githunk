@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
-use githunk_plugin_api::{
-    ActivityDaySummary, ActivityLargeCommitRef, ActivityMemberOutput, ActivityMemberRepoOutput,
-    ActivityOutputReport, ActivityReportDate, ActivitySummarySnapshot,
+use githunk_plugin_api::{ActivityDaySummary, ActivitySummarySnapshot};
+use githunk_shell_services::{
+    ActivityLargeCommitRef, ActivityMemberOutput, ActivityMemberRepoOutput, ActivityOutputReport,
+    ActivityReportDate,
 };
 
 use super::*;

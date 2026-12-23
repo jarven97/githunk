@@ -12,8 +12,10 @@ use std::rc::Rc;
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
     KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginShortcutSpec, TERMINAL_PLUGIN_ID, TerminalRuntimeService,
-    TerminalRuntimeServiceKey, WorkbenchPlugin,
+    PluginReadContext, PluginShortcutSpec, WorkbenchPlugin,
+};
+use githunk_shell_services::{
+    TERMINAL_PLUGIN_ID, TerminalRuntimeService, TerminalRuntimeServiceKey,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Window};
@@ -31,34 +33,65 @@ impl CommandMarker for TerminalNewSessionCommand {
     const ID: &'static str = "terminal.new_session";
 }
 
+pub struct TerminalCloseCommand;
+impl CommandMarker for TerminalCloseCommand {
+    const ID: &'static str = "terminal.close";
+}
+
 struct TerminalCommandProvider;
 
 impl CommandProvider for TerminalCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        let cat_terminal = rust_i18n::t!("command_palette.category.terminal").into_owned();
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
         vec![
             CommandSpec::for_marker::<TerminalToggleCommand>(
-                "Terminal",
-                "Toggle Integrated Terminal",
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.open_terminal").into_owned(),
                 IconName::SquareTerminal,
             )
             .with_default_keybinding(toggle_kb)
+            .with_mru_key("terminal.open")
             .with_keywords(vec![
+                "open".into(),
+                "show".into(),
+                "toggle".into(),
                 "terminal".into(),
                 "shell".into(),
                 "pty".into(),
+                "打开".into(),
                 "终端".into(),
             ]),
             CommandSpec::for_marker::<TerminalNewSessionCommand>(
-                "Terminal",
-                "New Terminal Session",
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.new_terminal").into_owned(),
                 IconName::Plus,
             )
+            .with_mru_key("terminal.new")
             .with_keywords(vec![
-                "terminal".into(),
+                "open".into(),
                 "new".into(),
+                "create".into(),
+                "terminal".into(),
+                "shell".into(),
                 "session".into(),
+                "新建".into(),
+                "终端".into(),
                 "新建终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalCloseCommand>(
+                cat_terminal,
+                rust_i18n::t!("command_palette.action.close_terminal").into_owned(),
+                IconName::Close,
+            )
+            .with_mru_key("terminal.close")
+            .with_keywords(vec![
+                "close".into(),
+                "kill".into(),
+                "terminal".into(),
+                "shell".into(),
+                "关闭".into(),
+                "终端".into(),
             ]),
         ]
     }
@@ -70,13 +103,27 @@ impl CommandProvider for TerminalCommandProvider {
         _window: &mut Window,
         cx: &mut App,
     ) -> bool {
+        let Some(panel_nav) = ctx
+            .services
+            .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+        else {
+            return false;
+        };
         match command_id {
+            "terminal.open" => {
+                panel_nav.0.open_terminal(cx);
+                true
+            }
             TerminalToggleCommand::ID => {
-                ctx.nav.toggle_terminal(cx);
+                panel_nav.0.toggle_terminal(cx);
                 true
             }
             TerminalNewSessionCommand::ID => {
-                ctx.nav.new_terminal_session(cx);
+                panel_nav.0.new_terminal_session(cx);
+                true
+            }
+            TerminalCloseCommand::ID => {
+                panel_nav.0.close_terminal(cx);
                 true
             }
             _ => false,

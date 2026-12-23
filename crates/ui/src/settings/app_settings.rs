@@ -208,8 +208,6 @@ pub struct AppSettings {
     pub silent_start: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub global_hotkey: Option<String>,
-    #[serde(default)]
-    pub activity: ActivitySettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command_palette_mru: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,7 +280,7 @@ pub(super) struct AppSettingsWire {
     #[serde(default)]
     global_hotkey: Option<String>,
     #[serde(default)]
-    activity: ActivitySettings,
+    activity: Option<serde_json::Value>,
     #[serde(default)]
     command_palette_mru: Vec<String>,
     #[serde(default)]
@@ -315,6 +313,13 @@ impl<'de> Deserialize<'de> for AppSettings {
             .branch_grouping_rules
             .map(BranchGroupingRules::from_rules)
             .unwrap_or_default();
+        let mut plugins = wire.plugins;
+        if let Some(legacy_activity) = wire.activity
+            && legacy_activity.is_object()
+            && !plugins.contains_key("activity")
+        {
+            plugins.insert("activity".to_owned(), legacy_activity);
+        }
         Ok(Self {
             version: wire.version,
             theme: wire.theme,
@@ -344,7 +349,6 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .global_hotkey
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),
-            activity: wire.activity.sanitized(),
             command_palette_mru: wire
                 .command_palette_mru
                 .into_iter()
@@ -362,7 +366,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),
             disabled_plugins: wire.disabled_plugins,
-            plugins: wire.plugins,
+            plugins,
         })
     }
 }
@@ -391,7 +395,6 @@ impl Default for AppSettings {
             launch_at_login: false,
             silent_start: false,
             global_hotkey: None,
-            activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
             log_retention_days: None,
             auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
@@ -587,7 +590,7 @@ where
     S: Serializer,
 {
     serializer.serialize_str(match tab {
-        BottomPanelTab::Terminal => "terminal",
+        BottomPanelTab::Plugin(id) => id.as_ref(),
         BottomPanelTab::RepoLog => "repo_log",
         BottomPanelTab::Reflog => "reflog",
         BottomPanelTab::AppLog => "app_log",
@@ -601,11 +604,13 @@ where
     D: Deserializer<'de>,
 {
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(match value.as_str() {
-        Some("terminal") => BottomPanelTab::Terminal,
+    Ok(match value.as_str().map(str::trim) {
         Some("reflog") => BottomPanelTab::Reflog,
         Some("app_log") => BottomPanelTab::AppLog,
         Some("repo_log") => BottomPanelTab::RepoLog,
+        Some(other) if !other.is_empty() => {
+            BottomPanelTab::Plugin(gpui_kit::SharedString::from(other.to_owned()))
+        }
         _ => {
             log::warn!("Unknown bottom panel tab {value}; using repo_log");
             BottomPanelTab::RepoLog

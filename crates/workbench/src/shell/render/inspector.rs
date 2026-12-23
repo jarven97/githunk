@@ -288,39 +288,48 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn to_log_panel_tab(tab: BottomPanelTab) -> githunk_plugin_api::LogPanelTabKind {
+    pub(crate) fn to_log_panel_tab(
+        tab: &BottomPanelTab,
+    ) -> githunk_shell_services::LogPanelTabKind {
         match tab {
-            BottomPanelTab::Terminal => githunk_plugin_api::LogPanelTabKind::Terminal,
-            BottomPanelTab::RepoLog => githunk_plugin_api::LogPanelTabKind::RepoLog,
-            BottomPanelTab::Reflog => githunk_plugin_api::LogPanelTabKind::Reflog,
-            BottomPanelTab::AppLog => githunk_plugin_api::LogPanelTabKind::AppLog,
+            BottomPanelTab::Plugin(id)
+                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
+            {
+                githunk_shell_services::LogPanelTabKind::Terminal
+            }
+            BottomPanelTab::Plugin(_) => githunk_shell_services::LogPanelTabKind::AppLog,
+            BottomPanelTab::RepoLog => githunk_shell_services::LogPanelTabKind::RepoLog,
+            BottomPanelTab::Reflog => githunk_shell_services::LogPanelTabKind::Reflog,
+            BottomPanelTab::AppLog => githunk_shell_services::LogPanelTabKind::AppLog,
         }
     }
 
-    pub(crate) fn from_log_panel_tab(tab: githunk_plugin_api::LogPanelTabKind) -> BottomPanelTab {
+    pub(crate) fn from_log_panel_tab(
+        tab: githunk_shell_services::LogPanelTabKind,
+    ) -> BottomPanelTab {
         match tab {
-            githunk_plugin_api::LogPanelTabKind::Terminal => BottomPanelTab::Terminal,
-            githunk_plugin_api::LogPanelTabKind::RepoLog => BottomPanelTab::RepoLog,
-            githunk_plugin_api::LogPanelTabKind::Reflog => BottomPanelTab::Reflog,
-            githunk_plugin_api::LogPanelTabKind::AppLog => BottomPanelTab::AppLog,
+            githunk_shell_services::LogPanelTabKind::Terminal => terminal_bottom_tab(),
+            githunk_shell_services::LogPanelTabKind::RepoLog => BottomPanelTab::RepoLog,
+            githunk_shell_services::LogPanelTabKind::Reflog => BottomPanelTab::Reflog,
+            githunk_shell_services::LogPanelTabKind::AppLog => BottomPanelTab::AppLog,
         }
     }
 
     pub(crate) fn to_log_panel_drag_side(
         side: DragInsertSide,
-    ) -> githunk_plugin_api::LogPanelDragSide {
+    ) -> githunk_shell_services::LogPanelDragSide {
         match side {
-            DragInsertSide::Before => githunk_plugin_api::LogPanelDragSide::Before,
-            DragInsertSide::After => githunk_plugin_api::LogPanelDragSide::After,
+            DragInsertSide::Before => githunk_shell_services::LogPanelDragSide::Before,
+            DragInsertSide::After => githunk_shell_services::LogPanelDragSide::After,
         }
     }
 
     pub(crate) fn from_log_panel_drag_side(
-        side: githunk_plugin_api::LogPanelDragSide,
+        side: githunk_shell_services::LogPanelDragSide,
     ) -> DragInsertSide {
         match side {
-            githunk_plugin_api::LogPanelDragSide::Before => DragInsertSide::Before,
-            githunk_plugin_api::LogPanelDragSide::After => DragInsertSide::After,
+            githunk_shell_services::LogPanelDragSide::Before => DragInsertSide::Before,
+            githunk_shell_services::LogPanelDragSide::After => DragInsertSide::After,
         }
     }
 
@@ -454,10 +463,10 @@ impl AppShell {
                 move |_, cx| {
                     app.update(cx, |app, cx| {
                         app.bottom_panel.log_panel_expanded_entry = None;
-                        if let Some(svc) = app
-                            .plugins
-                            .services()
-                            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                        if let Some(svc) =
+                            app.plugins
+                                .services()
+                                .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
                         {
                             svc.clear_repo_log_cache();
                         }
@@ -497,10 +506,10 @@ impl AppShell {
                 move |cx| {
                     githunk_logger::app_log::clear();
                     app.update(cx, |app, cx| {
-                        if let Some(svc) = app
-                            .plugins
-                            .services()
-                            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+                        if let Some(svc) =
+                            app.plugins
+                                .services()
+                                .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
                         {
                             svc.clear_app_log_cache();
                         }
@@ -525,7 +534,7 @@ impl AppShell {
             ) {
             BottomPanelTab::AppLog
         } else {
-            self.bottom_panel.bottom_panel_tab
+            self.bottom_panel.bottom_panel_tab.clone()
         };
         let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
             self.active_tab_log_directories(cx)
@@ -539,14 +548,14 @@ impl AppShell {
         let Some(service) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         else {
             return div().size_full().into_any_element();
         };
         let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
         service.render_list_body(
             ui::LogPanelProps {
-                active_tab: Self::to_log_panel_tab(active_tab),
+                active_tab: Self::to_log_panel_tab(&active_tab),
                 minimized: false,
                 has_repo: repo_tab.is_some(),
                 terminal: None,
@@ -584,19 +593,19 @@ impl AppShell {
             ) {
             BottomPanelTab::AppLog
         } else {
-            self.bottom_panel.bottom_panel_tab
+            self.bottom_panel.bottom_panel_tab.clone()
         };
         let minimized = self.is_active_log_panel_minimized();
         if !minimized {
-            match active_tab {
+            match &active_tab {
                 BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
                 BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
                 BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
-                BottomPanelTab::Terminal => {}
+                BottomPanelTab::Plugin(_) => {}
             }
         }
         let (terminal_tabs, active_terminal_index, terminal) =
-            if !minimized && active_tab == BottomPanelTab::Terminal {
+            if !minimized && is_terminal_bottom_tab(&active_tab) {
                 self.active_terminal_tabs(cx)
             } else {
                 (Vec::new(), 0, None)
@@ -606,7 +615,7 @@ impl AppShell {
         } else {
             Vec::new()
         };
-        let cached_list_body = if !minimized && active_tab != BottomPanelTab::Terminal {
+        let cached_list_body = if !minimized && !is_terminal_bottom_tab(&active_tab) {
             self.bottom_panel
                 .log_body_view
                 .clone()
@@ -622,14 +631,14 @@ impl AppShell {
         let Some(service) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::LogPanelRuntimeServiceKey>()
+            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
         else {
             return div().size_full().into_any_element();
         };
         let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
         service.render_panel(
             ui::LogPanelProps {
-                active_tab: Self::to_log_panel_tab(active_tab),
+                active_tab: Self::to_log_panel_tab(&active_tab),
                 minimized,
                 has_repo: repo_tab.is_some(),
                 terminal: terminal.map(|view| div().size_full().child(view).into_any_element()),

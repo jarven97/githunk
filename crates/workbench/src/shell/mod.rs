@@ -57,10 +57,7 @@ use githunk_core::{
 
 use githunk_core::workspace::{WorkspaceColor, WorkspaceStore};
 use githunk_core::{layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors};
-use githunk_ui::settings::{
-    ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
-    AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
-};
+use githunk_ui::settings::{AppSettings, LanguagePreference, TabBarDisplayMode, ThemePreference};
 use githunk_ui::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
@@ -542,11 +539,8 @@ pub struct SettingsFormState {
     pub settings_view_state: Option<Entity<gpui_kit::component::setting::SettingsState>>,
     pub branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
     pub branch_grouping_rule_subscriptions: Vec<(String, Subscription)>,
-    pub author_alias_group_inputs: Vec<AuthorAliasGroupInput>,
-    pub author_alias_group_subscriptions: Vec<(String, Subscription)>,
     pub settings: AppSettings,
     pub settings_path: Option<PathBuf>,
-    pub activity_cache_summary: githunk_core::DiskCacheSummary,
     pub log_storage_summary: githunk_logger::LogStorageSummary,
     pub storage_summary_generation: u64,
     pub storage_summary_loaded: bool,
@@ -576,11 +570,8 @@ impl SettingsFormState {
             settings_view_state: None,
             branch_grouping_rule_inputs: Vec::new(),
             branch_grouping_rule_subscriptions: Vec::new(),
-            author_alias_group_inputs: Vec::new(),
-            author_alias_group_subscriptions: Vec::new(),
             settings,
             settings_path,
-            activity_cache_summary: githunk_core::DiskCacheSummary::default(),
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,
             storage_summary_loaded: false,

@@ -8,8 +8,8 @@ pub use popover::render_review_gutter_popover;
 
 use std::collections::HashMap;
 
+use crate::{ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData};
 use githunk_plugin_api::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
-use githunk_plugin_review_api::{ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData};
 use gpui_kit::Hsla;
 use gpui_kit::component::ThemeColor;
 

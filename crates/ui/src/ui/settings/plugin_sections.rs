@@ -272,9 +272,12 @@ fn build_plugin_group(
                     SettingFieldKind::Select { default, options } => {
                         let selected = current_val
                             .as_ref()
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(default.as_str())
-                            .to_owned();
+                            .and_then(|v| {
+                                v.as_str()
+                                    .map(str::to_owned)
+                                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+                            })
+                            .unwrap_or_else(|| default.clone());
                         let mut row = h_flex().gap_1().flex_wrap();
                         for opt in options {
                             let is_active = opt.value == selected;

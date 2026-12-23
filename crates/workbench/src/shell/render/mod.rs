@@ -299,7 +299,8 @@ impl Render for AppShell {
         let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
-                Some(AppTabId::Activity) => self.render_activity_page(window, cx),
+                Some(ACTIVITY_PLUGIN_TAB) => self.render_activity_page(window, cx),
+                Some(AppTabId::Plugin(_)) => div().size_full().into_any_element(),
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };

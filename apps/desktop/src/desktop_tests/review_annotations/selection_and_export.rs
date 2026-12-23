@@ -465,7 +465,9 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
                         cx,
                     );
                     let view = app.plugins.settings_store().read_view(REVIEW_PLUGIN_ID);
-                    let opts = markdown_export_options_from_settings(&view, "en");
+                    let opts = githunk_plugin_review_ui::markdown_export_options_from_settings(
+                        &view, "en",
+                    );
                     assert_eq!(
                         opts.preset,
                         githunk_plugin_review_api::MarkdownTemplatePreset::Custom

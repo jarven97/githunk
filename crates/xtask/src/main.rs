@@ -1,3 +1,4 @@
+mod dep_audit;
 mod plugin_matrix;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ fn print_usage() {
   cargo web-bundle [options]  Package GitHunk-<version>-web.tar.gz into dist/
   cargo ssh-dev [options]     Build githunk-server, start daemon, and launch Desktop for SSH testing
   cargo xtask plugin-matrix   Verify Desktop & Web compile with 0 plugins and each plugin isolated
+  cargo xtask dep-audit       Verify workspace crate dependency boundaries against architecture rules
 
 Plugin options (cargo desktop & cargo desktop-bundle):
   --plugins <list>           Comma-separated plugins: remote,github,gitlab, all, or none (default: all)
@@ -768,6 +770,7 @@ fn main() -> ExitCode {
         "web-bundle" => run_web_bundle(&root, rest),
         "ssh-dev" => run_ssh_dev(&root, rest),
         "plugin-matrix" => plugin_matrix::run_plugin_matrix(&root, rest),
+        "dep-audit" => dep_audit::run_dep_audit(&root, rest),
         "-h" | "--help" => {
             print_usage();
             Ok(())

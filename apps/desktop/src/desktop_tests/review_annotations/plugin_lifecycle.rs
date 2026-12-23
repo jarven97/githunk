@@ -1,10 +1,12 @@
-#[cfg(feature = "plugin-activity")]
-use githunk_plugin_api::{ActivityDimension, ActivityLaunchTarget, ActivityRuntimeServiceKey};
 use githunk_plugin_review_api::{
-    REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand,
-    ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
-    ReviewToggleAnnotationsCommand,
+    REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID,
 };
+use githunk_plugin_review_ui::{
+    ReviewAddCommentCommand, ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand,
+    ReviewStartBranchIncrementalCommand, ReviewToggleAnnotationsCommand,
+};
+#[cfg(feature = "plugin-activity")]
+use githunk_shell_services::{ActivityDimension, ActivityLaunchTarget, ActivityRuntimeServiceKey};
 use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
 
 use super::*;
@@ -374,16 +376,16 @@ fn settings_hides_plugins_page_and_manages_feature_toggles_per_page() {
                 assert!(page_count > 0, "expected injected feature settings pages");
                 assert_eq!(
                     app.settings_section_page_index(githunk_ui::SettingsSection::Shortcuts),
-                    3 + page_count,
-                    "shortcuts page should immediately follow General(0), Repository(1), Activity(2), and feature pages"
+                    2 + page_count,
+                    "shortcuts page should immediately follow General(0), Repository(1), and feature pages"
                 );
                 let review_ix = app
                     .plugin_settings_page_index("review")
                     .expect("review settings page should be registered");
                 assert!(
-                    review_ix >= 3 && review_ix < 3 + page_count,
-                    "review settings page index {review_ix} should be in feature page range 3..{}",
-                    3 + page_count
+                    review_ix >= 2 && review_ix < 2 + page_count,
+                    "review settings page index {review_ix} should be in feature page range 2..{}",
+                    2 + page_count
                 );
                 app.open_plugin_settings_page("review", cx);
             });

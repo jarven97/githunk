@@ -97,3 +97,26 @@ activity.progress.line_stats: "Scanning line stats %{done}/%{total}…"
 activity.commits_count: "%{count} commits"
 activity.streak_days: "%{days} d"
 activity.repos_count: "%{count} repos"
+common.remove: Remove
+settings.activity.title: Activity
+settings.activity.defaults_title: Defaults
+settings.activity.defaults_description: Default branch scope, calendar boundaries, and thresholds.
+settings.activity.large_commit_threshold: Large commit threshold
+settings.activity.threshold_lines: "> %{count} lines"
+settings.activity.aliases_title: Author Aliases
+settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
+settings.activity.aliases_empty: No alias groups configured.
+settings.activity.alias_add: Add alias group
+settings.activity.alias_name_label: Display name
+settings.activity.alias_name_placeholder: e.g. Jarven
+settings.activity.alias_emails_label: Email addresses (comma or semicolon separated)
+settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
+settings.activity.alias_conflict: "Duplicate email %{email} is already claimed by %{group}"
+settings.activity.cache_title: Stats Cache
+settings.activity.cache_summary: "%{repos} repos · %{commits} commits · %{size}"
+settings.activity.cache_clear: Clear Cache
+command_palette.category.view: View
+command_palette.category.settings: Settings
+command_palette.action.open_activity: Activity & Review Stats
+command_palette.action.refresh_activity: Refresh Activity Statistics
+command_palette.action.open_settings_activity: Open Activity Settings

@@ -39,15 +39,19 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 | --- | --- | --- |
 | `crates/util` | `githunk-util` | 零 `githunk-*`/GPUI/`serde` 依赖的纯通用工具库：搜索（`CompiledSearchQuery`/`CompiledLineQuery`/VS Code 词边界模糊匹配）、URL 编解码与安全校验、Hex 工具、零分配自然排序、UTF-8 文本/行替换/词法路径/格式化、Markdown 围栏与转义（仅依赖 `regex`、零 feature flag，WASM 兼容） |
 | `crates/core` | `githunk-core` | 与 `git_core`/UI 解耦的共享领域模型、Diff 引擎（`gix-imara-diff`）、提交图布局与纯算法（WASM 兼容） |
-| `crates/diff` | `gpui-diff` | 仅依赖 `githunk-util`、零 feature flag 的通用 GPUI Kit 可变高虚拟化 Diff 组件（含 Toolbar、Overview、搜索、Viewport、Markdown Diff、Image Diff、三模式冲突编辑器）与无头文档/投影/选区引擎（WASM 兼容） |
+| `crates/diff` | `githunk-diff` | 仅依赖 `githunk-util`、零 feature flag 的通用 GPUI Kit 可变高虚拟化 Diff 组件（含 Toolbar、Overview、搜索、Viewport、Markdown Diff、Image Diff、三模式冲突编辑器）与无头文档/投影/选区引擎（WASM 兼容） |
 | `crates/command_palette` | `githunk-command-palette` | 仅依赖 `gpui-kit`、`githunk-util`、`rust-i18n` 的通用命令与文件搜索面板组件（泛型 Action、`PaletteLazySource`、MRU、内嵌/弹窗双模式，WASM 兼容） |
-| `crates/commit_graph` | `gpui-commit-graph` | 基于 `gpui-kit`、`githunk-core`、`githunk-util` 的可复用虚拟化提交历史图谱组件（独立于 `githunk-ui` / `githunk-plugin-api` / `githunk-backend`，含列拖拽、作者筛选、引用折叠栈、延迟悬停提示与搜索高亮，WASM 兼容） |
-| `crates/backend` | `githunk-backend` | `BackendRouter`、`AppServices`、异步/同步仓库与活动抽象、`ReviewLedgerStore` 及纯内存 `DemoRepoBackend` |
+| `crates/commit_graph` | `githunk-commit-graph` | 基于 `gpui-kit`、`githunk-core`、`githunk-util` 的可复用虚拟化提交历史图谱组件（独立于 `githunk-ui` / `githunk-plugin-api` / `githunk-backend`，含列拖拽、作者筛选、引用折叠栈、延迟悬停提示与搜索高亮，WASM 兼容） |
+| `crates/comment_ui` | `githunk-comment-ui` | 跨插件共享的审阅/PR 评论卡片与讨论线程 UI 组件（WASM 兼容） |
+| `crates/backend` | `githunk-backend` | 纯后端契约层：`BackendRouter`、`AppServices`、`snapshot_builder`、异步/同步仓库与活动抽象及轻量 `Noop`/`Memory` 占位（零具体后端实现、零 `githunk-platform` 依赖，WASM 兼容） |
+| `crates/local_backend` | `githunk-local-backend` | 本地仓库后端适配层：将 `githunk-git-core` 适配为 `githunk-backend`（`LocalRepoBackend`、`LocalAsyncGitService`、`LocalAsyncActivityBackend` 与 `LocalFileAsyncPersistenceStore`，非 WASM） |
+| `crates/demo_backend` | `githunk-demo-backend` | 纯内存演示仓库后端（`DemoRepoBackend`、`DemoAsyncGitService`、`fixtures`），仅由 `apps/web` 与测试 `[dev-dependencies]` 引入（WASM 兼容） |
 | `crates/platform` | `githunk-platform` | 宿主与存储抽象（`AppHost`、`HostCapabilities`、`NoopAppHost` 及本地/内存 store） |
 | `crates/ui` | `githunk-ui` | 跨平台（含 WASM）共享 UI 组件、主题、状态、设置、快捷键与国际化（`locales`） |
 | `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享完整工作台 `AppShell`、工作区/标签编排、命令面板、实时刷新与共享集成测试 |
 | `crates/plugin_core` | `githunk-plugin-core` | 零外部依赖无头插件服务契约（`ServiceKey`、`ServiceRegistry`，支持 `provide_protected` 与跨插件归属保护） |
-| `crates/plugin_api` | `githunk-plugin-api` | UI 插件宿主契约（`PluginHost`、`PluginHandle`、命令/CLI/视图/设置/事件/图标注册表） |
+| `crates/plugin_api` | `githunk-plugin-api` | 唯一统一 UI 插件入口（`WorkbenchPlugin`、`PluginHost`、`PluginHandle`、命令/CLI/视图/设置/事件/图标/Diff 扩展注册表，零内置面板宿主契约） |
+| `crates/shell_services` | `githunk-shell-services` | `workbench` 与内置面板模块之间的宿主运行时契约（`activity_host`、`activity_report`、`terminal`、`log_panel`、`inspector`、`panel_navigator`，WASM 兼容） |
 | `plugins/remote/proto` | `githunk-plugin-remote-proto` | 二进制帧协议、`FrameDecoder` 增量解码、`zstd`/`deflate` 压缩、RPC v1 消息、共享类型转换与 `path_safety` 边界校验 |
 | `plugins/remote/api` | `githunk-plugin-remote-api` | 无头远程会话与传输注册契约（仅依赖 `githunk-plugin-core`，零 `gpui-kit` 依赖） |
 | `plugins/remote/client` | `githunk-plugin-remote-client` | `RemoteClient` / `RemoteAsyncGitService` / `RemoteRepoBackend`，支持原生 UDS/SSH、多路复用桌面 WS 与 `wasm32` WebSocket RPC |
@@ -57,27 +61,29 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 | `plugins/forge/gitlab` | `githunk-plugin-forge-gitlab` | GitLab REST v4 Provider（无头，零 `gpui-kit` 依赖） |
 | `plugins/forge/vfs` | `githunk-plugin-forge-vfs` | 免克隆远程 Forge 虚拟仓库后端（无头，零 `gpui-kit` 依赖） |
 | `plugins/forge/ui` | `githunk-plugin-forge-ui` | Forge 插件 UI（PR/MR/Issues 侧栏、多账号、autolink 装饰与克隆对话框） |
-| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli`、事件驱动文件监听与进程级 `resource_limits` |
-| `plugins/review/ledger` | `githunk-plugin-review-ledger` | 持久化审阅账本、异步存储抽象、本地分片存储与 Markdown 导出 |
+| `crates/git_core` | `githunk-git-core` | 纯 Git 引擎（零 `githunk-backend` 依赖）：仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli`、事件驱动文件监听与进程级 `resource_limits` |
+| `plugins/review/ledger` | `githunk-plugin-review-ledger` | 持久化审阅账本、异步存储抽象（基于 `githunk-executor`，零 `githunk-backend` 依赖）、本地分片存储与 Markdown 导出 |
 | `plugins/review/remote` | `githunk-plugin-review-remote` | Review 远程 RPC 适配层（`RpcAsyncReviewStore` / `RemoteAsyncReviewStore` / `WebSocketAsyncReviewStore` 与服务端 `LocalServerReviewRpcHandler`，解耦 `githunk-plugin-remote-client` 与 `githunk-server` 对账本的直接依赖） |
-| `plugins/review/api` | `githunk-plugin-review-api` | Review 插件契约层（`ReviewStoreServiceKey`、命令 Marker 与账本类型再导出） |
+| `plugins/review/api` | `githunk-plugin-review-api` | 无头 Review 插件契约层（`ReviewStoreServiceKey`、月报纯数据/导出模型与账本类型再导出，零 `gpui-kit` 依赖） |
 | `plugins/review/ui` | `githunk-plugin-review-ui` | 内置 Code Review 插件（注入 `AsyncReviewStore`、注册命令与设置段） |
 | `plugins/log_panel` | `githunk-plugin-log-panel` | 内置底部控制台与日志面板插件（Repo Log、App Log、Reflog 与终端标签宿主桥接，WASM 兼容） |
 | `crates/file_tree` | `githunk-file-tree` | 仅依赖 `githunk-util`、零 feature flag 的纯 UI 文件树与列表组件（Tree↔List 切换、自然排序、搜索与语言图标，WASM 兼容） |
-| `crates/activity` | `githunk-activity` | 跨仓库提交扫描、二进制缓存、热力图、统计图表、月度报告与 Activity 视图 |
+| `crates/activity` | `githunk-activity` | 跨仓库提交扫描、二进制缓存、热力图、统计图表、月度报告、Activity 设置页与 Activity 视图 |
 | `plugins/pet` | `githunk-pet` | 桌面宠物模型、状态机、骨骼/物理动画、成长系统、独立浮窗与状态栏视图 |
-| `crates/terminal` | `githunk-terminal` | 内嵌 PTY 终端视图与会话管理（基于 `alacritty_terminal`） |
-| `crates/executor` | `githunk-executor` | 后台任务池、取消令牌 (`CancellationToken`)、`LatestTaskSlot` 与写操作互斥门控 |
+| `crates/terminal` | `githunk-terminal` | 跨平台（含 WASM）内嵌终端视图与会话管理 |
+| `crates/terminal_pty` | `githunk-terminal-pty` | 无头桌面原生 OS PTY 引擎（基于 `alacritty_terminal`，零 `gpui-kit`/`githunk-terminal`/`githunk-backend` 依赖，非 WASM；GPUI 适配层归属 `apps/desktop/src/terminal_pty_host.rs`） |
+| `crates/executor` | `githunk-executor` | 后台任务池、取消令牌 (`CancellationToken`)、`LatestTaskSlot`、写操作互斥门控及无领域异步原语（`BoxFuture`、`AsyncDeliveryRunner`） |
 | `crates/external_apps` | `githunk-external-apps` | 检测与调用外部编辑器、终端和系统文件管理器 |
-| `crates/updater` | `githunk-updater` | 版本检查、下载校验与更新安装编排 |
+| `crates/updater` | `githunk-updater` | 无头版本检查、下载校验与更新安装原语（零 `gpui-kit` 依赖，GPUI 窗口状态归属 `apps/desktop/src/updater_host.rs`） |
 | `crates/logger` | `githunk-logger` | 共享应用日志 (`app_log`) 与仓库操作日志 (`oplog`) |
-| `crates/xtask` | `githunk-xtask` | 零外部依赖任务编排工具，驱动 `cargo web` / `cargo web-build` / `cargo web-bundle` 别名 |
+| `crates/xtask` | `githunk-xtask` | 零外部依赖任务编排工具，驱动 `cargo web` / `cargo web-build` / `cargo web-bundle` / `plugin-matrix` / `dep-audit` |
 
 保持清晰的依赖边界：
 
-- **GPUI 解耦边界**：`githunk-util`、`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-core`、`githunk-backend`、`githunk-platform`、`githunk-plugin-core`、`githunk-plugin-forge-api`、`githunk-plugin-forge-github`、`githunk-plugin-forge-gitlab`、`githunk-plugin-forge-vfs`、`githunk-plugin-remote-api`、`githunk-plugin-remote-proto`、`githunk-plugin-remote-client`、`githunk-plugin-review-ledger`、`githunk-plugin-review-remote`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
-- **GPUI 封装边界**：应用及 UI/更新 crate（`githunk`、`githunk-web`、`gpui-diff`、`githunk-command-palette`、`gpui-commit-graph`、`githunk-ui`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`、`githunk-plugin-log-panel`、`githunk-updater`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
-- **WASM32 兼容边界**：`githunk-util`、`githunk-core`、`gpui-diff`、`githunk-command-palette`、`gpui-commit-graph`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`（含 `deflate` feature）、`githunk-plugin-remote-client`、`githunk-plugin-review-ledger`、`githunk-plugin-review-remote`、`githunk-plugin-log-panel`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
+- **GPUI 解耦边界**：`githunk-util`、`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-updater`、`githunk-terminal-pty`、`githunk-core`、`githunk-backend`、`githunk-local-backend`、`githunk-demo-backend`、`githunk-platform`、`githunk-plugin-core`、`githunk-plugin-forge-api`、`githunk-plugin-forge-github`、`githunk-plugin-forge-gitlab`、`githunk-plugin-forge-vfs`、`githunk-plugin-remote-api`、`githunk-plugin-remote-proto`、`githunk-plugin-remote-client`、`githunk-plugin-review-api`、`githunk-plugin-review-ledger`、`githunk-plugin-review-remote`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
+- **GPUI 封装边界**：应用及 UI crate（`githunk`、`githunk-web`、`githunk-diff`、`githunk-command-palette`、`githunk-commit-graph`、`githunk-comment-ui`、`githunk-shell-services`、`githunk-ui`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`、`githunk-plugin-log-panel`、`githunk-plugin-review-ui`、`githunk-plugin-remote-ui`、`githunk-plugin-forge-ui`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
+- **WASM32 兼容边界**：`githunk-util`、`githunk-core`、`githunk-diff`、`githunk-command-palette`、`githunk-commit-graph`、`githunk-comment-ui`、`githunk-backend`、`githunk-demo-backend`、`githunk-platform`、`githunk-plugin-api`、`githunk-shell-services`、`githunk-plugin-remote-proto`（含 `deflate` feature）、`githunk-plugin-remote-client`、`githunk-plugin-review-api`、`githunk-plugin-review-ledger`、`githunk-plugin-review-remote`、`githunk-plugin-log-panel`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-terminal`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
+- **架构依赖审计边界**：由 `cargo run --locked -p githunk-xtask -- dep-audit` 强制守护 15 条依赖边界规则（`apps/desktop` 零 `githunk-diff`/`alacritty_terminal` 直接依赖、`githunk-git-core`/`githunk-plugin-review-ledger` 零 `githunk-backend` 依赖、`githunk-backend` 零 `githunk-platform`/具体后端依赖、`githunk-plugin-api` 与非宿主插件隔离 `githunk-shell-services`、`githunk-demo-backend` 仅限 `githunk-web` 与测试、`githunk-web` 零原生 crate 传递依赖、禁止非法跨插件家族依赖、`githunk-plugin-review-api`/`githunk-updater`/`githunk-terminal-pty` 无头零 `gpui-kit` 依赖、`githunk-ui` 零 `githunk-git-core` 依赖、`githunk-workbench` 零 `tree-sitter` 直接依赖及零内置插件依赖（含 `dev-dependencies`））。
 - **Workspace 依赖管理**：共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
 ## 常用命令
@@ -110,7 +116,9 @@ cargo build --locked --workspace
 cargo fmt --all
 cargo fmt --all -- --check
 
-# 与 CI 一致的测试和 lint
+# 与 CI 一致的测试、架构边界审计和 lint
+cargo run --locked -p githunk-xtask -- dep-audit
+cargo run --locked -p githunk-xtask -- plugin-matrix --offline
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -174,7 +182,7 @@ scripts/bundle.sh web
 - **Web 鉴权与防滥用**：`POST /api/auth` 校验令牌并具备滑动窗口限流（60 秒内 10 次失败返回 `429`），成功后签发 `HttpOnly; SameSite=Strict` 会话 Cookie（HTTPS 下附加 `Secure`）；`POST /api/logout` 清除会话。
 - **WebSocket、响应头与帧限制**：`/ws` 握手强制校验 `Origin` 与 `Host` 防止 CSWSH（非法 Origin 返回 `403`）；静态资源与 API 响应默认携带 `COOP: same-origin`、`COEP: require-corp` 与 `Cache-Control: no-store`。每条连接维护独立 `SessionAuth`（常量时间比对），未认证阶段强制 `MAX_UNAUTH_FRAME_SIZE = 64 KiB`；通信采用增量零拷贝 `FrameDecoder`（`MAX_FRAME_SIZE = 64 MiB`，`MAX_IN_FLIGHT = 128`）与单写者 `mpsc` 批量发送，原生端支持 `zstd`、Web 端支持 `deflate`。
 - **路径边界校验**：远端与 Web 端所有仓库及文件相对路径必须通过 `githunk-plugin-remote-proto::path_safety`（`validate_repo_relative_path`、`validate_root_path`、`canonicalize_within_root`）验证，防止路径穿越和越权访问。
-- **Web 演示仓库**：`DemoRepoBackend`（`crates/backend`）为纯内存实现，不读写服务端文件系统或发起远端 RPC。Web 端支持在登录弹窗或工作台内无需 URL 参数直接创建并重置演示仓库，完整支持 Stage / Unstage / Commit 交互。
+- **Web 演示仓库**：`DemoRepoBackend`（`crates/demo_backend`）为纯内存实现，不读写服务端文件系统或发起远端 RPC。Web 端支持在登录弹窗或工作台内无需 URL 参数直接创建并重置演示仓库，完整支持 Stage / Unstage / Commit 交互。
 
 ### 性能与空闲资源约束
 

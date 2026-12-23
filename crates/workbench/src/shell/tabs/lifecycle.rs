@@ -261,7 +261,7 @@ impl AppShell {
             && self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                 .is_some_and(|svc| svc.evict_if_idle(now, ACTIVITY_VIEW_IDLE_TTL))
         {
             parked += 1;
@@ -299,11 +299,11 @@ impl AppShell {
         }
         let was_active = self.tab_state.active_tab == Some(index);
         let closed = self.tab_state.tabs.remove(index);
-        if closed.id == AppTabId::Activity {
+        if closed.id == ACTIVITY_PLUGIN_TAB {
             if let Some(svc) = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
             {
                 svc.clear_view();
             }
@@ -370,7 +370,7 @@ impl AppShell {
             if let Some(svc) = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             {
                 svc.retain_open_tabs(&open_tab_ids);
             }

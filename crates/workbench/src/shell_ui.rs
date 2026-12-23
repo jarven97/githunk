@@ -58,7 +58,7 @@ pub use file_tree::{
     selected_tree_item_id, set_global_file_icon_registry,
 };
 pub use githunk_diff::detect_language;
-pub use githunk_plugin_api::{
+pub use githunk_shell_services::{
     LogPanelAppLogFilter as AppLogFilter, LogPanelHostCallbacks as LogPanelCallbacks,
     LogPanelReflogAction as ReflogRecoveryAction, LogPanelRenderInput as LogPanelProps,
     LogPanelTerminalTab as TerminalTabItem,
@@ -71,7 +71,6 @@ pub use pane_stack::{AccordionPane, AccordionPaneStackState, render_accordion_pa
 pub use rebase_dialog::open_interactive_rebase_dialog;
 pub use repo_dialogs::{open_clone_repository_dialog_with_url, open_init_repository_dialog};
 pub use settings::{
-    ActivityCacheSettingsProps, AuthorAliasGroupRowProps, AuthorAliasesCallbacks,
     BranchGroupingCallbacks, BranchGroupingRuleRowProps, CliInstallStatusView,
     CliSettingsCallbacks, CliSettingsProps, LogSettingsCallbacks, LogSettingsProps,
     PluginManagerItemProps, PluginManagerStatus, PluginSettingsPageHeaderRenderer,

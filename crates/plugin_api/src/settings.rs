@@ -100,7 +100,6 @@ pub enum SettingsPlacement {
     #[default]
     General,
     Repository,
-    Activity,
     Shortcuts,
     /// Contributes a dedicated native top-level sidebar page (without exposing
     /// an internal "Plugins" bucket). Multiple sections sharing the same `id`

@@ -2,8 +2,11 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod controller;
 mod diff_overlay;
+mod diff_overlay_types;
 mod inspector;
+mod inspector_types;
 mod monthly_report;
+mod runtime_api;
 mod template_editor;
 
 pub use controller::{
@@ -15,8 +18,13 @@ pub use controller::{
     submodule_relative_path,
 };
 pub use diff_overlay::{diff_popover_header_label, render_review_gutter_popover};
+pub use diff_overlay_types::*;
 pub use inspector::render_review_bar_pane_parts;
+pub use inspector_types::*;
 pub use monthly_report::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+pub use monthly_report::merge::merge_reviews_into_monthly_report;
+pub use monthly_report::types::*;
+pub use runtime_api::*;
 pub use template_editor::{
     ReviewTemplateEditorView, TemplateEditorTab, TemplatePreviewMode, open_review_template_editor,
 };
@@ -25,20 +33,21 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, ActivityReportRendererService,
-    ActivityReportRendererServiceKey, CloseBlocker, CloseGuard, CloseGuardScope, CodeMenuContext,
-    CodeViewExtension, CommandMarker, CommandProvider, CommandSpec, DiffAnchor, DiffOverlayLayer,
-    InspectorRuntimeService, InspectorRuntimeServiceKey, KeybindingContext, LocalizedText,
-    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
-    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
-    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
-    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardScope,
+    CodeMenuContext, CodeViewExtension, CommandMarker, CommandProvider, CommandSpec, DiffAnchor,
+    DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError,
+    PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec,
+    SettingFieldKind, SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
+    ShellNavigatorKey, UiItemContribution, UiSlot, ViewContribution, ViewSlot,
+    WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
-    REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewClearBookmarkCommand,
-    ReviewExportMultiRepoCommand, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand,
-    ReviewStartBranchIncrementalCommand, ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
+    REVIEW_REPORT_VIEW_ID, ReviewStoreServiceKey,
+};
+use githunk_shell_services::{
+    ActivityReportRendererService, ActivityReportRendererServiceKey, InspectorRuntimeService,
+    InspectorRuntimeServiceKey,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, AppContext as _, Entity, IntoElement as _, Window, div};
@@ -53,7 +62,7 @@ pub use githunk_plugin_review_api::{
     SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID, SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
     SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE, SETTING_EXPORT_CUSTOM_TEMPLATES,
     SETTING_EXPORT_INCLUDE_CODE_EXCERPTS, SETTING_EXPORT_INCLUDE_RESOLVED,
-    SETTING_EXPORT_TEMPLATE_PRESET, markdown_export_options_from_settings,
+    SETTING_EXPORT_TEMPLATE_PRESET,
 };
 
 pub fn set_locale(locale: &str) {
@@ -373,9 +382,9 @@ impl WorkbenchPlugin for ReviewPlugin {
 
         let runtime_service = Rc::new(controller::PluginReviewRuntimeService::new(ctrl.clone()));
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
-        registrar
-            .provide_service::<ReviewRuntimeServiceKey>(Rc::clone(&runtime_service)
-                as Rc<dyn githunk_plugin_review_api::ReviewRuntimeService>);
+        registrar.provide_service::<ReviewRuntimeServiceKey>(
+            Rc::clone(&runtime_service) as Rc<dyn ReviewRuntimeService>
+        );
         registrar.provide_service::<InspectorRuntimeServiceKey>(
             runtime_service as Rc<dyn InspectorRuntimeService>,
         );

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use githunk_plugin_review_ledger::{ReviewComment, ReviewVerdict};
+use githunk_plugin_review_api::{ReviewComment, ReviewVerdict};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
 

@@ -7,17 +7,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use githunk_backend::AsyncActivityBackend;
-use githunk_core::{ActivityPreferences, DiskCacheSummary};
+use githunk_core::DiskCacheSummary;
+use githunk_plugin_api::{ActivitySummarySnapshot, ServiceKey};
 use gpui_kit::{AnyElement, App, Window};
 use web_time::Instant;
 
-use crate::{
-    ActivityReportHostCallbacks, ActivityReportProps, ActivitySummarySnapshot, ServiceKey,
-};
+use crate::{ActivityReportHostCallbacks, ActivityReportProps};
 
 pub const ACTIVITY_PLUGIN_ID: &str = "activity";
-pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
-pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActivityDimension {
@@ -48,8 +45,6 @@ pub type ActivityHostWindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type ActivityHostOpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type ActivityHostRevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
 pub type ActivityHostFilterAuthorFn = Rc<dyn Fn(PathBuf, Vec<String>, &mut Window, &mut App)>;
-pub type ActivityHostCreateAliasFn = Rc<dyn Fn(String, Vec<String>, &mut Window, &mut App)>;
-pub type ActivityHostUpdatePrefsFn = Rc<dyn Fn(ActivityPreferences, &mut Window, &mut App)>;
 pub type ActivityHostExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type ActivityHostPreviewMdFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type ActivityHostNotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -74,9 +69,6 @@ pub struct ActivityHostBridge {
     pub on_open_repo: ActivityHostOpenRepoFn,
     pub on_reveal_commit: ActivityHostRevealCommitFn,
     pub on_filter_author_in_repo: ActivityHostFilterAuthorFn,
-    pub on_open_alias_settings: ActivityHostWindowActionFn,
-    pub on_create_alias_group: ActivityHostCreateAliasFn,
-    pub on_update_preferences: ActivityHostUpdatePrefsFn,
     pub on_export_file: ActivityHostExportFileFn,
     pub on_preview_markdown: ActivityHostPreviewMdFn,
     pub on_notify_toast: ActivityHostNotifyToastFn,
@@ -89,13 +81,8 @@ pub struct ActivityHostBridge {
 /// Service provided by `ActivityPlugin` when active.
 pub trait ActivityRuntimeService: 'static {
     fn is_configured(&self) -> bool;
-    fn configure_host(
-        &self,
-        cache_dir: PathBuf,
-        prefs: ActivityPreferences,
-        bridge: ActivityHostBridge,
-    );
-    fn update_preferences(&self, prefs: ActivityPreferences, cx: &mut App);
+    fn configure_host(&self, cache_dir: PathBuf, bridge: ActivityHostBridge);
+    fn reload_preferences(&self, cx: &mut App);
     fn ensure_view_element(&self, window: &mut Window, cx: &mut App) -> AnyElement;
     fn open_target(&self, target: Option<ActivityLaunchTarget>, window: &mut Window, cx: &mut App);
     fn select_dimension(&self, dimension: ActivityDimension, window: &mut Window, cx: &mut App);
@@ -112,6 +99,7 @@ pub trait ActivityRuntimeService: 'static {
     fn has_mounted_view(&self) -> bool;
     fn has_summary_cache(&self) -> bool;
     fn current_dimension(&self, cx: &App) -> Option<ActivityDimension>;
+    fn dimension_for_navigation_view_id(&self, view_id: &str) -> Option<ActivityDimension>;
     fn on_report_plugin_state_changed(
         &self,
         enabled: bool,
@@ -136,7 +124,6 @@ pub trait ActivityRuntimeService: 'static {
         resolve_open_paths: Box<dyn FnOnce() -> Vec<PathBuf> + Send>,
         recent_paths: Vec<PathBuf>,
         scope_repo: Option<PathBuf>,
-        prefs: ActivityPreferences,
         debounce: Option<Duration>,
         on_done: ActivityHostSummaryFn,
         cx: &mut App,

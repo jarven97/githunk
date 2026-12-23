@@ -10,7 +10,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
-        let is_activity_tab = active == Some(AppTabId::Activity);
+        let is_activity_tab = active == Some(ACTIVITY_PLUGIN_TAB);
         let status_widget_views =
             self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget, cx);
         let status_widgets: Vec<AnyElement> = status_widget_views
@@ -78,12 +78,21 @@ impl AppShell {
                             )
                     })
                     .when(is_activity_tab, |left| {
+                        let stored_collapsed = self
+                            .plugins
+                            .settings_store()
+                            .get(
+                                githunk_shell_services::ACTIVITY_PLUGIN_ID,
+                                "sidebar_collapsed",
+                            )
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         let collapsed = self
                             .plugins
                             .services()
-                            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                             .and_then(|svc| svc.is_sidebar_collapsed(cx))
-                            .unwrap_or(self.settings_form.settings.activity.sidebar_collapsed);
+                            .unwrap_or(stored_collapsed);
                         let label = if collapsed {
                             t!("sidebar.expand").to_string()
                         } else {
@@ -109,12 +118,18 @@ impl AppShell {
                                     .accessibility_label(label)
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         if let Some(svc) = app.ensure_activity_configured(cx) {
-                                            let collapsed = svc.is_sidebar_collapsed(cx).unwrap_or(
-                                                app.settings_form
-                                                    .settings
-                                                    .activity
-                                                    .sidebar_collapsed,
-                                            );
+                                            let stored_collapsed = app
+                                                .plugins
+                                                .settings_store()
+                                                .get(
+                                                    githunk_shell_services::ACTIVITY_PLUGIN_ID,
+                                                    "sidebar_collapsed",
+                                                )
+                                                .and_then(|v| v.as_bool())
+                                                .unwrap_or(false);
+                                            let collapsed = svc
+                                                .is_sidebar_collapsed(cx)
+                                                .unwrap_or(stored_collapsed);
                                             svc.set_sidebar_collapsed(!collapsed, window, cx);
                                         }
                                         cx.notify();

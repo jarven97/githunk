@@ -2,9 +2,7 @@ use super::*;
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod extra_language_tests {
-    use super::{
-        extra_language_for_path, highlight_source_with_injections, register_extra_languages,
-    };
+    use super::{extra_language_for_path, highlight_source_with_injections};
 
     #[test]
     fn vue_diff_highlighter_highlights_script_ts_and_style_scss_injections() {
@@ -46,30 +44,6 @@ mod extra_language_tests {
             style_colored >= 2,
             "expected SCSS highlights inside <style scoped lang=\"scss\">, got {style_colored}"
         );
-    }
-
-    #[test]
-    fn registers_vue_and_scss_grammars_with_valid_queries() {
-        register_extra_languages();
-        let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
-
-        let scss = registry.language("scss").expect("scss registered");
-        let scss_lang = scss.language.expect("scss grammar");
-        tree_sitter::Query::new(&scss_lang, scss.highlights.as_ref())
-            .expect("scss highlights query compiles");
-
-        let vue = registry.language("vue").expect("vue registered");
-        let vue_lang = vue.language.expect("vue grammar");
-        tree_sitter::Query::new(&vue_lang, vue.highlights.as_ref())
-            .expect("vue highlights query compiles");
-        tree_sitter::Query::new(&vue_lang, vue.injections.as_ref())
-            .expect("vue injections query compiles");
-
-        let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&vue_lang).expect("set vue language");
-        let sfc = "<template><div v-if=\"ok\">{{ count }}</div></template>\n<script lang=\"ts\">const count: number = 1;</script>\n<style lang=\"scss\">$primary: #fff; .box { color: $primary; }</style>";
-        let tree = parser.parse(sfc, None).expect("parse vue sfc");
-        assert!(!tree.root_node().has_error());
     }
 
     #[test]

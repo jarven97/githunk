@@ -84,7 +84,9 @@ pub use workspace::{
 };
 
 pub use diff_engine::{
-    BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
+    BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, diff_contents,
+    extract_code_excerpt_from_rows, is_markdown_path, normalize_quoted_patch_paths,
+    truncate_display_line,
 };
 pub use diff_row::{DiffRow, LineKind};
 pub use graph_layout::{

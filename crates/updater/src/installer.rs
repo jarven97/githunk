@@ -14,7 +14,7 @@ use super::MAX_PACKAGE_BYTES;
 use super::download::verify_file;
 
 #[cfg(any(target_os = "windows", test))]
-pub(super) const UPDATE_INSTALL_ARG: &str = "--install-update";
+pub const UPDATE_INSTALL_ARG: &str = "--install-update";
 
 #[cfg(any(target_os = "windows", test))]
 #[derive(Debug, PartialEq, Eq)]
@@ -72,7 +72,7 @@ where
 /// Windows entry point: call once before creating any windows. Ordinary launches
 /// return immediately; helper launches wait for the app, install, and restart.
 #[cfg(target_os = "windows")]
-pub(crate) fn run_update_installer_helper() {
+pub fn run_update_installer_helper() {
     let args = match installer_args(std::env::args_os()) {
         InstallerArgs::Normal => return,
         InstallerArgs::Invalid => {

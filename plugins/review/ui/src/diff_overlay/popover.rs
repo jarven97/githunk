@@ -6,10 +6,11 @@ use githunk_comment_ui::{
     render_comment_markdown,
 };
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
-use githunk_plugin_review_api::{
+use gpui_kit::assets::IconName as AssetIconName;
+
+use crate::{
     ActiveDiffPopover, ReviewAnnotationData, ReviewOverlayContext, ReviewPopoverComposerData,
 };
-use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;

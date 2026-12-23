@@ -38,8 +38,6 @@ pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-pub(crate) use githunk_logger::app_log;
-#[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) use githunk_ui::{actions, keymap, settings, state};
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) use gpui_kit::rems;

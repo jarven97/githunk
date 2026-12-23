@@ -139,7 +139,7 @@ impl AppShell {
         let had_report = self
             .plugins
             .services()
-            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>();
+            .has::<githunk_shell_services::ActivityReportRendererServiceKey>();
         if enabled {
             match self.plugins.activate_plugin(plugin_id, cx) {
                 Ok(transitioned) => {
@@ -165,13 +165,13 @@ impl AppShell {
         } else {
             let deactivated = self.plugins.deactivate_plugin(plugin_id, cx);
             self.settings_form.settings.disabled_plugins = self.plugins.disabled_plugin_ids();
-            if plugin_id == githunk_plugin_api::ACTIVITY_PLUGIN_ID
+            if plugin_id == githunk_shell_services::ACTIVITY_PLUGIN_ID
                 && self.tab_state.hub_section == HubSection::Activity
             {
                 self.tab_state.hub_section = HubSection::Workspaces;
             }
-            if plugin_id == githunk_plugin_api::TERMINAL_PLUGIN_ID
-                && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            if plugin_id == githunk_shell_services::TERMINAL_PLUGIN_ID
+                && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
             {
                 self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
                 self.bottom_panel.log_panel_open = false;
@@ -192,14 +192,14 @@ impl AppShell {
         let has_report = self
             .plugins
             .services()
-            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>();
+            .has::<githunk_shell_services::ActivityReportRendererServiceKey>();
         if had_report != has_report {
             let activity_enabled =
-                self.is_plugin_active_or_lazy(githunk_plugin_api::ACTIVITY_PLUGIN_ID);
+                self.is_plugin_active_or_lazy(githunk_shell_services::ACTIVITY_PLUGIN_ID);
             let left_report_without_activity = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                 .is_some_and(|svc| {
                     svc.on_report_plugin_state_changed(has_report, activity_enabled, cx)
                 });
@@ -208,7 +208,7 @@ impl AppShell {
                 if let Some(svc) = self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                    .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                 {
                     svc.set_visible(false, cx);
                 }
@@ -488,7 +488,10 @@ impl AppShell {
         self.plugins
             .collect_query_commands(query, &self.plugin_read_context(cx))
             .into_iter()
-            .map(crate::plugin::command_spec_to_palette_item)
+            .map(|spec| {
+                let shortcut = githunk_ui::keymap::display_shortcut(&spec.id, cx);
+                crate::plugin::command_spec_to_palette_item(spec, shortcut)
+            })
             .collect()
     }
 

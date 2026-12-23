@@ -162,7 +162,7 @@ pub(crate) fn dispatch(event: AppEvent, cx: &mut App) {
                 log::debug!("Ignoring unknown tray menu id: {id}");
             }
         }
-        AppEvent::CheckUpdates => githunk_updater::check(true, cx),
+        AppEvent::CheckUpdates => crate::updater_host::check(true, cx),
         AppEvent::Action(action) => perform_action(&action, cx),
         AppEvent::OpenPaths(paths) => {
             if paths.is_empty() {

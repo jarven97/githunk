@@ -152,7 +152,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
     }
 
     cx.update(gpui_kit::init);
-    let diff = githunk_git_core::diff_contents(
+    let diff = githunk_core::diff_contents(
         Path::new("a.rs"),
         b"alpha beta gamma\nsecond line\n",
         b"alpha delta gamma\nsecond line\n",

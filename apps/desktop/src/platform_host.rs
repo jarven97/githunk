@@ -163,7 +163,6 @@ pub(crate) fn new_desktop_app(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::GitHunk>,
 ) -> crate::GitHunk {
-    githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
     let paths = if cfg!(test) {
         static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -298,7 +297,7 @@ pub(crate) fn new_desktop_app(
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(Rc::new(
         githunk_terminal::TerminalPlugin::new()
-            .with_backend_factory(Rc::new(githunk_terminal_pty::PtyTerminalFactory)),
+            .with_backend_factory(Rc::new(crate::terminal_pty_host::PtyTerminalFactory)),
     ));
 
     #[cfg(feature = "plugin-log-panel")]

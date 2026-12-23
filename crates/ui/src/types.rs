@@ -116,16 +116,37 @@ pub enum AppTabId {
     Repository(u64),
     Hub,
     Settings,
-    Activity,
+    Plugin(&'static str),
 }
 
 impl AppTabId {
+    pub const fn plugin(id: &'static str) -> Self {
+        Self::Plugin(id)
+    }
+
+    pub fn is_plugin(self, id: &str) -> bool {
+        matches!(self, Self::Plugin(tab_id) if tab_id == id)
+    }
+
     pub const fn key(self) -> u64 {
         match self {
             Self::Repository(id) => id,
             Self::Hub => u64::MAX,
             Self::Settings => u64::MAX - 1,
-            Self::Activity => u64::MAX - 2,
+            Self::Plugin(id) => {
+                // Deterministic FNV-1a 64-bit hash mapped into the reserved
+                // high-bit space below Settings/Hub so it never collides with
+                // sequential Repository(u64) IDs.
+                let bytes = id.as_bytes();
+                let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+                let mut i = 0;
+                while i < bytes.len() {
+                    hash ^= bytes[i] as u64;
+                    hash = hash.wrapping_mul(0x0100_0000_01b3);
+                    i += 1;
+                }
+                0x8000_0000_0000_0000 | (hash & 0x7FFF_FFFF_FFFF_FF00)
+            }
         }
     }
 }
@@ -135,7 +156,6 @@ pub enum SettingsSection {
     #[default]
     General,
     Repository,
-    Activity,
     Shortcuts,
 }
 
@@ -144,19 +164,35 @@ impl SettingsSection {
         match self {
             Self::General => 0,
             Self::Repository => 1,
-            Self::Activity => 2,
-            Self::Shortcuts => 3,
+            Self::Shortcuts => 2,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BottomPanelTab {
-    Terminal,
+    Plugin(gpui_kit::SharedString),
     #[default]
     RepoLog,
     Reflog,
     AppLog,
+}
+
+impl BottomPanelTab {
+    pub const fn plugin(id: &'static str) -> Self {
+        Self::Plugin(gpui_kit::SharedString::new_static(id))
+    }
+
+    pub fn is_plugin(&self, id: &str) -> bool {
+        matches!(self, Self::Plugin(tab_id) if tab_id.as_ref() == id)
+    }
+
+    pub fn plugin_id(&self) -> Option<&str> {
+        match self {
+            Self::Plugin(id) => Some(id.as_ref()),
+            _ => None,
+        }
+    }
 }
 
 pub use githunk_core::workspace::WorkspaceColor;

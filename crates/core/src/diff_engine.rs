@@ -327,6 +327,155 @@ pub fn diff_blobs_with_presence(
     })
 }
 
+/// Computes a full [`crate::FileDiff`] directly from two in-memory byte slices
+/// without requiring a Git repository on disk.
+pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> std::io::Result<crate::FileDiff> {
+    use std::hash::{Hash, Hasher};
+
+    let diff = diff_blobs_with_presence(path, Some(before), Some(after))?;
+    let image = crate::DiffImageFormat::from_path(path).map(|format| crate::ImageDiff {
+        before: Some(crate::ImageDiffSide {
+            format,
+            bytes: Arc::new(before.to_vec()),
+            size_bytes: before.len() as u64,
+        }),
+        after: Some(crate::ImageDiffSide {
+            format,
+            bytes: Arc::new(after.to_vec()),
+            size_bytes: after.len() as u64,
+        }),
+    });
+    let (markdown_before, markdown_preview) = if is_markdown_path(path) {
+        (
+            std::str::from_utf8(before)
+                .ok()
+                .map(|s| Arc::new(s.to_owned())),
+            std::str::from_utf8(after)
+                .ok()
+                .map(|s| Arc::new(s.to_owned())),
+        )
+    } else {
+        (None, None)
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    before.len().hash(&mut hasher);
+    before.hash(&mut hasher);
+    after.len().hash(&mut hasher);
+    after.hash(&mut hasher);
+    Ok(crate::FileDiff {
+        path: path.to_path_buf(),
+        old_path: None,
+        rows: diff.rows,
+        patch: Arc::new(normalize_quoted_patch_paths(diff.patch)),
+        full_patch: Arc::new(normalize_quoted_patch_paths(diff.full_patch)),
+        added: diff.added,
+        removed: diff.removed,
+        fingerprint: hasher.finish(),
+        submodule: None,
+        image,
+        binary: None,
+        markdown_preview,
+        markdown_before,
+        conflict_stages: None,
+    })
+}
+
+pub fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
+}
+
+pub fn normalize_quoted_patch_paths(patch: String) -> String {
+    if !patch.contains("--- a/\"") && !patch.contains("+++ b/\"") {
+        return patch;
+    }
+    let mut normalized = String::with_capacity(patch.len());
+    let mut in_header = true;
+    for line in patch.split_inclusive('\n') {
+        if in_header {
+            if let Some(path) = line.strip_prefix("--- a/\"") {
+                normalized.push_str("--- \"a/");
+                normalized.push_str(path);
+                continue;
+            }
+            if let Some(path) = line.strip_prefix("+++ b/\"") {
+                normalized.push_str("+++ \"b/");
+                normalized.push_str(path);
+                continue;
+            }
+            if line.starts_with("+++ ") {
+                in_header = false;
+            }
+        }
+        normalized.push_str(line);
+    }
+    normalized
+}
+
+/// Extracts a bounded code excerpt around `[start_line, end_line]` from unified
+/// [`DiffRow`] slices.
+pub fn extract_code_excerpt_from_rows(
+    rows: &[DiffRow],
+    side: Option<&str>,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+) -> Option<String> {
+    const CONTEXT_PADDING: usize = 2;
+    const MAX_EXCERPT_LINES: usize = 24;
+
+    let start = start_line?;
+    let end = end_line.unwrap_or(start).max(start);
+
+    let code_lines: Vec<(Option<u32>, Option<u32>, &str)> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::CodeLine {
+                old_line,
+                new_line,
+                content,
+                ..
+            } => Some((*old_line, *new_line, content.as_ref())),
+            _ => None,
+        })
+        .collect();
+    if code_lines.is_empty() {
+        return None;
+    }
+
+    let mut first_match = None;
+    let mut last_match = None;
+    for (idx, (old_line, new_line, _)) in code_lines.iter().enumerate() {
+        let matched = match side {
+            Some("original") => old_line.is_some_and(|line| line >= start && line <= end),
+            Some("modified") => new_line.is_some_and(|line| line >= start && line <= end),
+            _ => {
+                new_line.is_some_and(|line| line >= start && line <= end)
+                    || old_line.is_some_and(|line| line >= start && line <= end)
+            }
+        };
+        if matched {
+            first_match.get_or_insert(idx);
+            last_match = Some(idx);
+        }
+    }
+
+    let first = first_match?;
+    let last = last_match?;
+    let window_start = first.saturating_sub(CONTEXT_PADDING);
+    let mut window_end = (last + CONTEXT_PADDING + 1).min(code_lines.len());
+    if window_end.saturating_sub(window_start) > MAX_EXCERPT_LINES {
+        window_end = (window_start + MAX_EXCERPT_LINES).min(code_lines.len());
+    }
+
+    let lines: Vec<String> = code_lines[window_start..window_end]
+        .iter()
+        .map(|(_, _, content)| content.trim_end_matches(['\r', '\n']).to_owned())
+        .collect();
+
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub fn skipped_file_diff(
     path: &Path,
     size_bytes: u64,

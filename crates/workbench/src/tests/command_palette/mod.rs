@@ -70,7 +70,25 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         }),
         tab_count: 2,
         active_tab_index: Some(0),
-        plugin_commands: Vec::new(),
+        plugin_commands: vec![githunk_ui::ui::PluginCommandItem {
+            id: "terminal.toggle".into(),
+            category: "Terminal".into(),
+            label: "Open Terminal".into(),
+            detail: None,
+            icon: gpui_kit::assets::IconName::SquareTerminal,
+            icon_path: None,
+            keywords: vec![
+                "open".into(),
+                "terminal".into(),
+                "shell".into(),
+                "打开".into(),
+                "终端".into(),
+            ],
+            disabled: false,
+            shortcut: None,
+            mru_key: Some("terminal.open".into()),
+            async_keep_open: false,
+        }],
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
             CommandPaletteExternalApp {
@@ -85,9 +103,6 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             },
         ],
         inspector_collapsed: false,
-        log_panel_open: false,
-        bottom_panel_tab: BottomPanelTab::RepoLog,
-        terminal_session_count: 0,
         diff_mode: DiffMode::Split,
         recent_repositories: vec![CommandPaletteRecentRepository {
             origin: githunk_core::RepoOrigin::Local,

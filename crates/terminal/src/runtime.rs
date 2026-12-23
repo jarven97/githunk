@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
-use githunk_plugin_api::{
+use githunk_shell_services::{
     LogPanelDragSide, LogPanelTerminalTab, TerminalAlertCallback, TerminalPidInspector,
     TerminalRuntimeService, TerminalScope,
 };

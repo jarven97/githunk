@@ -2,10 +2,9 @@
 //! to render plugin inspector sections, comment inputs, and export dialogs
 //! without depending on `githunk-plugin-review-api`.
 
+use githunk_plugin_api::ServiceKey;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
-
-use crate::ServiceKey;
 
 /// Service implemented by inspector/review plugins (such as `ReviewPlugin`).
 pub trait InspectorRuntimeService: 'static {

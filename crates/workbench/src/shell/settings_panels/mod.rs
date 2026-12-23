@@ -72,19 +72,6 @@ impl AppShell {
                 .branch_grouping_rule_subscriptions
                 .push(subscription);
         }
-        let groups = self
-            .settings_form
-            .settings
-            .activity
-            .author_alias_groups
-            .clone();
-        for group in &groups {
-            let (input, subscriptions) = Self::new_author_alias_group_input(group, window, cx);
-            self.settings_form.author_alias_group_inputs.push(input);
-            self.settings_form
-                .author_alias_group_subscriptions
-                .extend(subscriptions);
-        }
         self.ensure_plugin_setting_inputs_initialized(window, cx);
     }
 
@@ -292,22 +279,7 @@ impl AppShell {
                 );
             });
         }
-        for group in &self.settings_form.author_alias_group_inputs {
-            group.display_name().update(cx, |input, cx| {
-                input.set_placeholder(
-                    t!("settings.activity.alias_name_placeholder").to_string(),
-                    window,
-                    cx,
-                );
-            });
-            group.emails().update(cx, |input, cx| {
-                input.set_placeholder(
-                    t!("settings.activity.alias_emails_placeholder").to_string(),
-                    window,
-                    cx,
-                );
-            });
-        }
+
         let locale = i18n::current();
         for section in self.plugins.settings_sections() {
             for field in &section.fields {
@@ -339,7 +311,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
         {
             svc.refresh_locale(window, cx);
         }
@@ -383,10 +355,9 @@ impl AppShell {
         match section {
             SettingsSection::General => 0,
             SettingsSection::Repository => 1,
-            SettingsSection::Activity => 2,
-            // Pages 0..=2 are General, Repository, Activity; injected feature
-            // pages follow at 3..3+N, and Shortcuts is always the final page.
-            SettingsSection::Shortcuts => 3 + self.plugin_settings_page_count(),
+            // Pages 0..=1 are General, Repository; injected feature
+            // pages follow at 2..2+N, and Shortcuts is always the final page.
+            SettingsSection::Shortcuts => 2 + self.plugin_settings_page_count(),
         }
     }
 
@@ -429,7 +400,7 @@ impl AppShell {
                 && !seen.contains(&id.as_str())
             {
                 if id == page_id {
-                    return Some(3 + seen.len());
+                    return Some(2 + seen.len());
                 }
                 seen.push(id.as_str());
             }
@@ -457,159 +428,6 @@ impl AppShell {
         self.open_settings(cx);
     }
 
-    pub fn set_activity_branch_scope(
-        &mut self,
-        scope: ActivityBranchScopePreference,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_form.settings.activity.branch_scope != scope {
-            self.settings_form.settings.activity.branch_scope = scope;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn set_activity_include_merges(&mut self, include: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.activity.include_merges != include {
-            self.settings_form.settings.activity.include_merges = include;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn set_activity_use_mailmap(&mut self, use_mailmap: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.activity.use_mailmap != use_mailmap {
-            self.settings_form.settings.activity.use_mailmap = use_mailmap;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn set_activity_week_start(
-        &mut self,
-        week_start: ActivityWeekStartPreference,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_form.settings.activity.week_start != week_start {
-            self.settings_form.settings.activity.week_start = week_start;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn set_activity_date_basis(
-        &mut self,
-        date_basis: ActivityDateBasisPreference,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_form.settings.activity.date_basis != date_basis {
-            self.settings_form.settings.activity.date_basis = date_basis;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn set_activity_large_commit_threshold(&mut self, threshold: u64, cx: &mut Context<Self>) {
-        let clamped = threshold.max(1);
-        if self.settings_form.settings.activity.large_commit_threshold != clamped {
-            self.settings_form.settings.activity.large_commit_threshold = clamped;
-            self.sync_activity_view_preferences(cx);
-            self.save_settings();
-            cx.notify();
-        }
-    }
-
-    pub fn new_author_alias_group_input(
-        group: &AuthorAliasGroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AuthorAliasGroupInput, Vec<(String, Subscription)>) {
-        let display_name = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("settings.activity.alias_name_placeholder").to_string());
-            input.set_value(group.display_name.clone(), window, cx);
-            input
-        });
-        let emails = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("settings.activity.alias_emails_placeholder").to_string());
-            input.set_value(group.emails.join(", "), window, cx);
-            input
-        });
-        let subscribe = |input: &Entity<InputState>, cx: &mut Context<Self>| {
-            cx.subscribe(input, |app, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    app.sync_author_alias_groups(cx);
-                }
-            })
-        };
-        let subscriptions = [&display_name, &emails]
-            .into_iter()
-            .map(|input| (group.id.clone(), subscribe(input, cx)))
-            .collect();
-        (
-            AuthorAliasGroupInput {
-                id: group.id.clone(),
-                display_name,
-                emails,
-            },
-            subscriptions,
-        )
-    }
-
-    pub fn sync_author_alias_groups(&mut self, cx: &mut Context<Self>) {
-        let groups = self
-            .settings_form
-            .author_alias_group_inputs
-            .iter()
-            .map(|row| AuthorAliasGroup {
-                id: row.id.clone(),
-                display_name: row.display_name.read(cx).value().to_string(),
-                emails: githunk_core::parse_alias_emails(row.emails.read(cx).value().as_ref()),
-            })
-            .collect();
-        self.settings_form.settings.activity.author_alias_groups = groups;
-        self.sync_activity_view_preferences(cx);
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub fn add_author_alias_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_author_alias_group_with_values(String::new(), Vec::new(), window, cx);
-    }
-
-    pub fn add_author_alias_group_with_values(
-        &mut self,
-        display_name: String,
-        emails: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ensure_settings_form_initialized(window, cx);
-        let group = AuthorAliasGroup::new(display_name, emails);
-        let (input, subscriptions) = Self::new_author_alias_group_input(&group, window, cx);
-        self.settings_form.author_alias_group_inputs.push(input);
-        self.settings_form
-            .author_alias_group_subscriptions
-            .extend(subscriptions);
-        self.sync_author_alias_groups(cx);
-    }
-
-    pub fn remove_author_alias_group(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.settings_form
-            .author_alias_group_inputs
-            .retain(|row| row.id != id);
-        self.settings_form
-            .author_alias_group_subscriptions
-            .retain(|(row_id, _)| row_id != id);
-        self.sync_author_alias_groups(cx);
-    }
-
     pub fn refresh_settings_storage_summaries(&mut self, cx: &mut Context<Self>) {
         self.settings_form.storage_summary_generation = self
             .settings_form
@@ -617,17 +435,9 @@ impl AppShell {
             .wrapping_add(1);
         self.settings_form.storage_summary_loaded = true;
         let generation = self.settings_form.storage_summary_generation;
-        let cache_dir = self.activity_cache_dir.clone();
-        let summary_fn = self
-            .plugins
-            .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
-            .map(|svc| svc.disk_cache_summary_fn());
         #[cfg(any(test, feature = "test-support"))]
         {
             let _ = (generation, cx);
-            self.settings_form.activity_cache_summary =
-                summary_fn.map(|f| f(&cache_dir)).unwrap_or_default();
             self.settings_form.log_storage_summary = githunk_logger::oplog::storage_summary();
             self.settings_form.cli_install_status = Some(self.host.cli_install_status());
         }
@@ -635,11 +445,10 @@ impl AppShell {
         {
             let host = Arc::clone(&self.host);
             cx.spawn(async move |app, cx| {
-                let (cache_summary, log_summary, cli_status) = cx
+                let (log_summary, cli_status) = cx
                     .background_executor()
                     .spawn(async move {
                         (
-                            summary_fn.map(|f| f(&cache_dir)).unwrap_or_default(),
                             githunk_logger::oplog::storage_summary(),
                             host.cli_install_status(),
                         )
@@ -647,7 +456,6 @@ impl AppShell {
                     .await;
                 app.update(cx, |app, cx| {
                     if app.settings_form.storage_summary_generation == generation {
-                        app.settings_form.activity_cache_summary = cache_summary;
                         app.settings_form.log_storage_summary = log_summary;
                         app.settings_form.cli_install_status = Some(cli_status);
                         cx.notify();
@@ -898,30 +706,13 @@ impl AppShell {
         }
     }
 
-    pub fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {
-        if let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
-        {
-            svc.clear_caches(&self.activity_cache_dir, cx);
-        }
-        self.refresh_settings_storage_summaries(cx);
-        cx.notify();
-    }
-
     pub fn sync_activity_view_preferences(&mut self, cx: &mut Context<Self>) {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
         {
-            let prefs = self
-                .settings_form
-                .settings
-                .activity
-                .to_activity_preferences();
-            svc.update_preferences(prefs, cx);
+            svc.reload_preferences(cx);
         }
     }
 

@@ -1,4 +1,3 @@
-mod activity;
 mod general_page;
 mod keymap_plugins;
 mod plugin_sections;
@@ -9,15 +8,11 @@ mod tests;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::settings::{
-    ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, ThemePreference,
-};
+use crate::settings::{LanguagePreference, ThemePreference};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::setting::SettingsState;
-use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, rems};
 
@@ -26,15 +21,6 @@ pub struct BranchGroupingRuleRowProps {
     pub id: String,
     pub pattern: Entity<InputState>,
     pub error: Option<String>,
-}
-
-#[derive(Clone)]
-pub struct AuthorAliasGroupRowProps {
-    pub id: String,
-    pub display_name: Entity<InputState>,
-    pub emails: Entity<InputState>,
-    pub parsed_emails: Vec<String>,
-    pub conflicts: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -65,12 +51,6 @@ pub struct LogSettingsProps {
     pub has_log_directory: bool,
 }
 
-pub struct ActivityCacheSettingsProps {
-    pub files: usize,
-    pub commits: usize,
-    pub total_bytes: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginManagerStatus {
     Active,
@@ -97,9 +77,6 @@ pub struct SettingsProps<'a> {
     pub startup: Option<StartupSettingsProps<'a>>,
     pub current_language: LanguagePreference,
     pub branch_grouping_rules: Option<Vec<BranchGroupingRuleRowProps>>,
-    pub activity_settings: &'a ActivitySettings,
-    pub author_alias_groups: Option<Vec<AuthorAliasGroupRowProps>>,
-    pub activity_cache: Option<ActivityCacheSettingsProps>,
     pub auto_refresh_interval_secs: Option<u32>,
     pub logs: Option<LogSettingsProps>,
     pub cli: Option<CliSettingsProps>,
@@ -120,11 +97,7 @@ pub type PluginSettingsPageHeaderRenderer =
 pub type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut Window, &mut App)>;
 pub type SetCodeDiffFontSizeCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
-pub type SetActivityBranchScopeCallback = Rc<dyn Fn(ActivityBranchScopePreference, &mut App)>;
 pub type SetBoolCallback = Rc<dyn Fn(bool, &mut App)>;
-pub type SetActivityWeekStartCallback = Rc<dyn Fn(ActivityWeekStartPreference, &mut App)>;
-pub type SetActivityDateBasisCallback = Rc<dyn Fn(ActivityDateBasisPreference, &mut App)>;
-pub type SetActivityThresholdCallback = Rc<dyn Fn(u64, &mut App)>;
 pub type SetOptionalU32Callback = Rc<dyn Fn(Option<u32>, &mut App)>;
 pub type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -155,11 +128,6 @@ pub struct BranchGroupingCallbacks {
     pub on_remove_rule: RemoveItemCallback,
 }
 
-pub struct AuthorAliasesCallbacks {
-    pub on_add_group: WindowActionCallback,
-    pub on_remove_group: RemoveItemCallback,
-}
-
 pub struct SettingsCallbacks {
     pub on_set_theme: SetThemeCallback,
     pub on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
@@ -167,14 +135,6 @@ pub struct SettingsCallbacks {
     pub startup: Option<StartupSettingsCallbacks>,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,
-    pub on_set_activity_branch_scope: SetActivityBranchScopeCallback,
-    pub on_set_activity_include_merges: SetBoolCallback,
-    pub on_set_activity_use_mailmap: SetBoolCallback,
-    pub on_set_activity_week_start: SetActivityWeekStartCallback,
-    pub on_set_activity_date_basis: SetActivityDateBasisCallback,
-    pub on_set_activity_threshold: SetActivityThresholdCallback,
-    pub author_aliases: Option<AuthorAliasesCallbacks>,
-    pub on_clear_activity_cache: Option<AppActionCallback>,
     pub on_set_auto_refresh_interval: SetOptionalU32Callback,
     pub logs: Option<LogSettingsCallbacks>,
     pub cli: Option<CliSettingsCallbacks>,
@@ -240,88 +200,6 @@ fn branch_grouping_rule_row(
         })
 }
 
-fn author_alias_group_row(
-    row: &AuthorAliasGroupRowProps,
-    colors: gpui_kit::component::ThemeColor,
-    on_remove: RemoveItemCallback,
-) -> impl IntoElement {
-    let id = row.id.clone();
-    let remove_id = id.clone();
-    let name_input_id = ElementId::Name(format!("settings-alias-name-{id}").into());
-    let emails_input_id = ElementId::Name(format!("settings-alias-emails-{id}").into());
-
-    v_flex()
-        .id(ElementId::Name(format!("settings-alias-row-{id}").into()))
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .bg(colors.sidebar)
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(crate::t!("settings.activity.alias_name_label").to_string()),
-                )
-                .child(
-                    Button::new(ElementId::Name(
-                        format!("settings-alias-remove-{id}").into(),
-                    ))
-                    .ghost()
-                    .small()
-                    .label(crate::t!("common.remove").to_string())
-                    .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
-                ),
-        )
-        .child(
-            Input::new(&row.display_name)
-                .id(name_input_id)
-                .aria_label(crate::t!("settings.activity.alias_name_label").to_string())
-                .w_full(),
-        )
-        .child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .child(crate::t!("settings.activity.alias_emails_label").to_string()),
-                )
-                .child(
-                    Input::new(&row.emails)
-                        .id(emails_input_id)
-                        .aria_label(crate::t!("settings.activity.alias_emails_label").to_string())
-                        .w_full(),
-                ),
-        )
-        .when(!row.parsed_emails.is_empty(), |col| {
-            col.child(
-                div().flex().flex_wrap().gap_1p5().children(
-                    row.parsed_emails
-                        .iter()
-                        .cloned()
-                        .map(|email| Tag::secondary().small().child(email)),
-                ),
-            )
-        })
-        .when(!row.conflicts.is_empty(), |col| {
-            col.child(
-                div()
-                    .id(ElementId::Name(
-                        format!("settings-alias-conflict-{id}").into(),
-                    ))
-                    .role(gpui_kit::Role::Alert)
-                    .text_xs()
-                    .text_color(colors.danger)
-                    .child(row.conflicts.join(" · ")),
-            )
-        })
-}
-
 fn setting_row(
     id: impl Into<ElementId>,
     label: String,
@@ -377,14 +255,12 @@ pub fn render(
         current_theme,
         current_language,
     );
-    let activity_page = activity::build_activity_page(&mut props, &mut callbacks);
     let settings_widget = keymap_plugins::build_keymap_and_plugin_pages(
         props,
         callbacks,
         sidebar_width,
         general_page,
         repository_page,
-        activity_page,
     );
 
     div()

@@ -47,11 +47,10 @@ fn cached_commit_body(
     tab_entity: &Entity<RepoTab>,
     context: &githunk_core::RepoContext,
     oid: [u8; 20],
+    loader: Option<&CommitLoadBodyCallback>,
     cx: &App,
 ) -> Option<String> {
-    if !crate::has_commit_body_loader() {
-        return None;
-    }
+    let loader = loader?;
     type CommitBodyCache = Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>;
     type CommitBodyInFlight = Mutex<std::collections::HashSet<(PathBuf, [u8; 20])>>;
     static CACHE: OnceLock<CommitBodyCache> = OnceLock::new();
@@ -75,22 +74,21 @@ fn cached_commit_body(
     if !inserted {
         return None;
     }
-    let context = context.clone();
     let tab_weak = tab_entity.downgrade();
-    cx.spawn(async move |cx| {
-        let loaded = cx
-            .background_executor()
-            .spawn(async move { crate::load_commit_body(&context, oid) })
-            .await;
-        if let Ok(mut guard) = cache.lock() {
-            guard.put(key.clone(), loaded);
-        }
-        if let Ok(mut guard) = in_flight.lock() {
-            guard.remove(&key);
-        }
-        let _ = tab_weak.update(cx, |_, cx| cx.notify());
-    })
-    .detach();
+    loader(
+        context.clone(),
+        oid,
+        Box::new(move |loaded, cx| {
+            if let Ok(mut guard) = cache.lock() {
+                guard.put(key.clone(), loaded);
+            }
+            if let Ok(mut guard) = in_flight.lock() {
+                guard.remove(&key);
+            }
+            let _ = tab_weak.update(cx, |_, cx| cx.notify());
+        }),
+        cx,
+    );
     None
 }
 
@@ -440,9 +438,15 @@ pub(super) fn commit_card(
         format!("{} <{}>", commit.author_name(), commit.author_email())
     };
     let on_demand_body = if commit.body.trim().is_empty() {
-        tab.snapshot
-            .as_ref()
-            .and_then(|snapshot| cached_commit_body(tab_entity, &snapshot.context, oid, cx))
+        tab.snapshot.as_ref().and_then(|snapshot| {
+            cached_commit_body(
+                tab_entity,
+                &snapshot.context,
+                oid,
+                callbacks.on_load_commit_body.as_ref(),
+                cx,
+            )
+        })
     } else {
         None
     };

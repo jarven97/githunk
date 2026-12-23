@@ -18,11 +18,14 @@ mod pet_window;
 mod pet_window_platform;
 mod platform_host;
 mod secrets;
+#[cfg(feature = "plugin-terminal")]
+mod terminal_pty_host;
 pub(crate) use githunk_ui::{actions, i18n, keymap, settings};
 #[cfg(test)]
 mod desktop_tests;
 mod tray;
 mod update_view;
+mod updater_host;
 mod workspaces;
 
 pub(crate) use githunk_workbench::shell as app;
@@ -40,7 +43,7 @@ use actions::{
     CheckUpdates, OpenCommandPalette, OpenRecentRepository, OpenRepository, OpenSettings, QuitApp,
     Refresh,
 };
-pub(crate) use app::{CurrentUiZoom, StartupConfig, apply_theme, register_extra_languages};
+pub(crate) use app::{CurrentUiZoom, StartupConfig, apply_theme};
 
 type MainWindowReadyCallback =
     Box<dyn FnOnce(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, &mut App) + 'static>;
@@ -677,8 +680,6 @@ fn request_quit_app(cx: &mut App) {
 }
 
 fn main() {
-    githunk_ui::set_extra_languages_hook(register_extra_languages);
-    githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
     let known_commands = platform_host::desktop_cli_commands();
@@ -845,7 +846,7 @@ fn main() {
         });
         cx.on_action(|_: &OpenSettings, cx| open_settings_in_main_window(cx));
         cx.on_action(|_: &OpenCommandPalette, cx| open_command_palette_in_main_window(cx));
-        cx.on_action(|_: &CheckUpdates, cx| githunk_updater::check(true, cx));
+        cx.on_action(|_: &CheckUpdates, cx| updater_host::check(true, cx));
         cx.on_action(|_: &QuitApp, cx| request_quit_app(cx));
 
         events::set_action_handler(cx, |action, cx| match action {
@@ -866,15 +867,15 @@ fn main() {
         dock::refresh_with_store(&startup_config.workspaces, cx);
         tray::init_with_recent(startup_recent_paths, cx);
         global_hotkey::init(startup_config.settings.global_hotkey.as_deref(), cx);
-        githunk_updater::init(cx, githunk_updater::default_check_path());
-        githunk_updater::set_open_window_handler(cx, update_view::open_first);
+        updater_host::init(cx, updater_host::default_check_path());
+        updater_host::set_open_window_handler(cx, update_view::open_first);
         let dock_tray_ms = dock_tray_started.elapsed().as_millis() as u64;
 
         let start_silently = (cli_silent || startup_config.settings.silent_start)
             && cli_paths.is_empty()
             && cli_invocation.is_none();
         if start_silently {
-            githunk_updater::schedule_automatic_check(cx);
+            updater_host::schedule_automatic_check(cx);
             app_log::timed(
                 "app",
                 "startup-silent",
@@ -909,7 +910,7 @@ fn main() {
                     cx.quit();
                     return;
                 };
-                githunk_updater::schedule_automatic_check(cx);
+                updater_host::schedule_automatic_check(cx);
                 app_log::timed(
                     "app",
                     "startup",

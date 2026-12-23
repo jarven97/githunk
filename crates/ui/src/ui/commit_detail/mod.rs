@@ -40,6 +40,9 @@ pub type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type CommitDecorateTextCallback =
     Rc<dyn Fn(&str, &App) -> Vec<githunk_plugin_api::TextDecoration>>;
 pub type CommitOpenUrlCallback = Rc<dyn Fn(String, &mut App)>;
+pub type CommitBodyDeliverCallback = Box<dyn FnOnce(Option<String>, &mut gpui_kit::AsyncApp)>;
+pub type CommitLoadBodyCallback =
+    Rc<dyn Fn(githunk_core::RepoContext, [u8; 20], CommitBodyDeliverCallback, &App)>;
 pub type TextDecoratorCallback = CommitDecorateTextCallback;
 pub type OpenUrlCallback = CommitOpenUrlCallback;
 
@@ -52,9 +55,9 @@ pub struct CommitDetailProps {
     pub all_expanded: bool,
     pub commits_collapsed: bool,
     pub files_collapsed: bool,
-    pub review_collapsed: bool,
+    pub plugin_section_collapsed: bool,
     pub pane_stack: Entity<AccordionPaneStackState>,
-    pub review_pane: Option<(AnyElement, AnyElement)>,
+    pub plugin_section: Option<(AnyElement, AnyElement)>,
     pub files_body_override: Option<AnyElement>,
 }
 
@@ -71,6 +74,7 @@ pub struct CommitDetailCallbacks {
     pub on_close: CommitActionCallback,
     pub on_decorate_text: Option<CommitDecorateTextCallback>,
     pub on_open_url: Option<CommitOpenUrlCallback>,
+    pub on_load_commit_body: Option<CommitLoadBodyCallback>,
 }
 
 pub(super) fn commits_section_header(
@@ -151,12 +155,12 @@ pub fn render(
 
     let content: AnyElement = match panes {
         Some(mut panes) => {
-            if let Some((rev_header, rev_body)) = props.review_pane {
+            if let Some((section_header, section_body)) = props.plugin_section {
                 panes.push(AccordionPane {
-                    id: "cd-review",
-                    header: rev_header,
-                    body: Some(rev_body),
-                    expanded: !props.review_collapsed,
+                    id: "cd-plugin-section",
+                    header: section_header,
+                    body: Some(section_body),
+                    expanded: !props.plugin_section_collapsed,
                     min_height: 160.0,
                     max_height: None,
                 });

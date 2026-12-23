@@ -37,7 +37,9 @@ terminal.new: 新建终端
 terminal.close: 关闭终端
 terminal.restart: 重启
 terminal.clear: 清屏
+command_palette.category.view: 视图
 command_palette.category.logs: 日志
+command_palette.action.toggle_log_panel: 切换控制台
 command_palette.action.open_app_log: 打开应用日志
 command_palette.action.open_repo_log: 打开仓库 Git 日志
 command_palette.action.open_reflog: 打开 Git Reflog

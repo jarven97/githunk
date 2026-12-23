@@ -10,6 +10,7 @@ description = "Bottom Log Panel (AppLog, RepoLog, Reflog, Terminal chrome) plugi
 githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-plugin-api.workspace = true
+githunk-shell-services.workspace = true
 githunk-util.workspace = true
 gpui-kit.workspace = true
 rust-i18n.workspace = true

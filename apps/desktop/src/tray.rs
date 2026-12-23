@@ -120,7 +120,7 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
         TrayCommand::OpenRepository => events::perform_action(&AppAction::OpenRepository, cx),
         TrayCommand::Refresh => events::perform_action(&AppAction::Refresh, cx),
         TrayCommand::Settings => events::perform_action(&AppAction::OpenSettings, cx),
-        TrayCommand::CheckUpdates => githunk_updater::check(true, cx),
+        TrayCommand::CheckUpdates => crate::updater_host::check(true, cx),
         TrayCommand::Quit => events::perform_action(&AppAction::QuitApp, cx),
     }
 }

@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use githunk_backend::RepoServiceBundle;
+use githunk_plugin_api::ServiceKey;
 use gpui_kit::{AnyElement, App, Window};
-
-use crate::ServiceKey;
 
 pub const ACTIVITY_REPORT_COLUMN_COUNT: usize = 9;
 pub const DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS: [f32; ACTIVITY_REPORT_COLUMN_COUNT] =
@@ -19,7 +18,7 @@ pub const ACTIVITY_REPORT_COLUMN_MAX_WIDTHS: [f32; ACTIVITY_REPORT_COLUMN_COUNT]
     480.0, 200.0, 240.0, 180.0, 180.0, 180.0, 180.0, 220.0, 180.0,
 ];
 
-/// Calendar date scalar avoiding a `chrono` dependency in `githunk-plugin-api`.
+/// Calendar date scalar avoiding a `chrono` dependency in `githunk-shell-services`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ActivityReportDate {
     pub year: i32,

@@ -868,7 +868,7 @@ impl AppShell {
         if self.repository_tabs().next().is_none()
             && !matches!(
                 self.active_app_tab().map(|tab| tab.id),
-                Some(AppTabId::Settings | AppTabId::Activity)
+                Some(AppTabId::Settings | AppTabId::Plugin(_))
             )
         {
             self.show_initial_hub(cx);

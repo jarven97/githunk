@@ -5,8 +5,6 @@ mod tests;
 
 pub use self::host::PluginHost;
 
-pub mod activity_host;
-pub mod activity_report;
 pub mod cli;
 pub mod commands;
 pub mod diff_host;
@@ -17,11 +15,8 @@ pub mod export_preview;
 pub mod extensions;
 pub mod file_icon;
 pub mod handle;
-pub mod inspector;
-pub mod log_panel;
 pub mod services;
 pub mod settings;
-pub mod terminal;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -34,8 +29,6 @@ use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
 
-pub use activity_host::*;
-pub use activity_report::*;
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
     CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
@@ -76,18 +69,6 @@ pub use githunk_diff::{
     DiffTextPosition,
 };
 pub use handle::PluginHandle;
-pub use inspector::{InspectorRuntimeService, InspectorRuntimeServiceKey};
-pub use log_panel::{
-    LOG_PANEL_PLUGIN_ID, LogPanelAppLogFilter, LogPanelClearAppLogCallback,
-    LogPanelClearRepoLogCallback, LogPanelDragSide, LogPanelHostCallbacks, LogPanelOpenDirCallback,
-    LogPanelReflogAction, LogPanelReflogActionCallback, LogPanelReflogRefreshCallback,
-    LogPanelRenderInput, LogPanelRuntimeService, LogPanelRuntimeServiceKey,
-    LogPanelSelectAppLogFilterCallback, LogPanelSelectTabCallback, LogPanelTabKind,
-    LogPanelTerminalDragAutoScrollCallback, LogPanelTerminalDragIndicatorCallback,
-    LogPanelTerminalDropCallback, LogPanelTerminalDropIndicatorCallback,
-    LogPanelTerminalIndexCallback, LogPanelTerminalTab, LogPanelToggleEntryCallback,
-    LogPanelToggleFilterCallback, LogPanelWindowCallback,
-};
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, ServiceKey,
@@ -97,10 +78,6 @@ pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
     PluginSettingsView, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
-};
-pub use terminal::{
-    TERMINAL_PLUGIN_ID, TerminalAlertCallback, TerminalPidInspector, TerminalRuntimeService,
-    TerminalRuntimeServiceKey, TerminalScope,
 };
 
 /// Determines when a plugin becomes active after being mounted.

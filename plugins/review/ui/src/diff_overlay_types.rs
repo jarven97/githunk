@@ -3,9 +3,7 @@ use std::rc::Rc;
 use githunk_plugin_api::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::{App, Entity, Window};
 
-pub use githunk_plugin_api::{
-    DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn, InlineWidgetRenderFn,
-};
+pub use githunk_plugin_api::{DiffDecoration, GutterMarkerRenderFn, InlineWidgetRenderFn};
 
 /// Mode of an inline review gutter popover anchored to a diff line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,16 +1,9 @@
-use super::*;
+use alacritty_terminal::term::TermMode;
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
 
-pub(super) fn rgb_to_hsla(rgb: Rgb, dim: bool) -> Hsla {
-    let scale = if dim { 0.65 } else { 1.0 };
-    Hsla::from(Rgba {
-        r: (f32::from(rgb.r) / 255.0) * scale,
-        g: (f32::from(rgb.g) / 255.0) * scale,
-        b: (f32::from(rgb.b) / 255.0) * scale,
-        a: 1.0,
-    })
-}
+use crate::{PtyColor, PtyKeystroke, PtyModifiers, PtyNamedColor, PtyRgb};
 
-pub(super) fn indexed_ansi_rgb(index: u8) -> Option<Rgb> {
+pub fn indexed_ansi_rgb(index: u8) -> Option<PtyRgb> {
     match index {
         16..=231 => {
             let value = index - 16;
@@ -24,7 +17,7 @@ pub(super) fn indexed_ansi_rgb(index: u8) -> Option<Rgb> {
                     55 + component * 40
                 }
             };
-            Some(Rgb {
+            Some(PtyRgb {
                 r: scale(r),
                 g: scale(g),
                 b: scale(b),
@@ -32,7 +25,7 @@ pub(super) fn indexed_ansi_rgb(index: u8) -> Option<Rgb> {
         }
         232..=255 => {
             let level = 8 + (index - 232) * 10;
-            Some(Rgb {
+            Some(PtyRgb {
                 r: level,
                 g: level,
                 b: level,
@@ -42,40 +35,47 @@ pub(super) fn indexed_ansi_rgb(index: u8) -> Option<Rgb> {
     }
 }
 
-pub(super) fn named_ansi_color(name: NamedColor, colors: ThemeColor, dim: bool) -> Hsla {
-    let base = match name {
-        NamedColor::Black => colors.background,
-        NamedColor::Red | NamedColor::DimRed => colors.red,
-        NamedColor::Green | NamedColor::DimGreen => colors.green,
-        NamedColor::Yellow | NamedColor::DimYellow => colors.yellow,
-        NamedColor::Blue | NamedColor::DimBlue => colors.blue,
-        NamedColor::Magenta | NamedColor::DimMagenta => colors.magenta,
-        NamedColor::Cyan | NamedColor::DimCyan => colors.cyan,
-        NamedColor::White | NamedColor::DimWhite => colors.foreground,
-        NamedColor::BrightBlack | NamedColor::DimBlack => colors.muted_foreground,
-        NamedColor::BrightRed => colors.red_light,
-        NamedColor::BrightGreen => colors.green_light,
-        NamedColor::BrightYellow => colors.yellow_light,
-        NamedColor::BrightBlue => colors.blue_light,
-        NamedColor::BrightMagenta => colors.magenta_light,
-        NamedColor::BrightCyan => colors.cyan_light,
-        NamedColor::BrightWhite | NamedColor::BrightForeground => colors.foreground,
-        NamedColor::Foreground | NamedColor::DimForeground => colors.foreground,
-        NamedColor::Background => colors.background,
-        NamedColor::Cursor => colors.primary,
-    };
-    if dim { base.opacity(0.68) } else { base }
+pub(super) fn map_named_color(name: NamedColor) -> PtyNamedColor {
+    match name {
+        NamedColor::Black => PtyNamedColor::Black,
+        NamedColor::Red => PtyNamedColor::Red,
+        NamedColor::Green => PtyNamedColor::Green,
+        NamedColor::Yellow => PtyNamedColor::Yellow,
+        NamedColor::Blue => PtyNamedColor::Blue,
+        NamedColor::Magenta => PtyNamedColor::Magenta,
+        NamedColor::Cyan => PtyNamedColor::Cyan,
+        NamedColor::White => PtyNamedColor::White,
+        NamedColor::BrightBlack => PtyNamedColor::BrightBlack,
+        NamedColor::BrightRed => PtyNamedColor::BrightRed,
+        NamedColor::BrightGreen => PtyNamedColor::BrightGreen,
+        NamedColor::BrightYellow => PtyNamedColor::BrightYellow,
+        NamedColor::BrightBlue => PtyNamedColor::BrightBlue,
+        NamedColor::BrightMagenta => PtyNamedColor::BrightMagenta,
+        NamedColor::BrightCyan => PtyNamedColor::BrightCyan,
+        NamedColor::BrightWhite => PtyNamedColor::BrightWhite,
+        NamedColor::Foreground => PtyNamedColor::Foreground,
+        NamedColor::Background => PtyNamedColor::Background,
+        NamedColor::Cursor => PtyNamedColor::Cursor,
+        NamedColor::DimBlack => PtyNamedColor::DimBlack,
+        NamedColor::DimRed => PtyNamedColor::DimRed,
+        NamedColor::DimGreen => PtyNamedColor::DimGreen,
+        NamedColor::DimYellow => PtyNamedColor::DimYellow,
+        NamedColor::DimBlue => PtyNamedColor::DimBlue,
+        NamedColor::DimMagenta => PtyNamedColor::DimMagenta,
+        NamedColor::DimCyan => PtyNamedColor::DimCyan,
+        NamedColor::DimWhite => PtyNamedColor::DimWhite,
+        NamedColor::BrightForeground => PtyNamedColor::BrightForeground,
+        NamedColor::DimForeground => PtyNamedColor::DimForeground,
+    }
 }
 
-pub(super) fn ansi_color_to_hsla(
+pub(super) fn resolve_pty_color(
     color: Color,
     term_colors: &alacritty_terminal::term::color::Colors,
-    theme_colors: ThemeColor,
     bold: bool,
-    dim: bool,
-) -> Hsla {
+) -> PtyColor {
     match color {
-        Color::Spec(rgb) => rgb_to_hsla(rgb, dim),
+        Color::Spec(Rgb { r, g, b }) => PtyColor::Rgb(PtyRgb { r, g, b }),
         Color::Named(name) => {
             let resolved_name = if bold {
                 match name {
@@ -92,44 +92,44 @@ pub(super) fn ansi_color_to_hsla(
             } else {
                 name
             };
-            if let Some(rgb) = term_colors[resolved_name] {
-                rgb_to_hsla(rgb, dim)
+            if let Some(Rgb { r, g, b }) = term_colors[resolved_name] {
+                PtyColor::Rgb(PtyRgb { r, g, b })
             } else {
-                named_ansi_color(resolved_name, theme_colors, dim)
+                PtyColor::Named(map_named_color(resolved_name))
             }
         }
         Color::Indexed(index) => {
-            if let Some(rgb) = term_colors[usize::from(index)] {
-                return rgb_to_hsla(rgb, dim);
+            if let Some(Rgb { r, g, b }) = term_colors[usize::from(index)] {
+                return PtyColor::Rgb(PtyRgb { r, g, b });
             }
             if let Some(rgb) = indexed_ansi_rgb(index) {
-                return rgb_to_hsla(rgb, dim);
+                return PtyColor::Rgb(rgb);
             }
             let named = match index {
-                0 => NamedColor::Black,
-                1 => NamedColor::Red,
-                2 => NamedColor::Green,
-                3 => NamedColor::Yellow,
-                4 => NamedColor::Blue,
-                5 => NamedColor::Magenta,
-                6 => NamedColor::Cyan,
-                7 => NamedColor::White,
-                8 => NamedColor::BrightBlack,
-                9 => NamedColor::BrightRed,
-                10 => NamedColor::BrightGreen,
-                11 => NamedColor::BrightYellow,
-                12 => NamedColor::BrightBlue,
-                13 => NamedColor::BrightMagenta,
-                14 => NamedColor::BrightCyan,
-                15 => NamedColor::BrightWhite,
-                _ => NamedColor::Foreground,
+                0 => PtyNamedColor::Black,
+                1 => PtyNamedColor::Red,
+                2 => PtyNamedColor::Green,
+                3 => PtyNamedColor::Yellow,
+                4 => PtyNamedColor::Blue,
+                5 => PtyNamedColor::Magenta,
+                6 => PtyNamedColor::Cyan,
+                7 => PtyNamedColor::White,
+                8 => PtyNamedColor::BrightBlack,
+                9 => PtyNamedColor::BrightRed,
+                10 => PtyNamedColor::BrightGreen,
+                11 => PtyNamedColor::BrightYellow,
+                12 => PtyNamedColor::BrightBlue,
+                13 => PtyNamedColor::BrightMagenta,
+                14 => PtyNamedColor::BrightCyan,
+                15 => PtyNamedColor::BrightWhite,
+                _ => PtyNamedColor::Foreground,
             };
-            named_ansi_color(named, theme_colors, dim)
+            PtyColor::Named(named)
         }
     }
 }
 
-pub(super) fn csi_modifier_code(modifiers: gpui_kit::Modifiers) -> u8 {
+pub(super) fn csi_modifier_code(modifiers: PtyModifiers) -> u8 {
     1 + u8::from(modifiers.shift)
         + if modifiers.alt { 2 } else { 0 }
         + if modifiers.control { 4 } else { 0 }
@@ -138,7 +138,7 @@ pub(super) fn csi_modifier_code(modifiers: gpui_kit::Modifiers) -> u8 {
 pub(super) fn csi_cursor_or_tilde(
     final_byte: u8,
     mode: TermMode,
-    modifiers: gpui_kit::Modifiers,
+    modifiers: PtyModifiers,
 ) -> Vec<u8> {
     let mod_code = csi_modifier_code(modifiers);
     if mod_code > 1 {
@@ -150,7 +150,7 @@ pub(super) fn csi_cursor_or_tilde(
     }
 }
 
-pub(super) fn csi_tilde(code: u8, modifiers: gpui_kit::Modifiers) -> Vec<u8> {
+pub(super) fn csi_tilde(code: u8, modifiers: PtyModifiers) -> Vec<u8> {
     let mod_code = csi_modifier_code(modifiers);
     if mod_code > 1 {
         format!("\x1b[{code};{mod_code}~").into_bytes()
@@ -159,9 +159,12 @@ pub(super) fn csi_tilde(code: u8, modifiers: gpui_kit::Modifiers) -> Vec<u8> {
     }
 }
 
-pub(super) fn encode_terminal_keystroke(keystroke: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
+pub(super) fn encode_terminal_keystroke(
+    keystroke: &PtyKeystroke<'_>,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
     let modifiers = keystroke.modifiers;
-    let key = keystroke.key.as_str();
+    let key = keystroke.key;
 
     if modifiers.platform {
         return None;
@@ -248,11 +251,7 @@ pub(super) fn encode_terminal_keystroke(keystroke: &Keystroke, mode: TermMode) -
                 });
             }
         }
-        bytes = keystroke
-            .key_char
-            .as_deref()
-            .map(str::as_bytes)
-            .unwrap_or(&[]);
+        bytes = keystroke.key_char.map(str::as_bytes).unwrap_or(&[]);
         if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
             let lower = bytes[0].to_ascii_lowercase();
             let byte = lower - b'a' + 1;
@@ -266,7 +265,7 @@ pub(super) fn encode_terminal_keystroke(keystroke: &Keystroke, mode: TermMode) -
     }
 
     if modifiers.alt {
-        if let Some(text) = keystroke.key_char.as_deref()
+        if let Some(text) = keystroke.key_char
             && !text.is_empty()
         {
             let mut out = vec![0x1b];
@@ -278,7 +277,7 @@ pub(super) fn encode_terminal_keystroke(keystroke: &Keystroke, mode: TermMode) -
         }
     }
 
-    // Plain printable keys are intentionally left to EntityInputHandler::replace_text_in_range
+    // Plain printable keys are intentionally left to the host IME / input handler
     // so IME composition works and ASCII keystrokes are never injected twice.
     None
 }

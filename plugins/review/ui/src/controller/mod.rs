@@ -26,13 +26,16 @@ use githunk_plugin_api::{
     ShellNavigator, WorkbenchDiffHost,
 };
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, AsyncReviewStore, ReviewComment, ReviewCommentFilter, ReviewDraft,
-    ReviewTarget, ReviewVerdict, draft_key_for_commit, draft_key_for_range,
+    AsyncReviewStore, ReviewComment, ReviewDraft, ReviewTarget, ReviewVerdict,
+    draft_key_for_commit, draft_key_for_range,
 };
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 
-use crate::{SETTING_AUTO_UPDATE_BOOKMARK, SETTING_SHOW_GUTTER_ANNOTATIONS};
+use crate::{
+    ActiveDiffPopover, ReviewCommentFilter, SETTING_AUTO_UPDATE_BOOKMARK,
+    SETTING_SHOW_GUTTER_ANNOTATIONS,
+};
 
 pub struct ReviewContext {
     pub key: String,

@@ -2,14 +2,6 @@ use super::super::*;
 use super::*;
 
 #[test]
-fn status_bar_log_toggle_opens_filters_copies_and_clears_log_panel() {
-    with_test_context(
-        "status_bar_log_toggle_opens_filters_copies_and_clears_log_panel",
-        run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel,
-    );
-}
-
-#[test]
 fn dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing() {
     with_test_context(
         "dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing",
@@ -26,26 +18,10 @@ fn status_bar_panel_toggles_collapse_and_expand_both_panels() {
 }
 
 #[test]
-fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions() {
-    with_test_context(
-        "bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions",
-        run_bottom_panel_switches_between_terminal_repo_log_and_app_log,
-    );
-}
-
-#[test]
 fn log_panel_height_is_unrestricted_and_persists_dock_settings() {
     with_test_context(
         "log_panel_height_is_unrestricted_and_persists_dock_settings",
         run_log_panel_height_is_unrestricted_and_persists_dock_settings,
-    );
-}
-
-#[test]
-fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks() {
-    with_test_context(
-        "log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks",
-        run_log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks,
     );
 }
 

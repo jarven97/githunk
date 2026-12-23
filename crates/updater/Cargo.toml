@@ -11,14 +11,10 @@ test-support = []
 [dependencies]
 anyhow.workspace = true
 githunk-platform.workspace = true
-gpui-kit.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-
-[dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

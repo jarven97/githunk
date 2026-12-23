@@ -1,0 +1,16 @@
+[package]
+name = "githunk-shell-services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-backend.workspace = true
+githunk-core.workspace = true
+githunk-plugin-api.workspace = true
+gpui-kit.workspace = true
+web-time.workspace = true
+
+[lints]
+workspace = true

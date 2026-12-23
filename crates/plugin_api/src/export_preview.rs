@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::DiffRow;
 use githunk_platform::AppHost;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -195,69 +194,7 @@ pub fn open_markdown_preview_dialog(
     dialog_id.set(Some(opened_id));
 }
 
+pub use githunk_core::extract_code_excerpt_from_rows;
 pub use githunk_diff::{
     extract_code_excerpt_from_full_patch, extract_code_excerpt_from_source_lines,
 };
-
-/// Extracts a bounded code excerpt around `[start_line, end_line]` from unified
-/// [`DiffRow`] slices.
-pub fn extract_code_excerpt_from_rows(
-    rows: &[DiffRow],
-    side: Option<&str>,
-    start_line: Option<u32>,
-    end_line: Option<u32>,
-) -> Option<String> {
-    const CONTEXT_PADDING: usize = 2;
-    const MAX_EXCERPT_LINES: usize = 24;
-
-    let start = start_line?;
-    let end = end_line.unwrap_or(start).max(start);
-
-    let code_lines: Vec<(Option<u32>, Option<u32>, &str)> = rows
-        .iter()
-        .filter_map(|row| match row {
-            DiffRow::CodeLine {
-                old_line,
-                new_line,
-                content,
-                ..
-            } => Some((*old_line, *new_line, content.as_ref())),
-            _ => None,
-        })
-        .collect();
-    if code_lines.is_empty() {
-        return None;
-    }
-
-    let mut first_match = None;
-    let mut last_match = None;
-    for (idx, (old_line, new_line, _)) in code_lines.iter().enumerate() {
-        let matched = match side {
-            Some("original") => old_line.is_some_and(|line| line >= start && line <= end),
-            Some("modified") => new_line.is_some_and(|line| line >= start && line <= end),
-            _ => {
-                new_line.is_some_and(|line| line >= start && line <= end)
-                    || old_line.is_some_and(|line| line >= start && line <= end)
-            }
-        };
-        if matched {
-            first_match.get_or_insert(idx);
-            last_match = Some(idx);
-        }
-    }
-
-    let first = first_match?;
-    let last = last_match?;
-    let window_start = first.saturating_sub(CONTEXT_PADDING);
-    let mut window_end = (last + CONTEXT_PADDING + 1).min(code_lines.len());
-    if window_end.saturating_sub(window_start) > MAX_EXCERPT_LINES {
-        window_end = (window_start + MAX_EXCERPT_LINES).min(code_lines.len());
-    }
-
-    let lines: Vec<String> = code_lines[window_start..window_end]
-        .iter()
-        .map(|(_, _, content)| content.trim_end_matches(['\r', '\n']).to_owned())
-        .collect();
-
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}

@@ -861,23 +861,6 @@ inspector.collapse: Collapse inspector
 inspector.expand: Expand inspector
 hub.activity: Activity & Review Stats
 commit_menu.view_author_activity: View author activity
-settings.activity.title: Activity
-settings.activity.defaults_title: Defaults
-settings.activity.defaults_description: Default branch scope, calendar boundaries, and thresholds.
-settings.activity.large_commit_threshold: Large commit threshold
-settings.activity.threshold_lines: "> %{count} lines"
-settings.activity.aliases_title: Author Aliases
-settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
-settings.activity.aliases_empty: No alias groups configured.
-settings.activity.alias_add: Add alias group
-settings.activity.alias_name_label: Display name
-settings.activity.alias_name_placeholder: e.g. Jarven
-settings.activity.alias_emails_label: Email addresses (comma or semicolon separated)
-settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
-settings.activity.alias_conflict: "Duplicate email %{email} is already claimed by %{group}"
-settings.activity.cache_title: Stats Cache
-settings.activity.cache_summary: "%{repos} repos · %{commits} commits · %{size}"
-settings.activity.cache_clear: Clear Cache
 activity.tab: Activity
 activity.branch_scope: Branch Scope
 activity.scope_local_and_head: Local Branches + HEAD

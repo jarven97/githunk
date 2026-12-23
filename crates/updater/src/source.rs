@@ -8,9 +8,9 @@ use super::version::{Version, is_newer, needs_confirmation};
 use super::{MAX_ATOM_RELEASES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, UpdateError};
 
 #[derive(Clone, Debug)]
-pub(super) struct Source {
-    pub(super) manifest_url: String,
-    pub(super) page_url: String,
+pub struct Source {
+    pub manifest_url: String,
+    pub page_url: String,
 }
 
 pub(super) fn parse_repo(value: &str) -> Option<String> {
@@ -60,7 +60,7 @@ pub fn is_configured() -> bool {
     override_source().is_some() || configured_repo().is_some()
 }
 
-pub(super) fn resolve_source() -> Result<Source> {
+pub fn resolve_source() -> Result<Source> {
     if let Some(source) = override_source() {
         return Ok(source);
     }
@@ -211,24 +211,24 @@ pub(super) fn expanded_manifest_url(html: &str, tag: &str) -> Option<String> {
     }
 }
 
-pub(super) fn platform_key() -> String {
+pub fn platform_key() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(super) struct Manifest {
-    pub(super) version: String,
+pub struct Manifest {
+    pub version: String,
     #[serde(default)]
-    pub(super) notes: String,
+    pub notes: String,
     #[serde(default)]
     assets: HashMap<String, Asset>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Asset {
-    pub(super) url: String,
-    pub(super) sha256: String,
-    pub(super) size: u64,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -258,6 +258,20 @@ impl Release {
 
     pub fn needs_prerelease_confirmation(&self) -> bool {
         needs_confirmation(&self.current_version, &self.version)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_test_release(version: &str, notes: &str) -> Self {
+        Self {
+            version: version.to_string(),
+            notes: notes.to_string(),
+            asset: Some(Asset {
+                url: "https://example.com/update.pkg".to_string(),
+                sha256: "0".repeat(64),
+                size: 1,
+            }),
+            current_version: "0.0.0".to_string(),
+        }
     }
 }
 
@@ -294,7 +308,7 @@ pub(super) fn update_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
     select_asset(manifest, key)
 }
 
-pub(super) fn evaluate(manifest: Manifest, current: &str, key: &str) -> Option<Release> {
+pub fn evaluate(manifest: Manifest, current: &str, key: &str) -> Option<Release> {
     if !is_newer(&manifest.version, current) {
         return None;
     }
@@ -313,6 +327,6 @@ pub(super) fn truncate_notes(notes: &str, max_chars: usize) -> String {
     }
 }
 
-pub(super) fn fetch_manifest(url: &str) -> Result<Manifest> {
+pub fn fetch_manifest(url: &str) -> Result<Manifest> {
     parse_manifest(&get_text(url)?)
 }

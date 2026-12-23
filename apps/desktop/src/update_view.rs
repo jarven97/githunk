@@ -17,7 +17,7 @@ use gpui_kit::{
     Window, WindowBounds, WindowOptions, div, px, size,
 };
 
-use githunk_updater::{self as updater, Phase};
+use crate::updater_host::{self as updater, Phase};
 
 #[derive(Default)]
 struct UpdateWindows(Option<AnyWindowHandle>);
@@ -486,7 +486,7 @@ fn open_with_display(display_id: Option<gpui_kit::DisplayId>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_updater::set_test_release;
+    use crate::updater_host::set_test_release;
     use gpui_kit::test::TestWindowExt as _;
 
     fn unique_test_state_path(label: &str) -> std::path::PathBuf {
@@ -564,7 +564,7 @@ mod tests {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             updater::init(cx, check_path.clone());
-            githunk_updater::set_test_up_to_date(cx);
+            crate::updater_host::set_test_up_to_date(cx);
         });
         let handle: AnyWindowHandle = cx.add_window(UpdateView::new).into();
         cx.update_window(handle, |_, window, cx| {

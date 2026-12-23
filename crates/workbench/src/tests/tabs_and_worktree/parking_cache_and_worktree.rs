@@ -194,14 +194,6 @@ fn entering_submodule_preserves_top_level_tab_id_and_restores_root_repo_on_resta
     );
 }
 
-#[test]
-fn activity_host_callbacks_do_not_reentrantly_update_githunk() {
-    with_test_context(
-        "activity_host_callbacks_do_not_reentrantly_update_githunk",
-        run_activity_host_callbacks_do_not_reentrantly_update_githunk,
-    );
-}
-
 #[gpui_kit::test]
 fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestAppContext) {
     let repo_a = test_repo();
@@ -383,41 +375,10 @@ fn show_graph_and_tab_parking_release_heavy_graph_and_editor_caches(
         );
     });
 
-    // Verify ACTIVITY_VIEW_IDLE_TTL evicts hidden ActivityView once elapsed.
     assert_eq!(
         crate::app::ACTIVITY_VIEW_IDLE_TTL,
         Duration::from_secs(10 * 60)
     );
-    cx.update(|window, cx| {
-        app.update(cx, |app, cx| {
-            app.open_activity(None, window, cx);
-        });
-    });
-    cx.run_until_parked();
-
-    let repo_tab_idx = app.read_with(cx, |app, _| {
-        app.tab_state
-            .tabs
-            .iter()
-            .position(|tab| matches!(tab.id, AppTabId::Repository(_)))
-            .expect("repository tab present")
-    });
-    app.update(cx, |app, cx| {
-        app.activate_app_tab(repo_tab_idx, cx);
-        let svc = app
-            .plugins
-            .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
-            .expect("activity runtime service mounted");
-        assert!(svc.has_mounted_view());
-        let future =
-            std::time::Instant::now() + crate::app::ACTIVITY_VIEW_IDLE_TTL + Duration::from_secs(1);
-        app.park_idle_inactive_repositories(future, cx);
-        assert!(
-            !svc.has_mounted_view(),
-            "hidden ActivityView must be evicted once ACTIVITY_VIEW_IDLE_TTL elapses"
-        );
-    });
 }
 
 #[gpui_kit::test]

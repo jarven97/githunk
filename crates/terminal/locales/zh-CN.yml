@@ -7,3 +7,7 @@ terminal.scroll_to_bottom: 回到底部
 terminal.exited: "终端已退出（状态码 %{code}）"
 terminal.exited_unknown: 终端已退出
 terminal.spawn_failed: "无法启动终端：%{error}"
+command_palette.category.terminal: 终端
+command_palette.action.open_terminal: 打开终端
+command_palette.action.new_terminal: 新建终端
+command_palette.action.close_terminal: 关闭当前终端

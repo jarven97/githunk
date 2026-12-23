@@ -5,11 +5,11 @@ impl AppShell {
         let (term_scope, _) = self.active_terminal_scope(cx);
         self.bottom_panel.terminal_focused = self.is_active_log_panel_open()
             && !self.is_active_log_panel_minimized()
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
             && self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
                 .is_some_and(|svc| svc.is_active_terminal_focused(term_scope.as_ref(), window, cx));
 
         let win_size = if let Some((_, _, w, h)) = self.embedded_bounds.get()
@@ -209,7 +209,7 @@ impl AppShell {
     pub fn trigger_terminal_command_alert(&mut self, cx: &mut Context<Self>) {
         let terminal_visible_and_focused = self.is_active_log_panel_open()
             && !self.is_active_log_panel_minimized()
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
             && self.bottom_panel.terminal_focused;
         if terminal_visible_and_focused {
             return;

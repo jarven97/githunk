@@ -110,6 +110,9 @@ pub struct CommandSpec {
     pub keywords: Vec<String>,
     pub disabled: bool,
     pub default_keybinding: Option<KeybindingSpec>,
+    /// Optional stable MRU key override (for preserving legacy Command Palette
+    /// MRU ordering when commands migrate from shell actions to plugins).
+    pub mru_key: Option<String>,
     /// When `true`, executing this command from the Command Palette keeps the
     /// palette open in a loading state until the plugin invokes
     /// [`crate::PluginContext::finish_command_palette`].
@@ -141,6 +144,7 @@ impl CommandSpec {
             keywords: Vec::new(),
             disabled: false,
             default_keybinding: None,
+            mru_key: None,
             async_keep_open: false,
         }
     }
@@ -167,6 +171,11 @@ impl CommandSpec {
 
     pub fn with_default_keybinding(mut self, keybinding: KeybindingSpec) -> Self {
         self.default_keybinding = Some(keybinding);
+        self
+    }
+
+    pub fn with_mru_key(mut self, mru_key: impl Into<String>) -> Self {
+        self.mru_key = Some(mru_key.into());
         self
     }
 

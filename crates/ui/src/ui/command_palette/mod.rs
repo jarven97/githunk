@@ -20,9 +20,9 @@ use githunk_diff::DiffMode;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::{App, Entity, SharedString, Window};
 
+use crate::SettingsSection;
 use crate::settings::{PullAction, ThemePreference};
 use crate::state::repo_tab::{CenterView, RepoTab};
-use crate::{BottomPanelTab, SettingsSection};
 
 pub type CommandPaletteView = githunk_command_palette::CommandPaletteView<CommandPaletteAction>;
 pub type FilteredCommandPalette =
@@ -68,7 +68,10 @@ pub enum CommandPaletteAction {
     CloseTabsToRight,
     CloseAllTabs,
     OpenRepository,
-    PluginCommand(String),
+    PluginCommand {
+        id: String,
+        mru_key: Option<String>,
+    },
     CloneRepository,
     InitRepository,
     OpenWorkspace,
@@ -86,7 +89,6 @@ pub enum CommandPaletteAction {
     DiffDiscardHunk,
     ToggleTabBarDisplayMode,
     ResetCommitGraphColumns,
-    OpenActivity,
     OpenSettings,
     OpenSettingsSection(SettingsSection),
     InstallCli,
@@ -95,10 +97,6 @@ pub enum CommandPaletteAction {
     OpenInExternalApp(String),
     SetSidebarCollapsed(bool),
     SetInspectorCollapsed(bool),
-    SetLogPanelOpen(bool),
-    OpenTerminal,
-    NewTerminal,
-    CloseTerminal,
     ToggleDiffMode,
     ShowCommitGraph,
     OpenWorkspaceFile(PathBuf),
@@ -110,6 +108,13 @@ pub enum CommandPaletteAction {
 }
 
 impl CommandPaletteAction {
+    pub fn plugin_command(id: impl Into<String>) -> Self {
+        Self::PluginCommand {
+            id: id.into(),
+            mru_key: None,
+        }
+    }
+
     pub fn mru_key(&self) -> String {
         match self {
             Self::FetchAll => "git.fetch_all".into(),
@@ -137,7 +142,9 @@ impl CommandPaletteAction {
             Self::CloseTabsToRight => "tab.close_right".into(),
             Self::CloseAllTabs => "tab.close_all".into(),
             Self::OpenRepository => "repo.open".into(),
-            Self::PluginCommand(id) => format!("plugin:{id}"),
+            Self::PluginCommand { id, mru_key } => {
+                mru_key.clone().unwrap_or_else(|| format!("plugin:{id}"))
+            }
             Self::CloneRepository => "repo.clone".into(),
             Self::InitRepository => "repo.init".into(),
             Self::OpenWorkspace => "repo.open_workspace".into(),
@@ -155,11 +162,9 @@ impl CommandPaletteAction {
             Self::DiffDiscardHunk => "diff.discard_hunk".into(),
             Self::ToggleTabBarDisplayMode => "view.toggle_tab_bar_mode".into(),
             Self::ResetCommitGraphColumns => "view.reset_graph_columns".into(),
-            Self::OpenActivity => "view.open_activity".into(),
             Self::OpenSettings => "settings.open".into(),
             Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
             Self::OpenSettingsSection(SettingsSection::Repository) => "settings.repository".into(),
-            Self::OpenSettingsSection(SettingsSection::Activity) => "settings.activity".into(),
             Self::OpenSettingsSection(SettingsSection::Shortcuts) => "settings.shortcuts".into(),
             Self::InstallCli => "cli.install".into(),
             Self::UninstallCli => "cli.uninstall".into(),
@@ -167,10 +172,6 @@ impl CommandPaletteAction {
             Self::OpenInExternalApp(app_id) => format!("repo.open_in:{app_id}"),
             Self::SetSidebarCollapsed(_) => "view.sidebar".into(),
             Self::SetInspectorCollapsed(_) => "view.inspector".into(),
-            Self::SetLogPanelOpen(_) => "view.log_panel".into(),
-            Self::OpenTerminal => "terminal.open".into(),
-            Self::NewTerminal => "terminal.new".into(),
-            Self::CloseTerminal => "terminal.close".into(),
             Self::ToggleDiffMode => "view.toggle_diff_mode".into(),
             Self::ShowCommitGraph => "view.show_graph".into(),
             Self::OpenWorkspaceFile(path) => format!("file:{}", path.display()),
@@ -244,6 +245,8 @@ pub struct PluginCommandItem {
     pub icon_path: Option<String>,
     pub keywords: Vec<String>,
     pub disabled: bool,
+    pub shortcut: Option<SharedString>,
+    pub mru_key: Option<String>,
     pub async_keep_open: bool,
 }
 
@@ -265,9 +268,6 @@ pub struct CommandPaletteSnapshot {
     pub default_pull: PullAction,
     pub external_apps: Vec<CommandPaletteExternalApp>,
     pub inspector_collapsed: bool,
-    pub log_panel_open: bool,
-    pub bottom_panel_tab: BottomPanelTab,
-    pub terminal_session_count: usize,
     pub diff_mode: DiffMode,
     pub recent_repositories: Vec<CommandPaletteRecentRepository>,
     pub recent_workspace_groups: Vec<(String, Vec<CommandPaletteRecentRepository>)>,
@@ -459,7 +459,10 @@ impl CommandPaletteCatalog {
 }
 
 fn plugin_command_to_palette_entry(cmd: &PluginCommandItem) -> PaletteEntry<CommandPaletteAction> {
-    let action = CommandPaletteAction::PluginCommand(cmd.id.clone());
+    let action = CommandPaletteAction::PluginCommand {
+        id: cmd.id.clone(),
+        mru_key: cmd.mru_key.clone(),
+    };
     PaletteEntry::new(
         action.mru_key(),
         PaletteEntryScope::Command,
@@ -469,6 +472,7 @@ fn plugin_command_to_palette_entry(cmd: &PluginCommandItem) -> PaletteEntry<Comm
         action,
     )
     .with_optional_detail(cmd.detail.clone().map(Into::into))
+    .with_shortcut(cmd.shortcut.clone())
     .with_icon_path(cmd.icon_path.clone().map(Into::into))
     .disabled(cmd.disabled)
     .async_keep_open(cmd.async_keep_open)

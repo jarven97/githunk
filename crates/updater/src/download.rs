@@ -18,7 +18,7 @@ use super::{
 // -- bounded, cancellable curl -------------------------------------------------
 
 #[derive(Clone, Default)]
-pub(super) struct CancelToken(Arc<CancelState>);
+pub struct CancelToken(Arc<CancelState>);
 
 #[derive(Default)]
 struct CancelState {
@@ -27,7 +27,7 @@ struct CancelState {
 }
 
 impl CancelToken {
-    pub(super) fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         self.0.cancelled.load(AtomicOrdering::Acquire)
     }
 
@@ -39,7 +39,7 @@ impl CancelToken {
         }
     }
 
-    pub(super) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.cancelled.store(true, AtomicOrdering::Release);
         if let Ok(mut child) = self.0.child.lock()
             && let Some(child) = child.as_mut()
@@ -50,7 +50,7 @@ impl CancelToken {
 }
 
 #[derive(Debug)]
-pub(super) struct Cancelled;
+pub struct Cancelled;
 
 impl fmt::Display for Cancelled {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -248,7 +248,7 @@ pub(super) fn verify_values(
 }
 
 #[cfg(any(target_os = "windows", test))]
-pub(super) fn verify_file(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<()> {
+pub fn verify_file(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<()> {
     let mut file =
         fs::File::open(path).with_context(|| format!("Could not open {}", path.display()))?;
     let size = file.metadata()?.len();
@@ -269,7 +269,7 @@ pub(super) fn verify_file(path: &Path, expected_size: u64, expected_sha256: &str
     )
 }
 
-pub(super) fn download(
+pub fn download(
     asset: &Asset,
     destination: &Path,
     progress: &AtomicU64,
@@ -333,7 +333,7 @@ pub(super) fn download(
     result
 }
 
-pub(super) fn url_file_name(url: &str) -> String {
+pub fn url_file_name(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or_default();
     let safe = !name.is_empty()
@@ -357,13 +357,13 @@ pub(super) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 static NEXT_NONCE: AtomicU64 = AtomicU64::new(1);
 
-pub(super) fn unique_staging(target: &Path) -> PathBuf {
+pub fn unique_staging(target: &Path) -> PathBuf {
     let nonce = NEXT_NONCE.fetch_add(1, AtomicOrdering::Relaxed);
     with_suffix(target, &format!(".{}-{nonce}.part", std::process::id()))
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
-pub(super) fn work_dir(version: &str) -> Result<PathBuf> {
+pub fn work_dir(version: &str) -> Result<PathBuf> {
     let base = std::env::temp_dir();
     loop {
         let nonce = NEXT_NONCE.fetch_add(1, AtomicOrdering::Relaxed);
@@ -386,7 +386,7 @@ pub(super) fn work_dir(version: &str) -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn download_dir() -> PathBuf {
+pub fn download_dir() -> PathBuf {
     if cfg!(target_os = "macos") {
         std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -398,7 +398,7 @@ pub(super) fn download_dir() -> PathBuf {
     }
 }
 
-pub(super) fn platform_extension(name: &str) -> String {
+pub fn platform_extension(name: &str) -> String {
     #[cfg(target_os = "macos")]
     if !name.to_ascii_lowercase().ends_with(".dmg") && !name.to_ascii_lowercase().ends_with(".zip")
     {

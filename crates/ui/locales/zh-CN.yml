@@ -861,23 +861,6 @@ inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
 hub.activity: 活跃度与 Review 统计
 commit_menu.view_author_activity: 查看作者活跃度
-settings.activity.title: 活跃度
-settings.activity.defaults_title: 默认统计
-settings.activity.defaults_description: 配置默认分支范围、周起始日与大提交阈值。
-settings.activity.large_commit_threshold: 大提交阈值
-settings.activity.threshold_lines: "> %{count} 行"
-settings.activity.aliases_title: 作者邮箱别名
-settings.activity.aliases_description: 合并同一作者的多个邮箱；包含本人邮箱的分组自动计入「我」。
-settings.activity.aliases_empty: 暂无别名分组。
-settings.activity.alias_add: 添加别名分组
-settings.activity.alias_name_label: 显示名称
-settings.activity.alias_name_placeholder: 例如：Jarven
-settings.activity.alias_emails_label: 邮箱列表（英文逗号或分号分隔）
-settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
-settings.activity.alias_conflict: "重复邮箱 %{email} 已被分组 %{group} 占用"
-settings.activity.cache_title: 统计缓存
-settings.activity.cache_summary: "%{repos} 个仓库 · %{commits} 个提交 · %{size}"
-settings.activity.cache_clear: 清理缓存
 activity.tab: 活跃度
 activity.branch_scope: 分支范围
 activity.scope_local_and_head: 全部本地分支 + HEAD

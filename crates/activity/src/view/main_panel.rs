@@ -5,7 +5,7 @@ use crate::heatmap::{
 };
 use crate::model::{ActivityDimension, AggregatedActivity};
 use crate::scanner::ScanPhase;
-use githunk_plugin_api::{ActivityReportHostCallbacks, ActivityReportProps};
+use githunk_shell_services::{ActivityReportHostCallbacks, ActivityReportProps};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};

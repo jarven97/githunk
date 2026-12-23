@@ -23,10 +23,10 @@ impl AppShell {
             let navigation_rail = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                 .map(|svc| {
                     svc.render_navigation_rail(
-                        githunk_plugin_api::ActivityDimension::AllRepositories,
+                        githunk_shell_services::ActivityDimension::AllRepositories,
                         &enabled_nav_dims,
                         std::rc::Rc::new(move |dim, window, cx| {
                             app_nav_activity

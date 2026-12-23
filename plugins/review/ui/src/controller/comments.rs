@@ -3,11 +3,12 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{DiffAnchor, DiffLinePosition, DiffSide};
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewComment,
-    format_review_markdown_with_options, format_single_comment_markdown_with_options,
-    markdown_export_options_from_settings, new_ledger_id, suggested_review_markdown_filename,
+    MarkdownExportOptions, ReviewAuthorRef, ReviewComment, format_review_markdown_with_options,
+    format_single_comment_markdown_with_options, new_ledger_id, suggested_review_markdown_filename,
 };
 use gpui_kit::{Context, Focusable, Window};
+
+use crate::{ActiveDiffPopover, DiffPopoverMode, markdown_export_options_from_settings};
 
 use super::{
     CommentSelection, ReviewController, build_review_record_async,

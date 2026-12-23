@@ -22,16 +22,16 @@ use githunk_core::workspace as workspaces;
 #[derive(Clone)]
 pub struct ActivityHostState {
     pub services: githunk_backend::AppServices,
-    pub(super) enabled_nav_dimensions: Vec<githunk_plugin_api::ActivityDimension>,
+    pub(super) enabled_nav_dimensions: Vec<githunk_shell_services::ActivityDimension>,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)>,
     pub workspaces: workspaces::WorkspaceStore,
 }
 
 impl ActivityHostState {
-    pub fn repo_sources(&self) -> githunk_plugin_api::ActivityRepoSnapshotInput {
+    pub fn repo_sources(&self) -> githunk_shell_services::ActivityRepoSnapshotInput {
         let default_origin = self.services.router.default_origin();
-        githunk_plugin_api::ActivityRepoSnapshotInput {
+        githunk_shell_services::ActivityRepoSnapshotInput {
             open_paths: self
                 .open_repo_tabs
                 .iter()

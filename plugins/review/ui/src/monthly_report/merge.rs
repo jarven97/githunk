@@ -1,13 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Local, NaiveDate};
-use githunk_plugin_api::{ActivityOutputReport, ActivityReportDate, ActivityResolvedAuthor};
-use githunk_plugin_review_ledger::{ReviewRecord, ReviewVerdict};
-
-use crate::{
+use githunk_plugin_review_api::{
     MonthlyLargeCommitRef, MonthlyMemberRepoBreakdown, MonthlyReport, MonthlyReportRow,
-    MonthlyReportSummary,
+    MonthlyReportSummary, ReviewRecord, ReviewVerdict,
 };
+use githunk_shell_services::{ActivityOutputReport, ActivityReportDate, ActivityResolvedAuthor};
 
 fn to_naive_date(date: ActivityReportDate) -> NaiveDate {
     NaiveDate::from_ymd_opt(date.year, date.month, date.day)

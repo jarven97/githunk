@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
+use crate::{DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext};
 use githunk_plugin_api::DiffLinePosition;
-use githunk_plugin_review_api::{DiffPopoverMode, ReviewAnnotationData, ReviewOverlayContext};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div};

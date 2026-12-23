@@ -1,7 +1,9 @@
 mod detail;
 pub mod export;
+pub mod merge;
 #[cfg(test)]
 mod tests;
+pub mod types;
 mod view;
 
 use std::cell::RefCell;
@@ -9,12 +11,8 @@ use std::cmp::Ordering;
 
 use detail::render_member_inline_detail;
 use export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
-use githunk_plugin_api::{ActivityReportHostCallbacks, ActivityReportProps};
-use githunk_plugin_review_api::{
-    MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportRow, REPORT_COLUMN_COUNT,
-    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, ReviewMonthlyReportRenderer,
-    ReviewReportHostCallbacks,
-};
+use githunk_plugin_review_api::MonthlyReportRow;
+use githunk_shell_services::{ActivityReportHostCallbacks, ActivityReportProps};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -23,6 +21,10 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use types::{
+    MonthlyReportCallbacks, MonthlyReportProps, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS, ReviewMonthlyReportRenderer, ReviewReportHostCallbacks,
+};
 use view::MonthlyReportView;
 
 pub(super) fn oid_hex(oid: &[u8; 20]) -> String {
@@ -421,12 +423,12 @@ impl PluginMonthlyReportRenderer {
     }
 }
 
-impl githunk_plugin_api::ActivityReportRendererService for PluginMonthlyReportRenderer {
+impl githunk_shell_services::ActivityReportRendererService for PluginMonthlyReportRenderer {
     fn render_report(
         &self,
         props: ActivityReportProps<'_>,
         activity_callbacks: ActivityReportHostCallbacks,
-        host_bridge: githunk_plugin_api::ActivityReportHostBridge,
+        host_bridge: githunk_shell_services::ActivityReportHostBridge,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -463,7 +465,7 @@ impl githunk_plugin_api::ActivityReportRendererService for PluginMonthlyReportRe
                     cx,
                 );
                 let excerpts = std::collections::HashMap::new();
-                let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+                let options = crate::markdown_export_options_from_settings(
                     &format_sync_settings.read_only(),
                     &rust_i18n::locale(),
                 );
@@ -490,7 +492,7 @@ impl githunk_plugin_api::ActivityReportRendererService for PluginMonthlyReportRe
                     record.submodule_path.as_deref(),
                     cx,
                 );
-                let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+                let options = crate::markdown_export_options_from_settings(
                     &format_async_settings.read_only(),
                     &rust_i18n::locale(),
                 );

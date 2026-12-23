@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use githunk_backend::ActivityBackend;
 pub use githunk_core::{ActivityBranchScope, ActivityPreferences};
-pub use githunk_plugin_api::{
+pub use githunk_shell_services::{
     ACTIVITY_REPORT_COLUMN_COUNT as REPORT_COLUMN_COUNT,
     ACTIVITY_REPORT_COLUMN_MAX_WIDTHS as REPORT_COLUMN_MAX_WIDTHS,
     ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS, ActivityLaunchTarget,

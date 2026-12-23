@@ -31,7 +31,10 @@ pub type PluginRegistry = PluginHost;
 
 /// Converts a [`CommandSpec`] from `githunk-plugin-api` into a UI Command
 /// Palette entry.
-pub fn command_spec_to_palette_item(spec: CommandSpec) -> PluginCommandItem {
+pub fn command_spec_to_palette_item(
+    spec: CommandSpec,
+    shortcut: Option<gpui_kit::SharedString>,
+) -> PluginCommandItem {
     PluginCommandItem {
         id: spec.id,
         category: spec.category,
@@ -41,6 +44,8 @@ pub fn command_spec_to_palette_item(spec: CommandSpec) -> PluginCommandItem {
         icon_path: spec.icon_path,
         keywords: spec.keywords,
         disabled: spec.disabled,
+        shortcut,
+        mru_key: spec.mru_key,
         async_keep_open: spec.async_keep_open,
     }
 }

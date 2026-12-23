@@ -53,7 +53,7 @@ impl AppShell {
         if self.repository_tabs().next().is_none()
             && !matches!(
                 self.active_app_tab().map(|tab| tab.id),
-                Some(AppTabId::Settings | AppTabId::Activity)
+                Some(AppTabId::Settings | AppTabId::Plugin(_))
             )
         {
             self.show_initial_hub(cx);
@@ -692,7 +692,7 @@ impl AppShell {
                     self.tab_state.tabs.len() - 1
                 }
                 workspaces::ACTIVITY_TAB_ID => {
-                    if self.app_tab_index(AppTabId::Activity).is_some() {
+                    if self.app_tab_index(ACTIVITY_PLUGIN_TAB).is_some() {
                         continue;
                     }
                     self.tab_state.tabs.push(AppTab::activity());
@@ -784,7 +784,7 @@ impl AppShell {
         match tab.id {
             AppTabId::Hub => Some(workspaces::HUB_TAB_ID.to_string()),
             AppTabId::Settings => Some(workspaces::SETTINGS_TAB_ID.to_string()),
-            AppTabId::Activity => Some(workspaces::ACTIVITY_TAB_ID.to_string()),
+            AppTabId::Plugin(id) => Some(id.to_owned()),
             AppTabId::Repository(_) => {
                 let repo = tab.repository.as_ref()?.read(cx);
                 (repo.session_confirmed || self.tab_state.restored_tabs.contains(&repo.id))

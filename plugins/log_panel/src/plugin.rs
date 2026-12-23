@@ -7,10 +7,12 @@ use std::rc::Rc;
 
 use githunk_logger::{app_log, oplog};
 use githunk_plugin_api::{
-    ActivationPolicy, CommandMarker, CommandProvider, CommandSpec, LOG_PANEL_PLUGIN_ID,
-    LogPanelAppLogFilter, LogPanelHostCallbacks, LogPanelRenderInput, LogPanelRuntimeService,
-    LogPanelRuntimeServiceKey, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    PluginRegistrar, WorkbenchPlugin,
+    ActivationPolicy, CommandMarker, CommandProvider, CommandSpec, PluginContext, PluginError,
+    PluginManifest, PluginReadContext, PluginRegistrar, WorkbenchPlugin,
+};
+use githunk_shell_services::{
+    LOG_PANEL_PLUGIN_ID, LogPanelAppLogFilter, LogPanelHostCallbacks, LogPanelRenderInput,
+    LogPanelRuntimeService, LogPanelRuntimeServiceKey,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, App, Window};
@@ -18,6 +20,11 @@ use gpui_kit::{AnyElement, App, Window};
 use crate::app_log_view::{AppLogCache, build_app_log_cache};
 use crate::panel::{render, render_list_body};
 use crate::repo_log::{RepoLogCache, build_repo_log_cache};
+
+pub struct LogTogglePanelCommand;
+impl CommandMarker for LogTogglePanelCommand {
+    const ID: &'static str = "log_panel.toggle";
+}
 
 pub struct LogOpenAppCommand;
 impl CommandMarker for LogOpenAppCommand {
@@ -48,13 +55,23 @@ impl CommandProvider for LogPanelCommandProvider {
         _window: &mut Window,
         cx: &mut App,
     ) -> bool {
+        let Some(panel_nav) = ctx
+            .services
+            .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+        else {
+            return false;
+        };
+        if command_id == LogTogglePanelCommand::ID {
+            panel_nav.0.toggle_log_panel(cx);
+            return true;
+        }
         let tab = match command_id {
             LogOpenAppCommand::ID => "app_log",
             LogOpenRepoCommand::ID => "repo_log",
             LogOpenReflogCommand::ID => "reflog",
             _ => return false,
         };
-        ctx.nav.open_bottom_panel_tab(tab, cx);
+        panel_nav.0.open_bottom_panel_tab(tab, cx);
         true
     }
 }
@@ -274,8 +291,32 @@ impl LogPanelPlugin {
 
     pub(crate) fn build_commands(ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let has_repo = ctx.active_repo.is_some();
+        let cat_view = rust_i18n::t!("command_palette.category.view").to_string();
         let cat_logs = rust_i18n::t!("command_palette.category.logs").to_string();
         vec![
+            CommandSpec::for_marker::<LogTogglePanelCommand>(
+                cat_view,
+                rust_i18n::t!("command_palette.action.toggle_log_panel").to_string(),
+                IconName::PanelBottomOpen,
+            )
+            .with_mru_key("view.log_panel")
+            .with_keywords(vec![
+                "open".into(),
+                "close".into(),
+                "show".into(),
+                "hide".into(),
+                "toggle".into(),
+                "bottom".into(),
+                "log".into(),
+                "panel".into(),
+                "console".into(),
+                "打开".into(),
+                "关闭".into(),
+                "切换".into(),
+                "控制台".into(),
+                "底部面板".into(),
+                "日志".into(),
+            ]),
             CommandSpec::for_marker::<LogOpenAppCommand>(
                 cat_logs.clone(),
                 rust_i18n::t!("command_palette.action.open_app_log").to_string(),
@@ -393,11 +434,14 @@ mod tests {
             menu_context: Default::default(),
         };
         let cmds = LogPanelPlugin::build_commands(&ctx);
-        assert_eq!(cmds.len(), 3);
-        assert_eq!(cmds[0].category, "日志");
-        assert_eq!(cmds[0].label, "打开应用日志");
-        assert_eq!(cmds[1].label, "打开仓库 Git 日志");
-        assert_eq!(cmds[2].label, "打开 Git Reflog");
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds[0].category, "视图");
+        assert_eq!(cmds[0].label, "切换控制台");
+        assert_eq!(cmds[0].mru_key.as_deref(), Some("view.log_panel"));
+        assert_eq!(cmds[1].category, "日志");
+        assert_eq!(cmds[1].label, "打开应用日志");
+        assert_eq!(cmds[2].label, "打开仓库 Git 日志");
+        assert_eq!(cmds[3].label, "打开 Git Reflog");
         crate::set_locale("en");
     }
 

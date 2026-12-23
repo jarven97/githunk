@@ -7,7 +7,6 @@ license.workspace = true
 description = "Shared cross-platform GitHunk UI components, state, themes, and i18n for Desktop and Web"
 
 [dependencies]
-anyhow.workspace = true
 githunk-command-palette.workspace = true
 githunk-file-tree.workspace = true
 githunk-core.workspace = true
@@ -17,7 +16,6 @@ githunk-util.workspace = true
 githunk-commit-graph.workspace = true
 githunk-diff.workspace = true
 gpui-kit.workspace = true
-chrono.workspace = true
 image.workspace = true
 log.workspace = true
 lru.workspace = true
@@ -25,18 +23,21 @@ regex.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smallvec.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+arborium-scss.workspace = true
+arborium-vue.workspace = true
+gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 sys-locale = "0.3"
+tree-sitter.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+gpui-kit = { workspace = true, features = ["syntect"] }
 web-sys = { version = "0.3", features = ["Navigator", "Window"] }
 
 [lints]
 workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-githunk-git-core.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }

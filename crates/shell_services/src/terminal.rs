@@ -6,9 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_backend::AsyncTerminalExecutor;
+use githunk_plugin_api::ServiceKey;
 use gpui_kit::{AnyElement, App, EntityId, Window};
 
-use crate::{LogPanelDragSide, LogPanelTerminalTab, ServiceKey};
+use crate::{LogPanelDragSide, LogPanelTerminalTab};
 
 pub const TERMINAL_PLUGIN_ID: &str = "terminal";
 

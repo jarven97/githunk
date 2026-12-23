@@ -16,7 +16,7 @@ pub use githunk_core::{
     ActivityDateBasis, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
     parse_alias_emails, validate_alias_groups,
 };
-pub use githunk_plugin_api::ActivityDimension;
+pub use githunk_shell_services::ActivityDimension;
 
 pub trait ActivityWeekStartExt {
     fn first_weekday(self) -> Weekday;

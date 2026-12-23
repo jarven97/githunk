@@ -6,8 +6,8 @@ use githunk_diff::DiffMode;
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName as AssetIconName;
 
+use crate::SettingsSection;
 use crate::state::repo_tab::CenterView;
-use crate::{BottomPanelTab, SettingsSection};
 
 pub(super) fn push_nav_tab_view_groups(
     snapshot: &CommandPaletteSnapshot,
@@ -132,12 +132,15 @@ fn push_navigation_group(
             SharedString::from(cmd.category.clone()),
             cmd.label.clone(),
             cmd.detail.clone(),
-            None,
+            cmd.shortcut.clone(),
             cmd.icon,
             &kws,
             false,
             cmd.disabled,
-            CommandPaletteAction::PluginCommand(cmd.id.clone()),
+            CommandPaletteAction::PluginCommand {
+                id: cmd.id.clone(),
+                mru_key: cmd.mru_key.clone(),
+            },
         )
         .with_icon_path(cmd.icon_path.clone().map(SharedString::from))
         .async_keep_open(cmd.async_keep_open);
@@ -262,28 +265,6 @@ fn push_navigation_group(
         ),
         entry(
             PaletteEntryKind::Command,
-            cat_view.clone(),
-            crate::t!("hub.activity").to_string(),
-            None,
-            snapshot.shortcuts.get("view.activity").cloned(),
-            AssetIconName::Activity,
-            &[
-                "open",
-                "activity",
-                "stats",
-                "review",
-                "report",
-                "打开",
-                "活跃度",
-                "统计",
-                "报表",
-            ],
-            false,
-            false,
-            CommandPaletteAction::OpenActivity,
-        ),
-        entry(
-            PaletteEntryKind::Command,
             cat_settings.clone(),
             crate::t!("settings.title").to_string(),
             None,
@@ -321,25 +302,6 @@ fn push_navigation_group(
             false,
             false,
             CommandPaletteAction::OpenSettingsSection(SettingsSection::General),
-        ),
-        entry(
-            PaletteEntryKind::Command,
-            cat_settings.clone(),
-            crate::t!("command_palette.action.open_settings_activity").to_string(),
-            None,
-            None,
-            AssetIconName::Activity,
-            &[
-                "open",
-                "settings",
-                "activity",
-                "alias",
-                "打开",
-                "活跃度设置",
-            ],
-            false,
-            false,
-            CommandPaletteAction::OpenSettingsSection(SettingsSection::Activity),
         ),
         entry(
             PaletteEntryKind::Command,
@@ -482,8 +444,7 @@ fn push_view_group(
     groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
 ) {
     let cat_view = &cats.view;
-    let cat_terminal = &cats.terminal;
-    // 3. View, Panels & Terminal (State-aware Open/Close + Diff Controls)
+    // 3. View & Panels (State-aware Open/Close + Diff Controls)
     let mut view_items = Vec::new();
     let sidebar_collapsed = snapshot
         .repo
@@ -590,101 +551,6 @@ fn push_view_group(
             CommandPaletteAction::SetInspectorCollapsed(true),
         )
     });
-
-    view_items.push(if snapshot.log_panel_open {
-        entry(
-            PaletteEntryKind::Command,
-            cat_view.clone(),
-            crate::t!("command_palette.action.close_log_panel").to_string(),
-            None,
-            None,
-            AssetIconName::PanelBottomClose,
-            &[
-                "close",
-                "hide",
-                "toggle",
-                "bottom",
-                "log",
-                "panel",
-                "console",
-                "关闭",
-                "收起",
-                "控制台",
-                "底部面板",
-                "日志",
-            ],
-            false,
-            false,
-            CommandPaletteAction::SetLogPanelOpen(false),
-        )
-    } else {
-        entry(
-            PaletteEntryKind::Command,
-            cat_view.clone(),
-            crate::t!("command_palette.action.open_log_panel").to_string(),
-            None,
-            None,
-            AssetIconName::PanelBottomOpen,
-            &[
-                "open",
-                "show",
-                "toggle",
-                "bottom",
-                "log",
-                "panel",
-                "console",
-                "打开",
-                "控制台",
-                "底部面板",
-                "日志",
-            ],
-            false,
-            false,
-            CommandPaletteAction::SetLogPanelOpen(true),
-        )
-    });
-
-    let terminal_open =
-        snapshot.log_panel_open && snapshot.bottom_panel_tab == BottomPanelTab::Terminal;
-    let can_close_terminal = snapshot.terminal_session_count > 1 || terminal_open;
-    view_items.extend([
-        entry(
-            PaletteEntryKind::Command,
-            cat_terminal.clone(),
-            crate::t!("command_palette.action.open_terminal").to_string(),
-            None,
-            None,
-            AssetIconName::Terminal,
-            &["open", "show", "terminal", "shell", "打开", "终端"],
-            false,
-            false,
-            CommandPaletteAction::OpenTerminal,
-        ),
-        entry(
-            PaletteEntryKind::Command,
-            cat_terminal.clone(),
-            crate::t!("terminal.new").to_string(),
-            None,
-            None,
-            AssetIconName::Plus,
-            &["open", "new", "create", "terminal", "shell", "新建", "终端"],
-            false,
-            false,
-            CommandPaletteAction::NewTerminal,
-        ),
-        entry(
-            PaletteEntryKind::Command,
-            cat_terminal.clone(),
-            crate::t!("command_palette.action.close_terminal").to_string(),
-            None,
-            None,
-            AssetIconName::Close,
-            &["close", "kill", "terminal", "shell", "关闭", "终端"],
-            false,
-            !can_close_terminal,
-            CommandPaletteAction::CloseTerminal,
-        ),
-    ]);
 
     let next_mode_label = match snapshot.diff_mode {
         DiffMode::Split => crate::t!("command_palette.action.diff_unified").to_string(),

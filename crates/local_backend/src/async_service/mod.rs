@@ -1,6 +1,7 @@
 mod advanced;
 mod read;
 mod write;
+mod write_remote;
 
 #[cfg(test)]
 mod tests;

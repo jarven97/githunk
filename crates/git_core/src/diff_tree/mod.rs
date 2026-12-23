@@ -499,47 +499,7 @@ fn read_tree_blob(
 }
 
 pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDiff, DiffError> {
-    let diff = githunk_core::diff_blobs_with_presence(path, Some(before), Some(after))?;
-    let image = DiffImageFormat::from_path(path).map(|format| ImageDiff {
-        before: Some(ImageDiffSide {
-            format,
-            bytes: Arc::new(before.to_vec()),
-            size_bytes: before.len() as u64,
-        }),
-        after: Some(ImageDiffSide {
-            format,
-            bytes: Arc::new(after.to_vec()),
-            size_bytes: after.len() as u64,
-        }),
-    });
-    let (markdown_before, markdown_preview) = if is_markdown_path(path) {
-        (
-            std::str::from_utf8(before)
-                .ok()
-                .map(|s| Arc::new(s.to_owned())),
-            std::str::from_utf8(after)
-                .ok()
-                .map(|s| Arc::new(s.to_owned())),
-        )
-    } else {
-        (None, None)
-    };
-    Ok(FileDiff {
-        path: path.to_path_buf(),
-        old_path: None,
-        rows: diff.rows,
-        patch: Arc::new(normalize_quoted_patch_paths(diff.patch)),
-        full_patch: Arc::new(normalize_quoted_patch_paths(diff.full_patch)),
-        added: diff.added,
-        removed: diff.removed,
-        fingerprint: content_fingerprint(before, after),
-        submodule: None,
-        image,
-        binary: None,
-        markdown_preview,
-        markdown_before,
-        conflict_stages: None,
-    })
+    githunk_core::diff_contents(path, before, after).map_err(Into::into)
 }
 
 fn binary_side_from_source(source: &BlobSource, include_inline: bool) -> Option<BinarySideRef> {
@@ -790,15 +750,6 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
         markdown_before: None,
         conflict_stages: None,
     }
-}
-
-fn content_fingerprint(before: &[u8], after: &[u8]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    before.len().hash(&mut hasher);
-    before.hash(&mut hasher);
-    after.len().hash(&mut hasher);
-    after.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn sources_fingerprint(before: &BlobSource, after: &BlobSource) -> u64 {

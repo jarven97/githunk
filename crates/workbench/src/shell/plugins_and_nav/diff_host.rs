@@ -260,7 +260,12 @@ impl WorkbenchDiffHostImpl {
             total_files,
             target_author,
             repo_context: Some(snap.context.clone()),
-            use_mailmap: shell.settings_form.settings.activity.use_mailmap,
+            use_mailmap: shell
+                .plugins
+                .settings_store()
+                .get(githunk_shell_services::ACTIVITY_PLUGIN_ID, "use_mailmap")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
         })
     }
 }
@@ -706,7 +711,7 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
                     && let Some(svc) = app
                         .plugins
                         .services()
-                        .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                        .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                 {
                     svc.notify_data_invalidated(cx);
                 }

@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
-use githunk_plugin_review_api::{
-    MonthlyReportCallbacks, MonthlyReportRow, ReviewRecord, ReviewTarget, ReviewVerdict,
-};
+use crate::MonthlyReportCallbacks;
+use githunk_plugin_review_api::{MonthlyReportRow, ReviewRecord, ReviewTarget, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;

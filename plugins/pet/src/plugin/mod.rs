@@ -378,7 +378,7 @@ impl WorkbenchPlugin for PetPlugin {
                     }
                     PetControllerEvent::OpenGrowthCard => {
                         if let Some(nav) = nav.as_ref() {
-                            nav.0.open_activity(cx);
+                            nav.0.execute_command("activity.open", cx);
                         }
                     }
                     PetControllerEvent::OpenSettings => {
@@ -388,7 +388,7 @@ impl WorkbenchPlugin for PetPlugin {
                     }
                     PetControllerEvent::OpenTerminal => {
                         if let Some(nav) = nav.as_ref() {
-                            nav.0.open_terminal(cx);
+                            nav.0.execute_command("terminal.open", cx);
                         }
                     }
                     PetControllerEvent::FloatingPointerOverChanged(_) => {}

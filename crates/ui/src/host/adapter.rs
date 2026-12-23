@@ -367,6 +367,7 @@ impl WorkspaceHostAdapter {
             }),
             on_decorate_text: None,
             on_open_url: None,
+            on_load_commit_body: None,
         }
     }
 

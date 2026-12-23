@@ -81,7 +81,6 @@ pub(crate) fn new_desktop_app(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::AppShell>,
 ) -> crate::AppShell {
-    githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
     static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
     let id = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
     let base = std::env::temp_dir().join(format!("githunk-app-test-{}-{id}", std::process::id()));
@@ -128,7 +127,7 @@ pub(crate) fn new_desktop_app(
         terminal: None,
     };
     let host: Arc<dyn AppHost> = Arc::new(DesktopAppHost);
-    let app = crate::AppShell::new_with_services(
+    let mut app = crate::AppShell::new_with_services(
         startup,
         paths,
         services,
@@ -137,10 +136,6 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     );
-    let mut app = app
-        .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
-        .with_plugin(Rc::new(githunk_plugin_log_panel::LogPanelPlugin::new()))
-        .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()));
     app.mount_plugins(cx);
     app
 }

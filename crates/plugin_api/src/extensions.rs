@@ -702,8 +702,13 @@ mod tests {
         let services = Rc::new(ServiceRegistry::new());
         let ctx = make_read_ctx(&host, &router, &services, &store);
 
-        reg.register("review", Rc::new(DummyCodeExt { id: "review.add" }));
-        reg.register("ai", Rc::new(DummyCodeExt { id: "ai.explain" }));
+        reg.register("ext_a", Rc::new(DummyCodeExt { id: "ext_a.add" }));
+        reg.register(
+            "ext_b",
+            Rc::new(DummyCodeExt {
+                id: "ext_b.explain",
+            }),
+        );
 
         let menu = CodeMenuContext {
             diff_selection_available: true,
@@ -711,12 +716,12 @@ mod tests {
         };
         let items = reg.collect_context_menu_items(&menu, &ctx, &store);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].id, "review.add");
-        assert_eq!(items[1].id, "ai.explain");
+        assert_eq!(items[0].id, "ext_a.add");
+        assert_eq!(items[1].id, "ext_b.explain");
 
-        assert_eq!(reg.unregister_by_owner("ai"), 1);
+        assert_eq!(reg.unregister_by_owner("ext_b"), 1);
         let items_after = reg.collect_context_menu_items(&menu, &ctx, &store);
         assert_eq!(items_after.len(), 1);
-        assert_eq!(items_after[0].id, "review.add");
+        assert_eq!(items_after[0].id, "ext_a.add");
     }
 }

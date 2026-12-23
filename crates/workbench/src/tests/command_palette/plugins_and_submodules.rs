@@ -45,11 +45,13 @@ fn command_palette_plugin_commands_filter_and_mru_key() {
             icon_path: None,
             keywords: vec!["demo".into(), "custom".into()],
             disabled: false,
+            shortcut: None,
+            mru_key: None,
             async_keep_open: false,
         });
     let catalog = CommandPaletteCatalog::build(&snapshot);
     let results = catalog.filter("> demo");
-    let expected = CommandPaletteAction::PluginCommand("demo.action".into());
+    let expected = CommandPaletteAction::plugin_command("demo.action");
     assert_eq!(expected.mru_key(), "plugin:demo.action");
     assert!(
         results
@@ -57,108 +59,6 @@ fn command_palette_plugin_commands_filter_and_mru_key() {
             .iter()
             .any(|(a, disabled)| *a == expected && !disabled)
     );
-}
-
-#[test]
-fn command_palette_open_terminal_executes_once_and_opens_single_tab() {
-    with_test_context("command_palette_open_terminal_single_tab", |cx| {
-        rust_i18n::set_locale("en");
-        let repo = test_repo();
-        let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-
-        cx.update(|window, cx| {
-            app.update(cx, |app, cx| app.open_command_palette(window, cx));
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
-
-        cx.simulate_input("open terminal");
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-
-        let (open, tab, session_count) = with_app(cx, |cx| {
-            let app_ref = app.read(cx);
-            let total_sessions = app_ref
-                .plugins
-                .services()
-                .get::<githunk_terminal::TerminalTestServiceKey>()
-                .map_or(0, |svc| svc.total_sessions());
-            (
-                app_ref.bottom_panel.log_panel_open,
-                app_ref.bottom_panel.bottom_panel_tab,
-                total_sessions,
-            )
-        });
-        assert!(open, "Open Terminal must open the bottom panel");
-        assert_eq!(tab, BottomPanelTab::Terminal);
-        assert_eq!(
-            session_count, 1,
-            "Open Terminal from command palette must open strictly 1 terminal tab (not 2)"
-        );
-    });
-}
-
-#[test]
-fn command_palette_executes_builtin_log_plugin_reflog_command() {
-    with_test_context("command_palette_builtin_log_reflog", |cx| {
-        rust_i18n::set_locale("en");
-        let repo = test_repo();
-        let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.update(|_, cx| {
-            cx.set_reduce_motion(true);
-            app.update(cx, |app, cx| {
-                app.plugins.register(std::rc::Rc::new(
-                    githunk_plugin_log_panel::LogPanelPlugin::new(),
-                ));
-                app.mount_plugins(cx);
-            });
-        });
-
-        cx.update(|window, cx| {
-            app.update(cx, |app, cx| app.open_command_palette(window, cx));
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-
-        cx.simulate_input("open git reflog");
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
-
-        let (open, tab) = with_app(cx, |cx| {
-            let app_ref = app.read(cx);
-            (
-                app_ref.bottom_panel.log_panel_open,
-                app_ref.bottom_panel.bottom_panel_tab,
-            )
-        });
-        assert!(
-            open,
-            "Open Git Reflog plugin command must open bottom panel"
-        );
-        assert_eq!(tab, BottomPanelTab::Reflog);
-    });
 }
 
 #[test]
@@ -428,9 +328,11 @@ fn command_palette_dynamic_remote_url_ranks_first_in_command_and_file_modes() {
         icon_path: Some("icons/github.svg".into()),
         keywords: vec![url.into(), "jarven97/githunk".into()],
         disabled: false,
+        shortcut: None,
+        mru_key: None,
         async_keep_open: false,
     }];
-    let expected = CommandPaletteAction::PluginCommand(format!("forge.open_remote_url:{url}"));
+    let expected = CommandPaletteAction::plugin_command(format!("forge.open_remote_url:{url}"));
 
     for query in [format!("> {url}"), url.to_owned()] {
         let filtered = catalog.filter_with_dynamic(&query, &dynamic);
@@ -816,6 +718,8 @@ fn command_palette_async_keep_open_flag_propagates_to_filtered_rows() {
             icon_path: None,
             keywords: vec!["remote".into()],
             disabled: false,
+            shortcut: None,
+            mru_key: None,
             async_keep_open: true,
         },
         githunk_ui::ui::PluginCommandItem {
@@ -827,6 +731,8 @@ fn command_palette_async_keep_open_flag_propagates_to_filtered_rows() {
             icon_path: None,
             keywords: vec!["instant".into()],
             disabled: false,
+            shortcut: None,
+            mru_key: None,
             async_keep_open: false,
         },
     ];

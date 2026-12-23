@@ -1,21 +1,20 @@
 use super::*;
-use githunk_plugin_api::PluginHost;
-use gpui_kit::{AppContext as _, Modifiers};
+use alacritty_terminal::vte::ansi::Rgb;
 use std::time::Duration;
 
 #[test]
 fn encode_terminal_keystroke_handles_special_and_ctrl_and_leaves_plain_text_for_ime() {
-    let plain = Keystroke {
-        key: "a".to_owned(),
-        key_char: Some("a".to_owned()),
-        modifiers: Modifiers::default(),
+    let plain = PtyKeystroke {
+        key: "a",
+        key_char: Some("a"),
+        modifiers: PtyModifiers::default(),
     };
     assert_eq!(encode_terminal_keystroke(&plain, TermMode::NONE), None);
 
-    let ctrl_c = Keystroke {
-        key: "c".to_owned(),
+    let ctrl_c = PtyKeystroke {
+        key: "c",
         key_char: None,
-        modifiers: Modifiers {
+        modifiers: PtyModifiers {
             control: true,
             ..Default::default()
         },
@@ -25,10 +24,10 @@ fn encode_terminal_keystroke_handles_special_and_ctrl_and_leaves_plain_text_for_
         Some(vec![0x03])
     );
 
-    let up_normal = Keystroke {
-        key: "up".to_owned(),
+    let up_normal = PtyKeystroke {
+        key: "up",
         key_char: None,
-        modifiers: Modifiers::default(),
+        modifiers: PtyModifiers::default(),
     };
     assert_eq!(
         encode_terminal_keystroke(&up_normal, TermMode::NONE),
@@ -41,30 +40,24 @@ fn encode_terminal_keystroke_handles_special_and_ctrl_and_leaves_plain_text_for_
 }
 
 #[test]
-fn ansi_color_to_hsla_maps_indexed_and_rgb_colors() {
-    let theme = *ThemeColor::dark();
+fn resolve_pty_color_maps_indexed_and_rgb_colors() {
     let palette = alacritty_terminal::term::color::Colors::default();
-    let rgb = ansi_color_to_hsla(
+    let rgb = resolve_pty_color(
         Color::Spec(Rgb {
             r: 0x10,
             g: 0x20,
             b: 0x30,
         }),
         &palette,
-        theme,
-        false,
         false,
     );
     assert_eq!(
         rgb,
-        rgb_to_hsla(
-            Rgb {
-                r: 0x10,
-                g: 0x20,
-                b: 0x30
-            },
-            false
-        )
+        PtyColor::Rgb(PtyRgb {
+            r: 0x10,
+            g: 0x20,
+            b: 0x30
+        })
     );
     assert!(indexed_ansi_rgb(196).is_some());
     assert!(indexed_ansi_rgb(240).is_some());
@@ -107,87 +100,53 @@ fn alternate_screen_scroll_bytes_maps_arrows_only_in_alt_screen() {
     );
 }
 
-#[gpui_kit::test]
-fn terminal_plugin_with_pty_factory_registers_backend_service(cx: &mut gpui_kit::TestAppContext) {
-    let mut host = PluginHost::new();
-    host.register(Rc::new(
-        githunk_terminal::TerminalPlugin::new().with_backend_factory(Rc::new(PtyTerminalFactory)),
-    ));
-    cx.update(|cx| {
-        host.mount_all(cx)
-            .expect("mount terminal plugin with pty backend");
-    });
-    assert!(
-        host.services()
-            .get::<githunk_terminal::TerminalBackendKey>()
-            .is_some()
-    );
-}
-
-#[gpui_kit::test]
-fn terminal_session_spawns_and_echoes_output(cx: &mut gpui_kit::TestAppContext) {
-    let dir = std::env::temp_dir();
-    let terminal =
-        cx.new(|cx| TerminalView::new_with_factory(Some(&PtyTerminalFactory), dir, None, cx));
-    terminal.update(cx, |view, _| {
-        view.write_bytes(b"echo GITHUNK_PTY_OK\n".to_vec());
-    });
+#[test]
+fn pty_engine_spawns_and_echoes_output() {
+    let (mut engine, rx) = PtyEngine::spawn(std::env::temp_dir());
+    let mut rx = rx.expect("pty event receiver");
+    engine.write_bytes(b"echo GITHUNK_PTY_OK\n".to_vec());
 
     let mut matched = false;
     for _ in 0..80 {
         std::thread::sleep(Duration::from_millis(25));
-        terminal.update(cx, |view, cx| {
-            view.drain_test_events(cx);
-            if view.screen_text().contains("GITHUNK_PTY_OK") {
-                matched = true;
-            }
-        });
-        if matched {
+        while let Ok(event) = rx.try_recv() {
+            let _ = engine.apply_event(event);
+        }
+        if engine.screen_text().contains("GITHUNK_PTY_OK") {
+            matched = true;
             break;
         }
     }
     assert!(matched, "expected PTY shell to echo GITHUNK_PTY_OK");
 }
 
-#[gpui_kit::test]
-fn terminal_emits_bell_and_exit_view_events(cx: &mut gpui_kit::TestAppContext) {
-    use std::cell::RefCell;
+#[test]
+fn pty_engine_emits_bell_and_exit_host_actions() {
+    let (mut engine, rx) = PtyEngine::spawn(std::env::temp_dir());
+    let mut rx = rx.expect("pty event receiver");
+    engine.write_bytes(b"printf '\\a'; exit 0\n".to_vec());
 
-    let dir = std::env::temp_dir();
-    let terminal =
-        cx.new(|cx| TerminalView::new_with_factory(Some(&PtyTerminalFactory), dir, None, cx));
-    let events = Rc::new(RefCell::new(Vec::<TerminalViewEvent>::new()));
-    let events_ref = events.clone();
-    let _sub = cx.update(|cx| {
-        cx.subscribe(&terminal, move |_, event: &TerminalViewEvent, _| {
-            events_ref.borrow_mut().push(*event);
-        })
-    });
-
-    terminal.update(cx, |view, _| {
-        view.write_bytes(b"printf '\\a'; exit 0\n".to_vec());
-    });
-
+    let mut actions = Vec::new();
     for _ in 0..80 {
         std::thread::sleep(Duration::from_millis(25));
-        terminal.update(cx, |view, cx| {
-            view.drain_test_events(cx);
-        });
-        cx.run_until_parked();
-        if events.borrow().len() >= 2 {
+        while let Ok(event) = rx.try_recv() {
+            if let Some(action) = engine.apply_event(event) {
+                actions.push(action);
+            }
+        }
+        if actions.len() >= 2 {
             break;
         }
     }
 
-    let recorded = events.borrow().clone();
     assert!(
-        recorded.contains(&TerminalViewEvent::Bell),
-        "expected Bell event, got {recorded:?}"
+        actions.contains(&PtyHostAction::Bell),
+        "expected Bell action, got {actions:?}"
     );
     assert!(
-        recorded
+        actions
             .iter()
-            .any(|e| matches!(e, TerminalViewEvent::Exited(_))),
-        "expected Exited event, got {recorded:?}"
+            .any(|action| matches!(action, PtyHostAction::Exited(_))),
+        "expected Exited action, got {actions:?}"
     );
 }

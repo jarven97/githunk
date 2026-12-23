@@ -5,11 +5,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_core::ReflogEntry;
+use githunk_plugin_api::ServiceKey;
 use gpui_kit::{
     AnyElement, App, Bounds, Pixels, Point, ScrollHandle, UniformListScrollHandle, Window,
 };
-
-use crate::ServiceKey;
 
 pub const LOG_PANEL_PLUGIN_ID: &str = "log_panel";
 

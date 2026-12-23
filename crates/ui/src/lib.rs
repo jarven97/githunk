@@ -10,6 +10,7 @@ pub mod keymap;
 pub mod settings;
 pub mod state;
 pub mod sync_registry;
+pub mod syntax;
 pub mod themes;
 pub mod types;
 pub mod ui;
@@ -20,6 +21,7 @@ pub use host::{
     WindowChromeOptions, WorkspaceHost, WorkspaceHostAdapter,
 };
 pub use rust_i18n::t;
+pub use syntax::highlight_source_with_injections;
 pub use types::{
     AppTabId, BASE_REM_SIZE, BottomPanelTab, CommitGraphColumn, CommitHistoryAction,
     CurrentCodeDiffFontSize, CurrentUiZoom, DEFAULT_APP_FONT_SIZE, DragInsertSide,
@@ -29,41 +31,12 @@ pub use types::{
     new_repo_id,
 };
 
-/// Hook invoked before syntax-highlighting a file in the diff/preview viewer.
-/// On Desktop native builds, the host can register extra Tree-sitter languages
-/// via [`set_extra_languages_hook`]. On WebAssembly, syntax highlighting uses
-/// `gpui-kit`'s built-in non-tree-sitter highlighter.
-static EXTRA_LANGUAGES_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
-
-pub fn set_extra_languages_hook(hook: fn()) {
-    let _ = EXTRA_LANGUAGES_HOOK.set(hook);
-    githunk_diff::set_extra_languages_hook(hook);
-}
-
-pub(crate) fn register_extra_languages() {
-    if let Some(hook) = EXTRA_LANGUAGES_HOOK.get() {
-        hook();
-    }
-}
-
-type CommitBodyLoader = fn(&githunk_core::RepoContext, [u8; 20]) -> Option<String>;
-static COMMIT_BODY_LOADER_HOOK: std::sync::OnceLock<CommitBodyLoader> = std::sync::OnceLock::new();
-
-pub fn set_commit_body_loader_hook(hook: CommitBodyLoader) {
-    let _ = COMMIT_BODY_LOADER_HOOK.set(hook);
-}
-
-pub(crate) fn has_commit_body_loader() -> bool {
-    COMMIT_BODY_LOADER_HOOK.get().is_some()
-}
-
-pub(crate) fn load_commit_body(
-    context: &githunk_core::RepoContext,
-    oid: [u8; 20],
-) -> Option<String> {
-    COMMIT_BODY_LOADER_HOOK
-        .get()
-        .and_then(|loader| loader(context, oid))
+/// Registers built-in SCSS/Vue Tree-sitter grammars and wires `githunk-diff`'s
+/// lazy syntax hook so diff/preview viewers automatically pick them up on
+/// native targets (no-op on WebAssembly).
+pub fn register_extra_languages() {
+    githunk_diff::set_extra_languages_hook(syntax::register_extra_languages);
+    syntax::register_extra_languages();
 }
 
 pub use githunk_core::format_line_range_label;

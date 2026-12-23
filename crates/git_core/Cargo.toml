@@ -7,14 +7,12 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-futures.workspace = true
 gix.workspace = true
 githunk-executor.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
-regex.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
 

@@ -69,13 +69,13 @@ fn monthly_report_kpi_cards_stretch_to_equal_height(cx: &mut gpui_kit::TestAppCo
 
 #[test]
 fn builds_monthly_report_with_commits_and_reviews_and_exports_markdown_and_csv() {
+    use crate::merge_reviews_into_monthly_report;
     use chrono::{Local, TimeZone};
-    use githunk_plugin_api::{
-        ActivityMemberOutput, ActivityOutputReport, ActivityReportDate, ActivityResolvedAuthor,
-    };
     use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewComment, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
-        merge_reviews_into_monthly_report,
+    };
+    use githunk_shell_services::{
+        ActivityMemberOutput, ActivityOutputReport, ActivityReportDate, ActivityResolvedAuthor,
     };
 
     let prev_locale = rust_i18n::locale().to_string();

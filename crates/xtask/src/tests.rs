@@ -162,3 +162,171 @@ fn plugin_matrix_builds_expected_desktop_and_web_steps() {
         plugin_matrix::parse_plugin_matrix_args(&args(&["--desktop-only", "--web-only"])).is_err()
     );
 }
+
+#[test]
+fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
+    use dep_audit::{
+        DepKind, PackageDep, WorkspacePackage, audit_workspace_packages,
+        parse_cargo_metadata_packages,
+    };
+
+    let dep = |name: &str, kind: DepKind, target: Option<&str>| PackageDep {
+        name: name.to_owned(),
+        kind,
+        target: target.map(str::to_owned),
+    };
+
+    let clean = vec![
+        WorkspacePackage {
+            name: "githunk".to_owned(),
+            dependencies: vec![
+                dep("githunk-workbench", DepKind::Normal, None),
+                dep("githunk-local-backend", DepKind::Normal, None),
+                dep("githunk-terminal-pty", DepKind::Normal, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-web".to_owned(),
+            dependencies: vec![
+                dep("githunk-workbench", DepKind::Normal, None),
+                dep("githunk-demo-backend", DepKind::Normal, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-workbench".to_owned(),
+            dependencies: vec![
+                dep("githunk-shell-services", DepKind::Normal, None),
+                dep("githunk-demo-backend", DepKind::Dev, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-plugin-review-remote".to_owned(),
+            dependencies: vec![
+                dep("githunk-plugin-remote-client", DepKind::Normal, None),
+                dep("githunk-plugin-remote-proto", DepKind::Normal, None),
+            ],
+        },
+    ];
+    assert!(
+        audit_workspace_packages(&clean).is_empty(),
+        "clean architecture graph should have zero violations"
+    );
+
+    let broken = vec![
+        WorkspacePackage {
+            name: "githunk".to_owned(),
+            dependencies: vec![
+                dep("githunk-diff", DepKind::Dev, None),
+                dep("alacritty_terminal", DepKind::Normal, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-git-core".to_owned(),
+            dependencies: vec![dep("githunk-backend", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-backend".to_owned(),
+            dependencies: vec![
+                dep("githunk-platform", DepKind::Normal, None),
+                dep("githunk-demo-backend", DepKind::Normal, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-plugin-review-ledger".to_owned(),
+            dependencies: vec![dep("githunk-backend", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-plugin-api".to_owned(),
+            dependencies: vec![dep("githunk-shell-services", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-ui".to_owned(),
+            dependencies: vec![
+                dep("githunk-shell-services", DepKind::Normal, None),
+                dep("githunk-git-core", DepKind::Dev, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-plugin-forge-ui".to_owned(),
+            dependencies: vec![
+                dep("githunk-plugin-review-api", DepKind::Normal, None),
+                dep("githunk-demo-backend", DepKind::Normal, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-plugin-review-api".to_owned(),
+            dependencies: vec![dep("gpui-kit", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-updater".to_owned(),
+            dependencies: vec![dep("gpui-kit", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-workbench".to_owned(),
+            dependencies: vec![
+                dep("tree-sitter", DepKind::Normal, None),
+                dep("githunk-activity", DepKind::Dev, None),
+            ],
+        },
+        WorkspacePackage {
+            name: "githunk-terminal-pty".to_owned(),
+            dependencies: vec![dep("gpui-kit", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-web".to_owned(),
+            dependencies: vec![dep("githunk-helper", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-helper".to_owned(),
+            dependencies: vec![dep("githunk-local-backend", DepKind::Normal, None)],
+        },
+    ];
+    let rules: Vec<&str> = audit_workspace_packages(&broken)
+        .into_iter()
+        .map(|v| v.rule)
+        .collect();
+    for expected in [
+        "R1-desktop-isolation",
+        "R2-git-core-purity",
+        "R3-backend-purity",
+        "R4-review-ledger-purity",
+        "R5-plugin-api-isolation",
+        "R6-shell-services-scope",
+        "R7-demo-backend-scope",
+        "R8-cross-plugin-family",
+        "R9-web-wasm-purity",
+        "R10-review-api-headless",
+        "R11-updater-headless",
+        "R12-ui-git-core-purity",
+        "R13-workbench-tree-sitter-isolation",
+        "R14-terminal-pty-headless",
+        "R15-workbench-no-plugin-deps",
+    ] {
+        assert!(
+            rules.contains(&expected),
+            "expected violation {expected}, got: {rules:?}"
+        );
+    }
+
+    let sample_json = r#"{
+        "packages": [
+            {
+                "name": "githunk-web",
+                "dependencies": [
+                    {"name": "githunk-demo-backend", "kind": null, "target": null},
+                    {"name": "githunk-plugin-api", "kind": "dev", "target": "cfg(not(target_family = \"wasm\"))"}
+                ]
+            }
+        ]
+    }"#;
+    let parsed = parse_cargo_metadata_packages(sample_json).unwrap();
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].name, "githunk-web");
+    assert_eq!(parsed[0].dependencies.len(), 2);
+    assert_eq!(parsed[0].dependencies[0].kind, DepKind::Normal);
+    assert_eq!(parsed[0].dependencies[1].kind, DepKind::Dev);
+    assert_eq!(
+        parsed[0].dependencies[1].target.as_deref(),
+        Some("cfg(not(target_family = \"wasm\"))")
+    );
+}

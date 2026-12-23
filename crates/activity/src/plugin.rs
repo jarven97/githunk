@@ -5,13 +5,16 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub use githunk_plugin_api::{ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID};
 use githunk_plugin_api::{
-    ACTIVITY_PLUGIN_ID, ActivationPolicy, ActivePluginRegistrar, ActivityRuntimeServiceKey,
-    CommandMarker, CommandProvider, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
-    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginShortcutSpec,
-    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
+    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginRegistrar, PluginShortcutSpec, ViewContribution, ViewSlot,
+    WorkbenchEvent, WorkbenchPlugin,
 };
+use githunk_shell_services::{ACTIVITY_PLUGIN_ID, ActivityRuntimeServiceKey};
+
+pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
+pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, IntoElement as _, Window, div};
 
@@ -25,35 +28,64 @@ impl CommandMarker for ActivityRefreshCommand {
     const ID: &'static str = "activity.refresh";
 }
 
+pub struct ActivitySettingsCommand;
+impl CommandMarker for ActivitySettingsCommand {
+    const ID: &'static str = "activity.settings";
+}
+
 struct ActivityCommandProvider;
 
 impl CommandProvider for ActivityCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        let cat_view = rust_i18n::t!("command_palette.category.view").into_owned();
+        let cat_settings = rust_i18n::t!("command_palette.category.settings").into_owned();
         vec![
             CommandSpec::for_marker::<ActivityOpenCommand>(
-                "Navigation",
-                "Open Activity Overview",
-                IconName::ChartPie,
+                cat_view.clone(),
+                rust_i18n::t!("command_palette.action.open_activity").into_owned(),
+                IconName::Activity,
             )
             .with_default_keybinding(
                 KeybindingSpec::new("cmd-shift-a", KeybindingContext::Global)
                     .with_non_macos("ctrl-shift-a"),
             )
+            .with_mru_key("view.open_activity")
             .with_keywords(vec![
+                "open".into(),
                 "activity".into(),
                 "stats".into(),
+                "review".into(),
+                "report".into(),
                 "insights".into(),
+                "打开".into(),
+                "活跃度".into(),
                 "统计".into(),
+                "报表".into(),
             ]),
             CommandSpec::for_marker::<ActivityRefreshCommand>(
-                "Navigation",
-                "Refresh Activity Statistics",
+                cat_view,
+                rust_i18n::t!("command_palette.action.refresh_activity").into_owned(),
                 IconName::RefreshCw,
             )
             .with_keywords(vec![
                 "activity".into(),
                 "refresh".into(),
                 "刷新统计".into(),
+                "刷新活跃度".into(),
+            ]),
+            CommandSpec::for_marker::<ActivitySettingsCommand>(
+                cat_settings,
+                rust_i18n::t!("command_palette.action.open_settings_activity").into_owned(),
+                IconName::Activity,
+            )
+            .with_mru_key("settings.activity")
+            .with_keywords(vec![
+                "open".into(),
+                "settings".into(),
+                "activity".into(),
+                "alias".into(),
+                "打开".into(),
+                "活跃度设置".into(),
             ]),
         ]
     }
@@ -67,7 +99,16 @@ impl CommandProvider for ActivityCommandProvider {
     ) -> bool {
         match command_id {
             ActivityOpenCommand::ID | ActivityRefreshCommand::ID => {
-                ctx.nav.open_activity(cx);
+                if let Some(panel_nav) = ctx
+                    .services
+                    .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+                {
+                    panel_nav.0.open_activity(cx);
+                }
+                true
+            }
+            ActivitySettingsCommand::ID => {
+                ctx.nav.open_settings_page(ActivityPlugin::ID, cx);
                 true
             }
             _ => false,
@@ -117,6 +158,15 @@ impl WorkbenchPlugin for ActivityPlugin {
         }
     }
 
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        crate::settings::register_activity_settings_sections(registrar);
+        Ok(())
+    }
+
     fn set_locale(&self, locale: &str) {
         crate::set_locale(locale);
     }
@@ -126,9 +176,22 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        let controller = Rc::new(crate::runtime::ActivityRuntimeController::default());
+        let controller = Rc::new(crate::runtime::ActivityRuntimeController::new(
+            registrar.settings(),
+            registrar.services(),
+        ));
         *self.runtime.borrow_mut() = Some(Rc::clone(&controller));
-        registrar.provide_service::<ActivityRuntimeServiceKey>(controller);
+        registrar.provide_service::<ActivityRuntimeServiceKey>(Rc::new(
+            crate::runtime::ActivityRuntimeHandle(Rc::clone(&controller)),
+        ));
+        let panel_ctrl = Rc::clone(&controller);
+        registrar.register_view(ViewContribution::new(
+            "activity.settings.panel",
+            ViewSlot::SettingsPageHeader { page_id: Self::ID },
+            rust_i18n::t!("settings.activity.aliases_title").into_owned(),
+            IconName::Activity,
+            Rc::new(move |_, window, cx| panel_ctrl.ensure_settings_panel_element(window, cx)),
+        ));
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_ALL_REPOS_VIEW_ID,
@@ -173,15 +236,21 @@ impl WorkbenchPlugin for ActivityPlugin {
         self.invalidated_repos.borrow_mut().clear();
     }
 
-    fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
-        #[cfg(test)]
-        if let WorkbenchEvent::Committed { worktree_path, .. } = event {
-            self.invalidated_repos
-                .borrow_mut()
-                .push(worktree_path.clone());
+    fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, cx: &mut App) {
+        match event {
+            WorkbenchEvent::PluginSettingChanged { plugin_id, .. } if plugin_id == Self::ID => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.reload_preferences(cx);
+                }
+            }
+            #[cfg(test)]
+            WorkbenchEvent::Committed { worktree_path, .. } => {
+                self.invalidated_repos
+                    .borrow_mut()
+                    .push(worktree_path.clone());
+            }
+            _ => {}
         }
-        #[cfg(not(test))]
-        let _ = event;
     }
 }
 

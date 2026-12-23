@@ -3,9 +3,10 @@ mod runtime;
 mod tests;
 
 use githunk_plugin_api::{
-    ActivityRuntimeServiceKey, ActivitySummaryScope, ActivitySummaryService,
-    ActivitySummarySnapshot, GitOperationKind, WorkbenchEvent, WorkspaceAlertState,
+    ActivitySummaryScope, ActivitySummaryService, ActivitySummarySnapshot, GitOperationKind,
+    WorkbenchEvent, WorkspaceAlertState,
 };
+use githunk_shell_services::ActivityRuntimeServiceKey;
 
 use super::*;
 
@@ -143,11 +144,6 @@ impl AppShell {
             }),
             ActivitySummaryScope::AllRepositories => None,
         };
-        let prefs = self
-            .settings_form
-            .settings
-            .activity
-            .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
         let host = Arc::clone(&self.host);
         self.activity_summary_scan_gen = self.activity_summary_scan_gen.wrapping_add(1);
@@ -163,7 +159,7 @@ impl AppShell {
             }
             paths
         });
-        let on_done: githunk_plugin_api::ActivityHostSummaryFn =
+        let on_done: githunk_shell_services::ActivityHostSummaryFn =
             std::rc::Rc::new(move |summary, cx| {
                 app_weak
                     .update(cx, |app, cx| {
@@ -179,7 +175,6 @@ impl AppShell {
             resolve_open_paths,
             recent_paths,
             scope_repo,
-            prefs,
             debounce,
             on_done,
             cx,

@@ -156,7 +156,7 @@ impl AppShell {
         let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
         self.plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             .map(|svc| svc.running_commands_sync_for_tabs(&closing_tab_ids, include_fallback, cx))
             .unwrap_or_default()
     }
@@ -170,7 +170,7 @@ impl AppShell {
         let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
         self.plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             .map(|svc| svc.shell_pids_for_tabs(&closing_tab_ids, include_fallback, cx))
             .unwrap_or_default()
     }
@@ -361,7 +361,7 @@ impl AppShell {
         let pid_inspector = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::TerminalRuntimeServiceKey>()
+            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
             .and_then(|svc| svc.pid_inspector());
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();

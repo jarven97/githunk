@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Native OS PTY terminal backend powered by alacritty_terminal for GitHunk Desktop"
+description = "Headless native OS PTY terminal engine powered by alacritty_terminal"
 
 [features]
 test-support = []
@@ -12,14 +12,7 @@ test-support = []
 [dependencies]
 alacritty_terminal.workspace = true
 futures.workspace = true
-githunk-backend.workspace = true
 githunk-logger.workspace = true
-githunk-terminal.workspace = true
-gpui-kit.workspace = true
-
-[dev-dependencies]
-githunk-plugin-api.workspace = true
-gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

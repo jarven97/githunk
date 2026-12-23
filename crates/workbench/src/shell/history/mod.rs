@@ -471,7 +471,7 @@ impl AppShell {
         }) && let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+            .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
         {
             svc.on_repo_history_loaded(tab_id, cx);
         }

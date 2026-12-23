@@ -24,54 +24,9 @@ impl AppShell {
                     .map(str::to_owned),
             })
             .collect();
-        let alias_configs: Vec<githunk_core::AuthorAliasGroupConfig> = self
-            .settings_form
-            .settings
-            .activity
-            .author_alias_groups
-            .iter()
-            .map(|group| githunk_core::AuthorAliasGroupConfig {
-                id: group.id.clone(),
-                display_name: group.display_name.clone(),
-                emails: group.emails.clone(),
-            })
-            .collect();
-        let alias_conflicts = githunk_core::validate_alias_groups(&alias_configs);
-        let author_alias_groups = self
-            .settings_form
-            .author_alias_group_inputs
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| {
-                let parsed_emails = alias_configs
-                    .get(ix)
-                    .map(|cfg| cfg.emails.clone())
-                    .unwrap_or_default();
-                let conflicts = alias_conflicts
-                    .iter()
-                    .filter(|conflict| conflict.group_id == row.id())
-                    .map(|conflict| {
-                        t!(
-                            "settings.activity.alias_conflict",
-                            email = conflict.email,
-                            group = conflict.winning_group_name
-                        )
-                        .to_string()
-                    })
-                    .collect();
-                ui::AuthorAliasGroupRowProps {
-                    id: row.id().to_owned(),
-                    display_name: row.display_name().clone(),
-                    emails: row.emails().clone(),
-                    parsed_emails,
-                    conflicts,
-                }
-            })
-            .collect();
         if !self.settings_form.storage_summary_loaded {
             self.refresh_settings_storage_summaries(cx);
         }
-        let cache_summary = self.settings_form.activity_cache_summary;
         let log_storage_summary = self.settings_form.log_storage_summary;
         let caps = self.host.capabilities();
         let has_log_directory = githunk_logger::oplog::log_directory().is_some();
@@ -183,13 +138,6 @@ impl AppShell {
                 ),
                 current_language: self.settings_form.settings.language,
                 branch_grouping_rules: Some(branch_grouping_rules),
-                activity_settings: &self.settings_form.settings.activity,
-                author_alias_groups: Some(author_alias_groups),
-                activity_cache: Some(ui::ActivityCacheSettingsProps {
-                    files: cache_summary.files,
-                    commits: cache_summary.commits,
-                    total_bytes: cache_summary.total_bytes,
-                }),
                 auto_refresh_interval_secs: self.settings_form.settings.auto_refresh_interval_secs,
                 logs: Some(ui::LogSettingsProps {
                     retention_days: self.settings_form.settings.log_retention_days,
@@ -279,72 +227,7 @@ impl AppShell {
                         }
                     }),
                 }),
-                on_set_activity_branch_scope: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |scope, cx| {
-                        app.update(cx, |app, cx| app.set_activity_branch_scope(scope, cx))
-                            .ok();
-                    }
-                }),
-                on_set_activity_include_merges: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |include, cx| {
-                        app.update(cx, |app, cx| app.set_activity_include_merges(include, cx))
-                            .ok();
-                    }
-                }),
-                on_set_activity_use_mailmap: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |use_mailmap, cx| {
-                        app.update(cx, |app, cx| app.set_activity_use_mailmap(use_mailmap, cx))
-                            .ok();
-                    }
-                }),
-                on_set_activity_week_start: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |week_start, cx| {
-                        app.update(cx, |app, cx| app.set_activity_week_start(week_start, cx))
-                            .ok();
-                    }
-                }),
-                on_set_activity_date_basis: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |basis, cx| {
-                        app.update(cx, |app, cx| app.set_activity_date_basis(basis, cx))
-                            .ok();
-                    }
-                }),
-                on_set_activity_threshold: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |threshold, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_activity_large_commit_threshold(threshold, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                author_aliases: Some(ui::AuthorAliasesCallbacks {
-                    on_add_group: std::rc::Rc::new({
-                        let app = app_entity.clone();
-                        move |window, cx| {
-                            app.update(cx, |app, cx| app.add_author_alias_group(window, cx))
-                                .ok();
-                        }
-                    }),
-                    on_remove_group: std::rc::Rc::new({
-                        let app = app_entity.clone();
-                        move |id, cx| {
-                            app.update(cx, |app, cx| app.remove_author_alias_group(&id, cx))
-                                .ok();
-                        }
-                    }),
-                }),
-                on_clear_activity_cache: Some(std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
-                    }
-                })),
+
                 on_set_auto_refresh_interval: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |secs, cx| {

@@ -37,7 +37,9 @@ terminal.new: New terminal
 terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
+command_palette.category.view: View
 command_palette.category.logs: Logs
+command_palette.action.toggle_log_panel: Toggle Console
 command_palette.action.open_app_log: Open Application Log
 command_palette.action.open_repo_log: Open Repository Git Log
 command_palette.action.open_reflog: Open Git Reflog

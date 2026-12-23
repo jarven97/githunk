@@ -1,13 +1,16 @@
 use std::rc::Rc;
 
-use githunk_plugin_api::{DiffInlineSlotAnchor, DiffLineRange, DiffSide};
-use githunk_plugin_review_api::{
-    DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, InlineWidgetRenderFn,
-    ReviewAnnotationData, ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer,
-    ReviewOverlayContext, ReviewPopoverComposerData,
+use githunk_plugin_api::{
+    DiffInlineSlotAnchor, DiffLineRange, DiffOverlayLayer, DiffSide, GutterMarkerRenderFn,
+    InlineWidgetRenderFn,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AnyElement, Context, Window};
+
+use crate::{
+    ApplySuggestionCallback, DiffPopoverMode, ReviewAnnotationData, ReviewBarCallbacks,
+    ReviewBarProps, ReviewInspectorRenderer, ReviewOverlayContext, ReviewPopoverComposerData,
+};
 
 use super::{CommentSelection, ReviewController};
 
@@ -238,7 +241,7 @@ impl ReviewController {
                         })
                         .ok();
                     },
-                ) as githunk_plugin_review_api::ApplySuggestionCallback
+                ) as ApplySuggestionCallback
             }),
             on_save_comment: Rc::new({
                 let ctrl = ctrl_weak.clone();

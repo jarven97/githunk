@@ -33,7 +33,10 @@ impl AppShell {
         self.tab_state.tabs.push(match id {
             AppTabId::Hub => AppTab::hub(),
             AppTabId::Settings => AppTab::settings(),
-            AppTabId::Activity => AppTab::activity(),
+            AppTabId::Plugin(plugin_id) => AppTab {
+                id: AppTabId::Plugin(plugin_id),
+                repository: None,
+            },
             AppTabId::Repository(_) => return,
         });
         self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
@@ -46,32 +49,33 @@ impl AppShell {
 
     pub fn is_activity_visible(&self) -> bool {
         match self.active_app_tab().map(|tab| tab.id) {
-            Some(AppTabId::Activity) => true,
+            Some(ACTIVITY_PLUGIN_TAB) => true,
             Some(AppTabId::Hub) => self.tab_state.hub_section == HubSection::Activity,
             _ => false,
         }
     }
 
-    pub fn enabled_hub_navigation_dimensions(&self) -> Vec<githunk_plugin_api::ActivityDimension> {
-        let mut dims: Vec<_> = self
-            .plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
-            .into_iter()
-            .filter_map(|view| match view.id {
-                githunk_plugin_api::ACTIVITY_ALL_REPOS_VIEW_ID => {
-                    Some(githunk_plugin_api::ActivityDimension::AllRepositories)
-                }
-                githunk_plugin_api::ACTIVITY_AUTHOR_VIEW_ID => {
-                    Some(githunk_plugin_api::ActivityDimension::Author)
-                }
-                _ => None,
-            })
-            .collect();
+    pub fn enabled_hub_navigation_dimensions(
+        &self,
+    ) -> Vec<githunk_shell_services::ActivityDimension> {
+        let mut dims: Vec<_> = if let Some(svc) =
+            self.plugins
+                .services()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
+        {
+            self.plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
+                .into_iter()
+                .filter_map(|view| svc.dimension_for_navigation_view_id(view.id))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if self
             .plugins
             .services()
-            .has::<githunk_plugin_api::ActivityReportRendererServiceKey>()
+            .has::<githunk_shell_services::ActivityReportRendererServiceKey>()
         {
-            dims.push(githunk_plugin_api::ActivityDimension::MonthlyReport);
+            dims.push(githunk_shell_services::ActivityDimension::MonthlyReport);
         }
         dims
     }
@@ -104,18 +108,18 @@ impl AppShell {
     pub fn ensure_activity_configured(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> Option<std::rc::Rc<dyn githunk_plugin_api::ActivityRuntimeService>> {
+    ) -> Option<std::rc::Rc<dyn githunk_shell_services::ActivityRuntimeService>> {
         self.sync_activity_host_state(cx);
         let svc = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()?;
+            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()?;
         if svc.is_configured() {
             return Some(svc);
         }
         let app_weak = cx.weak_entity();
         let host_state = self.activity_host_state.clone();
-        let bridge = githunk_plugin_api::ActivityHostBridge {
+        let bridge = githunk_shell_services::ActivityHostBridge {
             repo_sources: std::rc::Rc::new({
                 let host_state = host_state.clone();
                 move |cx| host_state.read(cx).repo_sources()
@@ -134,7 +138,7 @@ impl AppShell {
                             if let Some(svc) =
                                 app.plugins
                                     .services()
-                                    .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                                    .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
                             {
                                 svc.set_visible(false, cx);
                             }
@@ -195,57 +199,13 @@ impl AppShell {
                     });
                 }
             }),
-            on_open_alias_settings: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |_, cx| {
-                    let app = app.clone();
-                    cx.defer(move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.open_settings_section(SettingsSection::Activity, cx);
-                        })
-                        .ok();
-                    });
-                }
-            }),
-            on_create_alias_group: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |name, emails, window, cx| {
-                    let app = app.clone();
-                    window.defer(cx, move |window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.add_author_alias_group_with_values(name, emails, window, cx);
-                            app.open_settings_section(SettingsSection::Activity, cx);
-                        })
-                        .ok();
-                    });
-                }
-            }),
-            on_update_preferences: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |prefs, _, cx| {
-                    let app = app.clone();
-                    // Defer so ActivityView methods called synchronously from
-                    // inside `&mut AppShell` (e.g. `select_dimension`,
-                    // `set_sidebar_collapsed`) never re-entrantly lease `AppShell`.
-                    cx.defer(move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.settings_form
-                                .settings
-                                .activity
-                                .apply_activity_preferences(&prefs);
-                            app.save_settings();
-                            cx.notify();
-                        })
-                        .ok();
-                    });
-                }
-            }),
+
             on_export_file: std::rc::Rc::new({
                 let app = app_weak.clone();
                 let host = self.host.clone();
                 move |filename, bytes, _, cx| {
                     export_preview::export_file_bytes_with_host(
-                        "activity",
+                        githunk_shell_services::ACTIVITY_PLUGIN_ID,
                         filename,
                         bytes,
                         host.clone(),
@@ -268,7 +228,7 @@ impl AppShell {
                 }
             }),
             on_notify_toast: std::rc::Rc::new(move |msg, _, _| {
-                app_log::info("activity", "notice", msg);
+                app_log::info(githunk_shell_services::ACTIVITY_PLUGIN_ID, "notice", msg);
             }),
             extra_card_renderers: self
                 .visible_plugin_views_for_slot(crate::plugin::ViewSlot::ActivityExtraCard, cx)
@@ -298,7 +258,7 @@ impl AppShell {
                             menu_context: Default::default(),
                         };
                         Some((render)(&read_ctx, window, cx))
-                    }) as githunk_plugin_api::ActivityHostExtraCardFn
+                    }) as githunk_shell_services::ActivityHostExtraCardFn
                 })
                 .collect(),
             on_activity_summary: Some(std::rc::Rc::new({
@@ -326,9 +286,9 @@ impl AppShell {
                             .read(cx)
                             .plugins
                             .services()
-                            .get::<githunk_plugin_api::ActivityReportRendererServiceKey>()
+                            .get::<githunk_shell_services::ActivityReportRendererServiceKey>()
                     })?;
-                    let host_bridge = githunk_plugin_api::ActivityReportHostBridge {
+                    let host_bridge = githunk_shell_services::ActivityReportHostBridge {
                         resolve_repo_display_name: std::rc::Rc::new({
                             let host_state = host_state.clone();
                             move |repo_id, submodule_path, cx| {
@@ -365,13 +325,8 @@ impl AppShell {
             })),
         };
 
-        let prefs = self
-            .settings_form
-            .settings
-            .activity
-            .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
-        svc.configure_host(cache_dir, prefs, bridge);
+        svc.configure_host(cache_dir, bridge);
         Some(svc)
     }
 
@@ -388,7 +343,7 @@ impl AppShell {
 
     pub fn open_activity(
         &mut self,
-        target: Option<githunk_plugin_api::ActivityLaunchTarget>,
+        target: Option<githunk_shell_services::ActivityLaunchTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -406,7 +361,7 @@ impl AppShell {
         if let Some(svc) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
         {
             svc.invalidate_repo(common_dir, is_visible, cx);
         }
@@ -541,7 +496,7 @@ impl AppShell {
             if let Some(svc) = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
             {
                 svc.set_visible(true, cx);
                 svc.refresh_if_needed(cx);
@@ -550,7 +505,7 @@ impl AppShell {
             && let Some(svc) = self
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::ActivityRuntimeServiceKey>()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
         {
             svc.set_visible(false, cx);
         }
@@ -597,8 +552,8 @@ impl AppShell {
                     .update(cx, |view, cx| view.clear(cx));
                 self.refresh_settings_storage_summaries(cx);
             }
-            AppTabId::Activity => {
-                app_log::info("app", "switch-tab", "activity");
+            AppTabId::Plugin(plugin_id) => {
+                app_log::info("app", "switch-tab", plugin_id);
                 self.graph_ui
                     .commit_graph_view
                     .update(cx, |view, cx| view.clear(cx));

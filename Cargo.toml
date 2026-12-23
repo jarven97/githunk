@@ -50,6 +50,7 @@ githunk-plugin-review-api = { path = "plugins/review/api" }
 githunk-plugin-review-ledger = { path = "plugins/review/ledger" }
 githunk-plugin-review-remote = { path = "plugins/review/remote" }
 githunk-plugin-review-ui = { path = "plugins/review/ui" }
+githunk-shell-services = { path = "crates/shell_services" }
 githunk-terminal = { path = "crates/terminal" }
 githunk-terminal-pty = { path = "crates/terminal_pty" }
 githunk-ui = { path = "crates/ui" }

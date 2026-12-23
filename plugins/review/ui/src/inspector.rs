@@ -1,7 +1,5 @@
-use githunk_plugin_review_api::{
-    ReviewBarCallbacks, ReviewBarProps, ReviewComment, ReviewCommentFilter,
-    ReviewInspectorRenderer, ReviewVerdict,
-};
+use crate::{ReviewBarCallbacks, ReviewBarProps, ReviewCommentFilter, ReviewInspectorRenderer};
+use githunk_plugin_review_api::{ReviewComment, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

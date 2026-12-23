@@ -14,7 +14,7 @@ use githunk_git_core::{
     CommitHistory, FileChange, GitCli, RepoSnapshot, load_commit_files, load_history, load_snapshot,
 };
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
-use githunk_plugin_review_api::{
+use githunk_plugin_review_ui::{
     ReviewAnnotationData, ReviewRuntimeService, ReviewRuntimeServiceKey,
 };
 use githunk_ui::state::repo_tab::RepoTab;

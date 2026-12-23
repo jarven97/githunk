@@ -5,6 +5,8 @@ pub mod model;
 pub mod plugin;
 mod runtime;
 pub mod scanner;
+pub mod settings;
+mod settings_view;
 pub mod sidebar;
 pub mod summary_cache;
 pub mod types;

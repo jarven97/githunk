@@ -150,7 +150,7 @@ impl AppShell {
                 let review_comment = self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+                    .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
                     .and_then(|svc| svc.comment_input_entity(cx));
                 let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
@@ -411,6 +411,25 @@ impl AppShell {
                 log::warn!("failed to open autolink url {url}: {err}");
             }
         }));
+        if let Some(read_service) = self
+            .active_tab()
+            .and_then(|tab| self.bundle_for_tab(&tab, cx))
+            .map(|bundle| Rc::clone(&bundle.read))
+        {
+            callbacks.on_load_commit_body =
+                Some(std::rc::Rc::new(move |context, oid, deliver, cx| {
+                    let read_service = Rc::clone(&read_service);
+                    cx.spawn(async move |cx| {
+                        let loaded = read_service
+                            .load_commit_body(context, oid)
+                            .await
+                            .ok()
+                            .flatten();
+                        deliver(loaded, cx);
+                    })
+                    .detach();
+                }));
+        }
         callbacks
     }
 
@@ -484,7 +503,7 @@ impl AppShell {
                 decorated_lines.get(text).cloned().unwrap_or_default()
             }));
         }
-        let review_pane = (!self
+        let plugin_section = (!self
             .visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx)
             .is_empty())
         .then(|| self.render_review_bar_pane_parts(window, cx))
@@ -499,13 +518,13 @@ impl AppShell {
                 all_expanded: self.file_tree_diff.commit_files_all_expanded,
                 commits_collapsed: self.file_tree_diff.cd_commits_collapsed,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
-                review_collapsed: self
+                plugin_section_collapsed: self
                     .plugins
                     .services()
-                    .get::<githunk_plugin_api::InspectorRuntimeServiceKey>()
+                    .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
                     .is_some_and(|svc| svc.is_panel_collapsed(cx)),
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
-                review_pane,
+                plugin_section,
                 files_body_override: Some(files_body),
             },
             callbacks,

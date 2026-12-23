@@ -210,6 +210,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        githunk_ui::register_extra_languages();
         // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
         cx.bind_keys([
             KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
@@ -405,12 +406,20 @@ impl AppShell {
             ..BottomPanelState::default()
         };
         let plugins = crate::plugin::PluginRegistry::new();
+        let nav = Rc::new(plugins_and_nav::AppShellNavigator::new(cx.weak_entity()));
         plugins
             .services()
             .provide_protected::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(
-                githunk_plugin_api::SharedShellNavigator(Rc::new(
-                    plugins_and_nav::AppShellNavigator::new(cx.weak_entity()),
-                )),
+                githunk_plugin_api::SharedShellNavigator(
+                    Rc::clone(&nav) as Rc<dyn githunk_plugin_api::ShellNavigator>
+                ),
+            ));
+        plugins
+            .services()
+            .provide_protected::<githunk_shell_services::BuiltinPanelNavigatorKey>(Rc::new(
+                githunk_shell_services::SharedBuiltinPanelNavigator(
+                    nav as Rc<dyn githunk_shell_services::BuiltinPanelNavigator>,
+                ),
             ));
         let diff_host = Rc::new(plugins_and_nav::WorkbenchDiffHostImpl::new(
             cx.weak_entity(),

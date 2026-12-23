@@ -2,14 +2,16 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use chrono::{Local, NaiveDate, TimeZone};
-use githunk_plugin_api::{
-    ActivityOutputReport, ActivityReportDate, ActivityReportHostCallbacks, ActivityReportProps,
+use crate::{
+    MonthlyReportCallbacks, MonthlyReportProps, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS, ReviewReportHostCallbacks, merge_reviews_into_monthly_report,
 };
+use chrono::{Local, NaiveDate, TimeZone};
 use githunk_plugin_review_api::{
-    AsyncReviewStore, MonthlyReport, MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportRow,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, ReviewLedgerStore,
-    ReviewQuery, ReviewRecord, ReviewReportHostCallbacks, merge_reviews_into_monthly_report,
+    AsyncReviewStore, MonthlyReport, MonthlyReportRow, ReviewLedgerStore, ReviewQuery, ReviewRecord,
+};
+use githunk_shell_services::{
+    ActivityOutputReport, ActivityReportDate, ActivityReportHostCallbacks, ActivityReportProps,
 };
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::prelude::*;

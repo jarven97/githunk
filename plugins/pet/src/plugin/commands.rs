@@ -164,7 +164,7 @@ impl CommandProvider for PetActiveCommandProvider {
                 true
             }
             PetOpenCardCommand::ID => {
-                ctx.nav.open_activity(cx);
+                ctx.nav.execute_command("activity.open", cx);
                 true
             }
             _ => false,
