@@ -18,26 +18,41 @@ export interface Env {
   RELEASES_MANIFEST_URL?: string;
 }
 
-import { VALID_ASSET_KEY, rewritePlaygroundPath } from "./routing.mjs";
+import {
+  VALID_ASSET_KEY,
+  decodeDownloadKey,
+  isSafeRedirectUrl,
+  resolveR2ReleaseKey,
+  rewritePlaygroundPath,
+  sanitizeDownloadFilename,
+} from "./routing.mjs";
 
 export { rewritePlaygroundPath };
 
 async function readManifest(env: Env): Promise<ReleaseManifest | null> {
   if (env.RELEASES) {
-    const obj = await env.RELEASES.get("releases/latest.json");
-    if (obj) {
-      return (await obj.json()) as ReleaseManifest;
+    try {
+      const obj = await env.RELEASES.get("releases/latest.json");
+      if (obj) {
+        return (await obj.json()) as ReleaseManifest;
+      }
+    } catch {
+      return null;
     }
   }
 
   const manifestUrl = env.RELEASES_MANIFEST_URL?.trim();
-  if (manifestUrl) {
-    const resp = await fetch(manifestUrl, {
-      cf: { cacheTtl: 300, cacheEverything: true },
-      headers: { Accept: "application/json" },
-    });
-    if (resp.ok) {
-      return (await resp.json()) as ReleaseManifest;
+  if (manifestUrl && isSafeRedirectUrl(manifestUrl)) {
+    try {
+      const resp = await fetch(manifestUrl, {
+        cf: { cacheTtl: 300, cacheEverything: true },
+        headers: { Accept: "application/json" },
+      });
+      if (resp.ok) {
+        return (await resp.json()) as ReleaseManifest;
+      }
+    } catch {
+      return null;
     }
   }
 
@@ -50,6 +65,7 @@ function jsonResponse(body: unknown, status = 200, maxAge = 60): Response {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": `public, max-age=${maxAge}`,
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }
@@ -73,22 +89,35 @@ async function handleDownload(
   }
 
   // If the manifest points to an R2 object path (`r2://releases/...`), stream directly from R2.
-  if (asset.url.startsWith("r2://") && env.RELEASES) {
-    const r2Key = asset.url.slice("r2://".length);
+  if (asset.url.startsWith("r2://")) {
+    if (!env.RELEASES) {
+      return jsonResponse({ error: "R2 release bucket is not configured" }, 404, 30);
+    }
+    const r2Key = resolveR2ReleaseKey(asset.url);
+    if (!r2Key) {
+      return jsonResponse({ error: "Invalid R2 release asset path" }, 400, 0);
+    }
     const obj = await env.RELEASES.get(r2Key);
     if (!obj) {
       return jsonResponse({ error: "Installer artifact missing from R2" }, 404, 30);
     }
-    const filename = r2Key.split("/").pop() || `GitHunk-${key}`;
+    const filename = sanitizeDownloadFilename(
+      r2Key.split("/").pop() || "",
+      `GitHunk-${key}`,
+    );
     const headers = new Headers();
     obj.writeHttpMetadata(headers);
     headers.set("ETag", obj.httpEtag);
     headers.set("Content-Disposition", `attachment; filename="${filename}"`);
+    headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Cache-Control", "public, max-age=86400");
     return new Response(obj.body, { headers });
   }
 
-  return Response.redirect(asset.url, 302);
+  if (!isSafeRedirectUrl(asset.url)) {
+    return jsonResponse({ error: "Invalid release download URL" }, 502, 0);
+  }
+  return Response.redirect(asset.url.trim(), 302);
 }
 
 export default {
@@ -104,7 +133,13 @@ export default {
       if (!env.PLAYGROUND) {
         return new Response(
           "GitHunk Playground service binding (`PLAYGROUND`) is not configured yet.",
-          { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+          {
+            status: 503,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "X-Content-Type-Options": "nosniff",
+            },
+          },
         );
       }
       const upstreamUrl = new URL(request.url);
@@ -141,7 +176,10 @@ export default {
 
     // 3. Direct desktop installer download (`/download/<platform-key>`)
     if (url.pathname.startsWith("/download/")) {
-      const key = decodeURIComponent(url.pathname.slice("/download/".length)).replace(/\/+$/, "");
+      const key = decodeDownloadKey(url.pathname);
+      if (key === null) {
+        return jsonResponse({ error: "Malformed download path" }, 400, 0);
+      }
       return handleDownload(key, env);
     }
 
