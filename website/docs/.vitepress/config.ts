@@ -27,7 +27,7 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "Guide", link: "/guide/getting-started" },
-          { text: "Features", link: "/guide/features" },
+          { text: "Architecture", link: "/architecture/" },
           { text: "Remote & Web", link: "/guide/remote-and-web" },
           { text: "Download", link: "/download" },
           {
@@ -43,8 +43,19 @@ export default defineConfig({
             items: [
               { text: "Getting Started", link: "/guide/getting-started" },
               { text: "Core Features", link: "/guide/features" },
+              { text: "Plugins, Settings & Shortcuts", link: "/guide/plugins-and-settings" },
               { text: "Remote-SSH & Web", link: "/guide/remote-and-web" },
               { text: "Download", link: "/download" },
+            ],
+          },
+          {
+            text: "Architecture (DeepWiki)",
+            items: [
+              { text: "Overview", link: "/architecture/" },
+              { text: "Backend & Git Engine", link: "/architecture/backend-and-git" },
+              { text: "Plugins & Host Services", link: "/architecture/plugins-and-shell" },
+              { text: "UI, Native Diff & Performance", link: "/architecture/ui-and-diff" },
+              { text: "Remote Protocol & Security", link: "/architecture/remote-protocol-and-security" },
             ],
           },
         ],
@@ -63,8 +74,8 @@ export default defineConfig({
         "基于 Rust、GPUI 与 gix 打造的本地优先跨平台 Git 客户端与代码审阅工作台。",
       themeConfig: {
         nav: [
-          { text: "快速开始", link: "/zh/guide/getting-started" },
-          { text: "核心特性", link: "/zh/guide/features" },
+          { text: "使用指南", link: "/zh/guide/getting-started" },
+          { text: "架构文档", link: "/zh/architecture/" },
           { text: "远程与 Web", link: "/zh/guide/remote-and-web" },
           { text: "下载", link: "/zh/download" },
           {
@@ -80,8 +91,19 @@ export default defineConfig({
             items: [
               { text: "快速开始", link: "/zh/guide/getting-started" },
               { text: "核心特性", link: "/zh/guide/features" },
+              { text: "插件、设置与快捷键", link: "/zh/guide/plugins-and-settings" },
               { text: "远程 SSH 与 Web", link: "/zh/guide/remote-and-web" },
               { text: "下载安装包", link: "/zh/download" },
+            ],
+          },
+          {
+            text: "架构文档 (DeepWiki)",
+            items: [
+              { text: "架构总览", link: "/zh/architecture/" },
+              { text: "后端契约与 Git 引擎", link: "/zh/architecture/backend-and-git" },
+              { text: "插件系统与宿主服务", link: "/zh/architecture/plugins-and-shell" },
+              { text: "UI、原生 Diff 与性能设计", link: "/zh/architecture/ui-and-diff" },
+              { text: "远程协议与安全模型", link: "/zh/architecture/remote-protocol-and-security" },
             ],
           },
         ],

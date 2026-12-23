@@ -15,7 +15,7 @@ Inspired by VS Code's SSH remote architecture:
 Run GitHunk in any modern browser over compressed binary WebSocket frames:
 
 ```bash
-cargo web -- --root /path/to/repo --listen 127.0.0.1:4173
+cargo web --root /path/to/repo --listen 127.0.0.1:4173
 ```
 
 Security defaults include:

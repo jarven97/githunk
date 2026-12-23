@@ -15,7 +15,7 @@ GitHunk 通过传输无关的二进制 RPC 协议（`githunk-server`）将 Git �
 通过压缩二进制 WebSocket 帧在浏览器中直接运行共享工作台：
 
 ```bash
-cargo web -- --root /path/to/repo --listen 127.0.0.1:4173
+cargo web --root /path/to/repo --listen 127.0.0.1:4173
 ```
 
 默认安全策略包括：
