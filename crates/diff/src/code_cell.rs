@@ -1,0 +1,323 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use crate::document::{DiffTextAnchor, word_range};
+use crate::types::{DiffLinePosition, DiffTextPosition};
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ElementId, Font, Hsla, MouseButton, Pixels, ShapedLine, SharedString, StyledText,
+    TextRun, Window, canvas, div, px,
+};
+
+use super::line_render::NativeDiffRowContext;
+
+fn shape_code_line(
+    text: &str,
+    font_family: &SharedString,
+    font_size: Pixels,
+    color: Hsla,
+    window: &Window,
+) -> ShapedLine {
+    window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        font_size,
+        &[TextRun {
+            len: text.len(),
+            font: Font {
+                family: font_family.clone(),
+                ..Default::default()
+            },
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
+    )
+}
+
+pub(crate) fn compute_byte_offset_for_click(
+    text: &str,
+    local_x: Pixels,
+    font_family: &SharedString,
+    font_size: Pixels,
+    color: Hsla,
+    window: &Window,
+) -> usize {
+    if text.is_empty() || local_x <= px(0.0) {
+        return 0;
+    }
+    shape_code_line(text, font_family, font_size, color, window).closest_index_for_x(local_x)
+}
+
+fn compute_hover_byte_offset(
+    text: &str,
+    local_x: Pixels,
+    font_family: &SharedString,
+    font_size: Pixels,
+    color: Hsla,
+    window: &Window,
+) -> Option<usize> {
+    if text.is_empty() || local_x < px(0.0) {
+        return None;
+    }
+    let shaped = shape_code_line(text, font_family, font_size, color, window);
+    if local_x > shaped.width {
+        return None;
+    }
+    Some(
+        shaped
+            .index_for_x(local_x)
+            .unwrap_or_else(|| shaped.closest_index_for_x(local_x)),
+    )
+}
+
+fn compute_caret_x(
+    text: &str,
+    mut byte_offset: usize,
+    font_family: &SharedString,
+    font_size: Pixels,
+    color: Hsla,
+    window: &Window,
+) -> Pixels {
+    if text.is_empty() || byte_offset == 0 {
+        return px(0.0);
+    }
+    byte_offset = byte_offset.min(text.len());
+    while byte_offset > 0 && !text.is_char_boundary(byte_offset) {
+        byte_offset -= 1;
+    }
+    if byte_offset == 0 {
+        return px(0.0);
+    }
+    shape_code_line(text, font_family, font_size, color, window).x_for_index(byte_offset)
+}
+
+pub(crate) fn render_code_viewport(
+    text: &str,
+    styled: StyledText,
+    pos: DiffLinePosition,
+    scroll_x: Pixels,
+    has_selection_on_line: bool,
+    ctx: &NativeDiffRowContext,
+    window: &Window,
+) -> AnyElement {
+    let cell_origin_x = Rc::new(Cell::new(px(0.0)));
+    let origin_for_canvas = Rc::clone(&cell_origin_x);
+    let origin_for_down = Rc::clone(&cell_origin_x);
+    let origin_for_move = Rc::clone(&cell_origin_x);
+    let text_for_down = text.to_owned();
+    let text_for_move = text.to_owned();
+    let font_down = ctx.font_family.clone();
+    let font_move = ctx.font_family.clone();
+    let font_size = ctx.font_size;
+    let fg = ctx.colors.foreground;
+    let state_down = ctx.state.clone();
+    let state_move = ctx.state.clone();
+    let pos_down = pos.clone();
+    let pos_move = pos.clone();
+    let on_line_click = ctx.on_line_click.clone();
+    let on_text_hover = ctx.on_text_hover.clone();
+    let on_text_hover_move = ctx.on_text_hover.clone();
+    let on_line_hover = ctx.on_line_hover.clone();
+
+    let caret_el = if !has_selection_on_line
+        && let Some(caret) = ctx.text_caret.as_ref()
+        && caret.path == pos.path()
+        && caret.side == pos.side()
+        && caret.line == pos.line()
+    {
+        let caret_x = compute_caret_x(
+            text,
+            caret.byte_offset,
+            &ctx.font_family,
+            font_size,
+            fg,
+            window,
+        ) - scroll_x;
+        (caret_x >= px(-1.0)).then(|| {
+            div()
+                .id(ElementId::Name(
+                    format!(
+                        "nd-caret:{}:{}:{}",
+                        pos.path(),
+                        pos.side().as_str(),
+                        pos.line()
+                    )
+                    .into(),
+                ))
+                .debug_selector(|| "diff-text-caret".into())
+                .absolute()
+                .left(caret_x.max(px(0.0)))
+                .top(px(2.0))
+                .bottom(px(2.0))
+                .w(px(1.5))
+                .bg(ctx.colors.primary)
+        })
+    } else {
+        None
+    };
+
+    div()
+        .id("source")
+        .test_support()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .cursor_text()
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    origin_for_canvas.set(bounds.left());
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let local_x = (event.position.x - origin_for_down.get() + scroll_x).max(px(0.0));
+            let byte_ix = compute_byte_offset_for_click(
+                &text_for_down,
+                local_x,
+                &font_down,
+                font_size,
+                fg,
+                window,
+            );
+            let anchor = DiffTextAnchor {
+                path: pos_down.path().to_owned(),
+                side: pos_down.side(),
+                line: pos_down.line(),
+                byte_offset: byte_ix,
+            };
+            let fh = state_down.read(cx).focus_handle().clone();
+            fh.focus(window, cx);
+            if event.click_count >= 3 {
+                state_down.update(cx, |s, cx| {
+                    s.begin_line_text_drag(
+                        pos_down.path().to_owned(),
+                        pos_down.side(),
+                        pos_down.line(),
+                        text_for_down.len(),
+                        cx,
+                    );
+                    s.set_cursor(Some(pos_down.clone()), cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
+            if event.click_count == 2 {
+                let range = word_range(&text_for_down, byte_ix).unwrap_or(0..text_for_down.len());
+                state_down.update(cx, |s, cx| {
+                    s.begin_word_drag(
+                        pos_down.path().to_owned(),
+                        pos_down.side(),
+                        pos_down.line(),
+                        range,
+                        cx,
+                    );
+                    s.set_cursor(Some(pos_down.clone()), cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
+            if event.modifiers.shift {
+                state_down.update(cx, |s, cx| {
+                    s.begin_text_drag(anchor, true, cx);
+                    s.set_cursor(Some(pos_down.clone()), cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
+            state_down.update(cx, |s, cx| {
+                s.begin_text_drag(anchor, false, cx);
+                s.set_cursor(Some(pos_down.clone()), cx);
+            });
+            if let Some(cb) = on_text_hover.as_ref() {
+                cb(
+                    Some(&DiffTextPosition::new(pos_down.clone(), byte_ix)),
+                    window,
+                    cx,
+                );
+            }
+            if let Some(cb) = on_line_click.as_ref() {
+                cb(&pos_down, window, cx);
+            }
+        })
+        .on_mouse_move(move |event, window, cx| {
+            let local_x = event.position.x - origin_for_move.get() + scroll_x;
+            if event.pressed_button == Some(MouseButton::Left) {
+                let byte_ix = compute_byte_offset_for_click(
+                    &text_for_move,
+                    local_x.max(px(0.0)),
+                    &font_move,
+                    font_size,
+                    fg,
+                    window,
+                );
+                state_move.update(cx, |s, cx| {
+                    if !s.is_line_number_dragging()
+                        && !s.is_gutter_dragging()
+                        && !s.is_h_scrollbar_dragging()
+                    {
+                        s.update_text_drag(
+                            DiffTextAnchor {
+                                path: pos_move.path().to_owned(),
+                                side: pos_move.side(),
+                                line: pos_move.line(),
+                                byte_offset: byte_ix,
+                            },
+                            &text_for_move,
+                            cx,
+                        );
+                    }
+                });
+                return;
+            }
+            if let Some(cb) = on_line_hover.as_ref() {
+                cb(Some(&pos_move), window, cx);
+            }
+            let hover_offset = compute_hover_byte_offset(
+                &text_for_move,
+                local_x,
+                &font_move,
+                font_size,
+                fg,
+                window,
+            );
+            if let Some(off) = hover_offset {
+                let text_pos = DiffTextPosition::new(pos_move.clone(), off);
+                if let Some(cb) = on_text_hover_move.as_ref() {
+                    cb(Some(&text_pos), window, cx);
+                }
+                let wr = word_range(&text_for_move, off);
+                state_move.update(cx, |s, cx| {
+                    s.schedule_hover(Some(text_pos), event.position, wr, cx);
+                });
+            } else {
+                if let Some(cb) = on_text_hover_move.as_ref() {
+                    cb(None, window, cx);
+                }
+                state_move.update(cx, |s, cx| {
+                    s.schedule_hover(None, event.position, None, cx);
+                });
+            }
+        })
+        .child(
+            div()
+                .ml(-scroll_x)
+                .whitespace_nowrap()
+                .text_size(ctx.font_size)
+                .font_family(ctx.font_family.clone())
+                .text_color(ctx.colors.foreground)
+                .child(styled),
+        )
+        .children(caret_el)
+        .into_any_element()
+}

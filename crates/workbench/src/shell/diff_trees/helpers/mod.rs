@@ -20,7 +20,7 @@ pub(crate) fn scroll_diff_to_first_change(
 ) {
     if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
         let lead_line = pos.line().saturating_sub(3).max(1);
-        let lead_pos = githunk_core::DiffLinePosition::new(pos.path(), pos.side(), lead_line);
+        let lead_pos = gpui_diff::DiffLinePosition::new(pos.path(), pos.side(), lead_line);
         if state.has_line(&lead_pos) {
             state.scroll_to_line(lead_pos, cx);
         } else {
@@ -520,7 +520,7 @@ pub fn next_diff_cursor_position(
 
     let single_column = matches!(
         file.status(),
-        githunk_core::DiffFileStatus::Unchanged | githunk_core::DiffFileStatus::Conflicted
+        gpui_diff::DiffFileStatus::Unchanged | gpui_diff::DiffFileStatus::Conflicted
     );
     let ordered: Vec<DiffLinePosition> = if state.mode() == DiffMode::Split && !single_column {
         let modified_lines: Vec<DiffLinePosition> = file

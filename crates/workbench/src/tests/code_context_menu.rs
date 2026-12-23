@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use githunk_core::{DiffLinePosition, DiffSide};
+use gpui_diff::{DiffLinePosition, DiffSide};
 
 use super::*;
 

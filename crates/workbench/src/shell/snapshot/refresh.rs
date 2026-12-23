@@ -557,6 +557,20 @@ impl AppShell {
                     app.check_repo_git_lfs_on_open(current.clone(), lfs_worktree, cx);
                     app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
                     app.file_tree_diff.file_tree_revision = None;
+                    let wt = current.read(cx).active_worktree.clone();
+                    retain_cached(&mut app.file_tree_diff.multi_file_diffs, |(tab, w, scope)| {
+                        !(*tab == id
+                            && *w == wt
+                            && matches!(scope, MultiFileDiffScope::Worktree { .. }))
+                    });
+                    retain_cached(
+                        &mut app.file_tree_diff.multi_file_diff_states,
+                        |(tab, w, scope)| {
+                            !(*tab == id
+                                && *w == wt
+                                && matches!(scope, MultiFileDiffScope::Worktree { .. }))
+                        },
+                    );
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
                     let (first_conflict, has_in_progress_op_now) = {

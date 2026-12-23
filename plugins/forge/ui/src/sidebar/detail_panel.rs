@@ -382,6 +382,7 @@ impl ForgeSidebarPanelView {
                                         view.authenticated,
                                         on_open_auth,
                                         on_submitted,
+                                        view.navigator.clone(),
                                         window,
                                         cx,
                                     );

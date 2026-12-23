@@ -2640,6 +2640,7 @@ dependencies = [
  "githunk-updater",
  "githunk-workbench",
  "global-hotkey",
+ "gpui-diff",
  "gpui-kit",
  "image",
  "log",
@@ -2718,10 +2719,8 @@ dependencies = [
 name = "githunk-file-tree"
 version = "0.0.1-beta.1"
 dependencies = [
- "githunk-core",
- "githunk-plugin-api",
  "gpui-kit",
- "rust-i18n",
+ "regex",
 ]
 
 [[package]]
@@ -2780,6 +2779,7 @@ dependencies = [
  "githunk-core",
  "githunk-platform",
  "githunk-plugin-core",
+ "gpui-diff",
  "gpui-kit",
  "log",
  "serde",
@@ -2835,11 +2835,12 @@ version = "0.0.1-beta.1"
 dependencies = [
  "githunk-backend",
  "githunk-core",
+ "githunk-file-tree",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-vfs",
- "githunk-ui",
+ "gpui-diff",
  "gpui-kit",
  "log",
  "lru",
@@ -3024,6 +3025,7 @@ dependencies = [
  "githunk-logger",
  "githunk-platform",
  "githunk-plugin-api",
+ "gpui-diff",
  "gpui-kit",
  "image",
  "log",
@@ -3098,6 +3100,7 @@ dependencies = [
  "githunk-plugin-review-api",
  "githunk-terminal",
  "githunk-ui",
+ "gpui-diff",
  "gpui-kit",
  "log",
  "lru",
@@ -4285,6 +4288,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "gpui-diff"
+version = "0.0.1-beta.1"
+dependencies = [
+ "gpui-kit",
+ "lru",
+ "regex",
+ "serde",
+ "serde_json",
+ "smallvec",
 ]
 
 [[package]]

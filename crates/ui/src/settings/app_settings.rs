@@ -1,5 +1,5 @@
 use crate::BottomPanelTab;
-use githunk_core::DiffMode;
+use gpui_diff::DiffMode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(not(target_family = "wasm"))]
 use std::fs;
@@ -89,26 +89,7 @@ pub fn is_default_code_diff_font_size(value: &f32) -> bool {
     (*value - CODE_DIFF_FONT_SIZE_DEFAULT).abs() < 0.001
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub enum ConflictViewMode {
-    #[default]
-    #[serde(rename = "inline")]
-    Inline,
-    #[serde(rename = "two_plus_one")]
-    TwoPlusOne,
-    #[serde(rename = "three_column")]
-    ThreeColumn,
-}
-
-impl ConflictViewMode {
-    pub fn from_wire(value: Option<&str>) -> Self {
-        match value {
-            Some("two_plus_one") => Self::TwoPlusOne,
-            Some("three_column") => Self::ThreeColumn,
-            _ => Self::Inline,
-        }
-    }
-}
+pub use gpui_diff::ConflictViewMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -129,10 +110,10 @@ impl DiffInlineMode {
         }
     }
 
-    pub fn to_inline_unit(self) -> Option<githunk_core::DiffInlineUnit> {
+    pub fn to_inline_unit(self) -> Option<gpui_diff::DiffInlineUnit> {
         match self {
-            Self::Words => Some(githunk_core::DiffInlineUnit::Word),
-            Self::Characters => Some(githunk_core::DiffInlineUnit::Character),
+            Self::Words => Some(gpui_diff::DiffInlineUnit::Word),
+            Self::Characters => Some(gpui_diff::DiffInlineUnit::Character),
             Self::WholeLines => None,
         }
     }

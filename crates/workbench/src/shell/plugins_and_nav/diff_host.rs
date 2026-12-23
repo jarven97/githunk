@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use githunk_backend::BackendRouter;
 use githunk_core::{CommitPair, FileBlame, oid_hex};
-use githunk_core::{DiffLinePosition, DiffLineRange};
 use githunk_platform::AppHost;
 use githunk_plugin_api::{
     ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, DiffSide, ResolvedRepoInfo,
     WorkbenchDiffHost, WorkbenchEvent,
 };
 use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
+use gpui_diff::{DiffLinePosition, DiffLineRange};
 use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
 
 use crate::shell::diff_trees::normalize_diff_line_range;
@@ -487,12 +487,7 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             .into_iter()
             .map(|(pos, text)| (pos.side(), pos.line(), text))
             .collect();
-        githunk_core::extract_code_excerpt_from_source_lines(
-            &source_lines,
-            side,
-            start_line,
-            end_line,
-        )
+        gpui_diff::extract_code_excerpt_from_source_lines(&source_lines, side, start_line, end_line)
     }
 
     fn branch_ref_info(&self, branch_name: &str, cx: &App) -> Option<BranchRefInfo> {

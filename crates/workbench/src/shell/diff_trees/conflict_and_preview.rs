@@ -222,7 +222,12 @@ impl AppShell {
             .as_ref()
             .map(|s| s.working.as_str())
             .unwrap_or("");
-        let model = ui::ThreeWayConflictModel::parse(working, diff.conflict_stages.as_ref());
+        let model = ui::ThreeWayConflictModel::parse_with_base(
+            working,
+            diff.conflict_stages
+                .as_ref()
+                .and_then(|stages| stages.base.as_deref().map(String::as_str)),
+        );
         let has_conflicts = model.total_conflicts() > 0;
         let initial_result = model.live_result();
         let first_conflict_offset = first_conflict_marker_offset(&initial_result);
@@ -912,7 +917,7 @@ pub fn hunk_scroll_position(path: &str, hunk: &githunk_core::PatchHunk) -> DiffL
 #[cfg(test)]
 mod diff_hunk_navigation_tests {
     use super::{hunk_scroll_position, step_hunk_index};
-    use githunk_core::DiffSide;
+    use gpui_diff::DiffSide;
 
     #[test]
     pub(crate) fn step_hunk_index_wraps_and_clamps() {

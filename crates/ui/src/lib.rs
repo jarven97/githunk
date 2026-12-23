@@ -38,6 +38,7 @@ static EXTRA_LANGUAGES_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::ne
 
 pub fn set_extra_languages_hook(hook: fn()) {
     let _ = EXTRA_LANGUAGES_HOOK.set(hook);
+    gpui_diff::set_extra_languages_hook(hook);
 }
 
 pub(crate) fn register_extra_languages() {
@@ -73,8 +74,7 @@ pub(crate) mod app {
     pub(crate) use crate::register_extra_languages;
     pub(crate) use crate::types::{
         SIDEBAR_COLLAPSE_THRESHOLD, SIDEBAR_MAX_WIDTH, SIDEBAR_RAIL_WIDTH,
-        current_code_diff_font_size, current_code_diff_font_size_f32, current_ui_zoom,
-        layout_history_graph_with_colors,
+        current_code_diff_font_size, current_ui_zoom, layout_history_graph_with_colors,
     };
 }
 

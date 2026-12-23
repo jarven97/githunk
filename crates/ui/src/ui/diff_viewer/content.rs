@@ -1,17 +1,15 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable, Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, MouseButton, div};
+use gpui_kit::{AnyElement, App, MouseButton, div};
 
 use crate::ui::image_viewer::render_image_diff_view;
-use crate::ui::native_diff::{HunkActionRenderFn, NativeDiff};
+use crate::ui::native_diff::NativeDiff;
 
 use super::DiffViewFlags;
 use super::blame::render_idea_blame_container;
-use super::overview::{cached_parsed_single_file_patch, render_diff_overview_strip};
 use super::submodule::render_submodule_diff;
 use super::types::{DiffViewerCallbacks, DiffViewerProps};
 
@@ -26,9 +24,6 @@ pub(super) fn render_diff_content(
         selected_path,
         has_diff,
         error,
-        is_worktree,
-        has_change,
-        change_is_staged,
         diff_state,
         busy,
         submodule,
@@ -36,8 +31,6 @@ pub(super) fn render_diff_content(
         image,
         markdown_preview,
         markdown_before,
-        patch,
-        overview_patch,
         span_highlights,
         decorations,
         search_overlays,
@@ -48,7 +41,6 @@ pub(super) fn render_diff_content(
         ..
     } = props;
     let is_submodule_conflict = flags.is_submodule_conflict;
-    let is_conflict_view = flags.is_conflict_view;
     let showing_structured_conflict = flags.showing_structured_conflict;
     let showing_markdown_preview = flags.showing_markdown_preview;
     let showing_image_visual = flags.showing_image_visual;
@@ -126,14 +118,10 @@ pub(super) fn render_diff_content(
         let on_line_click = callbacks.on_line_click.clone();
         let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
         let pointer = callbacks.pointer.clone();
-        let active_patch = overview_patch
-            .as_deref()
-            .or(patch.as_deref())
-            .map(String::as_str);
-        let overview_strip = active_patch
-            .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
 
-        let mut diff_element = NativeDiff::new(&diff_state)
+        let diff_element = NativeDiff::new(&diff_state)
+            .font_size(crate::app::current_code_diff_font_size(cx))
+            .labels(crate::ui::native_diff::diff_labels())
             .overlay(annotation_layer)
             .span_highlights(span_highlights)
             .decorations(decorations)
@@ -160,74 +148,6 @@ pub(super) fn render_diff_content(
             .on_split_ratio_change(Rc::new(move |ratio, committed, window, cx| {
                 on_set_split_ratio(ratio, committed, window, cx);
             }));
-
-        if is_worktree
-            && has_change
-            && !is_conflict_view
-            && let Some(patch_str) = patch.as_deref()
-            && let Some(parsed) = cached_parsed_single_file_patch(patch_str)
-        {
-            let on_stage = callbacks.on_stage_patch.clone();
-            let on_unstage = callbacks.on_unstage_patch.clone();
-            let on_discard = callbacks.on_discard_patch.clone();
-            let renderer: HunkActionRenderFn = Rc::new(move |_file_ix, hunk_ix, _window, _cx| {
-                if hunk_ix >= parsed.hunks.len() {
-                    return None;
-                }
-                let row = div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                if change_is_staged {
-                    let hunk_patch = githunk_core::build_hunk_patch(&parsed, hunk_ix)?;
-                    let cb = on_unstage.clone();
-                    Some(
-                        row.child(
-                            Button::new(ElementId::Name(format!("nd-unstage-h-{hunk_ix}").into()))
-                                .label(crate::t!("diff.unstage_hunk").to_string())
-                                .ghost()
-                                .xsmall()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    cb(hunk_patch.clone(), window, cx);
-                                }),
-                        )
-                        .into_any_element(),
-                    )
-                } else {
-                    let stage_patch = githunk_core::build_hunk_patch(&parsed, hunk_ix)?;
-                    let discard_patch = stage_patch.clone();
-                    let cb_stage = on_stage.clone();
-                    let cb_discard = on_discard.clone();
-                    Some(
-                        row.child(
-                            Button::new(ElementId::Name(format!("nd-discard-h-{hunk_ix}").into()))
-                                .label(crate::t!("diff.discard_hunk").to_string())
-                                .ghost()
-                                .xsmall()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    cb_discard(discard_patch.clone(), window, cx);
-                                }),
-                        )
-                        .child(
-                            Button::new(ElementId::Name(format!("nd-stage-h-{hunk_ix}").into()))
-                                .label(crate::t!("diff.stage_hunk").to_string())
-                                .ghost()
-                                .xsmall()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    cb_stage(stage_patch.clone(), window, cx);
-                                }),
-                        )
-                        .into_any_element(),
-                    )
-                }
-            });
-            diff_element = diff_element.render_hunk_actions(renderer);
-        }
 
         let on_hover_exit = pointer.on_hover_exit.clone();
         let on_mouse_down = pointer.on_mouse_down.clone();
@@ -258,7 +178,6 @@ pub(super) fn render_diff_content(
                 on_mouse_up_out(false, window, cx);
             })
             .child(diff_element)
-            .children(overview_strip)
             .children(search_overlays);
         if let Some(build_menu) = on_context_menu {
             use gpui_kit::component::menu::ContextMenuExt as _;

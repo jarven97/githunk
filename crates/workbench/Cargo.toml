@@ -21,6 +21,7 @@ githunk-plugin-api.workspace = true
 githunk-plugin-review-api.workspace = true
 githunk-terminal.workspace = true
 githunk-ui.workspace = true
+gpui-diff.workspace = true
 chrono.workspace = true
 futures.workspace = true
 log.workspace = true

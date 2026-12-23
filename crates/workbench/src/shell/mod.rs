@@ -30,11 +30,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
-use githunk_core::{
-    DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-};
 use githunk_plugin_api::DiffDecoration;
 use githunk_ui::ui::native_diff::{NativeDiffEvent as DiffEvent, NativeDiffState as DiffState};
+use gpui_diff::{
+    DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -342,6 +342,8 @@ pub type CommitFileTreeRevealKey = (
     Option<SharedString>,
 );
 
+pub use diff_trees::MultiFileDiffScope;
+
 pub struct FileTreeDiffState {
     pub file_tree: Entity<TreeState>,
     pub unstaged_file_tree: Entity<TreeState>,
@@ -375,11 +377,16 @@ pub struct FileTreeDiffState {
     pub diff_split_ratio: f32,
     pub diff_markdown_preview: bool,
     pub diff_full_context: bool,
+    pub diff_multi_file: bool,
+    pub multi_file_diff_states: LruCache<(u64, PathBuf, MultiFileDiffScope), Entity<DiffState>>,
+    pub multi_file_diffs: LruCache<(u64, PathBuf, MultiFileDiffScope), Arc<FileDiff>>,
+    pub multi_file_diff_generation: u64,
+    pub active_plugin_center_view: Option<(u64, String, githunk_plugin_api::CenterViewRenderFn)>,
     pub diff_inline_mode: settings::DiffInlineMode,
     pub active_hunk_index: usize,
     pub diff_blame_enabled: bool,
     pub blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
-    pub blame_expanded_line: Option<githunk_core::DiffLinePosition>,
+    pub blame_expanded_line: Option<gpui_diff::DiffLinePosition>,
     pub blame_rev_override: Option<(PathBuf, String)>,
     pub blame_rev_stack: Vec<(PathBuf, Option<String>)>,
     pub blame_scroll: gpui_kit::UniformListScrollHandle,

@@ -195,9 +195,7 @@ pub fn open_markdown_preview_dialog(
     dialog_id.set(Some(opened_id));
 }
 
-pub use githunk_core::{
-    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_source_lines,
-};
+pub use gpui_diff::{extract_code_excerpt_from_full_patch, extract_code_excerpt_from_source_lines};
 
 /// Extracts a bounded code excerpt around `[start_line, end_line]` from unified
 /// [`DiffRow`] slices.

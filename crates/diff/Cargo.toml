@@ -1,0 +1,21 @@
+[package]
+name = "gpui-diff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Variable-height virtualized Diff component and headless diff document engine for GPUI Kit"
+
+[dependencies]
+gpui-kit.workspace = true
+lru.workspace = true
+regex.workspace = true
+serde.workspace = true
+smallvec.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -30,6 +30,21 @@ impl AppShell {
             &mut self.file_tree_diff.comparison_diffs,
             |(id, _, _, _)| keep_tab(*id),
         );
+        retain_cached(
+            &mut self.file_tree_diff.multi_file_diff_states,
+            |(id, _, _)| keep_tab(*id),
+        );
+        retain_cached(&mut self.file_tree_diff.multi_file_diffs, |(id, _, _)| {
+            keep_tab(*id)
+        });
+        if self
+            .file_tree_diff
+            .active_plugin_center_view
+            .as_ref()
+            .is_some_and(|(id, _, _)| !keep_tab(*id))
+        {
+            self.file_tree_diff.active_plugin_center_view = None;
+        }
         retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
             keep_tab(*id)
         });

@@ -480,8 +480,8 @@ impl AppShell {
             },
             move |window, cx| {
                 if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
-                    githunk_file_tree::render_repo_files(
-                        githunk_file_tree::RepoFilesProps {
+                    ui::render_repo_files(
+                        ui::RepoFilesProps {
                             files: &repo_files,
                             status_maps: Arc::clone(&repo_status_maps),
                             all_expanded: repo_all_expanded,
@@ -493,7 +493,7 @@ impl AppShell {
                             busy: repo_busy,
                             refreshing: repo_files_loading,
                         },
-                        githunk_file_tree::RepoFilesCallbacks {
+                        ui::RepoFilesCallbacks {
                             on_refresh: std::rc::Rc::new({
                                 let app = repo_app.clone();
                                 move |cx| {

@@ -84,6 +84,7 @@ jobs:
           -p githunk-plugin-forge-vfs
           -p githunk-plugin-forge-ui
           -p githunk-backend
+          -p gpui-diff
           -p githunk-file-tree
           -p githunk-pet
           -p githunk-activity
@@ -110,6 +111,7 @@ jobs:
           -p githunk-plugin-forge-vfs
           -p githunk-plugin-forge-ui
           -p githunk-backend
+          -p gpui-diff
           -p githunk-file-tree
           -p githunk-pet
           -p githunk-activity

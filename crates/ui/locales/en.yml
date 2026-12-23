@@ -1360,3 +1360,28 @@ hub.remote_status_connecting: "Connecting to remote..."
 hub.remote_status_disconnected: "Remote disconnected (connects on open)"
 hub.remote_status_error: "Remote connection error: %{error}"
 hub.empty_filtered: "No repositories match the current filter."
+files.changed_count: "%{count} files changed"
+files.unstaged: Unstaged Files
+files.staged: Staged Files
+files.conflicted: Conflicted Files
+files.resolved: Resolved Files
+files.empty_unstaged: No unstaged changes
+files.empty_staged: No staged changes
+files.empty_conflicted: No conflicted files
+files.empty_resolved: No resolved files
+files.stage_file: Stage %{path}
+files.unstage_file: Unstage %{path}
+files.stage_dir: Stage directory %{path}
+files.unstage_dir: Unstage directory %{path}
+files.open_file: Open file
+files.stash_file: Stash file
+files.stash_dir: Stash directory
+files.ignore_file: "Ignore '%{name}'"
+files.ignore_ext: "All files with extension '%{ext}'"
+files.ignore_dir: "All files in '%{dir}'"
+files.create_patch: Create patch from file changes
+sidebar.repo_files_title: Files
+sidebar.repo_files_empty: No files in repository
+diff.multi_file_on: Show all changed files
+diff.multi_file_off: Show single file
+diff.all_files_count: "All changed files (%{count})"

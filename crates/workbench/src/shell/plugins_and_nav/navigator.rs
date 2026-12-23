@@ -178,6 +178,60 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         });
     }
 
+    fn open_center_view(
+        &self,
+        view_id: String,
+        render: githunk_plugin_api::CenterViewRenderFn,
+        cx: &mut App,
+    ) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                if let Some(tab) = app.active_tab() {
+                    let tab_id = tab.read(cx).id;
+                    app.file_tree_diff.active_plugin_center_view = Some((tab_id, view_id, render));
+                    tab.update(cx, |t, cx| {
+                        t.open_plugin_center_view();
+                        cx.notify();
+                    });
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    fn close_center_view(&self, view_id: Option<&str>, cx: &mut App) {
+        let app = self.app.clone();
+        let view_id = view_id.map(ToOwned::to_owned);
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                let matches = app
+                    .file_tree_diff
+                    .active_plugin_center_view
+                    .as_ref()
+                    .is_some_and(|(_, active_id, _)| {
+                        view_id.as_deref().is_none_or(|id| id == active_id)
+                    });
+                if matches {
+                    let tab_id = app
+                        .file_tree_diff
+                        .active_plugin_center_view
+                        .take()
+                        .map(|(id, _, _)| id);
+                    if let Some(tab_id) = tab_id
+                        && let Some(tab) = app.repository_tab(tab_id, cx)
+                    {
+                        tab.update(cx, |t, cx| {
+                            t.close_plugin_center_view();
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                }
+            });
+        });
+    }
+
     fn open_terminal(&self, cx: &mut App) {
         self.open_bottom_panel_tab("terminal", cx);
     }

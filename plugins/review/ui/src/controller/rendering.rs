@@ -332,8 +332,26 @@ impl ReviewController {
             ))
         });
 
+        let ctrl_gutter_add = cx.weak_entity();
         let mut layer =
-            DiffOverlayLayer::new_markers(marker_positions, decorations, render_gutter_marker);
+            DiffOverlayLayer::new_markers(marker_positions, decorations, render_gutter_marker)
+                .with_gutter_add_comment(Rc::new(move |range, window, cx| {
+                    let side = match range.end_side() {
+                        DiffSide::Original => "original",
+                        DiffSide::Modified => "modified",
+                    };
+                    let start = range.start_line().min(range.end_line()) as u32;
+                    let end = range.start_line().max(range.end_line()) as u32;
+                    let selection = CommentSelection {
+                        path: range.path().to_owned(),
+                        side: Some(side.to_owned()),
+                        start_line: Some(start),
+                        end_line: Some(end),
+                    };
+                    ctrl_gutter_add
+                        .update(cx, |this, cx| this.begin_comment(selection, window, cx))
+                        .ok();
+                }));
         if let Some(active) = active_popover_for_inline {
             let side_tag = active.anchor.side().as_str();
             let anchor_id = format!(

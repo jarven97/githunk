@@ -2,12 +2,12 @@ use githunk_git_core::RepoContextExt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use githunk_core::DiffDocumentFile as DiffFile;
 use githunk_core::{layout_graph, layout_graph_partial};
 use githunk_git_core::{
     ChangeKind, FileChange, GitCli, RepoContext, commit_store, load_file_diff, load_history,
     load_history_page, load_snapshot,
 };
+use gpui_diff::DiffDocumentFile as DiffFile;
 
 fn timed<T>(label: &str, operation: impl FnOnce() -> T) -> T {
     let started = Instant::now();

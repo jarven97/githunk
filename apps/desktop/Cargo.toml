@@ -49,6 +49,7 @@ alacritty_terminal = { workspace = true, optional = true }
 githunk-updater.workspace = true
 githunk-ui.workspace = true
 githunk-workbench.workspace = true
+gpui-diff.workspace = true
 lru.workspace = true
 anyhow.workspace = true
 futures.workspace = true

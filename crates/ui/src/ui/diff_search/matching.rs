@@ -1,4 +1,4 @@
-use githunk_core::{DiffDocumentFile as DiffFile, DiffSide};
+use gpui_diff::{DiffDocumentFile as DiffFile, DiffSide};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -7,8 +7,6 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{Disableable, Icon, Selectable as _, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Entity, MouseButton, Window, div, px, relative};
-use regex::RegexBuilder;
-use std::ops::Range;
 use std::rc::Rc;
 
 use super::*;
@@ -71,153 +69,19 @@ pub fn find_matches(
     if query.is_empty() {
         return (Vec::new(), None);
     }
-
-    let compiled_regex = if options.regex {
-        let pattern = if options.whole_word {
-            format!(r"\b(?:{query})\b")
-        } else {
-            query.to_owned()
-        };
-        match RegexBuilder::new(&pattern)
-            .case_insensitive(!options.case_sensitive)
-            .build()
-        {
-            Ok(re) => Some(re),
-            Err(err) => return (Vec::new(), Some(err.to_string())),
-        }
-    } else {
-        None
-    };
-
-    let mut results = Vec::new();
     if let Some(side) = side_filter
         && (!side_lines.original.is_empty() || !side_lines.modified.is_empty())
     {
-        for (pos, line_text) in side_lines.lines_for_side(side) {
-            for span in find_line_matches(line_text, query, options, compiled_regex.as_ref()) {
-                results.push(DiffSearchMatch {
-                    position: pos.clone(),
-                    span,
-                });
-            }
-        }
-        return (results, None);
-    }
-
-    for file in files {
-        for (pos, line_text) in file.source_lines() {
-            if let Some(side) = side_filter
-                && pos.side() != side
-            {
-                continue;
-            }
-            for span in find_line_matches(line_text, query, options, compiled_regex.as_ref()) {
-                results.push(DiffSearchMatch {
-                    position: pos.clone(),
-                    span,
-                });
-            }
-        }
-    }
-
-    (results, None)
-}
-
-pub(super) fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
-
-pub(super) fn has_word_boundaries(text: &str, start: usize, end: usize) -> bool {
-    let left_ok = text[..start]
-        .chars()
-        .next_back()
-        .is_none_or(|ch| !is_word_char(ch));
-    let right_ok = text[end..]
-        .chars()
-        .next()
-        .is_none_or(|ch| !is_word_char(ch));
-    left_ok && right_ok
-}
-
-pub(super) fn find_line_matches(
-    line: &str,
-    query: &str,
-    options: DiffSearchOptions,
-    compiled_regex: Option<&regex::Regex>,
-) -> Vec<Range<usize>> {
-    if query.is_empty() || line.is_empty() {
-        return Vec::new();
-    }
-    if let Some(re) = compiled_regex {
-        return re
-            .find_iter(line)
-            .filter(|m| m.start() < m.end())
-            .map(|m| m.start()..m.end())
-            .collect();
-    }
-
-    let mut spans = Vec::new();
-    if options.case_sensitive {
-        let mut offset = 0;
-        while let Some(pos) = line[offset..].find(query) {
-            let start = offset + pos;
-            let end = start + query.len();
-            if !options.whole_word || has_word_boundaries(line, start, end) {
-                spans.push(start..end);
-            }
-            offset = end;
-        }
-    } else if query.is_ascii() && line.is_ascii() {
-        let query_lower = query.to_ascii_lowercase();
-        let line_lower = line.to_ascii_lowercase();
-        let mut offset = 0;
-        while let Some(pos) = line_lower[offset..].find(&query_lower) {
-            let start = offset + pos;
-            let end = start + query_lower.len();
-            if !options.whole_word || has_word_boundaries(line, start, end) {
-                spans.push(start..end);
-            }
-            offset = end;
-        }
-    } else {
-        let query_chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-        if query_chars.is_empty() {
-            return spans;
-        }
-        let char_offsets: Vec<(usize, char)> = line.char_indices().collect();
-        let lowered_chars: Vec<(usize, usize, char)> = char_offsets
-            .iter()
-            .enumerate()
-            .flat_map(|(ix, &(byte_start, ch))| {
-                let byte_end = char_offsets
-                    .get(ix + 1)
-                    .map_or(line.len(), |&(next, _)| next);
-                ch.to_lowercase().map(move |lc| (byte_start, byte_end, lc))
-            })
-            .collect();
-        let qlen = query_chars.len();
-        let mut i = 0;
-        while i + qlen <= lowered_chars.len() {
-            if lowered_chars[i..i + qlen]
+        return gpui_diff::search_lines(
+            side_lines
+                .lines_for_side(side)
                 .iter()
-                .zip(&query_chars)
-                .all(|(&(_, _, lc), &qc)| lc == qc)
-            {
-                let start = lowered_chars[i].0;
-                let end = lowered_chars[i + qlen - 1].1;
-                if line.is_char_boundary(start)
-                    && line.is_char_boundary(end)
-                    && (!options.whole_word || has_word_boundaries(line, start, end))
-                {
-                    spans.push(start..end);
-                }
-                i += qlen;
-            } else {
-                i += 1;
-            }
-        }
+                .map(|(pos, text)| (pos, text.as_str())),
+            query,
+            options,
+        );
     }
-    spans
+    gpui_diff::search_document(files, query, options, side_filter)
 }
 
 pub struct DiffSearchPaneProps {

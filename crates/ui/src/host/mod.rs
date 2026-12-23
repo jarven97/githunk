@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ui::native_diff::NativeDiffState as DiffState;
-use githunk_core::DiffMode;
 use githunk_core::{CommitInfo, SearchOptions, SubmoduleConflictResolution, VisibilityTarget};
 use githunk_file_tree::FileTreeView;
+use gpui_diff::DiffMode;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{App, ClickEvent, ClipboardItem, Context, Entity, Pixels, Window};
 
@@ -379,6 +379,8 @@ pub trait WorkspaceHost: 'static {
     }
 
     fn toggle_diff_search(&self, _event: &ClickEvent, _window: &mut Window, _cx: &mut App) {}
+
+    fn toggle_diff_multi_file(&self, _event: &ClickEvent, _window: &mut Window, _cx: &mut App) {}
 
     fn copy_diff_patch(&self, patch: String, _window: &mut Window, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(patch));

@@ -41,6 +41,7 @@ pub enum CenterView {
     Graph,
     Diff,
     FilePreview,
+    PluginView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

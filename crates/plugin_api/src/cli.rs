@@ -321,7 +321,17 @@ pub trait ShellNavigator {
     /// Enables or disables a toggleable plugin at runtime, persisting the
     /// preference and running its `on_activate` / `on_deactivate` hook.
     fn set_plugin_enabled(&self, _plugin_id: &'static str, _enabled: bool, _cx: &mut App) {}
+
+    /// Mounts a plugin-contributed view directly into the active repository's center pane.
+    fn open_center_view(&self, _view_id: String, _render: CenterViewRenderFn, _cx: &mut App) {}
+
+    /// Closes the active plugin center view (when `view_id` is `None` or matches the active id).
+    fn close_center_view(&self, _view_id: Option<&str>, _cx: &mut App) {}
 }
+
+/// Callback rendering a plugin-contributed view inside the main center pane.
+pub type CenterViewRenderFn =
+    std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut App) -> gpui_kit::AnyElement>;
 
 /// Service wrapper exposing [`ShellNavigator`] through [`crate::ServiceRegistry`].
 pub struct SharedShellNavigator(pub std::rc::Rc<dyn ShellNavigator>);

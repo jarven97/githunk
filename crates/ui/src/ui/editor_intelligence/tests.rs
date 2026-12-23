@@ -132,6 +132,27 @@ fn hover_provides_keyword_symbol_and_conflict_hints() {
 }
 
 #[test]
+fn diff_line_hover_returns_keyword_symbol_and_conflict_markdown() {
+    let lines = vec![
+        (1, "fn compute() {"),
+        (2, "    let total_val = 1;"),
+        (3, "    let next = total_val + 2;"),
+        (4, "<<<<<<< HEAD"),
+    ];
+    let kw = compute_diff_line_hover(&lines, 1, 1, "rust").expect("keyword hover");
+    assert!(kw.contains("Rust keyword"));
+
+    let sym = compute_diff_line_hover(&lines, 3, 16, "rust").expect("symbol hover");
+    assert!(sym.contains("2 occurrences"));
+    assert!(sym.contains("line 2"));
+
+    let conflict = compute_diff_line_hover(&lines, 4, 2, "rust").expect("conflict hover");
+    assert!(conflict.contains("Git Conflict Marker"));
+
+    assert!(compute_diff_line_hover(&lines, 99, 0, "rust").is_none());
+}
+
+#[test]
 fn large_files_skip_full_syntax_scan_while_keeping_conflict_checks_bounded() {
     assert!(CONFLICT_DIAGNOSTICS_DEBOUNCE >= std::time::Duration::from_millis(50));
     assert!(CONFLICT_DIAGNOSTICS_DEBOUNCE <= std::time::Duration::from_millis(500));

@@ -4,17 +4,15 @@ mod content;
 mod file_history;
 mod header;
 mod hunk_bar;
-mod interaction;
 mod markdown;
 mod overview;
 mod submodule;
 mod types;
-mod viewport;
 
 #[cfg(test)]
 mod tests;
 
-use githunk_core::DiffMode;
+use gpui_diff::DiffMode;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, div};
@@ -26,9 +24,9 @@ use self::submodule::render_submodule_diff;
 #[cfg(test)]
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 #[cfg(test)]
-use githunk_core::{DiffLinePosition, DiffSide};
-#[cfg(test)]
 use githunk_core::{ImageDiff, SubmoduleDiff};
+#[cfg(test)]
+use gpui_diff::{DiffLinePosition, DiffSide};
 #[cfg(test)]
 use gpui_kit::px;
 #[cfg(test)]
@@ -41,9 +39,6 @@ pub use self::blame::{
     render_idea_blame_container, render_idea_blame_view,
 };
 pub use self::file_history::render_file_history_panel;
-pub use self::interaction::{
-    compute_horizontal_auto_scroll_delta, compute_vertical_auto_scroll_delta, selection_auto_scroll,
-};
 pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
@@ -58,17 +53,17 @@ pub use self::types::{
     DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback, DiffStateCallback,
     DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
     DiffViewerCallbacks, DiffViewerProps, FileHistoryRevisionCallback,
-    FileHistorySelectionCallback, FileHistoryViewLayer, SplitEmptySide, split_empty_side,
-};
-pub use self::viewport::{
-    BottomSpacerBounds, DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, DIFF_BOTTOM_SPACER_ID,
-    bottom_spacer_annotation, bottom_spacer_border_mask_x_range, bottom_spacer_height_for,
-    bottom_spacer_opposite_pane_x_range, bottom_spacer_rows_for, compute_bottom_spacer_height,
-    compute_bottom_spacer_rows, diff_row_height, new_bottom_spacer_bounds, render_bottom_spacer,
-    render_bottom_spacer_border_mask, render_viewport_height_observer,
-    split_bottom_spacer_empty_opposite_side, split_divider_seam_x,
+    FileHistorySelectionCallback, FileHistoryViewLayer,
 };
 pub use githunk_plugin_api::DiffOverlayLayer;
+pub use gpui_diff::{
+    DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, bottom_spacer_height_for, bottom_spacer_rows_for,
+    compute_bottom_spacer_height, compute_bottom_spacer_rows, diff_row_height,
+    render_viewport_height_observer,
+};
+pub use gpui_diff::{
+    compute_horizontal_auto_scroll_delta, compute_vertical_auto_scroll_delta, selection_auto_scroll,
+};
 
 pub(super) struct DiffViewFlags {
     pub(super) mode: DiffMode,
@@ -155,6 +150,7 @@ pub fn render_diff(
     let submodule_conflict_bar =
         conflict_bar::render_submodule_conflict_bar(&props, &callbacks, &flags, colors);
     let hunk_bar = (props.is_worktree
+        && !props.multi_file
         && props.has_change
         && !flags.is_conflict_view
         && flags.showing_text_diff

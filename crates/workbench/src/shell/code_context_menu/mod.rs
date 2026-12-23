@@ -5,11 +5,11 @@ mod tests;
 
 use std::path::PathBuf;
 
-use githunk_core::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use githunk_core::{
     ParsedPatch, PartialPatchMode, PatchLineKind, PatchSelectionSide, build_hunk_patch,
     build_line_selection_patch, has_line_selection_changes,
 };
+use gpui_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Focusable as _, Window};
 

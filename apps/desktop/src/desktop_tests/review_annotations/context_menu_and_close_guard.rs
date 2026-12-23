@@ -1,4 +1,4 @@
-use githunk_core::DiffLineRange;
+use gpui_diff::DiffLineRange;
 
 use super::*;
 

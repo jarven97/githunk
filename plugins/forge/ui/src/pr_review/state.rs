@@ -2,17 +2,21 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::{
-    DiffDocument, DiffLinePosition, DiffLineRange, DiffMode, DiffSourceLine, ExpandDirection,
-    LineKind,
+use githunk_file_tree::{
+    FileEntry, FileTreeView, build_file_entry_items, file_expansion_ids, paths_all_expanded,
+    selected_tree_item_id,
 };
 use githunk_plugin_forge_api::{
     ForgeProvider, ForgeRepoRef, InlineReviewComment, PrChangedFile, PrReviewThread,
     PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
-use githunk_ui::ui::native_diff::NativeDiffState;
+use gpui_diff::{
+    DiffDocument, DiffInlineUnit, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffSourceLine, ExpandDirection, LineKind, NativeDiffEvent, NativeDiffState,
+};
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::{App, AppContext as _, Context, Entity, Window};
+use gpui_kit::component::tree::{TreeEvent, TreeState};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::{
     PendingInlineComment, build_pr_diff_document, diff_side_to_pr_side, pr_side_to_diff_side,
@@ -22,6 +26,7 @@ use crate::{is_zh_locale, tr};
 
 pub type OnPrReviewSubmittedFn = Rc<dyn Fn(u64, ReviewDecision, &mut App)>;
 pub type OnOpenAuthFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type OnClosePrReviewFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(super) struct ActiveInlineComposer {
@@ -39,6 +44,7 @@ pub struct PrReviewWorkspaceView {
     pub(super) authenticated: bool,
     pub(super) on_open_auth: OnOpenAuthFn,
     pub(super) on_submitted: OnPrReviewSubmittedFn,
+    pub(super) on_close: Option<OnClosePrReviewFn>,
 
     pub(super) files: Vec<PrChangedFile>,
     pub(super) active_file_path: Option<String>,
@@ -46,6 +52,14 @@ pub struct PrReviewWorkspaceView {
     pub(super) pending_comments: Vec<PendingInlineComment>,
     pub(super) next_pending_id: u64,
     pub(super) diff_state: Entity<NativeDiffState>,
+    pub(super) file_tree_state: Entity<TreeState>,
+    pub(super) file_tree_view: FileTreeView,
+    pub(super) file_tree_expanded: HashSet<SharedString>,
+    pub(super) multi_file: bool,
+    pub(super) full_context: bool,
+    pub(super) inline_unit: Option<DiffInlineUnit>,
+    _file_tree_sub: Subscription,
+    _diff_scroll_sub: Subscription,
 
     pub(super) active_composer: Option<ActiveInlineComposer>,
     pub(super) active_reply_thread: Option<String>,
@@ -79,6 +93,7 @@ impl PrReviewWorkspaceView {
         authenticated: bool,
         on_open_auth: OnOpenAuthFn,
         on_submitted: OnPrReviewSubmittedFn,
+        on_close: Option<OnClosePrReviewFn>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -87,6 +102,45 @@ impl PrReviewWorkspaceView {
                 .with_show_file_headers(true)
                 .with_sticky_header(true)
                 .with_bottom_spacer(true)
+        });
+        let file_tree_state = cx.new(|cx| TreeState::new(cx));
+        let _file_tree_sub = cx.subscribe(&file_tree_state, |view, _, event: &TreeEvent, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    view.file_tree_expanded.insert(id.clone());
+                }
+                TreeEvent::Collapsed(id) => {
+                    view.file_tree_expanded.remove(id);
+                }
+            }
+            cx.notify();
+        });
+        let _diff_scroll_sub = cx.subscribe(&diff_state, |view, state, event, cx| {
+            if !view.multi_file {
+                return;
+            }
+            if matches!(event, NativeDiffEvent::Scrolled) {
+                let path = {
+                    let ds = state.read(cx);
+                    ds.sticky_file().map(|(_, p)| p).or_else(|| {
+                        ds.top_visible_line(DiffSide::Modified)
+                            .or_else(|| ds.top_visible_line(DiffSide::Original))
+                            .map(|p| p.path().to_owned())
+                    })
+                };
+                if let Some(path) = path
+                    && view.active_file_path.as_deref() != Some(path.as_str())
+                {
+                    view.active_file_path = Some(path.clone());
+                    let id = selected_tree_item_id(std::path::Path::new(&path), false);
+                    view.file_tree_state.update(cx, |tree, cx| {
+                        if let Some(ix) = tree.index_of(&id) {
+                            tree.set_selected_index(Some(ix), cx);
+                        }
+                    });
+                    cx.notify();
+                }
+            }
         });
         let summary_input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -106,12 +160,21 @@ impl PrReviewWorkspaceView {
             authenticated,
             on_open_auth,
             on_submitted,
+            on_close,
             files: Vec::new(),
             active_file_path: None,
             threads: Vec::new(),
             pending_comments: Vec::new(),
             next_pending_id: 1,
             diff_state,
+            file_tree_state,
+            file_tree_view: FileTreeView::Tree,
+            file_tree_expanded: HashSet::new(),
+            multi_file: true,
+            full_context: false,
+            inline_unit: Some(DiffInlineUnit::Word),
+            _file_tree_sub,
+            _diff_scroll_sub,
             active_composer: None,
             active_reply_thread: None,
             reply_inputs: HashMap::new(),
@@ -157,10 +220,14 @@ impl PrReviewWorkspaceView {
                             .or_else(|| data.files.first().map(|f| f.path.clone()));
                         view.files = data.files;
                         view.threads = data.threads;
-                        let doc = build_pr_diff_document(&view.files);
-                        view.diff_state.update(cx, |ds, cx| {
-                            ds.set_document(doc, cx);
-                        });
+                        if view.file_tree_expanded.is_empty() {
+                            view.file_tree_expanded = file_expansion_ids(
+                                view.files.iter().map(|f| std::path::Path::new(&f.path)),
+                                "",
+                            );
+                        }
+                        view.sync_file_tree(cx);
+                        view.rebuild_diff_document(cx);
                         view.error = None;
                     }
                     Err(err) => {
@@ -180,11 +247,140 @@ impl PrReviewWorkspaceView {
         cx.notify();
     }
 
+    pub fn toggle_full_context(&mut self, cx: &mut Context<Self>) {
+        self.full_context = !self.full_context;
+        let full = self.full_context;
+        self.diff_state.update(cx, |ds, cx| {
+            if full {
+                ds.set_context_lines(None, cx);
+                ds.expand_unchanged(cx);
+            } else {
+                ds.set_context_lines(Some(3), cx);
+                ds.collapse_unchanged(cx);
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn set_inline_unit(&mut self, unit: Option<DiffInlineUnit>, cx: &mut Context<Self>) {
+        self.inline_unit = unit;
+        self.diff_state
+            .update(cx, |ds, cx| ds.set_inline_unit(unit, cx));
+        cx.notify();
+    }
+
+    pub fn rebuild_diff_document(&mut self, cx: &mut Context<Self>) {
+        let doc = if self.multi_file || self.files.len() <= 1 {
+            build_pr_diff_document(&self.files)
+        } else if let Some(active) = self.active_file_path.as_deref() {
+            let subset: Vec<PrChangedFile> = self
+                .files
+                .iter()
+                .filter(|f| f.path == active)
+                .cloned()
+                .collect();
+            build_pr_diff_document(&subset)
+        } else {
+            build_pr_diff_document(&self.files)
+        };
+        let full_context = self.full_context;
+        let inline_unit = self.inline_unit;
+        self.diff_state.update(cx, |ds, cx| {
+            ds.set_document(doc, cx);
+            ds.set_inline_unit(inline_unit, cx);
+            if full_context {
+                ds.set_context_lines(None, cx);
+                ds.expand_unchanged(cx);
+            }
+        });
+    }
+
+    pub fn toggle_multi_file(&mut self, cx: &mut Context<Self>) {
+        self.multi_file = !self.multi_file;
+        let target_path = self.active_file_path.clone();
+        self.rebuild_diff_document(cx);
+        if self.multi_file
+            && let Some(path) = target_path
+        {
+            self.diff_state.update(cx, |ds, cx| {
+                ds.scroll_to_file(&path, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
+        let entries: Vec<FileEntry> = self
+            .files
+            .iter()
+            .map(|f| {
+                let mut entry = FileEntry::new(f.path.clone());
+                if let Some(prev) = f.previous_path.as_deref()
+                    && prev != f.path.as_str()
+                {
+                    entry = entry.with_display_label(format!("{prev} → {}", f.path));
+                }
+                entry
+            })
+            .collect();
+        let items =
+            build_file_entry_items(&entries, &self.file_tree_expanded, self.file_tree_view, "");
+        let selected_id = self
+            .active_file_path
+            .as_deref()
+            .map(|p| selected_tree_item_id(std::path::Path::new(p), false));
+        self.file_tree_state.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            if let Some(id) = selected_id.as_ref() {
+                let ix = tree.index_of(id);
+                tree.set_selected_index(ix, cx);
+            }
+        });
+    }
+
+    pub fn set_file_tree_view(&mut self, view: FileTreeView, cx: &mut Context<Self>) {
+        if self.file_tree_view == view {
+            return;
+        }
+        self.file_tree_view = view;
+        self.sync_file_tree(cx);
+        cx.notify();
+    }
+
+    pub fn set_all_files_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        if expanded {
+            self.file_tree_expanded =
+                file_expansion_ids(self.files.iter().map(|f| std::path::Path::new(&f.path)), "");
+        } else {
+            self.file_tree_expanded.clear();
+        }
+        self.sync_file_tree(cx);
+        cx.notify();
+    }
+
+    pub fn file_tree_all_expanded(&self) -> bool {
+        paths_all_expanded(
+            self.files.iter().map(|f| std::path::Path::new(&f.path)),
+            &self.file_tree_expanded,
+            "",
+        )
+    }
+
     pub fn select_file(&mut self, path: String, cx: &mut Context<Self>) {
         self.active_file_path = Some(path.clone());
-        self.diff_state.update(cx, |ds, cx| {
-            ds.scroll_to_file(&path, cx);
+        let id = selected_tree_item_id(std::path::Path::new(&path), false);
+        self.file_tree_state.update(cx, |tree, cx| {
+            if let Some(ix) = tree.index_of(&id) {
+                tree.set_selected_index(Some(ix), cx);
+            }
         });
+        if self.multi_file {
+            self.diff_state.update(cx, |ds, cx| {
+                ds.scroll_to_file(&path, cx);
+            });
+        } else {
+            self.rebuild_diff_document(cx);
+        }
         cx.notify();
     }
 

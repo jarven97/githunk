@@ -14,6 +14,7 @@ githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
+gpui-diff.workspace = true
 gpui-kit.workspace = true
 chrono.workspace = true
 image.workspace = true

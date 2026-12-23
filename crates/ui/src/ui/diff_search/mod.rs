@@ -4,31 +4,18 @@ pub use matching::*;
 mod tests;
 
 use std::collections::HashSet;
-use std::ops::Range;
 
-use githunk_core::{
+use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
+use gpui_diff::{
     DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
 };
-use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
+pub use gpui_diff::{DiffSearchMatch, DiffSearchOptions};
 use gpui_kit::component::ThemeColor;
 
 /// Rough half-window of visible lines used to avoid scrolling when the target
 /// match is already near the user's current view (matching VS Code's Cmd/Ctrl+D
 /// behavior instead of pinning the active line to the top edge).
 const VISIBLE_LINE_WINDOW_MARGIN: usize = 12;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DiffSearchOptions {
-    pub case_sensitive: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiffSearchMatch {
-    pub position: DiffLinePosition,
-    pub span: Range<usize>,
-}
 
 /// Independent search state for a single diff pane (`Original` = Left,
 /// `Modified` = Right / Unified).
@@ -82,9 +69,71 @@ pub struct SideLinesCache {
 }
 
 impl SideLinesCache {
-    pub fn from_patch(patch: &str, files: &[DiffFile]) -> Self {
+    pub fn from_files(files: &[DiffFile]) -> Self {
         let mut cache = Self::default();
-        if patch.is_empty() || files.is_empty() {
+        for file in files {
+            for hunk in &file.hunks {
+                for line in &hunk.lines {
+                    match line.kind {
+                        gpui_diff::LineKind::Context => {
+                            if let Some(old_line) = line.old_line {
+                                cache.original.push((
+                                    DiffLinePosition::new(
+                                        file.path.as_str(),
+                                        DiffSide::Original,
+                                        old_line,
+                                    ),
+                                    line.text.to_string(),
+                                ));
+                            }
+                            if let Some(new_line) = line.new_line {
+                                cache.modified.push((
+                                    DiffLinePosition::new(
+                                        file.path.as_str(),
+                                        DiffSide::Modified,
+                                        new_line,
+                                    ),
+                                    line.text.to_string(),
+                                ));
+                            }
+                        }
+                        gpui_diff::LineKind::Removed => {
+                            if let Some(old_line) = line.old_line {
+                                cache.original.push((
+                                    DiffLinePosition::new(
+                                        file.path.as_str(),
+                                        DiffSide::Original,
+                                        old_line,
+                                    ),
+                                    line.text.to_string(),
+                                ));
+                            }
+                        }
+                        gpui_diff::LineKind::Added => {
+                            if let Some(new_line) = line.new_line {
+                                cache.modified.push((
+                                    DiffLinePosition::new(
+                                        file.path.as_str(),
+                                        DiffSide::Modified,
+                                        new_line,
+                                    ),
+                                    line.text.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cache
+    }
+
+    pub fn from_patch(patch: &str, files: &[DiffFile]) -> Self {
+        if !files.is_empty() {
+            return Self::from_files(files);
+        }
+        let mut cache = Self::default();
+        if patch.is_empty() {
             return cache;
         }
 

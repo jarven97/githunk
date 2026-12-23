@@ -680,6 +680,99 @@ fn completion_rank(candidate: &str, prefix_lower: &str, is_keyword: bool) -> u8 
     }
 }
 
+fn is_conflict_marker_line(line: &str) -> bool {
+    line.starts_with("<<<<<<<")
+        || line.starts_with("|||||||")
+        || line == "======="
+        || line.starts_with("======= ")
+        || line.starts_with(">>>>>>>")
+}
+
+fn count_whole_word_in_line(raw_line: &str, word: &str) -> usize {
+    let bytes = raw_line.as_bytes();
+    let mut count = 0usize;
+    let mut search_from = 0usize;
+    while let Some(rel) = raw_line[search_from..].find(word) {
+        let s = search_from + rel;
+        let e = s + word.len();
+        let before_ok = s == 0 || !is_ident_byte(bytes[s - 1]);
+        let after_ok = e == bytes.len() || !is_ident_byte(bytes[e]);
+        if before_ok && after_ok {
+            count += 1;
+        }
+        search_from = s + 1;
+    }
+    count
+}
+
+fn format_keyword_hover_markdown(hint: &KeywordHint) -> String {
+    format!(
+        "**`{}`** — *{}*\n\n{}",
+        hint.keyword, hint.detail, hint.description
+    )
+}
+
+fn format_symbol_hover_markdown(
+    word: &str,
+    language: &str,
+    occurrences: usize,
+    first_line: usize,
+) -> String {
+    let lang_label = if language.is_empty() || language == "plain" {
+        "Document symbol".to_owned()
+    } else {
+        format!("{language} symbol")
+    };
+    format!(
+        "**`{word}`** — *{lang_label}*\n\n{occurrences} occurrence{} in file (first seen on line {first_line}).",
+        if occurrences == 1 { "" } else { "s" }
+    )
+}
+
+const CONFLICT_MARKER_HOVER_MD: &str = "**Git Conflict Marker**\n\nResolve this conflict hunk by choosing Current, Incoming, or Both, or edit the result directly and remove the marker line.";
+
+/// Computes Markdown hover tooltip content for a single line inside a diff
+/// without allocating a joined copy of the entire file.
+pub fn compute_diff_line_hover(
+    side_lines: &[(usize, &str)],
+    target_line: usize,
+    byte_offset: usize,
+    language: &str,
+) -> Option<String> {
+    let current_line = side_lines
+        .iter()
+        .find_map(|(no, text)| (*no == target_line).then_some(*text))?;
+    let trimmed = current_line.strip_suffix('\r').unwrap_or(current_line);
+    if is_conflict_marker_line(trimmed) {
+        return Some(CONFLICT_MARKER_HOVER_MD.to_owned());
+    }
+    let (_, _, word) = extract_word_at(current_line, byte_offset)?;
+    if let Some(hint) = language_keywords(language)
+        .iter()
+        .find(|hint| hint.keyword == word)
+    {
+        return Some(format_keyword_hover_markdown(hint));
+    }
+    let mut scanned = 0usize;
+    let mut occurrences = 0usize;
+    let mut first_line: Option<usize> = None;
+    for (line_no, raw_line) in side_lines {
+        if scanned >= MAX_COMPLETION_SCAN_BYTES {
+            break;
+        }
+        scanned = scanned.saturating_add(raw_line.len() + 1);
+        let hits = count_whole_word_in_line(raw_line, word);
+        if hits > 0 {
+            occurrences += hits;
+            if first_line.is_none() {
+                first_line = Some(*line_no);
+            }
+        }
+    }
+    (occurrences > 0)
+        .then(|| format_symbol_hover_markdown(word, language, occurrences, first_line.unwrap_or(1)))
+}
+
 pub fn compute_hover(text: &str, byte_offset: usize, language: &str) -> Option<Hover> {
     let clamped = byte_offset.min(text.len());
     let mut boundary = clamped;
@@ -695,17 +788,11 @@ pub fn compute_hover(text: &str, byte_offset: usize, language: &str) -> Option<H
     let current_line = text[line_start..line_end]
         .strip_suffix('\r')
         .unwrap_or(&text[line_start..line_end]);
-    if current_line.starts_with("<<<<<<<")
-        || current_line.starts_with("|||||||")
-        || current_line == "======="
-        || current_line.starts_with("======= ")
-        || current_line.starts_with(">>>>>>>")
-    {
+    if is_conflict_marker_line(current_line) {
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: "**Git Conflict Marker**\n\nResolve this conflict hunk by choosing Current, Incoming, or Both, or edit the result directly and remove the marker line."
-                    .to_owned(),
+                value: CONFLICT_MARKER_HOVER_MD.to_owned(),
             }),
             range: Some(Range {
                 start: byte_offset_to_position(text, line_start),
@@ -727,10 +814,7 @@ pub fn compute_hover(text: &str, byte_offset: usize, language: &str) -> Option<H
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!(
-                    "**`{}`** — *{}*\n\n{}",
-                    hint.keyword, hint.detail, hint.description
-                ),
+                value: format_keyword_hover_markdown(hint),
             }),
             range: Some(word_range),
         });
@@ -741,36 +825,24 @@ pub fn compute_hover(text: &str, byte_offset: usize, language: &str) -> Option<H
     let mut occurrences = 0usize;
     let mut first_line: Option<usize> = None;
     for (line_idx, raw_line) in scan.split('\n').enumerate() {
-        let mut search_from = 0usize;
-        while let Some(rel) = raw_line[search_from..].find(word) {
-            let s = search_from + rel;
-            let e = s + word.len();
-            let bytes = raw_line.as_bytes();
-            let before_ok = s == 0 || !is_ident_byte(bytes[s - 1]);
-            let after_ok = e == bytes.len() || !is_ident_byte(bytes[e]);
-            if before_ok && after_ok {
-                occurrences += 1;
-                if first_line.is_none() {
-                    first_line = Some(line_idx + 1);
-                }
+        let hits = count_whole_word_in_line(raw_line, word);
+        if hits > 0 {
+            occurrences += hits;
+            if first_line.is_none() {
+                first_line = Some(line_idx + 1);
             }
-            search_from = s + 1;
         }
     }
 
     if occurrences > 0 {
-        let first = first_line.unwrap_or(1);
-        let lang_label = if language.is_empty() || language == "plain" {
-            "Document symbol".to_owned()
-        } else {
-            format!("{language} symbol")
-        };
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!(
-                    "**`{word}`** — *{lang_label}*\n\n{occurrences} occurrence{} in file (first seen on line {first}).",
-                    if occurrences == 1 { "" } else { "s" }
+                value: format_symbol_hover_markdown(
+                    word,
+                    language,
+                    occurrences,
+                    first_line.unwrap_or(1),
                 ),
             }),
             range: Some(word_range),

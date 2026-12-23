@@ -60,13 +60,8 @@ impl AppShell {
     /// during `on_mount`, syncs the global file icon registry, and installs
     /// plugin default keybindings into GPUI.
     pub fn mount_plugins(&mut self, cx: &mut App) {
-        if self
-            .plugins
-            .status(githunk_file_tree::ThemePlugin::ID)
-            .is_none()
-        {
-            self.plugins
-                .register(Rc::new(githunk_file_tree::ThemePlugin::new()));
+        if self.plugins.status(ui::ThemePlugin::ID).is_none() {
+            self.plugins.register(Rc::new(ui::ThemePlugin::new()));
         }
         self.plugins
             .settings_store()
@@ -87,10 +82,7 @@ impl AppShell {
         if let Some(theme_id) = self.settings_form.settings.file_icon_theme.as_deref() {
             self.plugins.file_icons_mut().set_active_provider(theme_id);
         }
-        githunk_file_tree::set_global_file_icon_registry(
-            Rc::new(self.plugins.file_icons().clone()),
-            cx,
-        );
+        ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.apply_plugin_keybindings_only(cx);
         self.sync_activity_host_state(cx);
     }
@@ -218,10 +210,7 @@ impl AppShell {
                 }
             }
         }
-        githunk_file_tree::set_global_file_icon_registry(
-            Rc::new(self.plugins.file_icons().clone()),
-            cx,
-        );
+        ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.reapply_all_keybindings(cx);
         self.save_settings();
         cx.notify();

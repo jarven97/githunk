@@ -20,10 +20,7 @@ impl AppShell {
                     .keys()
                     .all(|id| expanded.contains(id))
         } else {
-            githunk_file_tree::all_file_items_expanded(
-                changes,
-                &self.file_tree_diff.expanded_tree_items,
-            )
+            ui::all_file_items_expanded(changes, &self.file_tree_diff.expanded_tree_items)
         };
         if self.file_tree_diff.changed_files_index.all_expanded != all_expanded {
             let mut updated = (*self.file_tree_diff.changed_files_index).clone();
@@ -46,10 +43,7 @@ impl AppShell {
                 .unwrap_or_default(),
         };
         self.file_tree_diff.commit_files_all_expanded =
-            githunk_file_tree::commit_items_all_expanded(
-                files,
-                &self.file_tree_diff.expanded_tree_items,
-            );
+            ui::commit_items_all_expanded(files, &self.file_tree_diff.expanded_tree_items);
     }
 
     pub fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
@@ -365,7 +359,7 @@ impl AppShell {
                             )
                         })
                         .collect();
-                    let all_expanded = githunk_file_tree::commit_items_all_expanded(
+                    let all_expanded = ui::commit_items_all_expanded(
                         files,
                         &self.file_tree_diff.expanded_tree_items,
                     );
@@ -467,7 +461,13 @@ impl AppShell {
                 cx.notify();
             });
             self.sync_file_tree(cx);
-            self.load_diff(tab, cx);
+            let scroll_target = tab.read(cx).selected_path().map(Path::to_path_buf);
+            if !scroll_target
+                .as_deref()
+                .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
+            {
+                self.load_diff(tab, cx);
+            }
         }
         cx.notify();
     }
@@ -564,16 +564,38 @@ impl AppShell {
                 .any(|file| extra_language_for_path(file.path()) == Some("vue"));
             if should_bypass_syntax_highlighting(state.files()) {
                 state.set_syntax_highlighter(|_, _| Vec::new(), cx);
-            } else if has_vue {
-                let theme = highlight_theme.clone();
-                state.set_syntax_highlighter(
-                    move |language, text| {
-                        highlight_source_with_injections(language, text, theme.as_ref())
-                    },
-                    cx,
-                );
+                state.clear_hover_provider(cx);
             } else {
-                state.clear_syntax_highlighter(cx);
+                if has_vue {
+                    let theme = highlight_theme.clone();
+                    state.set_syntax_highlighter(
+                        move |language, text| {
+                            highlight_source_with_injections(language, text, theme.as_ref())
+                        },
+                        cx,
+                    );
+                } else {
+                    state.clear_syntax_highlighter(cx);
+                }
+                if replaced_files {
+                    state.set_hover_provider(
+                        std::rc::Rc::new(|file, pos| {
+                            let side_lines = file.side_source_lines(pos.position().side());
+                            let lang = file
+                                .language
+                                .clone()
+                                .or_else(|| ui::detect_language(Path::new(file.path())))
+                                .unwrap_or_default();
+                            ui::compute_diff_line_hover(
+                                &side_lines,
+                                pos.position().line(),
+                                pos.offset(),
+                                &lang,
+                            )
+                        }),
+                        cx,
+                    );
+                }
             }
             if state.mode() != mode {
                 state.set_mode(mode, cx);
@@ -600,6 +622,9 @@ impl AppShell {
             f(state);
         }
         for (_, state) in self.file_tree_diff.comparison_diff_states.iter() {
+            f(state);
+        }
+        for (_, state) in self.file_tree_diff.multi_file_diff_states.iter() {
             f(state);
         }
     }

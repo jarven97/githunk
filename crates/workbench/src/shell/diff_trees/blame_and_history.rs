@@ -137,7 +137,7 @@ impl AppShell {
                     Comparison::Worktree { .. } => Some((tab_id, worktree, path, None)),
                 },
             },
-            CenterView::Graph => None,
+            CenterView::Graph | CenterView::PluginView => None,
         }
     }
 
@@ -399,7 +399,7 @@ impl AppShell {
         let path = match tab_ref.center_view() {
             CenterView::FilePreview => tab_ref.file_preview_path()?.to_path_buf(),
             CenterView::Diff => tab_ref.active_diff_target()?.path().to_path_buf(),
-            CenterView::Graph => return None,
+            CenterView::Graph | CenterView::PluginView => return None,
         };
         Some((
             tab_id,

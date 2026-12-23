@@ -336,7 +336,7 @@ impl AppShell {
         let files = tab.read(cx).repo_files_arc();
         if cfg!(any(test, feature = "test-support")) || files_len <= REPO_FILE_TREE_ASYNC_THRESHOLD
         {
-            match githunk_file_tree::build_repo_file_items_with_options(
+            match ui::build_repo_file_items_with_options(
                 &files,
                 &self.file_tree_diff.repo_file_expanded_items,
                 view,
@@ -345,11 +345,10 @@ impl AppShell {
             ) {
                 Ok(items) => {
                     self.search_inputs.repo_files_search_error = None;
-                    self.file_tree_diff.repo_files_all_expanded =
-                        githunk_file_tree::repo_items_all_expanded(
-                            &files,
-                            &self.file_tree_diff.repo_file_expanded_items,
-                        );
+                    self.file_tree_diff.repo_files_all_expanded = ui::repo_items_all_expanded(
+                        &files,
+                        &self.file_tree_diff.repo_file_expanded_items,
+                    );
                     self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
                         set_tree_items_preserving_scroll(tree, items, cx);
                     });
@@ -371,7 +370,7 @@ impl AppShell {
             let prepared = cx
                 .background_executor()
                 .spawn(async move {
-                    githunk_file_tree::prepare_repo_file_tree_with_options(
+                    ui::prepare_repo_file_tree_with_options(
                         &files, &expanded, view, &query, options,
                     )
                 })
@@ -441,7 +440,7 @@ impl AppShell {
         if expanded {
             if let Some(tab) = self.active_tab() {
                 self.file_tree_diff.repo_file_expanded_items =
-                    githunk_file_tree::repo_file_expansion_ids(tab.read(cx).repo_files());
+                    ui::repo_file_expansion_ids(tab.read(cx).repo_files());
             }
         } else {
             self.file_tree_diff.repo_file_expanded_items.clear();

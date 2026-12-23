@@ -1360,3 +1360,28 @@ hub.remote_status_connecting: "远程连接中..."
 hub.remote_status_disconnected: "远程未连接（点击打开时自动连接）"
 hub.remote_status_error: "远程连接异常：%{error}"
 hub.empty_filtered: "当前筛选条件下没有仓库。"
+files.changed_count: "%{count} 个文件改动"
+files.unstaged: 未暂存文件
+files.staged: 已暂存文件
+files.conflicted: 冲突文件
+files.resolved: 已解决文件
+files.empty_unstaged: 暂无未暂存改动
+files.empty_staged: 暂无已暂存改动
+files.empty_conflicted: 暂无冲突文件
+files.empty_resolved: 暂无已解决文件
+files.stage_file: 暂存 %{path}
+files.unstage_file: 取消暂存 %{path}
+files.stage_dir: 暂存目录 %{path}
+files.unstage_dir: 取消暂存目录 %{path}
+files.open_file: 打开文件
+files.stash_file: 储藏此文件
+files.stash_dir: 储藏此目录
+files.ignore_file: "忽略 '%{name}'"
+files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"
+files.ignore_dir: "忽略 '%{dir}' 目录下的所有文件"
+files.create_patch: 从文件改动创建补丁
+sidebar.repo_files_title: 文件树
+sidebar.repo_files_empty: 仓库中暂无文件
+diff.multi_file_on: 显示全部变更文件
+diff.multi_file_off: 切换单文件视图
+diff.all_files_count: "全部变更文件 (%{count})"

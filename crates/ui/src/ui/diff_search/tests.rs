@@ -383,6 +383,9 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         split_ratio: 0.5,
                         markdown_preview_active: false,
                         full_context: false,
+                        multi_file: false,
+                        can_toggle_multi_file: false,
+                        multi_file_count: 0,
                         inline_mode: crate::settings::DiffInlineMode::Words,
                         search_open: true,
                         span_highlights: Vec::new(),
@@ -402,6 +405,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         on_toggle_full_context: Rc::new(|_, _, _| {}),
                         on_set_inline_mode: Rc::new(|_, _, _, _| {}),
                         on_toggle_search: Rc::new(|_, _, _| {}),
+                        on_toggle_multi_file: Rc::new(|_, _, _| {}),
                         on_text_hover: Rc::new(|_, _, _| {}),
                         on_line_click: Rc::new(|_, _, _| {}),
                         pointer: CodePointerCallbacks {

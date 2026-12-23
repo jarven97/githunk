@@ -610,7 +610,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         self.app.update(cx, |app, cx| app.swap_comparison(cx)).ok();
     }
 
-    fn set_commit_file_tree_view(&self, view: githunk_file_tree::FileTreeView, cx: &mut App) {
+    fn set_commit_file_tree_view(&self, view: ui::FileTreeView, cx: &mut App) {
         self.app
             .update(cx, |app, cx| app.set_commit_file_tree_view(view, cx))
             .ok();
@@ -704,6 +704,12 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn toggle_diff_search(&self, _event: &ClickEvent, window: &mut Window, cx: &mut App) {
         self.app
             .update(cx, |app, cx| app.toggle_diff_search(window, cx))
+            .ok();
+    }
+
+    fn toggle_diff_multi_file(&self, _event: &ClickEvent, _window: &mut Window, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| app.toggle_diff_multi_file(cx))
             .ok();
     }
 

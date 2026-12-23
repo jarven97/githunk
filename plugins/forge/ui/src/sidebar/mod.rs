@@ -174,6 +174,7 @@ pub(crate) struct ForgeSidebarPanelView {
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
+    navigator: Option<Rc<dyn githunk_plugin_api::ShellNavigator>>,
     settings: PluginSettingsScope,
     all_remotes: Vec<ResolvedForgeRemote>,
     unsupported_remotes: Vec<String>,
@@ -257,7 +258,11 @@ pub(crate) fn render_or_create_sidebar_view(
     };
     let active_repo = ctx.active_repo.clone();
     let host = Arc::clone(ctx.host);
+    let navigator = ctx
+        .service::<githunk_plugin_api::ShellNavigatorKey>()
+        .map(|s| Rc::clone(&s.0));
     entity.update(cx, |view, cx| {
+        view.navigator = navigator;
         view.sync(active_repo, host, window, cx);
     });
     entity.into_any_element()
@@ -348,6 +353,7 @@ impl ForgeSidebarPanelView {
             last_auth_revision: initial_rev,
             active_repo: None,
             host: None,
+            navigator: None,
             settings,
             all_remotes: Vec::new(),
             unsupported_remotes: Vec::new(),

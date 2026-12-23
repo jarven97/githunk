@@ -196,6 +196,21 @@ impl AppShell {
                 });
                 div().size_full().child(view).into_any_element()
             }
+            CenterView::PluginView => {
+                let Some(tab_id) = self.active_tab().map(|tab| tab.read(cx).id) else {
+                    return div().into_any_element();
+                };
+                let renderer = self
+                    .file_tree_diff
+                    .active_plugin_center_view
+                    .as_ref()
+                    .filter(|(id, _, _)| *id == tab_id)
+                    .map(|(_, _, render)| std::rc::Rc::clone(render));
+                match renderer {
+                    Some(render) => render(window, cx),
+                    None => div().into_any_element(),
+                }
+            }
         }
     }
 
@@ -509,34 +524,50 @@ impl AppShell {
             let active_op = tab_ref.active_toolbar_op;
             (tab_ref.id, active_diff, submodule_exists, busy, active_op)
         };
-        let (added, removed, diff_state) = match target.as_ref() {
-            Some(ActiveDiff::Comparison { comparison, path }) => {
-                let stats = active_diff
+        let (can_toggle_multi_file, multi_file_count) = self.active_multi_file_toggle_info(cx);
+        let multi_override = self.peek_active_multi_file_diff(cx);
+        let is_multi_file = multi_override.is_some();
+        let (added, removed, diff_state, multi_override_diff) =
+            if let Some((multi_state, multi_diff)) = multi_override {
+                let stats = multi_diff
                     .as_ref()
                     .map(|diff| (diff.added, diff.removed))
                     .unwrap_or((0, 0));
-                (
-                    stats.0,
-                    stats.1,
-                    self.comparison_diff_state(&tab, *comparison, path, cx),
-                )
-            }
-            _ => {
-                let stats = active_diff
-                    .as_ref()
-                    .map(|diff| (diff.added, diff.removed))
-                    .unwrap_or((0, 0));
-                (stats.0, stats.1, self.diff_state(&tab, cx))
-            }
-        };
-        let colors = cx.theme().colors;
-        let active_patch_arc = active_diff.as_ref().map(|d| {
-            if !d.full_patch.is_empty() {
-                Arc::clone(&d.full_patch)
+                (stats.0, stats.1, multi_state, multi_diff)
             } else {
-                Arc::clone(&d.patch)
-            }
-        });
+                match target.as_ref() {
+                    Some(ActiveDiff::Comparison { comparison, path }) => {
+                        let stats = active_diff
+                            .as_ref()
+                            .map(|diff| (diff.added, diff.removed))
+                            .unwrap_or((0, 0));
+                        (
+                            stats.0,
+                            stats.1,
+                            self.comparison_diff_state(&tab, *comparison, path, cx),
+                            None,
+                        )
+                    }
+                    _ => {
+                        let stats = active_diff
+                            .as_ref()
+                            .map(|diff| (diff.added, diff.removed))
+                            .unwrap_or((0, 0));
+                        (stats.0, stats.1, self.diff_state(&tab, cx), None)
+                    }
+                }
+            };
+        let colors = cx.theme().colors;
+        let active_patch_arc = multi_override_diff
+            .as_deref()
+            .or(active_diff.as_ref())
+            .map(|d| {
+                if !d.full_patch.is_empty() {
+                    Arc::clone(&d.full_patch)
+                } else {
+                    Arc::clone(&d.patch)
+                }
+            });
         let active_patch = active_patch_arc.as_deref().map(String::as_str);
         if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
             self.file_tree_diff
@@ -779,6 +810,9 @@ impl AppShell {
                 markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                 split_ratio: self.file_tree_diff.diff_split_ratio,
                 full_context: self.file_tree_diff.diff_full_context,
+                multi_file: is_multi_file,
+                can_toggle_multi_file,
+                multi_file_count,
                 inline_mode: self.file_tree_diff.diff_inline_mode,
                 search_open,
                 span_highlights,

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use githunk_core::{DiffFileStatus, DiffLineRange, DiffSide};
 use githunk_plugin_forge_api::{
     CiState, CreateIssueRequest, CreatePrRequest, ForgeAuthMethod, ForgeCapabilities, ForgeError,
     ForgeFuture, ForgeItemState, ForgeProvider, ForgeRepoRef, ForgeUser, IssueDetail, IssueSummary,
     ListIssueQuery, ListPrQuery, PrChangedFile, PrDiffSide, PrReviewComment, PrReviewData,
     PrReviewThread, PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
+use gpui_diff::{DiffFileStatus, DiffLineRange, DiffSide};
 use gpui_kit::TestAppContext;
 
 use super::*;
@@ -332,6 +332,7 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
             true,
             Rc::new(|_, _| {}),
             Rc::new(|_, _, _| {}),
+            None,
             window,
             cx,
         )
@@ -405,4 +406,18 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
     assert_eq!(c0.line, 3);
     assert!(c0.body.contains("```suggestion"));
     assert!(c0.body.contains("new2"));
+
+    // Verify pure-UI file tree switches cleanly between Tree and List, and multi-file toggles.
+    vcx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            assert_eq!(ws.file_tree_view, githunk_file_tree::FileTreeView::Tree);
+            ws.set_file_tree_view(githunk_file_tree::FileTreeView::List, cx);
+            assert_eq!(ws.file_tree_view, githunk_file_tree::FileTreeView::List);
+            assert!(ws.multi_file);
+            ws.toggle_multi_file(cx);
+            assert!(!ws.multi_file);
+            ws.toggle_multi_file(cx);
+            assert!(ws.multi_file);
+        });
+    });
 }

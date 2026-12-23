@@ -1,7 +1,8 @@
 pub use githunk_ui::ui::{
     command_palette, commit_box, commit_detail, commit_graph, conflict_editor, diff_search,
-    diff_viewer, editor_intelligence, file_preview, hub, image_viewer, language, log_panel,
-    pane_stack, rebase_dialog, repo_dialogs, settings, sidebar, workspace_dialog, workspace_dock,
+    diff_viewer, editor_intelligence, file_preview, file_tree, hub, image_viewer, language,
+    log_panel, pane_stack, rebase_dialog, repo_dialogs, settings, sidebar, workspace_dialog,
+    workspace_dock,
 };
 
 pub use command_palette::{
@@ -43,16 +44,20 @@ pub use diff_viewer::{
     clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{
-    CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,
+    CONFLICT_DIAGNOSTICS_DEBOUNCE, compute_diff_line_hover, configure_editor_intelligence,
+    sync_editor_diagnostics,
 };
 pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
-pub use githunk_file_tree::{
+pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeProps, FileTreeView,
-    build_change_status_maps, build_commit_items, build_section_change_items_in_mode,
-    change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
-    file_selection_from_item_id, render_change_section_body, render_change_section_header,
-    render_changed_files_toolbar, selected_file_id_for_section, selected_item_id_for_section,
-    selected_tree_item_id,
+    RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,
+    build_change_status_maps, build_commit_items, build_repo_file_items_with_options,
+    build_section_change_items_in_mode, change_expansion_ids, commit_expansion_ids,
+    commit_items_all_expanded, file_path_from_tree_id, file_selection_from_item_id,
+    prepare_repo_file_tree_with_options, render_change_section_body, render_change_section_header,
+    render_changed_files_toolbar, render_repo_files, repo_file_expansion_ids,
+    repo_items_all_expanded, selected_file_id_for_section, selected_item_id_for_section,
+    selected_tree_item_id, set_global_file_icon_registry,
 };
 pub use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub use hub::{

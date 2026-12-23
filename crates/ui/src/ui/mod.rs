@@ -9,6 +9,7 @@ pub mod diff_viewer;
 pub mod editor_intelligence;
 pub mod external_apps;
 pub mod file_preview;
+pub mod file_tree;
 pub mod hub;
 pub mod image_viewer;
 pub mod language;
@@ -34,7 +35,7 @@ pub const MONO_FONT_FAMILY: &str = "Menlo";
 #[cfg(all(not(target_family = "wasm"), not(target_os = "macos")))]
 pub const MONO_FONT_FAMILY: &str = "Consolas";
 
-pub type RedrawCallback = std::rc::Rc<dyn Fn(&mut gpui_kit::App)>;
+pub use gpui_diff::RedrawCallback;
 
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteCatalog,
@@ -80,16 +81,20 @@ pub use diff_viewer::{
     clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{
-    CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,
+    CONFLICT_DIAGNOSTICS_DEBOUNCE, compute_diff_line_hover, configure_editor_intelligence,
+    sync_editor_diagnostics,
 };
 pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
-pub use githunk_file_tree::{
+pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeProps,
-    FileTreeView, build_change_status_maps, build_commit_items, build_section_change_items,
-    build_section_change_items_in_mode, change_expansion_ids, commit_expansion_ids,
-    file_path_from_tree_id, file_selection_from_item_id, render_change_section_body,
-    render_change_section_header, render_changed_files_toolbar, selected_file_id_for_section,
-    selected_item_id_for_section, selected_tree_item_id,
+    FileTreeView, RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,
+    build_change_status_maps, build_commit_items, build_repo_file_items_with_options,
+    build_section_change_items, build_section_change_items_in_mode, change_expansion_ids,
+    commit_expansion_ids, commit_items_all_expanded, file_path_from_tree_id,
+    file_selection_from_item_id, prepare_repo_file_tree_with_options, render_change_section_body,
+    render_change_section_header, render_changed_files_toolbar, render_repo_files,
+    repo_file_expansion_ids, repo_items_all_expanded, selected_file_id_for_section,
+    selected_item_id_for_section, selected_tree_item_id, set_global_file_icon_registry,
 };
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,

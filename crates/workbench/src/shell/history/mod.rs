@@ -138,6 +138,9 @@ impl AppShell {
         self.file_tree_diff.diff_states.clear();
         self.file_tree_diff.comparison_diff_states.clear();
         self.file_tree_diff.comparison_diffs.clear();
+        self.file_tree_diff.multi_file_diff_states.clear();
+        self.file_tree_diff.multi_file_diffs.clear();
+        self.file_tree_diff.active_plugin_center_view = None;
         self.file_tree_diff.blame_cache.clear();
         self.file_tree_diff.file_history_cache.clear();
         self.file_tree_diff

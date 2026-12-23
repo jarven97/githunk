@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_core::DiffMode;
+use gpui_diff::DiffMode;
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::IndexPath;

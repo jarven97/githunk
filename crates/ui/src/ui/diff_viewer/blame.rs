@@ -4,8 +4,8 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::{DiffLinePosition, DiffSide};
 use githunk_plugin_api::{DiffDecoration, DiffGutterLane, DiffSpanHighlight};
+use gpui_diff::{DiffLinePosition, DiffSide};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, div, px};
 
 use super::types::{BlameViewLayer, DiffOverlayLayer};
-use super::viewport::{bottom_spacer_rows_for, render_viewport_height_observer};
+use gpui_diff::{bottom_spacer_rows_for, render_viewport_height_observer};
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
     let pos = blame.expanded_line.as_ref()?;
@@ -401,8 +401,7 @@ pub fn render_idea_blame_view(
                 .marker_positions
                 .iter()
                 .filter(|pos| {
-                    pos.path() == path_str.as_ref()
-                        && pos.side() == githunk_core::DiffSide::Modified
+                    pos.path() == path_str.as_ref() && pos.side() == gpui_diff::DiffSide::Modified
                 })
                 .map(|pos| pos.line())
                 .collect(),
@@ -520,7 +519,7 @@ pub fn render_idea_blame_view(
             .clone();
         #[derive(IntoElement)]
         struct BlameInlineSlot {
-            anchor: githunk_core::DiffInlineSlotAnchor,
+            anchor: gpui_diff::DiffInlineSlotAnchor,
             renderer: githunk_plugin_api::InlineWidgetRenderFn,
         }
         impl RenderOnce for BlameInlineSlot {

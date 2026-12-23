@@ -4,10 +4,8 @@ pub mod commit;
 pub mod compact;
 pub mod context;
 pub mod diff;
-pub mod diff_document;
 pub mod diff_engine;
 pub mod diff_row;
-pub mod diff_types;
 pub mod fuzzy;
 pub mod graph_layout;
 pub mod hunk_patch;
@@ -84,22 +82,10 @@ pub use workspace::{
     WorkspaceColor, WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
 };
 
-pub use diff_document::{
-    DiffConflictBlock, DiffConflictResolution, DiffDocument, DiffDocumentFile, DiffFileStatus,
-    DiffHunk, DiffSelection, DiffSourceLine, DiffTextAnchor, DisplayRow, DisplayRowKind,
-    ExpandDirection, ExpandedGap, ProjectedDiff, ProjectionOptions, SplitCell, StyleLayer,
-    extract_selected_text, merge_line_intervals, parse_conflict_blocks, parse_hunk_header,
-    parse_unified_patch, project_document, resolve_conflict_text,
-};
 pub use diff_engine::{
     BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
 };
 pub use diff_row::{DiffRow, LineKind};
-pub use diff_types::{
-    DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffInlineUnit, DiffLinePosition, DiffLineRange,
-    DiffMode, DiffSide, DiffSpanHighlight, DiffTextPosition, extract_code_excerpt_from_full_patch,
-    extract_code_excerpt_from_source_lines,
-};
 pub use graph_layout::{
     GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
     layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,

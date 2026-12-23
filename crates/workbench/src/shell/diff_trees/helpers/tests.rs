@@ -83,7 +83,7 @@ mod extra_language_tests {
     #[test]
     fn display_helpers_suppress_no_newline_marker_without_altering_line_counts() {
         use super::{ensure_display_trailing_newline, strip_no_newline_markers_for_display};
-        use githunk_core::DiffDocumentFile as DiffFile;
+        use gpui_diff::DiffDocumentFile as DiffFile;
 
         assert_eq!(ensure_display_trailing_newline("").as_ref(), "");
         assert_eq!(ensure_display_trailing_newline("a\n").as_ref(), "a\n");
@@ -119,7 +119,7 @@ mod extra_language_tests {
             MAX_SYNTAX_HIGHLIGHT_LINE_BYTES, exceeds_syntax_highlight_limits,
             prepare_display_patch, should_bypass_syntax_highlighting,
         };
-        use githunk_core::DiffDocumentFile as DiffFile;
+        use gpui_diff::DiffDocumentFile as DiffFile;
 
         let mut minified = "a".repeat(githunk_core::MAX_DISPLAY_LINE_BYTES - 1);
         minified.push('中');
@@ -160,7 +160,7 @@ mod extra_language_tests {
         use super::{
             collect_side_lines_for_path, prepare_display_patch, resolve_code_selection_range,
         };
-        use githunk_core::{DiffDocumentFile as DiffFile, DiffSide};
+        use gpui_diff::{DiffDocumentFile as DiffFile, DiffSide};
 
         let crlf_patch = concat!(
             "diff --git a/win.txt b/win.txt\n",
@@ -200,7 +200,7 @@ mod extra_language_tests {
     #[test]
     fn pure_rename_identical_blobs_parse_as_two_sided_unchanged_diff() {
         use super::{is_unchanged_two_sided_diff, prepare_display_patch};
-        use githunk_core::{DiffDocumentFile as DiffFile, DiffFileStatus};
+        use gpui_diff::{DiffDocumentFile as DiffFile, DiffFileStatus};
 
         let content = b"fn main() {\n    println!(\"hi\");\n}\n";
         let blob = githunk_core::diff_blobs(std::path::Path::new("new_name.rs"), content, content)

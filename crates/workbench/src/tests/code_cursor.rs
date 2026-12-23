@@ -1,5 +1,5 @@
-use githunk_core::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide};
 use githunk_ui::ui::native_diff::NativeDiffState as DiffState;
+use gpui_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffSide};
 
 use super::*;
 use crate::app::next_diff_cursor_position;

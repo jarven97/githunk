@@ -8,6 +8,9 @@ impl AppShell {
         let worktree = tab_ref.active_worktree.clone();
         match tab_ref.center_view() {
             CenterView::Diff => {
+                if let Some((multi_state, _)) = self.peek_active_multi_file_diff(cx) {
+                    return Some(multi_state);
+                }
                 let target = tab_ref.active_diff_target()?;
                 match target {
                     ActiveDiff::Comparison { comparison, path } => self
@@ -22,7 +25,7 @@ impl AppShell {
                         .cloned(),
                 }
             }
-            CenterView::FilePreview | CenterView::Graph => None,
+            CenterView::FilePreview | CenterView::Graph | CenterView::PluginView => None,
         }
     }
 
@@ -30,6 +33,9 @@ impl AppShell {
         let tab = self.active_tab()?;
         match tab.read(cx).center_view() {
             CenterView::Diff => {
+                if let Some((multi_state, _)) = self.peek_active_multi_file_diff(cx) {
+                    return Some(multi_state);
+                }
                 let target = tab.read(cx).active_diff_target()?;
                 match target {
                     ActiveDiff::Comparison { comparison, path } => {
@@ -38,7 +44,7 @@ impl AppShell {
                     _ => Some(self.diff_state(&tab, cx)),
                 }
             }
-            CenterView::FilePreview | CenterView::Graph => None,
+            CenterView::FilePreview | CenterView::Graph | CenterView::PluginView => None,
         }
     }
 
@@ -72,7 +78,7 @@ impl AppShell {
                         _ => false,
                     })
             }
-            CenterView::Graph => false,
+            CenterView::Graph | CenterView::PluginView => false,
         }
     }
 
@@ -93,7 +99,7 @@ impl AppShell {
         }
     }
 
-    pub fn record_diff_text_hover(&mut self, pos: &githunk_core::DiffTextPosition) {
+    pub fn record_diff_text_hover(&mut self, pos: &gpui_diff::DiffTextPosition) {
         self.file_tree_diff.hovered_code_line = Some(pos.position().clone());
         if self.file_tree_diff.code_text_dragging {
             self.file_tree_diff.code_text_drag_focus = Some(pos.position().clone());
@@ -177,8 +183,14 @@ impl AppShell {
         let diff_state = self.peek_active_diff_state(cx)?;
         let state = diff_state.read(cx);
         let selected_lines = state.selected_lines();
-        let selected_text = state.selected_text();
         let files = state.files();
+        if let Some(range) = selected_lines.as_ref()
+            && range.path() == active_path
+        {
+            let (side, lo, hi) = normalize_diff_line_range(range, files);
+            return Some(DiffLineRange::new(active_path, side, lo, hi));
+        }
+        let selected_text = state.selected_text();
         let drag_endpoints = self
             .file_tree_diff
             .code_text_drag_anchor
@@ -237,7 +249,7 @@ impl AppShell {
             CenterView::Diff => tab
                 .active_diff_target()
                 .map(|target| target.path().display().to_string()),
-            CenterView::Graph => None,
+            CenterView::Graph | CenterView::PluginView => None,
         }
     }
 
@@ -299,19 +311,32 @@ impl AppShell {
                     .peek_active_diff_state(cx)
                     .is_some_and(|active| active == *state) =>
             {
-                let side = self.search_inputs.diff_search.active_side;
-                let diff = state.read(cx);
-                let top = diff.top_visible_line(side).or_else(|| {
-                    let fallback = match side {
-                        DiffSide::Original => DiffSide::Modified,
-                        DiffSide::Modified => DiffSide::Original,
+                let (top, sticky_or_top_path) = {
+                    let side = self.search_inputs.diff_search.active_side;
+                    let diff = state.read(cx);
+                    let top = diff.top_visible_line(side).or_else(|| {
+                        let fallback = match side {
+                            DiffSide::Original => DiffSide::Modified,
+                            DiffSide::Modified => DiffSide::Original,
+                        };
+                        diff.top_visible_line(fallback)
+                    });
+                    let path = if self.file_tree_diff.diff_multi_file {
+                        diff.sticky_file()
+                            .map(|(_, p)| p)
+                            .or_else(|| top.as_ref().map(|p| p.path().to_owned()))
+                    } else {
+                        None
                     };
-                    diff.top_visible_line(fallback)
-                });
+                    (top, path)
+                };
                 if let Some(pos) = top {
                     self.search_inputs
                         .diff_search
                         .record_viewport_top_line(pos.line());
+                }
+                if let Some(path) = sticky_or_top_path {
+                    self.sync_inspector_selection_from_multi_file(&path, cx);
                 }
             }
             _ => {}
@@ -429,25 +454,17 @@ impl AppShell {
         if !diff_state.read(cx).focus_handle().is_focused(window) {
             return false;
         }
-        let current = self.active_code_cursor(cx);
-        let patch = self.active_diff_patch(cx);
-        let next_pos = {
-            let state = diff_state.read(cx);
-            next_diff_cursor_position(
-                state,
-                current.as_ref(),
-                patch.as_deref().map(String::as_str),
-                delta,
-            )
-        };
-        let Some(next_pos) = next_pos else {
+        if let Some(current) = self.active_code_cursor(cx) {
+            diff_state.update(cx, |state, _| {
+                if state.cursor() != Some(&current) {
+                    state.set_cursor_silent(current);
+                }
+            });
+        }
+        let Some(next_pos) = diff_state.update(cx, |state, cx| state.step_cursor(delta, cx)) else {
             return false;
         };
-        self.set_code_cursor(next_pos.clone(), cx);
-        diff_state.update(cx, |state, cx| {
-            state.set_selected_lines(None, cx);
-            state.scroll_to_line(next_pos, cx);
-        });
+        self.set_code_cursor(next_pos, cx);
         cx.notify();
         true
     }

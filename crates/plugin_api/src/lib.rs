@@ -29,9 +29,9 @@ use gpui_kit::{App, Window};
 use thiserror::Error;
 
 pub use cli::{
-    CliCommandHandler, CliCommandRegistry, CliCommandServiceKey, CliCommandSpec, CliInvocation,
-    CliOutcome, NoopShellNavigator, SharedShellNavigator, ShellNavigator, ShellNavigatorKey,
-    WorkspaceSummary,
+    CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
+    CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
+    ShellNavigator, ShellNavigatorKey, WorkspaceSummary,
 };
 pub use commands::{
     CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
@@ -62,7 +62,7 @@ pub use extensions::{
     TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
-pub use githunk_core::{
+pub use gpui_diff::{
     DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffLinePosition, DiffLineRange, DiffMode,
     DiffTextPosition,
 };

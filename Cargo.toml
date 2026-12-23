@@ -17,6 +17,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal workspace crates
+gpui-diff = { path = "crates/diff" }
 githunk-activity = { path = "crates/activity" }
 githunk-backend = { path = "crates/backend" }
 githunk-core = { path = "crates/core" }

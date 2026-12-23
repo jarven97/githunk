@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use githunk_core::DiffLineRange;
 use githunk_core::{RepoFilePreview, RepoFilePreviewContent};
 use githunk_file_tree::file_icon_for_path;
 use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
+use gpui_diff::DiffLineRange;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -620,7 +620,7 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use githunk_core::{DiffDocumentFile as DiffFile, DiffFileStatus};
+    use gpui_diff::{DiffDocumentFile as DiffFile, DiffFileStatus};
 
     #[test]
     fn unchanged_diff_file_handles_large_markdown_and_minified_single_line_js() {

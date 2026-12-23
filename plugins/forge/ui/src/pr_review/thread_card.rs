@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use githunk_core::{DiffInlineSlotAnchor, DiffLinePosition};
 use githunk_plugin_api::{
     DiffDecoration, DiffOverlayLayer, GutterMarkerRenderFn, InlineWidgetRenderFn,
 };
 use githunk_plugin_forge_api::{CommentBodySegment, PrReviewThread, split_comment_suggestions};
+use gpui_diff::{DiffInlineSlotAnchor, DiffLinePosition};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

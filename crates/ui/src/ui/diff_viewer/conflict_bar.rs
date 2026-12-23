@@ -1,4 +1,4 @@
-use githunk_core::{DiffConflictResolution, DiffFileStatus};
+use gpui_diff::{DiffConflictResolution, DiffFileStatus};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;

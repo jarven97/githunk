@@ -213,11 +213,10 @@ impl FileTreeDiffState {
                 }
             }
             if let Some(tab) = app.active_tab() {
-                app.file_tree_diff.repo_files_all_expanded =
-                    githunk_file_tree::repo_items_all_expanded(
-                        tab.read(cx).repo_files(),
-                        &app.file_tree_diff.repo_file_expanded_items,
-                    );
+                app.file_tree_diff.repo_files_all_expanded = ui::repo_items_all_expanded(
+                    tab.read(cx).repo_files(),
+                    &app.file_tree_diff.repo_file_expanded_items,
+                );
             }
         });
         let wt_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
@@ -285,6 +284,11 @@ impl FileTreeDiffState {
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),
             diff_markdown_preview: settings.diff_markdown_preview,
             diff_full_context: settings.diff_full_context,
+            diff_multi_file: false,
+            multi_file_diff_states: bounded_cache(4),
+            multi_file_diffs: bounded_cache(4),
+            multi_file_diff_generation: 0,
+            active_plugin_center_view: None,
             diff_inline_mode: settings.diff_inline_mode,
             active_hunk_index: 0,
             diff_blame_enabled: false,

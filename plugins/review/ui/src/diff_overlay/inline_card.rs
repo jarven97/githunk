@@ -62,6 +62,6 @@ pub fn render_review_inline_card(
         .border_1()
         .border_color(colors.border)
         .child(div().w(gpui_kit::px(3.0)).flex_shrink_0().bg(accent))
-        .child(div().flex_1().min_w_0().p_3().child(body))
+        .child(div().flex_1().min_w_0().p_2p5().child(body))
         .into_any_element()
 }

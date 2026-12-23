@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use githunk_core::{
-    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffLineRange, DiffSide, parse_unified_patch,
-};
+use githunk_plugin_api::ShellNavigator;
 use githunk_plugin_forge_api::{
     ForgeProvider, ForgeRepoRef, PrChangedFile, PrDiffSide, PullRequestSummary,
 };
-use gpui_kit::component::WindowExt as _;
+use gpui_diff::{
+    DiffDocument, DiffDocumentFile, DiffFileStatus, DiffLineRange, DiffSide, parse_unified_patch,
+};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Window, div, px};
+use gpui_kit::{App, Window};
 
 mod state;
 mod thread_card;
@@ -18,7 +18,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use state::{OnOpenAuthFn, OnPrReviewSubmittedFn, PrReviewWorkspaceView};
+pub use state::{OnClosePrReviewFn, OnOpenAuthFn, OnPrReviewSubmittedFn, PrReviewWorkspaceView};
 
 /// Locally staged inline comment waiting to be submitted in a single batch review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,14 +151,15 @@ fn empty_notice_file(file: &PrChangedFile, status: DiffFileStatus) -> DiffDocume
         full_old_lines: None,
         full_new_lines: None,
         expanded_gaps: HashMap::new(),
+        expanded_hunk_folds: HashMap::new(),
         conflicts: Vec::new(),
         raw_conflict_text: None,
         language: None,
     }
 }
 
-/// Opens the multi-file GitHub/GitLab PR Review workspace inside a responsive,
-/// viewport-clamped modal dialog backed by `NativeDiff`.
+/// Opens the multi-file GitHub/GitLab PR Review workspace directly inside the
+/// active repository's center pane (no modal dialog).
 #[allow(clippy::too_many_arguments)]
 pub fn open_pr_review_workspace(
     provider: Rc<dyn ForgeProvider>,
@@ -169,41 +170,38 @@ pub fn open_pr_review_workspace(
     authenticated: bool,
     on_open_auth: OnOpenAuthFn,
     on_submitted: OnPrReviewSubmittedFn,
+    navigator: Option<Rc<dyn ShellNavigator>>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let view_id = format!("forge.pr_review:{}#{}", repo.full_name(), pr.number);
+    let on_close: Option<OnClosePrReviewFn> = navigator.as_ref().map(|nav| {
+        let nav = Rc::clone(nav);
+        let id = view_id.clone();
+        Rc::new(move |_: &mut Window, cx: &mut App| {
+            nav.close_center_view(Some(&id), cx);
+        }) as OnClosePrReviewFn
+    });
     let workspace = cx.new(|cx| {
         PrReviewWorkspaceView::new(
             provider,
             repo,
-            pr.clone(),
+            pr,
             head_sha,
             pr_node_id,
             authenticated,
             on_open_auth,
             on_submitted,
+            on_close,
             window,
             cx,
         )
     });
-    let title = format!("#{} {}", pr.number, pr.title);
-
-    window.defer(cx, move |window, cx| {
-        let vp = window.viewport_size();
-        let width = (vp.width - px(96.0)).clamp(px(720.0), px(1360.0));
-        let height = (vp.height - px(140.0)).clamp(px(480.0), px(860.0));
-        window.open_dialog(cx, move |dialog, _window, _cx| {
-            let ws = workspace.clone();
-            dialog.width(width).title(title.clone()).child(
-                div()
-                    .w_full()
-                    .h(height)
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(ws),
-            )
-        });
-    });
+    if let Some(nav) = navigator {
+        nav.open_center_view(
+            view_id,
+            Rc::new(move |_, _| workspace.clone().into_any_element()),
+            cx,
+        );
+    }
 }

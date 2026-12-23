@@ -1,4 +1,4 @@
-use githunk_core::{DiffLinePosition, DiffLineRange, DiffSide};
+use gpui_diff::{DiffLinePosition, DiffLineRange, DiffSide};
 
 use crate::app::resolve_code_selection_range;
 

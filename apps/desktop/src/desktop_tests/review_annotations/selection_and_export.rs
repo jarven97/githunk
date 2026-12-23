@@ -34,7 +34,7 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             cx.update(|window, cx| window.render_frame(cx));
 
             let expected_range =
-                githunk_core::DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 4);
+                gpui_diff::DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 4);
             with_app(cx, |cx| {
                 let app = app.read(cx);
                 let state_text = app

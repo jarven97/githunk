@@ -5,9 +5,9 @@ use crate::ui::commit_menu::CommitMenuHost;
 use crate::ui::diff_viewer::{
     CodePointerCallbacks, DiffLineClickCallback, DiffTextHoverCallback, DiffViewerCallbacks,
 };
+use crate::ui::file_tree::FileTreeCallbacks;
 use crate::ui::image_viewer::ImageViewCallbacks;
 use crate::ui::sidebar::SidebarHost;
-use githunk_file_tree::FileTreeCallbacks;
 use std::rc::Rc;
 
 use super::*;
@@ -403,6 +403,10 @@ impl WorkspaceHostAdapter {
             on_toggle_search: Rc::new({
                 let h = Rc::clone(h);
                 move |event, window, cx| h.toggle_diff_search(event, window, cx)
+            }),
+            on_toggle_multi_file: Rc::new({
+                let h = Rc::clone(h);
+                move |event, window, cx| h.toggle_diff_multi_file(event, window, cx)
             }),
             on_text_hover,
             on_line_click,

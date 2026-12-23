@@ -1,5 +1,5 @@
 use crate::ui::native_diff::NativeDiffState as DiffState;
-use githunk_core::{DiffDocumentFile as DiffFile, DiffMode};
+use gpui_diff::{DiffDocumentFile as DiffFile, DiffMode};
 use gpui_kit::AppContext;
 use std::path::Path;
 
@@ -310,6 +310,9 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         split_ratio: self.split_ratio,
                         markdown_preview_active: false,
                         full_context: false,
+                        multi_file: false,
+                        can_toggle_multi_file: false,
+                        multi_file_count: 0,
                         inline_mode: crate::settings::DiffInlineMode::Words,
                         search_open: false,
                         span_highlights: Vec::new(),
@@ -339,6 +342,7 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         on_toggle_full_context: super::super::Rc::new(|_, _, _| {}),
                         on_set_inline_mode: super::super::Rc::new(|_, _, _, _| {}),
                         on_toggle_search: super::super::Rc::new(|_, _, _| {}),
+                        on_toggle_multi_file: super::super::Rc::new(|_, _, _| {}),
                         on_text_hover: super::super::Rc::new(|_, _, _| {}),
                         on_line_click: super::super::Rc::new(|_, _, _| {}),
                         pointer: super::super::CodePointerCallbacks::default(),
@@ -548,6 +552,9 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         split_ratio: 0.5,
                         markdown_preview_active: false,
                         full_context: false,
+                        multi_file: false,
+                        can_toggle_multi_file: false,
+                        multi_file_count: 0,
                         inline_mode: crate::settings::DiffInlineMode::Words,
                         search_open: true,
                         span_highlights: Vec::new(),
@@ -567,6 +574,7 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         on_toggle_full_context: super::super::Rc::new(|_, _, _| {}),
                         on_set_inline_mode: super::super::Rc::new(|_, _, _, _| {}),
                         on_toggle_search: super::super::Rc::new(|_, _, _| {}),
+                        on_toggle_multi_file: super::super::Rc::new(|_, _, _| {}),
                         on_text_hover: super::super::Rc::new(|_, _, _| {}),
                         on_line_click: super::super::Rc::new(|_, _, _| {}),
                         pointer: super::super::CodePointerCallbacks::default(),

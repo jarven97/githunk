@@ -7,9 +7,11 @@ mod code_cursor;
 mod code_search;
 mod conflict_and_preview;
 mod helpers;
+mod multi_file;
 mod repo_ops;
 
 pub use helpers::*;
+pub use multi_file::MultiFileDiffScope;
 
 /// Replaces a `TreeState`'s items while preserving its vertical/horizontal
 /// scroll offset so expanding, collapsing, or refreshing folders never yanks
@@ -222,7 +224,16 @@ impl AppShell {
             cx.notify();
         });
         self.sync_commit_file_tree(cx);
-        self.load_comparison_diff(tab, cx);
+        let scroll_path = tab
+            .read(cx)
+            .comparison_selected_path()
+            .map(Path::to_path_buf);
+        if !scroll_path
+            .as_deref()
+            .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
+        {
+            self.load_comparison_diff(tab, cx);
+        }
         cx.notify();
     }
 
@@ -525,7 +536,13 @@ impl AppShell {
             tab.error = None;
             cx.notify();
         });
-        self.load_commit_diff(tab, cx);
+        let path_for_scroll = tab.read(cx).selected_commit_path().map(Path::to_path_buf);
+        if !path_for_scroll
+            .as_deref()
+            .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
+        {
+            self.load_commit_diff(tab, cx);
+        }
         cx.notify();
     }
 

@@ -3,31 +3,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::ui::native_diff::NativeDiffState as DiffState;
-use githunk_core::{
-    DiffDocumentFile as DiffFile, DiffFileStatus, DiffMode, ImageDiff, SubmoduleDiff,
-};
-use githunk_core::{DiffLinePosition, DiffLineRange, DiffTextPosition};
+use githunk_core::{ImageDiff, SubmoduleDiff};
 use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
+use gpui_diff::{DiffLinePosition, DiffLineRange, DiffMode, DiffTextPosition};
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Window};
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SplitEmptySide {
-    Left,
-    Right,
-}
-
-pub fn split_empty_side(mode: DiffMode, files: &[DiffFile]) -> Option<SplitEmptySide> {
-    if mode != DiffMode::Split {
-        return None;
-    }
-    match files {
-        [file] if file.status() == DiffFileStatus::Added => Some(SplitEmptySide::Left),
-        [file] if file.status() == DiffFileStatus::Deleted => Some(SplitEmptySide::Right),
-        _ => None,
-    }
-}
 
 pub struct DiffViewerProps {
     pub selected_path: Option<PathBuf>,
@@ -55,6 +36,9 @@ pub struct DiffViewerProps {
     pub split_ratio: f32,
     pub markdown_preview_active: bool,
     pub full_context: bool,
+    pub multi_file: bool,
+    pub can_toggle_multi_file: bool,
+    pub multi_file_count: usize,
     pub inline_mode: crate::settings::DiffInlineMode,
     pub search_open: bool,
     pub span_highlights: Vec<DiffSpanHighlight>,
@@ -217,6 +201,7 @@ pub struct DiffViewerCallbacks {
     pub on_toggle_full_context: DiffStateCallback,
     pub on_set_inline_mode: DiffInlineModeCallback,
     pub on_toggle_search: DiffClickCallback,
+    pub on_toggle_multi_file: DiffClickCallback,
     pub on_text_hover: DiffTextHoverCallback,
     pub on_line_click: DiffLineClickCallback,
     pub pointer: CodePointerCallbacks,

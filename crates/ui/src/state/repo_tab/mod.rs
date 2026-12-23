@@ -376,6 +376,19 @@ impl RepoTab {
         review.repo_files_loading = false;
     }
 
+    pub fn open_plugin_center_view(&mut self) {
+        if self.center_view() == CenterView::Diff {
+            self.restore_sidebar_after_diff();
+        }
+        self.review_mut().center_view = CenterView::PluginView;
+    }
+
+    pub fn close_plugin_center_view(&mut self) {
+        if self.center_view() == CenterView::PluginView {
+            self.review_mut().center_view = CenterView::Graph;
+        }
+    }
+
     pub fn open_file_preview(&mut self, path: PathBuf) -> u64 {
         if self.center_view() == CenterView::Diff {
             self.restore_sidebar_after_diff();
