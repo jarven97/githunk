@@ -152,7 +152,6 @@ impl BuiltinThemeSpec {
         let highlight = serde_json::json!({
             "editor.foreground": self.foreground,
             "editor.background": self.background,
-            "editor.active_line.background": self.list_hover,
             "editor.line_number": self.muted_foreground,
             "editor.active_line_number": self.foreground,
             "editor.gutter.background": self.background,

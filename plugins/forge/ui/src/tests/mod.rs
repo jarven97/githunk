@@ -11,8 +11,6 @@ use std::sync::{Arc, Mutex};
 
 mod auth_sidebar_and_plugin;
 mod remote_repo_and_pagination;
-#[cfg(not(target_family = "wasm"))]
-mod review_dialog_ui;
 
 struct MemorySecretHost {
     secrets: Mutex<std::collections::HashMap<String, String>>,

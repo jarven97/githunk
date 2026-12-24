@@ -57,6 +57,8 @@ pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
 /// Settings key controlling whether submitting a branch range review updates
 /// the incremental branch bookmark automatically.
 pub const SETTING_AUTO_UPDATE_BOOKMARK: &str = "auto_update_bookmark";
+/// Settings key configuring the default directory for direct Markdown review exports.
+pub const SETTING_EXPORT_DEFAULT_DIR: &str = "export_default_dir";
 
 pub use githunk_plugin_review_api::{
     SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID, SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
@@ -572,6 +574,15 @@ impl WorkbenchPlugin for ReviewPlugin {
                     description: Some(localized("export.include_code_excerpts_desc")),
                     kind: SettingFieldKind::Bool { default: true },
                 },
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_DEFAULT_DIR.to_owned(),
+                    label: localized("export.default_dir"),
+                    description: Some(localized("export.default_dir_desc")),
+                    kind: SettingFieldKind::Directory {
+                        default: String::new(),
+                        placeholder: Some(localized("export.default_dir_placeholder")),
+                    },
+                },
             ],
         });
 
@@ -839,6 +850,11 @@ mod tests {
             section.fields[1].kind,
             SettingFieldKind::Bool { default: true }
         ));
+        let export_section = &host.settings_sections()[1];
+        assert!(export_section.fields.iter().any(|f| {
+            f.key == SETTING_EXPORT_DEFAULT_DIR
+                && matches!(f.kind, SettingFieldKind::Directory { .. })
+        }));
     }
 
     #[test]

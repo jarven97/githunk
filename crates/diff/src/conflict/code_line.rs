@@ -233,6 +233,8 @@ pub(super) fn render_code_line(
     on_select_word: Option<&ConflictWordSelectCallback>,
     on_line_context_menu: Option<&ConflictLineContextMenuCallback>,
     style: &CodeLineStyle<'_>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
 ) -> AnyElement {
     let syntax_spans = line_syntax_highlights(
         text.as_str(),
@@ -308,7 +310,7 @@ pub(super) fn render_code_line(
             if clamped == 0 {
                 px(0.0)
             } else {
-                gpui_kit::Window::text_system(style.window)
+                gpui_kit::Window::text_system(window)
                     .shape_line(
                         text.clone(),
                         style.font_size,
@@ -625,19 +627,18 @@ pub(super) fn render_code_line(
         })
         .child(code_el)
         .children(fold_pill_el)
+        .when(is_cursor, |el| {
+            let trailing = style
+                .render_line_trailing
+                .and_then(|f| f(side, line_no, style.row_height, window, cx));
+            el.when_some(trailing, |el, trailing_el| {
+                el.child(div().pl_8().flex_shrink_0().child(trailing_el))
+            })
+        })
         .children(caret_el);
 
     let effective_bar = accent_bar;
-    let active_line_bg = style
-        .highlight_theme
-        .style
-        .editor_active_line
-        .unwrap_or_else(|| style.colors.muted.opacity(0.45));
-    let effective_bg = if is_cursor && bg.is_none() {
-        Some(active_line_bg)
-    } else {
-        bg
-    };
+    let cursor_border_color = style.colors.foreground.opacity(0.11);
 
     let line_text_for_menu = text.to_string();
     let row = div()
@@ -652,9 +653,16 @@ pub(super) fn render_code_line(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .when_some(effective_bg, |row, bg| row.bg(bg))
-        .when(is_cursor && bg.is_some(), |row| {
-            row.child(div().absolute().inset_0().bg(active_line_bg.opacity(0.45)))
+        .when_some(bg, |row, bg| row.bg(bg))
+        .when(is_cursor, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(cursor_border_color),
+            )
         })
         .font_family(style.font_family.clone())
         .text_size(style.font_size)

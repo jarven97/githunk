@@ -1,5 +1,6 @@
 mod actions;
 mod avatar;
+mod detail_comments;
 mod detail_panel;
 mod items_list;
 mod render;
@@ -18,7 +19,7 @@ use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsScope}
 use githunk_plugin_forge_api::find_pr_template_path;
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
-    ForgeRepoRef, ForgeStateFilter, IssueDetail, IssueSummary, PullRequestDetail,
+    ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, PullRequestDetail,
     PullRequestSummary, ResolvedForgeRemote, read_git_user_email, resolve_account_for_repo,
 };
 use gpui_kit::component::input::{
@@ -222,6 +223,13 @@ pub(crate) struct ForgeSidebarPanelView {
     source_input: Entity<InputState>,
     target_input: Entity<InputState>,
     body_input: Entity<TextareaState>,
+    _body_sub: Subscription,
+    detail_comment_input: Entity<TextareaState>,
+    _detail_comment_sub: Subscription,
+    comment_submitting: bool,
+    comment_submit_gen: u64,
+    mentionable_users_cache: HashMap<String, Vec<ForgeUser>>,
+    mention_load_gen: u64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -345,9 +353,39 @@ impl ForgeSidebarPanelView {
         });
         let body_input = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                )
                 .placeholder(t!("forge.common.description_placeholder").to_string())
                 .soft_wrap(true)
         });
+        let detail_comment_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                )
+                .placeholder(t!("forge.detail.comment_placeholder").to_string())
+                .soft_wrap(true)
+        });
+        let _body_sub = cx.subscribe(&body_input, |_, _, event: &InputEvent, cx| {
+            if matches!(
+                event,
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur
+            ) {
+                cx.notify();
+            }
+        });
+        let _detail_comment_sub =
+            cx.subscribe(&detail_comment_input, |_, _, event: &InputEvent, cx| {
+                if matches!(
+                    event,
+                    InputEvent::Change | InputEvent::Focus | InputEvent::Blur
+                ) {
+                    cx.notify();
+                }
+            });
         let initial_rev = auth_revision.get();
         Self {
             mode,
@@ -405,6 +443,13 @@ impl ForgeSidebarPanelView {
             source_input,
             target_input,
             body_input,
+            _body_sub,
+            detail_comment_input,
+            _detail_comment_sub,
+            comment_submitting: false,
+            comment_submit_gen: 0,
+            mentionable_users_cache: HashMap::new(),
+            mention_load_gen: 0,
         }
     }
 

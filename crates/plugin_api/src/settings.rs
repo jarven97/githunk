@@ -146,6 +146,10 @@ pub enum SettingFieldKind {
     Secret {
         placeholder: Option<LocalizedText>,
     },
+    Directory {
+        default: String,
+        placeholder: Option<LocalizedText>,
+    },
 }
 
 /// Single setting field declared by a plugin.

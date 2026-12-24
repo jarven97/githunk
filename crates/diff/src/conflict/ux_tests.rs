@@ -62,6 +62,7 @@ impl Render for InteractiveHost {
                     font_size: px(12.0),
                     ui_zoom: 1.0,
                     labels: &ConflictEditorLabels::default(),
+                    render_line_trailing: None,
                 },
                 ConflictWorkspaceCallbacks {
                     on_toggle_side: Rc::new(|_, _, _, _| {}),

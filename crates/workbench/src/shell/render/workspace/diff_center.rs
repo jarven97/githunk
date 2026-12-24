@@ -157,7 +157,7 @@ impl AppShell {
             .count();
         let showing_structured_conflict =
             is_text_conflict && self.file_tree_diff.conflict_model.is_some();
-        let (span_highlights, mut decorations, search_overlays, search_open, precomputed_selected) =
+        let (span_highlights, decorations, search_overlays, search_open, precomputed_selected) =
             if showing_structured_conflict
                 && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
             {
@@ -175,20 +175,6 @@ impl AppShell {
                     self.prepare_code_search(&diff_state, active_patch, colors, cx);
                 (s, d, o, open, Some(sel))
             };
-        if let Some(cursor) = self.active_code_cursor(cx)
-            && let Some(active_line_bg) = cx.theme().highlight_theme.style.editor_active_line
-        {
-            decorations.insert(
-                0,
-                DiffDecoration::new(DiffLineRange::new(
-                    cursor.path(),
-                    cursor.side(),
-                    cursor.line(),
-                    cursor.line(),
-                ))
-                .with_background(active_line_bg),
-            );
-        }
         let selected_range =
             self.active_code_selection_range_with_selected(precomputed_selected.as_deref(), cx);
         let conflict_result_textarea =
@@ -209,6 +195,13 @@ impl AppShell {
         let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();
         let conflict_result_search_overlay =
             self.build_editor_search_overlay(EditorSearchTarget::ConflictResult, colors, cx);
+        let conflict_inline_blame = if conflict_result_textarea.is_some()
+            && let Some(path) = selected_path.clone()
+        {
+            self.build_conflict_inline_blame_trailing(path, conflict_cursor, cx)
+        } else {
+            None
+        };
         let conflict_layer = conflict_result_textarea.map(|result_textarea| {
             let diff_state_for_nav = diff_state.clone();
             ui::ConflictViewLayer {
@@ -223,6 +216,7 @@ impl AppShell {
                 current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
                 incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
                 result_search_overlay: conflict_result_search_overlay,
+                render_line_trailing: conflict_inline_blame,
                 on_set_mode: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |mode, _, cx| {
@@ -400,9 +394,24 @@ impl AppShell {
                 decorations,
                 selected_range,
                 search_overlays,
-                annotations: (!is_working_tree)
-                    .then(|| self.diff_annotation_layer(window, cx))
-                    .flatten(),
+                annotations: {
+                    let mut layers = Vec::new();
+                    if !is_working_tree
+                        && let Some(review_layer) = self.diff_annotation_layer(window, cx)
+                    {
+                        layers.push(review_layer);
+                    }
+                    if !is_text_conflict
+                        && !self.file_tree_diff.diff_blame_enabled
+                        && let Some(trailing) = self.build_diff_inline_blame_trailing(cx)
+                    {
+                        layers.push(
+                            githunk_plugin_api::DiffOverlayLayer::empty()
+                                .with_line_trailing(trailing),
+                        );
+                    }
+                    githunk_plugin_api::DiffOverlayLayer::merge(layers)
+                },
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
                 conflict: conflict_layer,
@@ -520,7 +529,7 @@ impl AppShell {
                 && !(custom_renderer_view.is_some() && custom_renderer_active)
         });
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
-        let (span_highlights, mut decorations, search_overlays, search_open, precomputed_selected) =
+        let (span_highlights, decorations, search_overlays, search_open, precomputed_selected) =
             if showing_text_source && blame_enabled {
                 let (s, d, o, open, sel) =
                     self.prepare_code_search(&empty_diff_state, None, colors, cx);
@@ -535,22 +544,6 @@ impl AppShell {
             } else {
                 (Vec::new(), Vec::new(), Vec::new(), false, None)
             };
-        if showing_text_source
-            && blame_enabled
-            && let Some(cursor) = self.active_code_cursor(cx)
-            && let Some(active_line_bg) = cx.theme().highlight_theme.style.editor_active_line
-        {
-            decorations.insert(
-                0,
-                DiffDecoration::new(DiffLineRange::new(
-                    cursor.path(),
-                    cursor.side(),
-                    cursor.line(),
-                    cursor.line(),
-                ))
-                .with_background(active_line_bg),
-            );
-        }
         let selected_range = if showing_text_source {
             if blame_enabled {
                 self.active_code_selection_range_with_selected(precomputed_selected.as_deref(), cx)
@@ -559,6 +552,14 @@ impl AppShell {
                     self.file_preview_selected_line_range(&p.display().to_string(), cx)
                 })
             }
+        } else {
+            None
+        };
+        let inline_blame_trailing = if showing_text_source
+            && !blame_enabled
+            && let Some(p) = path.clone()
+        {
+            self.build_file_preview_inline_blame_trailing(p, cx)
         } else {
             None
         };
@@ -580,6 +581,7 @@ impl AppShell {
                 custom_renderer_active,
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
+                inline_blame_trailing,
             },
             ui::FilePreviewCallbacks {
                 on_toggle_markdown_rendered: std::rc::Rc::new({
@@ -643,6 +645,7 @@ impl AppShell {
                 }),
                 on_request_redraw: Some(self.diff_center_redraw_callback()),
             },
+            window,
             cx,
         )
         .into_any_element()

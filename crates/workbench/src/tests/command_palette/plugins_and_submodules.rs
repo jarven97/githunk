@@ -881,3 +881,65 @@ fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
         );
     });
 }
+
+#[test]
+fn open_center_view_with_inspector_mounts_and_restores_default() {
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+    use std::rc::Rc;
+
+    use gpui_kit::IntoElement as _;
+
+    with_test_context(
+        "open_center_view_with_inspector_mounts_and_restores_default",
+        |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.run_until_parked();
+
+            let nav = app
+                .read_with(cx, |app, _| {
+                    app.plugins
+                        .services()
+                        .get::<githunk_plugin_api::ShellNavigatorKey>()
+                        .map(|s| Rc::clone(&s.0))
+                })
+                .expect("shell navigator service");
+
+            cx.update(|_, cx| {
+                nav.open_center_view_with_inspector(
+                    "test.center.with_inspector".to_owned(),
+                    Rc::new(|_, _| {
+                        div()
+                            .debug_selector(|| "test-plugin-center".into())
+                            .size_full()
+                            .child("center")
+                            .into_any_element()
+                    }),
+                    Some(Rc::new(|_, _| {
+                        div()
+                            .debug_selector(|| "test-plugin-inspector".into())
+                            .size_full()
+                            .child("inspector")
+                            .into_any_element()
+                    })),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            assert!(cx.debug_bounds("test-plugin-center").is_some());
+            assert!(cx.debug_bounds("test-plugin-inspector").is_some());
+
+            cx.update(|_, cx| {
+                nav.close_center_view(Some("test.center.with_inspector"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            assert!(cx.debug_bounds("test-plugin-center").is_none());
+            assert!(cx.debug_bounds("test-plugin-inspector").is_none());
+        },
+    );
+}

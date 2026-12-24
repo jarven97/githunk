@@ -309,21 +309,37 @@ impl ReviewController {
                         .ok();
                 }));
         if let Some(active) = active_popover_for_inline {
-            let side_tag = active.anchor.side().as_str();
+            let card_line = if active.mode == DiffPopoverMode::View {
+                groups_for_inline
+                    .get(&active.anchor)
+                    .and_then(|items| items.iter().map(|c| c.line.max(c.end_line)).max())
+                    .unwrap_or_else(|| active.anchor.line())
+            } else {
+                active.anchor.line()
+            };
+            let card_pos = githunk_plugin_api::DiffLinePosition::new(
+                active.anchor.path(),
+                active.anchor.side(),
+                card_line,
+            );
+            let side_tag = card_pos.side().as_str();
             let anchor_id = format!(
                 "review-card:{}:{side_tag}:{}",
-                active.anchor.path(),
-                active.anchor.line()
+                card_pos.path(),
+                card_pos.line()
             );
-            let slot_anchor = DiffInlineSlotAnchor::line(anchor_id, active.anchor.clone());
+            let slot_anchor = DiffInlineSlotAnchor::line(anchor_id, card_pos.clone());
             let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, window, cx| {
                 let pos = anchor.position()?;
-                if pos != &active.anchor {
+                if pos != &card_pos {
                     return None;
                 }
-                let comments = groups_for_inline.get(pos).map(Vec::as_slice).unwrap_or(&[]);
+                let comments = groups_for_inline
+                    .get(&active.anchor)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
                 Some(crate::diff_overlay::render_review_inline_card(
-                    pos,
+                    &active.anchor,
                     comments,
                     active.mode,
                     &overlay_ctx_for_inline,
@@ -473,6 +489,13 @@ impl ReviewController {
                         .ok();
                 }
             }),
+            on_clear_draft: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |window, cx| {
+                    ctrl.update(cx, |this, cx| this.clear_active_draft(window, cx))
+                        .ok();
+                }
+            }),
             on_toggle_annotations_visible: Rc::new({
                 let ctrl = ctrl_weak;
                 move |cx| {
@@ -482,6 +505,6 @@ impl ReviewController {
             }),
         };
         let renderer = crate::inspector::PluginReviewInspectorRenderer;
-        Some(renderer.render_pane_parts(props, callbacks, cx))
+        Some(renderer.render_pane_parts(props, callbacks, window, cx))
     }
 }

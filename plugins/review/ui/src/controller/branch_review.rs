@@ -80,6 +80,9 @@ impl ReviewController {
             updated_at: record.updated_at,
         };
         self.drafts.insert(context.key.clone(), restored_draft);
+        self.dirty_draft_keys.remove(&context.key);
+        self.saved_record_ids
+            .insert(context.key.clone(), (record.id.clone(), record.created_at));
         self.editing_record_id = Some(record.id.clone());
         self.editing_record_created_at = Some(record.created_at);
         self.active_summary_key = None;
@@ -260,15 +263,14 @@ impl ReviewController {
                 record.comments.len()
             ),
         );
-        self.drafts.remove(context_key);
-        self.editing_record_id = None;
-        self.editing_record_created_at = None;
-        self.finish_popover_open = false;
-        if self.active_summary_key.as_deref() == Some(context_key)
-            && let Some(input) = self.summary_input.clone()
-        {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.saved_record_ids.insert(
+            context_key.to_owned(),
+            (record.id.clone(), record.created_at),
+        );
+        self.dirty_draft_keys.remove(context_key);
+        self.editing_record_id = Some(record.id.clone());
+        self.editing_record_created_at = Some(record.created_at);
+        let _ = window;
         self.notify_toast(rust_i18n::t!("runtime.saved").into_owned(), cx);
         self.notify_all(cx);
     }

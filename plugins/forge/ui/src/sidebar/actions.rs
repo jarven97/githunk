@@ -12,26 +12,42 @@ use std::rc::Rc;
 use super::*;
 
 impl ForgeSidebarPanelView {
-    pub(super) fn close_detail(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_gen = self.detail_gen.wrapping_add(1);
+        self.comment_submit_gen = self.comment_submit_gen.wrapping_add(1);
+        self.comment_submitting = false;
         self.detail_loading = false;
         self.selected_pr_detail = None;
         self.selected_issue_detail = None;
+        self.detail_comment_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
         cx.notify();
     }
 
-    pub(super) fn open_pr_detail(&mut self, number: u64, cx: &mut Context<Self>) {
+    pub(super) fn open_pr_detail(
+        &mut self,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((provider, repo)) = self.target.clone() else {
             return;
         };
         self.resolve_and_restore_active_account();
+        self.ensure_mentionable_users_loaded(cx);
         self.detail_gen = self.detail_gen.wrapping_add(1);
+        self.comment_submit_gen = self.comment_submit_gen.wrapping_add(1);
+        self.comment_submitting = false;
         let detail_gen = self.detail_gen;
         self.creating = false;
         self.detail_loading = true;
         self.selected_pr_detail = None;
         self.selected_issue_detail = None;
         self.error = None;
+        self.detail_comment_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = provider.get_pull_request(&repo, number).await;
@@ -54,18 +70,29 @@ impl ForgeSidebarPanelView {
         .detach();
     }
 
-    pub(super) fn open_issue_detail(&mut self, number: u64, cx: &mut Context<Self>) {
+    pub(super) fn open_issue_detail(
+        &mut self,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((provider, repo)) = self.target.clone() else {
             return;
         };
         self.resolve_and_restore_active_account();
+        self.ensure_mentionable_users_loaded(cx);
         self.detail_gen = self.detail_gen.wrapping_add(1);
+        self.comment_submit_gen = self.comment_submit_gen.wrapping_add(1);
+        self.comment_submitting = false;
         let detail_gen = self.detail_gen;
         self.creating = false;
         self.detail_loading = true;
         self.selected_pr_detail = None;
         self.selected_issue_detail = None;
         self.error = None;
+        self.detail_comment_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = provider.get_issue(&repo, number).await;

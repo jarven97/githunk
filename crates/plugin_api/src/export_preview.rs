@@ -2,7 +2,7 @@
 //! across `githunk-workbench` and UI plugins.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -102,6 +102,83 @@ pub fn export_file_bytes_with_host_cb(
     .detach();
 }
 
+/// Returns a non-colliding path inside `dir` for `filename` using standard OS
+/// numbering (`name (1).ext`, `name (2).ext`, ...) when the file already exists.
+pub fn resolve_unique_export_path(dir: &Path, filename: &str) -> PathBuf {
+    let candidate = dir.join(filename);
+    #[cfg(target_family = "wasm")]
+    {
+        candidate
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if !candidate.exists() {
+            return candidate;
+        }
+        let file_path = Path::new(filename);
+        let stem = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(filename);
+        let ext = file_path.extension().and_then(|e| e.to_str());
+        for index in 1..10_000usize {
+            let next_name = match ext {
+                Some(ext) if !ext.is_empty() => format!("{stem} ({index}).{ext}"),
+                _ => format!("{stem} ({index})"),
+            };
+            let next_path = dir.join(next_name);
+            if !next_path.exists() {
+                return next_path;
+            }
+        }
+        candidate
+    }
+}
+
+/// Writes `bytes` directly to `preferred_dir` (deduplicating colliding names)
+/// when provided on a local-filesystem host, otherwise falls back to
+/// [`export_file_bytes_with_host_cb`].
+pub fn export_file_bytes_to_dir_or_prompt(
+    log_scope: &'static str,
+    preferred_dir: Option<PathBuf>,
+    filename: String,
+    bytes: Vec<u8>,
+    host: Arc<dyn AppHost>,
+    on_result: Option<ExportResultCallback>,
+    cx: &mut App,
+) {
+    let trimmed_dir = preferred_dir.filter(|p| !p.as_os_str().is_empty());
+    if host.capabilities().can_pick_local_paths
+        && let Some(dir) = trimmed_dir
+    {
+        cx.spawn(async move |cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let dest = resolve_unique_export_path(&dir, &filename);
+                    match host.write_exported_file(&dest, &bytes) {
+                        Ok(()) => Ok(dest),
+                        Err(error) => Err((dest, error.to_string())),
+                    }
+                })
+                .await;
+            match &result {
+                Ok(dest) => log::info!("[{log_scope}] export {}", dest.display()),
+                Err((dest, msg)) => {
+                    log::warn!("[{log_scope}] export-failed {}: {msg}", dest.display());
+                }
+            }
+            if let Some(cb) = on_result {
+                cb(result);
+            }
+        })
+        .detach();
+        return;
+    }
+    export_file_bytes_with_host_cb(log_scope, filename, bytes, host, on_result, cx);
+}
+
 /// Opens a modal Markdown preview dialog with Copy, Export, and Close actions.
 #[allow(clippy::too_many_arguments)]
 pub fn open_markdown_preview_dialog(
@@ -111,6 +188,26 @@ pub fn open_markdown_preview_dialog(
     markdown: String,
     labels: MarkdownPreviewLabels,
     host: Arc<dyn AppHost>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_markdown_preview_dialog_with_dir(
+        id_prefix, log_scope, None, filename, markdown, labels, host, None, window, cx,
+    );
+}
+
+/// Variant of [`open_markdown_preview_dialog`] that exports directly into
+/// `preferred_dir` (when configured) and invokes `on_export_result`.
+#[allow(clippy::too_many_arguments)]
+pub fn open_markdown_preview_dialog_with_dir(
+    id_prefix: &'static str,
+    log_scope: &'static str,
+    preferred_dir: Option<PathBuf>,
+    filename: String,
+    markdown: String,
+    labels: MarkdownPreviewLabels,
+    host: Arc<dyn AppHost>,
+    on_export_result: Option<ExportResultCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -128,6 +225,8 @@ pub fn open_markdown_preview_dialog(
         let md_for_export = markdown.clone();
         let file_for_export = filename.clone();
         let host_for_export = Arc::clone(&host);
+        let dir_for_export = preferred_dir.clone();
+        let cb_for_export = on_export_result.clone();
         dialog
             .title(labels.dialog_title.clone())
             .w(px(760.0))
@@ -168,11 +267,13 @@ pub fn open_markdown_preview_dialog(
                             .label(labels.export.clone())
                             .secondary()
                             .on_click(move |_, _, cx| {
-                                export_file_bytes_with_host(
+                                export_file_bytes_to_dir_or_prompt(
                                     log_scope,
+                                    dir_for_export.clone(),
                                     file_for_export.clone(),
                                     md_for_export.as_bytes().to_vec(),
                                     Arc::clone(&host_for_export),
+                                    cb_for_export.clone(),
                                     cx,
                                 );
                             }),
@@ -198,3 +299,36 @@ pub use githunk_core::extract_code_excerpt_from_rows;
 pub use githunk_diff::{
     extract_code_excerpt_from_full_patch, extract_code_excerpt_from_source_lines,
 };
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_unique_export_path_deduplicates_with_os_suffix() {
+        let dir =
+            std::env::temp_dir().join(format!("githunk-export-unique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let first = resolve_unique_export_path(&dir, "report.md");
+        assert_eq!(first, dir.join("report.md"));
+        std::fs::write(&first, b"1").expect("write first");
+
+        let second = resolve_unique_export_path(&dir, "report.md");
+        assert_eq!(second, dir.join("report (1).md"));
+        std::fs::write(&second, b"2").expect("write second");
+
+        let third = resolve_unique_export_path(&dir, "report.md");
+        assert_eq!(third, dir.join("report (2).md"));
+
+        let no_ext = dir.join("notes");
+        std::fs::write(&no_ext, b"n").expect("write no_ext");
+        assert_eq!(
+            resolve_unique_export_path(&dir, "notes"),
+            dir.join("notes (1)")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -16,7 +16,7 @@ pub use builder::{
 };
 pub(crate) use runtime_service::PluginReviewRuntimeService;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -34,7 +34,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 
 use crate::{
     ActiveDiffPopover, ReviewCommentFilter, SETTING_AUTO_UPDATE_BOOKMARK,
-    SETTING_SHOW_GUTTER_ANNOTATIONS,
+    SETTING_EXPORT_DEFAULT_DIR, SETTING_SHOW_GUTTER_ANNOTATIONS,
 };
 
 pub struct ReviewContext {
@@ -99,6 +99,8 @@ pub struct ReviewController {
     pub(crate) settings: PluginSettingsScope,
     pub(crate) nav: Option<Rc<dyn ShellNavigator>>,
     pub(crate) drafts: HashMap<String, ReviewDraft>,
+    pub(crate) saved_record_ids: HashMap<String, (String, i64)>,
+    pub(crate) dirty_draft_keys: HashSet<String>,
     pub(crate) summary_input: Option<Entity<TextareaState>>,
     pub(crate) comment_input: Option<Entity<TextareaState>>,
     pub(crate) summary_subscription: Option<Subscription>,
@@ -189,6 +191,8 @@ impl ReviewController {
             settings,
             nav,
             drafts: HashMap::new(),
+            saved_record_ids: HashMap::new(),
+            dirty_draft_keys: HashSet::new(),
             summary_input: None,
             comment_input: None,
             summary_subscription: None,
@@ -329,9 +333,40 @@ impl ReviewController {
     }
 
     pub(crate) fn ensure_draft(&mut self, context: &ReviewContext) -> &mut ReviewDraft {
+        self.dirty_draft_keys.insert(context.key.clone());
         self.drafts
             .entry(context.key.clone())
             .or_insert_with(|| new_draft(context))
+    }
+
+    pub(crate) fn preferred_export_dir(&self) -> Option<PathBuf> {
+        self.settings
+            .get(SETTING_EXPORT_DEFAULT_DIR)
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
+
+    pub fn clear_active_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let key = context.key;
+        self.drafts.remove(&key);
+        self.dirty_draft_keys.remove(&key);
+        self.saved_record_ids.remove(&key);
+        self.editing_record_id = None;
+        self.editing_record_created_at = None;
+        self.pending = None;
+        self.editing_comment_id = None;
+        self.active_popover = None;
+        if self.active_summary_key.as_deref() == Some(key.as_str())
+            && let Some(input) = self.summary_input.clone()
+        {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.notify_all(cx);
     }
 
     pub fn clear_overlays(&mut self, cx: &mut Context<Self>) {
@@ -383,6 +418,9 @@ impl ReviewController {
         let mut matched_active_key = false;
 
         for (key, draft) in &self.drafts {
+            if !self.dirty_draft_keys.contains(key) {
+                continue;
+            }
             let has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
             if !has_content {
                 continue;
@@ -431,12 +469,24 @@ impl ReviewController {
     pub fn on_close_guard_discarded(&mut self, scope: &CloseGuardScope, cx: &mut Context<Self>) {
         if scope.closing_all {
             self.drafts.clear();
+            self.dirty_draft_keys.clear();
+            self.saved_record_ids.clear();
             self.active_summary_key = None;
             self.clear_overlays(cx);
             return;
         }
-        self.drafts
-            .retain(|_, draft| !scope.closing_repo_ids.iter().any(|id| id == &draft.repo_id));
+        let mut removed = Vec::new();
+        self.drafts.retain(|key, draft| {
+            let keep = !scope.closing_repo_ids.iter().any(|id| id == &draft.repo_id);
+            if !keep {
+                removed.push(key.clone());
+            }
+            keep
+        });
+        for key in removed {
+            self.dirty_draft_keys.remove(&key);
+            self.saved_record_ids.remove(&key);
+        }
         if self
             .active_summary_key
             .as_deref()
@@ -541,6 +591,10 @@ impl ReviewController {
         if self.summary_input.is_none() {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .auto_grow(
+                        githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                        githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    )
                     .placeholder(rust_i18n::t!("runtime.summary_placeholder").into_owned())
                     .soft_wrap(true)
             });
@@ -589,6 +643,7 @@ impl ReviewController {
         {
             comment.body = trimmed.to_owned();
             draft.updated_at = now_ts();
+            self.dirty_draft_keys.insert(context.key);
             self.notify_all(cx);
         }
     }
@@ -603,6 +658,7 @@ impl ReviewController {
             let prev_has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
             draft.summary = value;
             draft.updated_at = now_ts();
+            self.dirty_draft_keys.insert(key);
             let next_has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
             if next_has_content != prev_has_content {
                 self.notify_all(cx);
@@ -628,6 +684,7 @@ impl ReviewController {
             {
                 draft.summary = value;
                 draft.updated_at = now_ts();
+                self.dirty_draft_keys.insert(previous);
             }
         }
         self.drafts

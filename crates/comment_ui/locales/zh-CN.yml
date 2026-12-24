@@ -19,6 +19,12 @@ comment:
     ordered_list: 有序列表
     task_list: 任务列表
     suggestion: 插入建议修改
+    mention: "提及用户 (@)"
+    reference: "引用 PR 或 Issue (#)"
+  autocomplete:
+    mentions: 提及用户
+    references: 引用编号
+    hint: "↑↓ · ↵"
   alert:
     note: 说明
     tip: 提示

@@ -197,3 +197,59 @@ fn diff_toolbar_inline_mode_buttons_toggle_highlights_and_painted_quads() {
         },
     );
 }
+
+#[test]
+fn open_file_history_revision_loads_diff_without_cached_commit_files() {
+    with_test_context(
+        "open_file_history_revision_loads_diff_without_cached_commit_files",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::write(repo.path.join("notes.txt"), "first\nsecond\n").expect("update notes");
+            cli.run(&repo.path, &["add", "notes.txt"]).expect("stage");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "second",
+                ],
+            )
+            .expect("commit second");
+            reload_test_repo(&mut repo);
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+            let tab = app.read_with(cx, |app, _| app.active_tab().expect("active tab"));
+            let target_oid = tab.read_with(cx, |tab, _| {
+                tab.history()
+                    .as_ref()
+                    .expect("history")
+                    .commits
+                    .iter()
+                    .find(|c| tab.commit_files(c.oid).is_none())
+                    .map(|c| c.oid)
+                    .expect("uncached commit")
+            });
+            assert!(tab.read_with(cx, |tab, _| tab.commit_files(target_oid).is_none()));
+
+            app.update(cx, |app, cx| {
+                app.file_tree_diff.file_history_open = true;
+                app.open_file_history_revision(target_oid, PathBuf::from("notes.txt"), cx);
+            });
+            cx.run_until_parked();
+
+            app.read_with(cx, |app, cx| {
+                assert!(app.file_tree_diff.file_history_open);
+                let tab_ref = tab.read(cx);
+                let diff = tab_ref.diff().expect("commit diff loaded directly");
+                assert_eq!(diff.path, PathBuf::from("notes.txt"));
+            });
+        },
+    );
+}

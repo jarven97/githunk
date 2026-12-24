@@ -420,3 +420,62 @@ fn list_all_commits_uses_keyset_pagination_and_rejects_cross_host_cursor() {
     );
     assert_eq!(requests[1].url, next_url);
 }
+
+#[test]
+fn creates_notes_and_lists_mentionable_users() {
+    let note_json = r#"{
+        "id": 77,
+        "author": { "username": "alice", "name": "Alice" },
+        "body": "Looks good @bob !12",
+        "system": false,
+        "created_at": "2026-12-25T10:00:00Z"
+    }"#;
+    let users_json = r#"[
+        { "username": "alice", "name": "Alice Wang" },
+        { "username": "bob", "name": "Bob" }
+    ]"#;
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 201,
+            headers: Vec::new(),
+            body: note_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 201,
+            headers: Vec::new(),
+            body: note_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: users_json.into(),
+        },
+    ]));
+    let provider =
+        GitLabForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@gitlab.com:acme/app.git")
+        .unwrap();
+
+    let mr_comment =
+        futures::executor::block_on(provider.create_pull_request_comment(&repo, 19, "Looks good"))
+            .expect("mr note");
+    assert_eq!(mr_comment.id, "77");
+    assert_eq!(mr_comment.author.login, "alice");
+
+    let issue_comment =
+        futures::executor::block_on(provider.create_issue_comment(&repo, 5, "Looks good"))
+            .expect("issue note");
+    assert_eq!(issue_comment.body, "Looks good @bob !12");
+
+    let users =
+        futures::executor::block_on(provider.list_mentionable_users(&repo)).expect("project users");
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].login, "alice");
+
+    let reqs = transport.recorded.read();
+    assert_eq!(reqs.len(), 3);
+    assert!(reqs[0].url.ends_with("/merge_requests/19/notes"));
+    assert!(reqs[1].url.ends_with("/issues/5/notes"));
+    assert!(reqs[2].url.ends_with("/users?per_page=100"));
+}

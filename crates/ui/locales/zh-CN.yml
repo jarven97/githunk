@@ -70,6 +70,8 @@ settings.code_diff_font_size.description: 用于 Diff、Blame 与文件预览（
 settings.code_diff_font_size.reset: 重置
 settings.highlight_commit_chain.label: 高亮关联提交
 settings.highlight_commit_chain.description: 选中提交时淡化无关提交与连线
+settings.inline_blame.label: 当前行内联 Blame
+settings.inline_blame.description: 在当前激活行末尾显示提交人、时间与摘要，悬停可查看详情与改动片段
 settings.language: 语言
 settings.language.auto: 自动
 settings.language.zh_cn: 简体中文
@@ -1058,3 +1060,13 @@ command_palette.action.standalone_side_right: "布局：独立标签栏放在右
 command_palette.action.tab_bar_embedded: "布局：垂直标签栏（嵌入侧栏）"
 command_palette.action.swap_sidebars: "布局：交换左右侧边栏"
 command_palette.action.toggle_nav_sidebar_hover_open: "布局：切换浮层悬停自动弹出"
+inline_blame.uncommitted: 未提交的更改
+inline_blame.you: 我
+inline_blame.open_commit: 打开提交
+inline_blame.copy_sha: 复制提交 SHA
+inline_blame.open_file_history: 查看文件历史
+inline_blame.compare_previous: 与上一提交对比
+inline_blame.copy_diff: 复制改动片段
+inline_blame.changes_between: "变更 %{from} ↔ %{to}"
+inline_blame.loading_details: 正在加载提交详情…
+inline_blame.copied: 已复制

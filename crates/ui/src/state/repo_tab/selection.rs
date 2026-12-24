@@ -455,6 +455,13 @@ impl RepoTab {
         self.set_active_diff(ActiveDiff::Commit { oid, path });
     }
 
+    /// Selects `path` for an explicit commit revision even when `commit_files`
+    /// has not been cached yet (e.g. clicking a row inside File History).
+    pub fn select_commit_path_unchecked(&mut self, oid: [u8; 20], path: PathBuf) {
+        self.review_mut().selected_commit_path = Some(path.clone());
+        self.set_active_diff(ActiveDiff::Commit { oid, path });
+    }
+
     pub fn diff_commit(&self) -> Option<[u8; 20]> {
         match self.active_diff() {
             Some(ActiveDiff::Commit { oid, .. }) => Some(*oid),

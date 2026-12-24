@@ -344,6 +344,14 @@ impl AppShell {
         cx.notify();
     }
 
+    pub fn set_inline_blame_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.inline_blame_enabled != enabled {
+            self.settings_form.settings.inline_blame_enabled = enabled;
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
     pub fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let silent = self.settings_form.settings.silent_start;
         if let Err(error) = self.host.set_autostart(enabled, silent) {

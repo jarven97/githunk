@@ -400,3 +400,114 @@ fn export_writes_directly_when_host_cannot_pick_local_paths(cx: &mut gpui_kit::T
     assert_eq!(recorded[0].0, PathBuf::from("review-demo.md"));
     assert_eq!(recorded[0].1, b"# Review");
 }
+
+#[gpui_kit::test]
+fn save_review_retains_draft_clears_dirty_and_clear_draft_resets(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use githunk_plugin_api::{CloseGuardScope, PluginSettingsStore};
+    use githunk_plugin_review_api::{
+        MemoryAsyncReviewStore, ReviewAuthorRef, ReviewComment, ReviewDraft, ReviewRecord,
+        ReviewSource, ReviewTarget, ReviewVerdict,
+    };
+    use gpui_kit::AppContext as _;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    let store = Rc::new(MemoryAsyncReviewStore::default());
+    let settings = Rc::new(PluginSettingsStore::new(Default::default()))
+        .scoped(githunk_plugin_review_api::REVIEW_PLUGIN_ID);
+    let ctrl = cx.new(|_| super::ReviewController::new(store, None, settings, None));
+    let key = "repo-1:commit:abc".to_owned();
+    let draft = ReviewDraft {
+        key: key.clone(),
+        repo_id: "repo-1".to_owned(),
+        submodule_path: None,
+        target: ReviewTarget::Commit {
+            oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        },
+        comments: vec![ReviewComment {
+            id: "c1".to_owned(),
+            path: "src/lib.rs".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(10),
+            end_line: Some(10),
+            code_excerpt: None,
+            body: "Check error handling".to_owned(),
+            target_author: None,
+            resolved: false,
+            created_at: 100,
+        }],
+        summary: "Mostly good".to_owned(),
+        selected_reviewees: Vec::new(),
+        verdict: Some(ReviewVerdict::Commented),
+        updated_at: 100,
+    };
+    let record = ReviewRecord {
+        id: "rev-1".to_owned(),
+        source: ReviewSource::Local,
+        repo_id: "repo-1".to_owned(),
+        submodule_path: None,
+        target: draft.target.clone(),
+        reviewer: ReviewAuthorRef {
+            name: "Me".to_owned(),
+            email: "me@example.com".to_owned(),
+        },
+        reviewees: Vec::new(),
+        verdict: ReviewVerdict::Commented,
+        summary: draft.summary.clone(),
+        comments: draft.comments.clone(),
+        total_files: 1,
+        covered_commits: 1,
+        covered_insertions: 1,
+        covered_deletions: 0,
+        created_at: 100,
+        updated_at: 100,
+    };
+    let scope = CloseGuardScope {
+        closing_all: false,
+        closing_active_tab: false,
+        closing_repo_ids: vec!["repo-1".to_owned()],
+    };
+
+    ctrl.update(cx, |c, _| {
+        c.drafts.insert(key.clone(), draft);
+        c.dirty_draft_keys.insert(key.clone());
+    });
+    assert_eq!(
+        cx.update(|cx| ctrl.read(cx).check_close_guard(&scope, cx).len()),
+        1
+    );
+
+    let win = cx.add_empty_window();
+    win.update(|window, cx| {
+        ctrl.update(cx, |c, cx| {
+            c.finish_save_review(
+                &key,
+                &record,
+                githunk_core::RepoOrigin::Local,
+                PathBuf::from("/tmp/repo"),
+                "repo",
+                window,
+                cx,
+            );
+        });
+    });
+
+    cx.read(|cx| {
+        let c = ctrl.read(cx);
+        assert!(
+            c.drafts.contains_key(&key),
+            "saved review should retain draft for immediate export"
+        );
+        assert!(
+            !c.dirty_draft_keys.contains(&key),
+            "saved review should clear dirty flag"
+        );
+        assert_eq!(
+            c.saved_record_ids.get(&key),
+            Some(&("rev-1".to_owned(), 100))
+        );
+        assert!(c.check_close_guard(&scope, cx).is_empty());
+    });
+}

@@ -41,13 +41,17 @@ impl AppShell {
             .file_tree_diff
             .active_plugin_center_view
             .as_ref()
-            .is_some_and(|(id, _, _)| !keep_tab(*id))
+            .is_some_and(|active| !keep_tab(active.tab_id))
         {
             self.file_tree_diff.active_plugin_center_view = None;
         }
         retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
             keep_tab(*id)
         });
+        retain_cached(
+            &mut self.file_tree_diff.inline_blame_detail_cache,
+            |(id, _, _)| keep_tab(*id),
+        );
         retain_cached(
             &mut self.file_tree_diff.file_history_cache,
             |(id, _, _, _)| keep_tab(*id),

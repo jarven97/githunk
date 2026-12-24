@@ -17,6 +17,9 @@ use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Entity, SharedString, Windo
 
 use crate::ui::diff_viewer::CodePointerCallbacks;
 
+pub type FilePreviewLineTrailingRenderFn =
+    Rc<dyn Fn(usize, gpui_kit::Pixels, &mut Window, &mut App) -> Option<AnyElement>>;
+
 pub struct FilePreviewProps<'a> {
     pub path: Option<&'a Path>,
     pub preview: Option<&'a RepoFilePreview>,
@@ -33,6 +36,7 @@ pub struct FilePreviewProps<'a> {
     pub custom_renderer_active: bool,
     pub blame: Option<crate::ui::diff_viewer::BlameViewLayer>,
     pub file_history: Option<crate::ui::diff_viewer::FileHistoryViewLayer>,
+    pub inline_blame_trailing: Option<FilePreviewLineTrailingRenderFn>,
 }
 
 pub type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -51,7 +55,8 @@ pub struct FilePreviewCallbacks {
 pub fn render_file_preview(
     props: FilePreviewProps<'_>,
     callbacks: FilePreviewCallbacks,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let path_buf = props.path.map(Path::to_path_buf);
@@ -104,9 +109,92 @@ pub fn render_file_preview(
                         cx,
                     )
                 } else if let Some(editor_state) = props.editor_state.as_ref() {
-                    let theme = cx.theme();
+                    let theme = cx.theme().clone();
                     let font_size = crate::app::current_code_diff_font_size(cx);
                     let on_context_menu = callbacks.pointer.on_context_menu.clone();
+                    let (active_line_overlay, trailing_overlay) = {
+                        let state = editor_state.read(cx);
+                        let viewport = state.input_bounds();
+                        let scroll_offset = state.scroll_offset();
+                        let text_origin_x = state
+                            .text_origin_offset()
+                            .unwrap_or_else(|| state.line_number_width());
+                        if let Some((caret, line_height)) = state.cursor_layout() {
+                            let top = caret.origin.y + scroll_offset.y - viewport.origin.y;
+                            let visible = viewport.size.height > gpui_kit::px(0.0)
+                                && top + line_height > gpui_kit::px(0.0)
+                                && top < viewport.size.height;
+                            let border_el = visible.then(|| {
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(top)
+                                    .h(line_height)
+                                    .border_t_1()
+                                    .border_b_1()
+                                    .border_color(colors.foreground.opacity(0.11))
+                            });
+                            let row_idx = state.cursor_position().line as usize;
+                            let line_text = if visible && props.inline_blame_trailing.is_some() {
+                                state
+                                    .value()
+                                    .split('\n')
+                                    .nth(row_idx)
+                                    .unwrap_or("")
+                                    .trim_end_matches('\r')
+                                    .to_owned()
+                            } else {
+                                String::new()
+                            };
+                            let trailing_el = if visible
+                                && let Some(renderer) = props.inline_blame_trailing.as_ref()
+                            {
+                                let code_w = if line_text.is_empty() {
+                                    gpui_kit::px(0.0)
+                                } else {
+                                    let shared = SharedString::from(line_text);
+                                    window
+                                        .text_system()
+                                        .shape_line(
+                                            shared.clone(),
+                                            font_size,
+                                            &[gpui_kit::TextRun {
+                                                len: shared.len(),
+                                                font: gpui_kit::Font {
+                                                    family: theme.mono_font_family.clone(),
+                                                    ..Default::default()
+                                                },
+                                                color: colors.foreground,
+                                                background_color: None,
+                                                underline: None,
+                                                strikethrough: None,
+                                            }],
+                                            None,
+                                        )
+                                        .width
+                                };
+                                let offset_x = scroll_offset.x + code_w + gpui_kit::px(32.0);
+                                renderer(row_idx + 1, line_height, window, cx).map(|el| {
+                                    div()
+                                        .absolute()
+                                        .left(text_origin_x)
+                                        .right_0()
+                                        .top(top)
+                                        .h(line_height)
+                                        .overflow_hidden()
+                                        .flex()
+                                        .items_center()
+                                        .child(div().ml(offset_x).flex_shrink_0().child(el))
+                                })
+                            } else {
+                                None
+                            };
+                            (border_el, trailing_el)
+                        } else {
+                            (None, None)
+                        }
+                    };
                     let surface = div()
                         .id("file-preview-text")
                         .debug_selector(|| "file-preview-text".into())
@@ -133,6 +221,8 @@ pub fn render_file_preview(
                                     &colors,
                                 )),
                         )
+                        .children(active_line_overlay)
+                        .children(trailing_overlay)
                         .children(props.search_overlays);
                     if let Some(build_menu) = on_context_menu {
                         use gpui_kit::component::menu::ContextMenuExt as _;

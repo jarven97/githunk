@@ -530,9 +530,11 @@ fn render_thread_card(
                 submit_disabled: busy || !can_reply,
                 min_rows: DEFAULT_COMPOSER_MIN_ROWS,
                 max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+                embedded: false,
                 input_debug_selector: None,
                 submit_debug_selector: None,
                 cancel_debug_selector: None,
+                autocomplete: None,
             },
             &CommentComposerCallbacks {
                 on_submit: Some(Rc::new(move |_, cx| {
@@ -543,6 +545,7 @@ fn render_thread_card(
                 on_cancel: Some(Rc::new(move |_, cx| {
                     let _ = weak_cancel.update(cx, |v, cx| v.close_reply_box(cx));
                 })),
+                preview_transform: None,
             },
             window,
             cx,
@@ -702,9 +705,11 @@ fn render_composer_card(
             submit_disabled: false,
             min_rows: DEFAULT_COMPOSER_MIN_ROWS,
             max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+            embedded: true,
             input_debug_selector: None,
             submit_debug_selector: Some("pr-composer-add"),
             cancel_debug_selector: Some("pr-composer-cancel"),
+            autocomplete: None,
         },
         &CommentComposerCallbacks {
             on_submit: Some(Rc::new(move |_, cx| {
@@ -717,6 +722,7 @@ fn render_composer_card(
                     v.cancel_inline_comment(cx);
                 });
             })),
+            preview_transform: None,
         },
         window,
         cx,
@@ -736,12 +742,14 @@ fn render_composer_card(
             div()
                 .flex_1()
                 .min_w_0()
-                .p_2p5()
                 .flex()
                 .flex_col()
-                .gap_2()
                 .child(
                     div()
+                        .px_2p5()
+                        .py_1p5()
+                        .border_b_1()
+                        .border_color(colors.border)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
                         .child(format!("{} · {range_lbl}", composer.range.path())),

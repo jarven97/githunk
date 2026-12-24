@@ -126,6 +126,11 @@ pub type FileHeaderActionRenderFn = Rc<dyn Fn(&str, &mut Window, &mut App) -> Op
 pub type GutterLaneRenderFn =
     Rc<dyn Fn(&DiffLinePosition, Pixels, &mut Window, &mut App) -> Option<AnyElement>>;
 
+/// Callback invoked by the Diff viewer to render inline trailing content after
+/// the active cursor line's code text (e.g. GitLens-style inline blame).
+pub type LineTrailingRenderFn =
+    Rc<dyn Fn(&DiffLinePosition, Pixels, &mut Window, &mut App) -> Option<AnyElement>>;
+
 /// Extensible leading gutter column contributed by a plugin (e.g. Blame,
 /// coverage indicators, or hover comment `+` lane).
 #[derive(Clone)]
@@ -151,6 +156,7 @@ pub struct DiffOverlayLayer {
     pub render_file_header_action: Option<FileHeaderActionRenderFn>,
     pub gutter_lanes: Vec<DiffGutterLane>,
     pub on_gutter_add_comment: Option<GutterAddCommentCallback>,
+    pub render_line_trailing: Option<LineTrailingRenderFn>,
 }
 
 impl DiffOverlayLayer {
@@ -165,6 +171,7 @@ impl DiffOverlayLayer {
             render_file_header_action: None,
             gutter_lanes: Vec::new(),
             on_gutter_add_comment: None,
+            render_line_trailing: None,
         }
     }
 
@@ -183,6 +190,7 @@ impl DiffOverlayLayer {
             render_file_header_action: None,
             gutter_lanes: Vec::new(),
             on_gutter_add_comment: None,
+            render_line_trailing: None,
         }
     }
 
@@ -211,8 +219,14 @@ impl DiffOverlayLayer {
         self
     }
 
+    pub fn with_line_trailing(mut self, renderer: LineTrailingRenderFn) -> Self {
+        self.render_line_trailing = Some(renderer);
+        self
+    }
+
     /// Returns `true` when this layer contributes no markers, decorations,
-    /// inline widgets, file-header actions, gutter lanes, or gutter add handler.
+    /// inline widgets, file-header actions, gutter lanes, trailing renderers,
+    /// or gutter add handler.
     pub fn is_empty(&self) -> bool {
         self.marker_positions.is_empty()
             && self.decorations.is_empty()
@@ -220,6 +234,7 @@ impl DiffOverlayLayer {
             && self.render_file_header_action.is_none()
             && self.gutter_lanes.is_empty()
             && self.on_gutter_add_comment.is_none()
+            && self.render_line_trailing.is_none()
     }
 
     /// Merges multiple plugin overlay layers into a single composite layer.
@@ -246,6 +261,7 @@ impl DiffOverlayLayer {
                 let mut seen_lane_ids = HashSet::new();
                 let mut gutter_lanes = Vec::new();
                 let mut on_gutter_add_comment = None;
+                let mut trailing_renderers = Vec::new();
 
                 for layer in layers {
                     for pos in layer.marker_positions {
@@ -274,6 +290,9 @@ impl DiffOverlayLayer {
                     }
                     if on_gutter_add_comment.is_none() {
                         on_gutter_add_comment = layer.on_gutter_add_comment;
+                    }
+                    if let Some(renderer) = layer.render_line_trailing {
+                        trailing_renderers.push(renderer);
                     }
                 }
 
@@ -335,6 +354,18 @@ impl DiffOverlayLayer {
                         })
                     });
 
+                let render_line_trailing: Option<LineTrailingRenderFn> =
+                    (!trailing_renderers.is_empty()).then(|| -> LineTrailingRenderFn {
+                        Rc::new(move |pos, row_height, window, cx| {
+                            for renderer in &trailing_renderers {
+                                if let Some(el) = renderer(pos, row_height, window, cx) {
+                                    return Some(el);
+                                }
+                            }
+                            None
+                        })
+                    });
+
                 Some(DiffOverlayLayer {
                     marker_positions,
                     decorations,
@@ -344,6 +375,7 @@ impl DiffOverlayLayer {
                     render_file_header_action,
                     gutter_lanes,
                     on_gutter_add_comment,
+                    render_line_trailing,
                 })
             }
         }

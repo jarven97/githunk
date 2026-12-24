@@ -269,6 +269,7 @@ impl RenderOnce for NativeDiff {
         let mut gutter_lanes = Vec::new();
         let mut render_inline_widget = None;
         let mut render_file_header_action = None;
+        let mut render_line_trailing = None;
         let mut overlay_gutter_add = None;
         if let Some(overlay) = self.overlay {
             decorations.extend(overlay.decorations);
@@ -277,6 +278,7 @@ impl RenderOnce for NativeDiff {
             gutter_lanes = overlay.gutter_lanes;
             render_inline_widget = overlay.render_inline_widget;
             render_file_header_action = overlay.render_file_header_action;
+            render_line_trailing = overlay.render_line_trailing;
             overlay_gutter_add = overlay.on_gutter_add_comment;
         }
         let effective_gutter_add = self.on_gutter_add_comment.or(overlay_gutter_add);
@@ -318,8 +320,14 @@ impl RenderOnce for NativeDiff {
         let extra_lanes_w: Pixels = gutter_lanes
             .iter()
             .fold(px(0.0), |acc, lane| acc + lane.width);
-        let gutter_unified_w = extra_lanes_w + unified_line_num_w * 2.0 + px(14.0);
-        let gutter_split_w = extra_lanes_w + line_num_w + px(14.0);
+        let annotation_gutter_w = if show_add_comment_gutter || !marker_set.is_empty() {
+            super::row_chrome::ANNOTATION_GUTTER_WIDTH
+        } else {
+            px(0.0)
+        };
+        let gutter_unified_w =
+            extra_lanes_w + annotation_gutter_w + unified_line_num_w * 2.0 + px(14.0);
+        let gutter_split_w = extra_lanes_w + annotation_gutter_w + line_num_w + px(14.0);
         let total_w_for_bar = list_state.viewport_bounds().size.width;
 
         let row_ctx = Rc::new(NativeDiffRowContext {
@@ -330,12 +338,12 @@ impl RenderOnce for NativeDiff {
             space_width,
             labels: self.labels,
             colors,
-            active_line_bg: hl_theme_arc.style.editor_active_line,
             mode,
             horizontal_scroll_x,
             split_ratio,
             line_num_w,
             unified_line_num_w,
+            annotation_gutter_w,
             line_num_pad_x: LINE_NUMBER_PAD_X,
             is_gutter_dragging,
             is_text_dragging,
@@ -353,6 +361,7 @@ impl RenderOnce for NativeDiff {
             gutter_lanes: Rc::new(gutter_lanes),
             render_inline_widget,
             render_file_header_action,
+            render_line_trailing,
             render_hunk_actions: self.render_hunk_actions,
             on_expand_context: self.on_expand_context,
             on_file_viewed_toggle: self.on_file_viewed_toggle,

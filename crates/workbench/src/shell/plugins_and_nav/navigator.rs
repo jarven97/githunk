@@ -168,19 +168,53 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         render: githunk_plugin_api::CenterViewRenderFn,
         cx: &mut App,
     ) {
+        self.open_center_view_with_inspector(view_id, render, None, cx);
+    }
+
+    fn open_center_view_with_inspector(
+        &self,
+        view_id: String,
+        render: githunk_plugin_api::CenterViewRenderFn,
+        inspector: Option<githunk_plugin_api::CenterViewRenderFn>,
+        cx: &mut App,
+    ) {
         let app = self.app.clone();
+        let has_inspector = inspector.is_some();
         cx.defer(move |cx| {
-            let _ = app.update(cx, |app, cx| {
-                if let Some(tab) = app.active_tab() {
-                    let tab_id = tab.read(cx).id;
-                    app.file_tree_diff.active_plugin_center_view = Some((tab_id, view_id, render));
-                    tab.update(cx, |t, cx| {
-                        t.open_plugin_center_view();
+            let opened = app
+                .update(cx, |app, cx| {
+                    if let Some(tab) = app.active_tab() {
+                        let tab_id = tab.read(cx).id;
+                        app.file_tree_diff.active_plugin_center_view =
+                            Some(ActivePluginCenterView {
+                                tab_id,
+                                view_id,
+                                render,
+                                inspector,
+                            });
+                        tab.update(cx, |t, cx| {
+                            t.open_plugin_center_view();
+                            cx.notify();
+                        });
                         cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if opened
+                && has_inspector
+                && let Some(win) = cx
+                    .active_window()
+                    .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.ensure_inspector_expanded(window, cx);
                     });
-                    cx.notify();
-                }
-            });
+                });
+            }
         });
     }
 
@@ -193,15 +227,13 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
                     .file_tree_diff
                     .active_plugin_center_view
                     .as_ref()
-                    .is_some_and(|(_, active_id, _)| {
-                        view_id.as_deref().is_none_or(|id| id == active_id)
-                    });
+                    .is_some_and(|active| view_id.as_deref().is_none_or(|id| id == active.view_id));
                 if matches {
                     let tab_id = app
                         .file_tree_diff
                         .active_plugin_center_view
                         .take()
-                        .map(|(id, _, _)| id);
+                        .map(|active| active.tab_id);
                     if let Some(tab_id) = tab_id
                         && let Some(tab) = app.repository_tab(tab_id, cx)
                     {

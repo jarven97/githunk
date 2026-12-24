@@ -44,7 +44,7 @@ pub use diff_host::{
 };
 pub use diff_overlay::{
     DiffDecoration, DiffGutterLane, DiffOverlayLayer, DiffSpanHighlight, FileHeaderActionRenderFn,
-    GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn,
+    GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn, LineTrailingRenderFn,
 };
 pub use diff_renderer::{DiffRendererRegistryService, DiffRendererRegistryServiceKey};
 pub use events::{
@@ -53,10 +53,11 @@ pub use events::{
     WorkbenchEvent, WorkspaceAlertState,
 };
 pub use export_preview::{
-    ExportResultCallback, MarkdownPreviewLabels, export_file_bytes_with_host,
-    export_file_bytes_with_host_cb, extract_code_excerpt_from_full_patch,
-    extract_code_excerpt_from_rows, extract_code_excerpt_from_source_lines,
-    open_markdown_preview_dialog,
+    ExportResultCallback, MarkdownPreviewLabels, export_file_bytes_to_dir_or_prompt,
+    export_file_bytes_with_host, export_file_bytes_with_host_cb,
+    extract_code_excerpt_from_full_patch, extract_code_excerpt_from_rows,
+    extract_code_excerpt_from_source_lines, open_markdown_preview_dialog,
+    open_markdown_preview_dialog_with_dir, resolve_unique_export_path,
 };
 pub use extensions::{
     CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,

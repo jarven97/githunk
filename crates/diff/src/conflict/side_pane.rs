@@ -33,6 +33,7 @@ pub(super) fn render_side_pane(
     font_size: Pixels,
     zoom: f32,
     labels: &ConflictEditorLabels,
+    render_line_trailing: Option<ConflictLineTrailingRenderFn>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
     _cx: &App,
@@ -207,8 +208,14 @@ pub(super) fn render_side_pane(
                                         let st = shared_caret_for_rows.borrow();
                                         (st.position(), focused && st.visible())
                                     };
-                                    let theme = cx.theme();
-                                    let colors = theme.colors;
+                                    let (colors, mono_font_family, highlight_theme) = {
+                                        let theme = cx.theme();
+                                        (
+                                            theme.colors,
+                                            theme.mono_font_family.clone(),
+                                            theme.highlight_theme.clone(),
+                                        )
+                                    };
                                     let scroll_x =
                                         (-horizontal_for_rows.offset().x).max(px(0.0));
                                     let space_width = window
@@ -219,7 +226,7 @@ pub(super) fn render_side_pane(
                                             &[gpui_kit::TextRun {
                                                 len: 1,
                                                 font: gpui_kit::Font {
-                                                    family: theme.mono_font_family.clone(),
+                                                    family: mono_font_family.clone(),
                                                     ..Default::default()
                                                 },
                                                 color: colors.foreground,
@@ -231,7 +238,7 @@ pub(super) fn render_side_pane(
                                         )
                                         .width;
                                     let line_style = CodeLineStyle {
-                                        font_family: theme.mono_font_family.clone(),
+                                        font_family: mono_font_family.clone(),
                                         font_size,
                                         row_height,
                                         line_number_width,
@@ -243,7 +250,7 @@ pub(super) fn render_side_pane(
                                         pane_origin_x: Rc::clone(&pane_origin_x),
                                         horizontal_scroll: horizontal_for_rows.clone(),
                                         highlighter: highlighter.as_deref(),
-                                        highlight_theme: theme.highlight_theme.as_ref(),
+                                        highlight_theme: highlight_theme.as_ref(),
                                         colors,
                                         caret_state: Rc::clone(&shared_caret_for_rows),
                                         caret_position,
@@ -252,10 +259,10 @@ pub(super) fn render_side_pane(
                                         selection: Rc::clone(&shared_selection_for_rows),
                                         focus_handle: focus_for_rows.as_ref(),
                                         on_redraw: on_redraw_for_rows.as_ref(),
-                                        window,
+                                        render_line_trailing: render_line_trailing.as_ref(),
                                     };
                                     let base_style = CodeLineStyle {
-                                        font_family: theme.mono_font_family.clone(),
+                                        font_family: mono_font_family.clone(),
                                         font_size,
                                         row_height,
                                         line_number_width,
@@ -267,7 +274,7 @@ pub(super) fn render_side_pane(
                                         pane_origin_x: Rc::clone(&pane_origin_x),
                                         horizontal_scroll: horizontal_for_rows.clone(),
                                         highlighter: base_hl.as_deref(),
-                                        highlight_theme: theme.highlight_theme.as_ref(),
+                                        highlight_theme: highlight_theme.as_ref(),
                                         colors,
                                         caret_state: Rc::clone(&shared_caret_for_rows),
                                         caret_position: None,
@@ -276,7 +283,7 @@ pub(super) fn render_side_pane(
                                         selection: Rc::clone(&shared_selection_for_rows),
                                         focus_handle: None,
                                         on_redraw: None,
-                                        window,
+                                        render_line_trailing: None,
                                     };
                                     let active_ref = active_guide_block
                                         .as_ref()
@@ -314,6 +321,8 @@ pub(super) fn render_side_pane(
                                                     Some(&on_select_word),
                                                     on_line_context_menu.as_ref(),
                                                     &line_style,
+                                                    window,
+                                                    cx,
                                                 ),
                                                 SideDisplayRow::HunkHeader {
                                                     hunk_index,
@@ -553,6 +562,8 @@ pub(super) fn render_side_pane(
                                                     None,
                                                     None,
                                                     &base_style,
+                                                    window,
+                                                    cx,
                                                 ),
                                                 SideDisplayRow::HunkEmpty { hunk_index } => {
                                                     let choice = hunk_choices
@@ -634,6 +645,8 @@ pub(super) fn render_side_pane(
                                                         Some(&on_select_word),
                                                         on_line_context_menu.as_ref(),
                                                         &line_style,
+                                                        window,
+                                                        cx,
                                                     )
                                                 }
                                             }

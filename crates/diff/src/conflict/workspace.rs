@@ -29,7 +29,7 @@ pub(super) struct CodeLineStyle<'a> {
     pub(super) selection: Rc<std::cell::RefCell<ConflictSelectionState>>,
     pub(super) focus_handle: Option<&'a gpui_kit::FocusHandle>,
     pub(super) on_redraw: Option<&'a crate::RedrawCallback>,
-    pub(super) window: &'a gpui_kit::Window,
+    pub(super) render_line_trailing: Option<&'a ConflictLineTrailingRenderFn>,
 }
 
 pub fn render_conflict_workspace(
@@ -66,6 +66,7 @@ pub fn render_conflict_workspace(
         props.font_size,
         props.ui_zoom,
         props.labels,
+        props.render_line_trailing.clone(),
         &callbacks,
         colors,
         cx,
@@ -88,6 +89,7 @@ pub fn render_conflict_workspace(
         props.font_size,
         props.ui_zoom,
         props.labels,
+        props.render_line_trailing.clone(),
         &callbacks,
         colors,
         cx,
@@ -221,6 +223,7 @@ pub fn render_conflict_workspace(
                     props.span_highlights,
                     props.font_size,
                     props.labels,
+                    props.render_line_trailing.clone(),
                     &callbacks,
                     colors,
                     cx,

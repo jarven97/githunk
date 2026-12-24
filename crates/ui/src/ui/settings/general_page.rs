@@ -268,6 +268,34 @@ fn build_general_page(
                     "提交链".to_owned(),
                 ])
             })
+            .item({
+                let inline_blame_enabled = props.inline_blame_enabled;
+                let on_set_inline_blame = callbacks.on_set_inline_blame_enabled.clone();
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_set = on_set_inline_blame.clone();
+                    setting_row(
+                        "settings-inline-blame-row",
+                        crate::t!("settings.inline_blame.label").to_string(),
+                        Some(crate::t!("settings.inline_blame.description").to_string()),
+                        Switch::new("settings-inline-blame")
+                            .checked(inline_blame_enabled)
+                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("settings.inline_blame.label").to_string(),
+                    "blame".to_owned(),
+                    "gitlens".to_owned(),
+                    "inline".to_owned(),
+                    "author".to_owned(),
+                    "commit".to_owned(),
+                    "行内".to_owned(),
+                    "作者".to_owned(),
+                    "追溯".to_owned(),
+                ])
+            })
     };
 
     let language_group = {

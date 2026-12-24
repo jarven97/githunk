@@ -45,6 +45,12 @@ pub fn render_review_inline_card(
         render_review_view_popover_body(pos, comments, overlay_ctx, colors, window, cx)
     };
 
+    let body_wrap = if mode == DiffPopoverMode::Compose {
+        div().flex_1().min_w_0().child(body)
+    } else {
+        div().flex_1().min_w_0().p_2p5().child(body)
+    };
+
     div()
         .w_full()
         .my_1()
@@ -56,6 +62,6 @@ pub fn render_review_inline_card(
         .border_1()
         .border_color(colors.border)
         .child(div().w(gpui_kit::px(3.0)).flex_shrink_0().bg(accent))
-        .child(div().flex_1().min_w_0().p_2p5().child(body))
+        .child(body_wrap)
         .into_any_element()
 }

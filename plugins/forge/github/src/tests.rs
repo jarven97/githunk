@@ -536,3 +536,79 @@ fn list_all_commits_returns_unsupported_anonymously_and_paginates_via_graphql_wh
     assert!(requests[1].url.ends_with("/graphql"));
     assert!(requests[1].body.as_deref().unwrap().contains("cur-main-1"));
 }
+
+#[test]
+fn creates_comments_and_lists_mentionable_users() {
+    let comment_json = r#"{
+        "id": 99,
+        "user": { "login": "alice", "name": "Alice" },
+        "body": "LGTM @bob #12",
+        "created_at": "2026-12-25T10:00:00Z"
+    }"#;
+    let users_json = r#"[
+        { "login": "alice", "name": "Alice Wang", "avatar_url": "https://a/1" },
+        { "login": "bob" }
+    ]"#;
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 201,
+            headers: Vec::new(),
+            body: comment_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 201,
+            headers: Vec::new(),
+            body: comment_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: users_json.into(),
+        },
+    ]));
+    let provider =
+        GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
+
+    let pr_comment = futures::executor::block_on(provider.create_pull_request_comment(
+        &repo,
+        42,
+        "LGTM @bob #12",
+    ))
+    .expect("pr comment");
+    assert_eq!(pr_comment.id, "99");
+    assert_eq!(pr_comment.author.login, "alice");
+    assert_eq!(pr_comment.author.display_name.as_deref(), Some("Alice"));
+
+    let issue_comment =
+        futures::executor::block_on(provider.create_issue_comment(&repo, 7, "LGTM @bob #12"))
+            .expect("issue comment");
+    assert_eq!(issue_comment.body, "LGTM @bob #12");
+
+    let users =
+        futures::executor::block_on(provider.list_mentionable_users(&repo)).expect("assignees");
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].login, "alice");
+    assert_eq!(users[0].display_name.as_deref(), Some("Alice Wang"));
+    assert_eq!(users[1].login, "bob");
+
+    let reqs = transport.recorded.read();
+    assert_eq!(reqs.len(), 3);
+    assert!(
+        reqs[0]
+            .url
+            .ends_with("/repos/jarven97/githunk/issues/42/comments")
+    );
+    assert!(
+        reqs[1]
+            .url
+            .ends_with("/repos/jarven97/githunk/issues/7/comments")
+    );
+    assert!(
+        reqs[2]
+            .url
+            .ends_with("/repos/jarven97/githunk/assignees?per_page=100")
+    );
+}

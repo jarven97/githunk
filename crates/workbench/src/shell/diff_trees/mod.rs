@@ -7,6 +7,7 @@ mod code_cursor;
 mod code_search;
 mod conflict_and_preview;
 mod helpers;
+mod inline_blame;
 mod media_input;
 mod multi_file;
 mod repo_ops;
@@ -563,9 +564,14 @@ impl AppShell {
                     return None;
                 };
                 let context = tab.snapshot.as_ref()?.context.clone();
-                let changes = tab.commit_changes(commit_oid, path);
+                let mut changes = tab.commit_changes(commit_oid, path);
                 if changes.is_empty() {
-                    return None;
+                    changes.push(FileChange {
+                        path: path.clone(),
+                        old_path: None,
+                        staged: None,
+                        unstaged: Some(githunk_core::ChangeKind::Modified),
+                    });
                 }
                 let diff_generation = tab.begin_diff_load(target.clone())?;
                 Some((

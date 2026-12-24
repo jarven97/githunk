@@ -75,9 +75,8 @@ pub struct PrReviewWorkspaceView {
     pub(super) _reply_input_obs: HashMap<String, Subscription>,
     pub(super) expanded_resolved_threads: HashSet<String>,
     pub(super) expanded_outdated_hunks: HashSet<String>,
-    pub(super) file_tree_open: bool,
 
-    pub(super) finish_panel_open: bool,
+    pub(super) inspector: super::inspector::PrReviewInspectorState,
     pub(super) decision: ReviewDecision,
     pub(super) summary_input: Entity<TextareaState>,
     pub(super) submitting_review: bool,
@@ -187,6 +186,10 @@ impl PrReviewWorkspaceView {
             });
         let summary_input = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                )
                 .placeholder(t!("forge.pr_review.summary_placeholder").to_string())
                 .soft_wrap(true)
         });
@@ -228,8 +231,7 @@ impl PrReviewWorkspaceView {
             _reply_input_obs: HashMap::new(),
             expanded_resolved_threads: HashSet::new(),
             expanded_outdated_hunks: HashSet::new(),
-            file_tree_open: true,
-            finish_panel_open: false,
+            inspector: super::inspector::PrReviewInspectorState::default(),
             decision: ReviewDecision::Comment,
             summary_input,
             submitting_review: false,
@@ -438,7 +440,7 @@ impl PrReviewWorkspaceView {
     }
 
     pub fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_open = !self.file_tree_open;
+        self.inspector.files_collapsed = !self.inspector.files_collapsed;
         cx.notify();
     }
 
@@ -871,7 +873,10 @@ impl PrReviewWorkspaceView {
     }
 
     pub fn set_finish_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.finish_panel_open = open;
+        self.inspector.finish_tab_active = open;
+        if open {
+            self.inspector.verdict_collapsed = false;
+        }
         cx.notify();
     }
 
@@ -925,7 +930,7 @@ impl PrReviewWorkspaceView {
                     Ok(()) => {
                         let count = view.pending_comments.len();
                         view.pending_comments.clear();
-                        view.finish_panel_open = false;
+                        view.inspector.finish_tab_active = false;
                         view.status =
                             Some(t!("forge.pr_review.submitted_count", count = count).to_string());
                         (view.on_submitted)(number, decision, cx);

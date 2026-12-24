@@ -202,8 +202,8 @@ impl AppShell {
                     .file_tree_diff
                     .active_plugin_center_view
                     .as_ref()
-                    .filter(|(id, _, _)| *id == tab_id)
-                    .map(|(_, _, render)| std::rc::Rc::clone(render));
+                    .filter(|active| active.tab_id == tab_id)
+                    .map(|active| std::rc::Rc::clone(&active.render));
                 match renderer {
                     Some(render) => render(window, cx),
                     None => div().into_any_element(),

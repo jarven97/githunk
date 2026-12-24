@@ -13,8 +13,8 @@ use gpui_kit::{App, Context, Focusable, WeakEntity, Window, rems};
 use super::{
     MultiRepoReviewCandidate, MultiRepoReviewCandidateInput, ReviewBuildRequest, ReviewContext,
     ReviewController, ReviewTabCoverageInput, build_review_record_with_cache,
-    export_markdown_bytes_to_downloads, extract_excerpts_async,
-    finalize_multi_repo_review_candidates, now_ts, open_markdown_preview_dialog,
+    extract_excerpts_async, finalize_multi_repo_review_candidates, now_ts,
+    open_markdown_preview_dialog,
 };
 
 impl ReviewController {
@@ -25,16 +25,21 @@ impl ReviewController {
         is_active_tab: bool,
     ) -> ReviewBuildRequest {
         let reviewer_fallback = rust_i18n::t!("runtime.reviewer_me").into_owned();
-        let editing_id = if is_active_tab && let Some(existing_id) = self.editing_record_id.clone()
-        {
-            let timestamp = now_ts();
-            Some((
-                existing_id,
-                self.editing_record_created_at.unwrap_or(timestamp),
-            ))
-        } else {
-            None
-        };
+        let editing_id = self
+            .saved_record_ids
+            .get(&context.key)
+            .cloned()
+            .or_else(|| {
+                if is_active_tab && let Some(existing_id) = self.editing_record_id.clone() {
+                    let timestamp = now_ts();
+                    Some((
+                        existing_id,
+                        self.editing_record_created_at.unwrap_or(timestamp),
+                    ))
+                } else {
+                    None
+                }
+            });
         let coverage = if let Some(repo_context) = context.diff.repo_context.clone() {
             if let Some(pair) = context.pair {
                 ReviewTabCoverageInput::Pair {
@@ -439,6 +444,7 @@ fn open_multi_repo_export_dialog_window(
             let id_for_copy = dialog_id_for_actions.clone();
             let id_for_export = dialog_id_for_actions.clone();
             let ctrl_for_copy = ctrl_weak.clone();
+            let ctrl_for_export = ctrl_weak.clone();
             let host_for_preview = host.clone();
             let host_for_export = host.clone();
             let copied_toast = copied_toast.clone();
@@ -502,10 +508,16 @@ fn open_multi_repo_export_dialog_window(
                                 } else {
                                     window.close_dialog(cx);
                                 }
-                                export_markdown_bytes_to_downloads(
+                                let preferred_dir = ctrl_for_export
+                                    .upgrade()
+                                    .and_then(|ctrl| ctrl.read(cx).preferred_export_dir());
+                                githunk_plugin_api::export_file_bytes_to_dir_or_prompt(
+                                    "review",
+                                    preferred_dir,
                                     filename,
                                     markdown.into_bytes(),
                                     host_for_export.clone(),
+                                    None,
                                     cx,
                                 );
                             }),

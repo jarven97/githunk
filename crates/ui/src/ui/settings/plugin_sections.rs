@@ -323,7 +323,10 @@ fn build_plugin_group(
         keywords.push(plugin_id.clone());
         keywords.push(key.clone());
 
-        let is_stacked_field = matches!(field.kind, SettingFieldKind::TextArea { .. });
+        let is_stacked_field = matches!(
+            field.kind,
+            SettingFieldKind::TextArea { .. } | SettingFieldKind::Directory { .. }
+        );
 
         group = group.item(
             SettingItem::render(move |_, _, cx| {
@@ -517,6 +520,117 @@ fn build_plugin_group(
                     }
                     SettingFieldKind::Secret { .. } => {
                         Tag::secondary().child("••••••").into_any_element()
+                    }
+                    SettingFieldKind::Directory { default, .. } => {
+                        let current_str = current_val
+                            .as_ref()
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(default.as_str())
+                            .to_owned();
+                        let on_set_browse = on_set.clone();
+                        let pid_browse = plugin_id.clone();
+                        let k_browse = key.clone();
+                        let input_for_browse = text_input.clone();
+                        let on_set_clear = on_set.clone();
+                        let pid_clear = plugin_id.clone();
+                        let k_clear = key.clone();
+                        let input_for_clear = text_input.clone();
+                        let field_control: gpui_kit::AnyElement =
+                            if let Some(input_state) = &text_input {
+                                Input::new(input_state)
+                                    .id(ElementId::Name(
+                                        format!("plugin-setting-dir-{plugin_id}-{key}").into(),
+                                    ))
+                                    .aria_label(label.clone())
+                                    .w_full()
+                                    .into_any_element()
+                            } else {
+                                Tag::secondary()
+                                    .child(if current_str.is_empty() {
+                                        "Default".to_owned()
+                                    } else {
+                                        current_str.clone()
+                                    })
+                                    .into_any_element()
+                            };
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(field_control))
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("plugin-setting-dir-browse-{plugin_id}-{key}").into(),
+                                ))
+                                .secondary()
+                                .label(crate::t!("repo_dialog.browse").to_string())
+                                .on_click(move |_, window, cx| {
+                                    let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                                        files: false,
+                                        directories: true,
+                                        multiple: false,
+                                        prompt: None,
+                                    });
+                                    let on_set_cb = on_set_browse.clone();
+                                    let pid = pid_browse.clone();
+                                    let key = k_browse.clone();
+                                    let input = input_for_browse.clone();
+                                    let window_handle = window.window_handle();
+                                    cx.spawn(async move |cx| {
+                                        let Ok(Ok(Some(selected))) = paths.await else {
+                                            return;
+                                        };
+                                        let Some(path) = selected.into_iter().next() else {
+                                            return;
+                                        };
+                                        let path_str = path.to_string_lossy().to_string();
+                                        let _ = window_handle.update(cx, |_, window, cx| {
+                                            if let Some(input) = input.as_ref() {
+                                                input.update(cx, |state, cx| {
+                                                    state.set_value(path_str.clone(), window, cx);
+                                                });
+                                            }
+                                            if let Some(cb) = &on_set_cb {
+                                                cb(
+                                                    pid.clone(),
+                                                    key.clone(),
+                                                    serde_json::Value::String(path_str.clone()),
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            )
+                            .when(!current_str.is_empty(), |row| {
+                                row.child(
+                                    Button::new(ElementId::Name(
+                                        format!("plugin-setting-dir-clear-{plugin_id}-{key}")
+                                            .into(),
+                                    ))
+                                    .ghost()
+                                    .icon(Icon::new(AssetIconName::Close))
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            if let Some(input) = input_for_clear.as_ref() {
+                                                input.update(cx, |state, cx| {
+                                                    state.set_value("", window, cx);
+                                                });
+                                            }
+                                            if let Some(cb) = &on_set_clear {
+                                                cb(
+                                                    pid_clear.clone(),
+                                                    k_clear.clone(),
+                                                    serde_json::Value::String(String::new()),
+                                                    cx,
+                                                );
+                                            }
+                                        },
+                                    ),
+                                )
+                            })
+                            .into_any_element()
                     }
                 };
 

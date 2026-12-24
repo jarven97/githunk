@@ -271,6 +271,21 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let _diff_host_lease = self.lease_diff_host(cx);
+        if let Some(tab) = self.active_tab()
+            && tab.read(cx).center_view() == CenterView::PluginView
+        {
+            let tab_id = tab.read(cx).id;
+            if let Some(render_inspector) = self
+                .file_tree_diff
+                .active_plugin_center_view
+                .as_ref()
+                .filter(|active| active.tab_id == tab_id)
+                .and_then(|active| active.inspector.as_ref())
+                .cloned()
+            {
+                return render_inspector(window, cx);
+            }
+        }
         let active_diff = self
             .active_tab()
             .and_then(|tab| tab.read(cx).active_diff_target());

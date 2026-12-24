@@ -438,3 +438,99 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
         });
     });
 }
+
+#[gpui_kit::test]
+fn pr_review_inspector_renders_files_switches_tabs_and_filters_comments(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(Mutex::new(RecordedCalls::default()));
+    let provider: Rc<dyn ForgeProvider> = Rc::new(MockPrReviewProvider {
+        calls: Arc::clone(&calls),
+    });
+    let repo = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: "github.com".into(),
+        namespace: "acme".into(),
+        name: "app".into(),
+    };
+    let pr = PullRequestSummary {
+        number: 42,
+        title: "Inspector integration".into(),
+        state: ForgeItemState::Open,
+        author: ForgeUser {
+            login: "alice".into(),
+            display_name: None,
+            avatar_url: None,
+        },
+        source_branch: "feat/inspector".into(),
+        target_branch: "main".into(),
+        is_draft: false,
+        url: "https://github.com/acme/app/pull/42".into(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        comments_count: 1,
+        ci_state: CiState::Success,
+        labels: Vec::new(),
+    };
+    let ws_slot = Rc::new(std::cell::RefCell::new(
+        None::<gpui_kit::Entity<PrReviewWorkspaceView>>,
+    ));
+    let ws_ref = Rc::clone(&ws_slot);
+    let (_root, cx) = cx.add_window_view(|window, cx| {
+        let ws = cx.new(|cx| {
+            PrReviewWorkspaceView::new(
+                provider,
+                repo,
+                pr,
+                Some("deadbeef".into()),
+                None,
+                true,
+                Rc::new(|_, _| {}),
+                Rc::new(|_, _, _| {}),
+                None,
+                window,
+                cx,
+            )
+        });
+        *ws_ref.borrow_mut() = Some(ws.clone());
+        let inspector = cx.new(|cx| PrReviewInspectorView::new(ws, cx));
+        gpui_kit::component::Root::new(inspector, window, cx)
+    });
+    let cx: &mut gpui_kit::VisualTestContext = cx;
+    let ws = ws_slot.borrow().clone().expect("workspace");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("pr-review-inspector").is_some());
+    assert!(
+        cx.debug_bounds("pr-review-inspector-files-header")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("pr-review-verdict-header").is_some());
+
+    // Switch to Finish tab, verify composer renders, then submit review from Inspector state.
+    cx.update(|window, cx| {
+        ws.update(cx, |v, cx| {
+            v.set_inspector_comment_filter(PrCommentFilter::Pending, cx);
+            v.focus_finish_tab(cx);
+            assert!(v.inspector.finish_tab_active);
+            assert!(!v.inspector.verdict_collapsed);
+            v.set_decision(ReviewDecision::Approve, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("pr-review-summary-input").is_some());
+
+    cx.update(|_, cx| {
+        ws.update(cx, |v, cx| {
+            v.submit_batch_review(cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!ws.read_with(cx, |v, _| v.inspector.finish_tab_active));
+    assert_eq!(calls.lock().expect("lock").submitted.len(), 1);
+    assert_eq!(
+        calls.lock().expect("lock").submitted[0].decision,
+        ReviewDecision::Approve
+    );
+}

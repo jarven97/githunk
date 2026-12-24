@@ -594,11 +594,6 @@ pub fn render_idea_blame_view(
                             let row_height = font_size * 1.6;
                             let line_number_width =
                                 githunk_diff::line_number_column_width(line_count, font_size);
-                            let active_line_bg = theme
-                                .highlight_theme
-                                .style
-                                .editor_active_line
-                                .unwrap_or_else(|| colors.muted.opacity(0.45));
                             let date_width = font_size * 6.4;
                             range
                                 .map(|ix| {
@@ -637,9 +632,7 @@ pub fn render_idea_blame_view(
                                             0.25 + 0.65 * row.recency
                                         })
                                     };
-                                    let code_bg = if is_cursor {
-                                        active_line_bg
-                                    } else if is_selected {
+                                    let code_bg = if is_selected {
                                         colors.primary.opacity(0.14)
                                     } else if same_commit {
                                         colors.primary.opacity(0.08)
@@ -648,6 +641,7 @@ pub fn render_idea_blame_view(
                                     } else {
                                         colors.background
                                     };
+                                    let cursor_border_color = colors.foreground.opacity(0.11);
                                     let pos = DiffLinePosition::new(
                                         path_str.clone(),
                                         DiffSide::Modified,
@@ -696,11 +690,22 @@ pub fn render_idea_blame_view(
 
                                     div()
                                         .id(("idea-blame-row", ix))
+                                        .relative()
                                         .h(row_height)
                                         .w_full()
                                         .flex()
                                         .items_center()
                                         .bg(code_bg)
+                                        .when(is_cursor, |d| {
+                                            d.child(
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .border_t_1()
+                                                    .border_b_1()
+                                                    .border_color(cursor_border_color),
+                                            )
+                                        })
                                         .font_family(font_family.clone())
                                         .text_size(font_size)
                                         .line_height(row_height)

@@ -42,10 +42,13 @@ pub use diff_search::{
 };
 pub use diff_viewer::{
     BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
-    DiffOverlayLayer, DiffViewerProps, FileHistoryViewLayer, clear_blame_render_cache,
-    clear_diff_viewer_caches, render_diff,
+    DiffOverlayLayer, DiffViewerProps, FileHistoryViewLayer, InlineBlameCallbacks, InlineBlameData,
+    InlineBlameDetail, clear_blame_render_cache, clear_diff_viewer_caches,
+    extract_mini_diff_snippet, render_diff, render_inline_blame_trailing,
 };
-pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
+pub use file_preview::{
+    FilePreviewCallbacks, FilePreviewLineTrailingRenderFn, FilePreviewProps, render_file_preview,
+};
 pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeProps, FileTreeView,
     RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,

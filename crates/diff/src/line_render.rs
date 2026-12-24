@@ -14,7 +14,7 @@ pub use super::row_chrome::{
     LineClickCallback, LineHoverCallback, SplitRatioChangeCallback, TextHoverCallback,
 };
 use super::row_chrome::{
-    line_bg_and_sign, line_decoration_bg, line_guides, render_floating_gutter_overlay,
+    line_bg_and_sign, line_decoration_bg, line_guides, render_annotation_gutter_cell,
     render_gutter_controls, word_highlight_bg,
 };
 
@@ -72,12 +72,7 @@ pub(crate) fn render_unified_line(
     let (guides, tab_size) = line_guides(ctx, file_ix, primary_side, primary_line);
 
     let gutter_controls = render_gutter_controls(&pos, ctx, window, cx);
-    let extra_lanes_w: Pixels = ctx
-        .gutter_lanes
-        .iter()
-        .fold(px(0.0), |acc, lane| acc + lane.width);
-    let float_x = extra_lanes_w + ctx.unified_line_num_w * 2.0 - px(2.0);
-    let floating_gutter = render_floating_gutter_overlay(&pos, float_x, ctx, cx);
+    let annotation_gutter = render_annotation_gutter_cell(&pos, ctx, cx);
     let is_line_selected =
         matches!(ctx.selection.as_ref(), Some(DiffSelection::Lines(r)) if r.contains(&pos));
     let state_hover = ctx.state.clone();
@@ -88,9 +83,7 @@ pub(crate) fn render_unified_line(
     let state_ln_down = ctx.state.clone();
     let pos_ln_down = pos.clone();
     let is_cursor = ctx.cursor.as_ref() == Some(&pos);
-    let active_bg = ctx
-        .active_line_bg
-        .unwrap_or_else(|| ctx.colors.muted.opacity(0.45));
+    let cursor_border_color = ctx.colors.foreground.opacity(0.11);
     let line_num_color = if is_line_selected {
         ctx.colors.primary
     } else if is_cursor || has_sel {
@@ -122,11 +115,15 @@ pub(crate) fn render_unified_line(
                     .bg(ctx.colors.primary.opacity(0.14)),
             )
         })
-        .when(!is_line_selected && is_cursor && bg.is_none(), |d| {
-            d.bg(active_bg)
-        })
-        .when(!is_line_selected && is_cursor && bg.is_some(), |d| {
-            d.child(div().absolute().inset_0().bg(active_bg.opacity(0.45)))
+        .when(!is_line_selected && is_cursor, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(cursor_border_color),
+            )
         })
         .on_hover(move |hovered, window, cx| {
             if *hovered {
@@ -157,6 +154,7 @@ pub(crate) fn render_unified_line(
             }
         })
         .child(gutter_controls)
+        .children(annotation_gutter)
         .child(
             div()
                 .id(("line", seq_ix))
@@ -215,12 +213,13 @@ pub(crate) fn render_unified_line(
             pos,
             ctx.horizontal_scroll_x,
             has_sel,
+            is_cursor,
             guides,
             tab_size,
             ctx,
             window,
+            cx,
         ))
-        .children(floating_gutter)
         .into_any_element()
 }
 
@@ -315,12 +314,7 @@ fn render_split_cell(
     let (guides, tab_size) = line_guides(ctx, file_ix, side, cell.line_no);
 
     let gutter_controls = render_gutter_controls(&pos, ctx, window, cx);
-    let extra_lanes_w: Pixels = ctx
-        .gutter_lanes
-        .iter()
-        .fold(px(0.0), |acc, lane| acc + lane.width);
-    let float_x = extra_lanes_w + ctx.line_num_w - px(2.0);
-    let floating_gutter = render_floating_gutter_overlay(&pos, float_x, ctx, cx);
+    let annotation_gutter = render_annotation_gutter_cell(&pos, ctx, cx);
     let is_line_selected =
         matches!(ctx.selection.as_ref(), Some(DiffSelection::Lines(r)) if r.contains(&pos));
     let state_hover = ctx.state.clone();
@@ -331,9 +325,7 @@ fn render_split_cell(
     let state_ln_down = ctx.state.clone();
     let pos_ln_down = pos.clone();
     let is_cursor = ctx.cursor.as_ref() == Some(&pos);
-    let active_bg = ctx
-        .active_line_bg
-        .unwrap_or_else(|| ctx.colors.muted.opacity(0.45));
+    let cursor_border_color = ctx.colors.foreground.opacity(0.11);
     let line_num_color = if is_line_selected {
         ctx.colors.primary
     } else if is_cursor || has_sel {
@@ -367,11 +359,15 @@ fn render_split_cell(
                     .bg(ctx.colors.primary.opacity(0.14)),
             )
         })
-        .when(!is_line_selected && is_cursor && bg.is_none(), |d| {
-            d.bg(active_bg)
-        })
-        .when(!is_line_selected && is_cursor && bg.is_some(), |d| {
-            d.child(div().absolute().inset_0().bg(active_bg.opacity(0.45)))
+        .when(!is_line_selected && is_cursor, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(cursor_border_color),
+            )
         })
         .on_hover(move |hovered, window, cx| {
             if *hovered {
@@ -402,6 +398,7 @@ fn render_split_cell(
             }
         })
         .child(gutter_controls)
+        .children(annotation_gutter)
         .child(
             div()
                 .id(line_id)
@@ -444,11 +441,12 @@ fn render_split_cell(
             pos,
             scroll_x,
             has_sel,
+            is_cursor,
             guides,
             tab_size,
             ctx,
             window,
+            cx,
         ))
-        .children(floating_gutter)
         .into_any_element()
 }

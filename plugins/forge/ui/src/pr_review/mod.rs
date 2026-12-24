@@ -11,6 +11,7 @@ use githunk_plugin_forge_api::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Window};
 
+mod inspector;
 mod search;
 mod state;
 mod thread_card;
@@ -19,6 +20,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use inspector::{PrCommentFilter, PrReviewInspectorState, PrReviewInspectorView};
 pub use state::{OnClosePrReviewFn, OnOpenAuthFn, OnPrReviewSubmittedFn, PrReviewWorkspaceView};
 
 /// Locally staged inline comment waiting to be submitted in a single batch review.
@@ -158,7 +160,7 @@ fn empty_notice_file(file: &PrChangedFile, status: DiffFileStatus) -> DiffDocume
 }
 
 /// Opens the multi-file GitHub/GitLab PR Review workspace directly inside the
-/// active repository's center pane (no modal dialog).
+/// active repository's center pane alongside its companion right-side Inspector.
 #[allow(clippy::too_many_arguments)]
 pub fn open_pr_review_workspace(
     provider: Rc<dyn ForgeProvider>,
@@ -171,6 +173,7 @@ pub fn open_pr_review_workspace(
     on_submitted: OnPrReviewSubmittedFn,
     navigator: Option<Rc<dyn ShellNavigator>>,
     diff_host: Option<Rc<dyn WorkbenchDiffHost>>,
+    initial_finish_tab: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -197,12 +200,19 @@ pub fn open_pr_review_workspace(
             cx,
         );
         ws.diff_host = diff_host;
+        if initial_finish_tab {
+            ws.focus_finish_tab(cx);
+        }
         ws
     });
+    let inspector_view = cx.new(|cx| PrReviewInspectorView::new(workspace.clone(), cx));
     if let Some(nav) = navigator {
-        nav.open_center_view(
+        nav.open_center_view_with_inspector(
             view_id,
             Rc::new(move |_, _| workspace.clone().into_any_element()),
+            Some(Rc::new(move |_, _| {
+                inspector_view.clone().into_any_element()
+            })),
             cx,
         );
     }

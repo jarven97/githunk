@@ -30,6 +30,7 @@ pub(super) fn render_inline_pane(
     span_highlights: &[DiffSpanHighlight],
     font_size: Pixels,
     labels: &ConflictEditorLabels,
+    render_line_trailing: Option<ConflictLineTrailingRenderFn>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
     _cx: &App,
@@ -187,8 +188,14 @@ pub(super) fn render_inline_pane(
                                 let st = shared_caret_for_rows.borrow();
                                 (st.position(), focused && st.visible())
                             };
-                            let theme = cx.theme();
-                            let colors = theme.colors;
+                            let (colors, mono_font_family, highlight_theme) = {
+                                let theme = cx.theme();
+                                (
+                                    theme.colors,
+                                    theme.mono_font_family.clone(),
+                                    theme.highlight_theme.clone(),
+                                )
+                            };
                             let scroll_x = (-horizontal_for_rows.offset().x).max(px(0.0));
                             let space_width = window
                                 .text_system()
@@ -198,7 +205,7 @@ pub(super) fn render_inline_pane(
                                     &[gpui_kit::TextRun {
                                         len: 1,
                                         font: gpui_kit::Font {
-                                            family: theme.mono_font_family.clone(),
+                                            family: mono_font_family.clone(),
                                             ..Default::default()
                                         },
                                         color: colors.foreground,
@@ -210,7 +217,7 @@ pub(super) fn render_inline_pane(
                                 )
                                 .width;
                             let current_style = CodeLineStyle {
-                                font_family: theme.mono_font_family.clone(),
+                                font_family: mono_font_family.clone(),
                                 font_size,
                                 row_height,
                                 line_number_width,
@@ -222,7 +229,7 @@ pub(super) fn render_inline_pane(
                                 pane_origin_x: Rc::clone(&pane_origin_x),
                                 horizontal_scroll: horizontal_for_rows.clone(),
                                 highlighter: current_hl.as_deref(),
-                                highlight_theme: theme.highlight_theme.as_ref(),
+                                highlight_theme: highlight_theme.as_ref(),
                                 colors,
                                 caret_state: Rc::clone(&shared_caret_for_rows),
                                 caret_position,
@@ -231,10 +238,10 @@ pub(super) fn render_inline_pane(
                                 selection: Rc::clone(&shared_selection_for_rows),
                                 focus_handle: focus_for_rows.as_ref(),
                                 on_redraw: on_redraw_for_rows.as_ref(),
-                                window,
+                                render_line_trailing: render_line_trailing.as_ref(),
                             };
                             let incoming_style = CodeLineStyle {
-                                font_family: theme.mono_font_family.clone(),
+                                font_family: mono_font_family.clone(),
                                 font_size,
                                 row_height,
                                 line_number_width,
@@ -246,7 +253,7 @@ pub(super) fn render_inline_pane(
                                 pane_origin_x: Rc::clone(&pane_origin_x),
                                 horizontal_scroll: horizontal_for_rows.clone(),
                                 highlighter: incoming_hl.as_deref(),
-                                highlight_theme: theme.highlight_theme.as_ref(),
+                                highlight_theme: highlight_theme.as_ref(),
                                 colors,
                                 caret_state: Rc::clone(&shared_caret_for_rows),
                                 caret_position,
@@ -255,10 +262,10 @@ pub(super) fn render_inline_pane(
                                 selection: Rc::clone(&shared_selection_for_rows),
                                 focus_handle: focus_for_rows.as_ref(),
                                 on_redraw: on_redraw_for_rows.as_ref(),
-                                window,
+                                render_line_trailing: render_line_trailing.as_ref(),
                             };
                             let base_style = CodeLineStyle {
-                                font_family: theme.mono_font_family.clone(),
+                                font_family: mono_font_family.clone(),
                                 font_size,
                                 row_height,
                                 line_number_width,
@@ -270,7 +277,7 @@ pub(super) fn render_inline_pane(
                                 pane_origin_x: Rc::clone(&pane_origin_x),
                                 horizontal_scroll: horizontal_for_rows.clone(),
                                 highlighter: base_hl.as_deref(),
-                                highlight_theme: theme.highlight_theme.as_ref(),
+                                highlight_theme: highlight_theme.as_ref(),
                                 colors,
                                 caret_state: Rc::clone(&shared_caret_for_rows),
                                 caret_position: None,
@@ -279,7 +286,7 @@ pub(super) fn render_inline_pane(
                                 selection: Rc::clone(&shared_selection_for_rows),
                                 focus_handle: None,
                                 on_redraw: None,
-                                window,
+                                render_line_trailing: None,
                             };
                             let active_curr_ref =
                                 active_current_block.as_ref().map(|(lvl, rng)| (*lvl, rng));
@@ -309,6 +316,8 @@ pub(super) fn render_inline_pane(
                                             Some(&on_select_word),
                                             on_line_context_menu.as_ref(),
                                             &current_style,
+                                            window,
+                                            cx,
                                         ),
                                         InlineDisplayRow::HunkHeader {
                                             hunk_index,
@@ -504,6 +513,8 @@ pub(super) fn render_inline_pane(
                                             Some(&on_select_word),
                                             on_line_context_menu.as_ref(),
                                             &current_style,
+                                            window,
+                                            cx,
                                         ),
                                         InlineDisplayRow::BaseLine {
                                             line_no,
@@ -525,6 +536,8 @@ pub(super) fn render_inline_pane(
                                             None,
                                             None,
                                             &base_style,
+                                            window,
+                                            cx,
                                         ),
                                         InlineDisplayRow::IncomingLine {
                                             hunk_index,
@@ -548,6 +561,8 @@ pub(super) fn render_inline_pane(
                                             Some(&on_select_word),
                                             on_line_context_menu.as_ref(),
                                             &incoming_style,
+                                            window,
+                                            cx,
                                         ),
                                         InlineDisplayRow::ResolvedLine {
                                             hunk_index,
@@ -586,6 +601,8 @@ pub(super) fn render_inline_pane(
                                                 Some(&on_select_word),
                                                 on_line_context_menu.as_ref(),
                                                 style,
+                                                window,
+                                                cx,
                                             )
                                         }
                                         InlineDisplayRow::EmptyNote { is_base } => div()

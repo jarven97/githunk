@@ -84,12 +84,12 @@ impl ForgeItemsListDelegate {
         }
     }
 
-    fn open_entry(&self, number: u64, is_pr: bool, cx: &mut App) {
+    fn open_entry(&self, number: u64, is_pr: bool, window: &mut Window, cx: &mut App) {
         let _ = self.sidebar.update(cx, |view, cx| {
             if is_pr {
-                view.open_pr_detail(number, cx);
+                view.open_pr_detail(number, window, cx);
             } else {
-                view.open_issue_detail(number, cx);
+                view.open_issue_detail(number, window, cx);
             }
         });
     }
@@ -247,12 +247,12 @@ impl ListDelegate for ForgeItemsListDelegate {
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background.opacity(0.4))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             let _ = sidebar_for_click.update(cx, |view, cx| {
                                 if is_pr {
-                                    view.open_pr_detail(number, cx);
+                                    view.open_pr_detail(number, window, cx);
                                 } else {
-                                    view.open_issue_detail(number, cx);
+                                    view.open_issue_detail(number, window, cx);
                                 }
                             });
                         })
@@ -331,7 +331,7 @@ impl ListDelegate for ForgeItemsListDelegate {
     fn confirm(
         &mut self,
         _secondary: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) {
         let Some(ix) = self.selected_index else {
@@ -341,7 +341,7 @@ impl ListDelegate for ForgeItemsListDelegate {
             return;
         };
         let is_pr = matches!(entry, ForgeListEntry::Pr(_));
-        self.open_entry(entry.number(), is_pr, cx);
+        self.open_entry(entry.number(), is_pr, window, cx);
     }
 
     fn has_more(&self, _cx: &App) -> bool {

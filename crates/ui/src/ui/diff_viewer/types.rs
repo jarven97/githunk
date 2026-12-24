@@ -82,6 +82,7 @@ pub struct ConflictViewLayer {
     pub on_click_line: crate::ui::ConflictLineClickCallback,
     pub on_select_word: crate::ui::ConflictWordSelectCallback,
     pub on_line_context_menu: Option<crate::ui::ConflictLineContextMenuCallback>,
+    pub render_line_trailing: Option<githunk_diff::ConflictLineTrailingRenderFn>,
 }
 
 pub type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;

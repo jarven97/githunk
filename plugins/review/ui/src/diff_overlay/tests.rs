@@ -49,77 +49,120 @@ fn gutter_markers_cover_every_line_and_aggregate_overlaps() {
 }
 
 #[test]
-fn gutter_marker_classification_anchors_bottom_lines_and_connects_continuations() {
+fn gutter_marker_classification_centers_bubble_with_brackets() {
     let pos = |line: usize| DiffLinePosition::new("src/app.rs", DiffSide::Modified, line);
 
-    // 1. Single-line annotation renders a standalone bottom-line anchor.
+    // 1. Single-line annotation renders a standalone anchor.
     let single = vec![make_item("s", 5, 5, false)];
     let (_, single_groups) = build_diff_gutter_markers(&single, true, None);
     assert_eq!(
         classify_diff_gutter_marker(&pos(5), &single_groups[&pos(5)], None),
-        DiffGutterMarkerKind::Anchor {
+        DiffGutterMarkerKind::SingleAnchor { count: 1 }
+    );
+
+    // 2. Two-line annotation (L10..=L11): bubble centered on L10 with top cap, L11 closes bracket.
+    let two = vec![make_item("t", 10, 11, false)];
+    let (_, two_groups) = build_diff_gutter_markers(&two, true, None);
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(10), &two_groups[&pos(10)], None),
+        DiffGutterMarkerKind::BracketAnchor {
             count: 1,
             continues_above: false,
+            continues_below: true,
+            cap_top: true,
+            cap_bottom: false,
         }
     );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(11), &two_groups[&pos(11)], None),
+        DiffGutterMarkerKind::BracketBottom
+    );
 
-    // 2. Multi-line annotation (L10..=L13): RangeStart on L10, RangeMiddle on L11-L12, Anchor on L13.
-    let multi = vec![make_item("m", 10, 13, false)];
-    let (_, multi_groups) = build_diff_gutter_markers(&multi, true, None);
+    // 3. Three-line annotation (L10..=L12): top on L10, bubble centered on L11, bottom on L12.
+    let three = vec![make_item("m3", 10, 12, false)];
+    let (_, three_groups) = build_diff_gutter_markers(&three, true, None);
     assert_eq!(
-        classify_diff_gutter_marker(&pos(10), &multi_groups[&pos(10)], None),
-        DiffGutterMarkerKind::RangeStart
+        classify_diff_gutter_marker(&pos(10), &three_groups[&pos(10)], None),
+        DiffGutterMarkerKind::BracketTop
     );
     assert_eq!(
-        classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], None),
-        DiffGutterMarkerKind::RangeMiddle
-    );
-    assert_eq!(
-        classify_diff_gutter_marker(&pos(12), &multi_groups[&pos(12)], None),
-        DiffGutterMarkerKind::RangeMiddle
-    );
-    assert_eq!(
-        classify_diff_gutter_marker(&pos(13), &multi_groups[&pos(13)], None),
-        DiffGutterMarkerKind::Anchor {
+        classify_diff_gutter_marker(&pos(11), &three_groups[&pos(11)], None),
+        DiffGutterMarkerKind::BracketAnchor {
             count: 1,
             continues_above: true,
+            continues_below: true,
+            cap_top: false,
+            cap_bottom: false,
         }
     );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(12), &three_groups[&pos(12)], None),
+        DiffGutterMarkerKind::BracketBottom
+    );
 
-    // 3. Overlapping multi-line annotations (L10..=L15 and L12..=L14).
+    // 4. Five-line annotation (L10..=L14): top, middle, centered anchor on L12, middle, bottom.
+    let five = vec![make_item("m5", 10, 14, false)];
+    let (_, five_groups) = build_diff_gutter_markers(&five, true, None);
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(10), &five_groups[&pos(10)], None),
+        DiffGutterMarkerKind::BracketTop
+    );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(11), &five_groups[&pos(11)], None),
+        DiffGutterMarkerKind::BracketMiddle
+    );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(12), &five_groups[&pos(12)], None),
+        DiffGutterMarkerKind::BracketAnchor {
+            count: 1,
+            continues_above: true,
+            continues_below: true,
+            cap_top: false,
+            cap_bottom: false,
+        }
+    );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(13), &five_groups[&pos(13)], None),
+        DiffGutterMarkerKind::BracketMiddle
+    );
+    assert_eq!(
+        classify_diff_gutter_marker(&pos(14), &five_groups[&pos(14)], None),
+        DiffGutterMarkerKind::BracketBottom
+    );
+
+    // 5. Overlapping multi-line annotations (L10..=L15 and L12..=L14): midpoints L12 & L13.
+    //    L12 also starts annotation `b`, so `cap_top` is true.
     let overlap = vec![make_item("a", 10, 15, false), make_item("b", 12, 14, false)];
     let (_, overlap_groups) = build_diff_gutter_markers(&overlap, true, None);
     assert_eq!(
-        classify_diff_gutter_marker(&pos(10), &overlap_groups[&pos(10)], None),
-        DiffGutterMarkerKind::RangeStart
-    );
-    assert_eq!(
-        classify_diff_gutter_marker(&pos(11), &overlap_groups[&pos(11)], None),
-        DiffGutterMarkerKind::RangeMiddle
-    );
-    assert_eq!(
-        classify_diff_gutter_marker(&pos(14), &overlap_groups[&pos(14)], None),
-        DiffGutterMarkerKind::Anchor {
+        classify_diff_gutter_marker(&pos(12), &overlap_groups[&pos(12)], None),
+        DiffGutterMarkerKind::BracketAnchor {
             count: 1,
             continues_above: true,
+            continues_below: true,
+            cap_top: true,
+            cap_bottom: false,
         }
     );
     assert_eq!(
-        classify_diff_gutter_marker(&pos(15), &overlap_groups[&pos(15)], None),
-        DiffGutterMarkerKind::Anchor {
+        classify_diff_gutter_marker(&pos(13), &overlap_groups[&pos(13)], None),
+        DiffGutterMarkerKind::BracketAnchor {
             count: 1,
             continues_above: true,
+            continues_below: true,
+            cap_top: false,
+            cap_bottom: false,
         }
     );
 
-    // 4. View popover keeps continuation as RangeMiddle; Compose promotes it to Anchor.
+    // 6. View popover keeps middle line as BracketMiddle; Compose promotes it to BracketAnchor.
     let view_on_l11 = ActiveDiffPopover {
         anchor: pos(11),
         mode: DiffPopoverMode::View,
     };
     assert_eq!(
-        classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], Some(&view_on_l11)),
-        DiffGutterMarkerKind::RangeMiddle
+        classify_diff_gutter_marker(&pos(11), &five_groups[&pos(11)], Some(&view_on_l11)),
+        DiffGutterMarkerKind::BracketMiddle
     );
 
     let compose_on_l11 = ActiveDiffPopover {
@@ -127,10 +170,13 @@ fn gutter_marker_classification_anchors_bottom_lines_and_connects_continuations(
         mode: DiffPopoverMode::Compose,
     };
     assert_eq!(
-        classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], Some(&compose_on_l11)),
-        DiffGutterMarkerKind::Anchor {
+        classify_diff_gutter_marker(&pos(11), &five_groups[&pos(11)], Some(&compose_on_l11)),
+        DiffGutterMarkerKind::BracketAnchor {
             count: 1,
             continues_above: true,
+            continues_below: true,
+            cap_top: false,
+            cap_bottom: false,
         }
     );
 
@@ -140,10 +186,7 @@ fn gutter_marker_classification_anchors_bottom_lines_and_connects_continuations(
     };
     assert_eq!(
         classify_diff_gutter_marker(&pos(20), &[], Some(&compose_on_empty)),
-        DiffGutterMarkerKind::Anchor {
-            count: 0,
-            continues_above: false,
-        }
+        DiffGutterMarkerKind::SingleAnchor { count: 0 }
     );
 }
 

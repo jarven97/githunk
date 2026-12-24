@@ -309,6 +309,19 @@ pub trait ShellNavigator {
     /// Mounts a plugin-contributed view directly into the active repository's center pane.
     fn open_center_view(&self, _view_id: String, _render: CenterViewRenderFn, _cx: &mut App) {}
 
+    /// Mounts a plugin-contributed view into the active repository's center pane
+    /// alongside an optional companion right-side Inspector view.
+    fn open_center_view_with_inspector(
+        &self,
+        view_id: String,
+        render: CenterViewRenderFn,
+        inspector: Option<CenterViewRenderFn>,
+        cx: &mut App,
+    ) {
+        let _ = inspector;
+        self.open_center_view(view_id, render, cx);
+    }
+
     /// Closes the active plugin center view (when `view_id` is `None` or matches the active id).
     fn close_center_view(&self, _view_id: Option<&str>, _cx: &mut App) {}
 }

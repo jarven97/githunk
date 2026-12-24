@@ -83,6 +83,7 @@ pub(super) fn render_diff_content(
                 font_size: crate::app::current_code_diff_font_size(cx),
                 ui_zoom: crate::app::current_ui_zoom(cx),
                 labels: &labels,
+                render_line_trailing: layer.render_line_trailing.clone(),
             },
             githunk_diff::ConflictWorkspaceCallbacks {
                 on_toggle_side: layer.on_toggle_side.clone(),

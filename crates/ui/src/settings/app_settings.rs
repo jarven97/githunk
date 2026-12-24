@@ -238,6 +238,8 @@ pub struct AppSettings {
     pub commit_graph_hidden_columns: Vec<crate::CommitGraphColumn>,
     #[serde(default)]
     pub highlight_commit_chain: bool,
+    #[serde(default = "default_true")]
+    pub inline_blame_enabled: bool,
     #[serde(default)]
     pub launch_at_login: bool,
     #[serde(default)]
@@ -274,6 +276,10 @@ pub struct AppSettings {
     pub disabled_plugins: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -313,6 +319,8 @@ pub(super) struct AppSettingsWire {
     commit_graph_hidden_columns: Vec<String>,
     #[serde(default)]
     highlight_commit_chain: bool,
+    #[serde(default = "default_true")]
+    inline_blame_enabled: bool,
     #[serde(default)]
     launch_at_login: bool,
     #[serde(default)]
@@ -387,6 +395,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             commit_graph_column_order: sanitize_column_order(wire.commit_graph_column_order),
             commit_graph_hidden_columns: sanitize_hidden_columns(wire.commit_graph_hidden_columns),
             highlight_commit_chain: wire.highlight_commit_chain,
+            inline_blame_enabled: wire.inline_blame_enabled,
             launch_at_login: wire.launch_at_login,
             silent_start: wire.silent_start,
             global_hotkey: wire
@@ -438,6 +447,7 @@ impl Default for AppSettings {
             commit_graph_column_order: None,
             commit_graph_hidden_columns: Vec::new(),
             highlight_commit_chain: false,
+            inline_blame_enabled: true,
             launch_at_login: false,
             silent_start: false,
             global_hotkey: None,

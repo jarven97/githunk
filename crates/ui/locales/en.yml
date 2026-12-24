@@ -70,6 +70,8 @@ settings.code_diff_font_size.description: Used in diff, blame, and file preview 
 settings.code_diff_font_size.reset: Reset
 settings.highlight_commit_chain.label: Highlight related commits
 settings.highlight_commit_chain.description: Dim unrelated commits and graph lines on selection
+settings.inline_blame.label: Inline current line blame
+settings.inline_blame.description: Show author, time, and commit summary at the end of the active line with hover details
 settings.language: Language
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
@@ -1058,3 +1060,13 @@ command_palette.action.standalone_side_right: "Layout: Standalone Tab Bar on Rig
 command_palette.action.tab_bar_embedded: "Layout: Vertical Tab Bar (Embedded)"
 command_palette.action.swap_sidebars: "Layout: Swap Left & Right Sidebars"
 command_palette.action.toggle_nav_sidebar_hover_open: "Layout: Toggle Hover to Open Popover Sidebar"
+inline_blame.uncommitted: Uncommitted changes
+inline_blame.you: You
+inline_blame.open_commit: Open commit
+inline_blame.copy_sha: Copy commit SHA
+inline_blame.open_file_history: Open file history
+inline_blame.compare_previous: Compare with previous commit
+inline_blame.copy_diff: Copy diff
+inline_blame.changes_between: "Changes %{from} ↔ %{to}"
+inline_blame.loading_details: Loading commit details…
+inline_blame.copied: Copied

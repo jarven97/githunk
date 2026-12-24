@@ -57,6 +57,8 @@ pub(crate) struct GhOrg {
 pub(crate) struct GhUser {
     pub(crate) login: String,
     #[serde(default)]
+    pub(crate) name: Option<String>,
+    #[serde(default)]
     pub(crate) avatar_url: Option<String>,
 }
 
@@ -64,7 +66,7 @@ impl From<GhUser> for ForgeUser {
     fn from(u: GhUser) -> Self {
         Self {
             login: u.login,
-            display_name: None,
+            display_name: u.name,
             avatar_url: u.avatar_url,
         }
     }

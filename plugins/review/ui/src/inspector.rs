@@ -1,13 +1,16 @@
 use crate::{ReviewBarCallbacks, ReviewBarProps, ReviewCommentFilter, ReviewInspectorRenderer};
+use githunk_comment_ui::{
+    ReviewFinishBodyProps, ReviewPanelHeaderProps, ReviewPanelStatChip, ReviewPanelTabsProps,
+    ReviewVerdictOption, render_review_finish_body, render_review_panel_body,
+    render_review_panel_header,
+};
 use githunk_plugin_review_api::{ReviewComment, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Textarea;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, div, relative, rems};
+use gpui_kit::{AnyElement, App, ElementId, Window, div};
 
 pub(crate) struct PluginReviewInspectorRenderer;
 
@@ -16,9 +19,10 @@ impl ReviewInspectorRenderer for PluginReviewInspectorRenderer {
         &self,
         props: ReviewBarProps,
         callbacks: ReviewBarCallbacks,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> (AnyElement, AnyElement) {
-        render_review_bar_pane_parts(props, callbacks, cx)
+        render_review_bar_pane_parts(props, callbacks, window, cx)
     }
 }
 
@@ -35,90 +39,50 @@ fn verdict_label(verdict: ReviewVerdict) -> String {
 pub fn render_review_bar_pane_parts(
     props: ReviewBarProps,
     callbacks: ReviewBarCallbacks,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> (AnyElement, AnyElement) {
-    let colors = cx.theme().colors;
     let on_toggle = callbacks.on_toggle_collapsed.clone();
     let total_comments = props.total_comments;
     let unresolved_comments = props.unresolved_comments;
 
-    let header = div()
-        .id("review-bar-header")
-        .debug_selector(|| "review-bar-header".into())
-        .h_9()
-        .w_full()
-        .flex_shrink_0()
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .bg(colors.sidebar)
-        .text_color(colors.sidebar_foreground)
-        .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
-        .on_click(move |_, _, cx| on_toggle(cx))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .min_w_0()
-                .child(
-                    Icon::new(if props.collapsed {
-                        AssetIconName::ChevronRight
-                    } else {
-                        AssetIconName::ChevronDown
-                    })
-                    .flex_none()
-                    .text_color(colors.muted_foreground),
-                )
-                .child(
-                    div()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(rust_i18n::t!("inspector.verdict_label").into_owned()),
-                ),
-        )
-        .child({
-            let on_toggle_visible = callbacks.on_toggle_annotations_visible.clone();
-            let visible = props.annotations_visible;
-            div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_color(colors.muted_foreground)
-                .when(total_comments > 0, |row| {
-                    row.child(
-                        Button::new("review-toggle-annotations")
-                            .ghost()
-                            .icon(Icon::new(if visible {
-                                AssetIconName::Eye
-                            } else {
-                                AssetIconName::EyeOff
-                            }))
-                            .tooltip(if visible {
-                                rust_i18n::t!("inspector.hide_annotations").into_owned()
-                            } else {
-                                rust_i18n::t!("inspector.show_annotations").into_owned()
-                            })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                on_toggle_visible(cx);
-                            }),
-                    )
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_xs()
-                            .bg(colors.info.opacity(0.14))
-                            .text_color(colors.info)
-                            .child(format!("{total_comments}")),
-                    )
+    let mut trailing_actions = Vec::new();
+    if total_comments > 0 {
+        let on_toggle_visible = callbacks.on_toggle_annotations_visible.clone();
+        let visible = props.annotations_visible;
+        trailing_actions.push(
+            Button::new("review-toggle-annotations")
+                .ghost()
+                .icon(Icon::new(if visible {
+                    AssetIconName::Eye
+                } else {
+                    AssetIconName::EyeOff
+                }))
+                .tooltip(if visible {
+                    rust_i18n::t!("inspector.hide_annotations").into_owned()
+                } else {
+                    rust_i18n::t!("inspector.show_annotations").into_owned()
                 })
-        })
-        .into_any_element();
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    on_toggle_visible(cx);
+                })
+                .into_any_element(),
+        );
+    }
+
+    let header = render_review_panel_header(
+        ReviewPanelHeaderProps {
+            id: "review-bar-header".into(),
+            debug_selector: Some("review-bar-header"),
+            title: rust_i18n::t!("inspector.verdict_label").into_owned().into(),
+            collapsed: props.collapsed,
+            total_count: total_comments,
+            trailing_actions,
+            on_toggle_collapsed: on_toggle,
+        },
+        cx,
+    );
 
     let comments_tab_label = if total_comments > 0 {
         format!(
@@ -129,53 +93,33 @@ pub fn render_review_bar_pane_parts(
         rust_i18n::t!("inspector.comments_tab").into_owned()
     };
     let show_finish = props.finish_tab_active;
-    let on_tab = callbacks.on_set_finish_tab.clone();
-    let tab_bar = div()
-        .flex_shrink_0()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            TabBar::new("review-bar-tabs")
-                .segmented()
-                .selected_index(usize::from(show_finish))
-                .on_click(move |index, _, cx| on_tab(*index == 1, cx))
-                .child(Tab::new().label(comments_tab_label))
-                .child(Tab::new().label(rust_i18n::t!("inspector.finish_tab").into_owned())),
-        )
-        .when_some(props.context_label.clone(), |row, label| {
-            row.child(
-                div()
-                    .text_color(colors.muted_foreground)
-                    .truncate()
-                    .child(label),
-            )
-        });
-
     let inner_body: AnyElement = if show_finish {
-        render_finish_tab(&props, &callbacks, total_comments, unresolved_comments, cx)
+        render_finish_tab(
+            &props,
+            &callbacks,
+            total_comments,
+            unresolved_comments,
+            window,
+            cx,
+        )
     } else {
         render_comments_tab(&props, &callbacks, cx)
     };
 
-    let body = div()
-        .id("review-bar-body")
-        .debug_selector(|| "review-bar".into())
-        .size_full()
-        .min_h_0()
-        .overflow_y_scroll()
-        .bg(colors.sidebar)
-        .text_color(colors.sidebar_foreground)
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .child(tab_bar)
-        .child(inner_body)
-        .into_any_element();
+    let body = render_review_panel_body(
+        ReviewPanelTabsProps {
+            id: "review-bar-tabs".into(),
+            body_id: "review-bar-body".into(),
+            body_debug_selector: Some("review-bar"),
+            comments_label: comments_tab_label.into(),
+            finish_label: rust_i18n::t!("inspector.finish_tab").into_owned().into(),
+            finish_tab_active: show_finish,
+            context_label: props.context_label.map(Into::into),
+            on_set_finish_tab: callbacks.on_set_finish_tab.clone(),
+        },
+        inner_body,
+        cx,
+    );
 
     (header, body)
 }
@@ -416,70 +360,48 @@ fn render_finish_tab(
     callbacks: &ReviewBarCallbacks,
     total_comments: usize,
     unresolved_comments: usize,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-
-    let verdict_grid = div()
-        .flex_shrink_0()
-        .w_full()
-        .grid()
-        .grid_cols(3)
-        .gap_1()
-        .children(
-            [
-                ReviewVerdict::Approved,
-                ReviewVerdict::Commented,
-                ReviewVerdict::ChangesRequested,
-            ]
-            .into_iter()
-            .map(|verdict| {
-                let selected = props.verdict == verdict;
-                let callback = callbacks.on_set_verdict.clone();
-                Button::new(format!("review-verdict-{verdict:?}"))
-                    .w_full()
-                    .label(verdict_label(verdict))
-                    .selected(selected)
-                    .on_click(move |_, _, cx| callback(verdict, cx))
-            }),
-        );
+    let verdicts = [
+        ReviewVerdict::Approved,
+        ReviewVerdict::Commented,
+        ReviewVerdict::ChangesRequested,
+    ]
+    .into_iter()
+    .map(|verdict| {
+        let callback = callbacks.on_set_verdict.clone();
+        ReviewVerdictOption {
+            id: format!("review-verdict-{verdict:?}").into(),
+            label: verdict_label(verdict).into(),
+            selected: props.verdict == verdict,
+            disabled: false,
+            on_select: std::rc::Rc::new(move |cx| callback(verdict, cx)),
+        }
+    })
+    .collect();
 
     let resolved_comments = total_comments.saturating_sub(unresolved_comments);
-    let counts_row = (total_comments > 0).then(|| {
-        div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .text_color(colors.muted_foreground)
-            .when(unresolved_comments > 0, |row| {
-                row.child(stat_chip(
-                    unresolved_comments,
-                    colors.primary,
-                    rust_i18n::t!("inspector.filter_unresolved").into_owned(),
-                ))
-            })
-            .when(resolved_comments > 0, |row| {
-                row.child(stat_chip(
-                    resolved_comments,
-                    colors.muted_foreground,
-                    rust_i18n::t!("inspector.filter_resolved").into_owned(),
-                ))
-            })
-    });
-
-    let summary = div()
-        .id("review-summary-input")
-        .flex_1()
-        .min_h(rems(3.25))
-        .w_full()
-        .child(
-            Textarea::new(&props.summary_input)
-                .aria_label(rust_i18n::t!("inspector.summary_label").into_owned())
-                .h(relative(1.))
-                .w_full(),
-        );
+    let mut stats = Vec::new();
+    if unresolved_comments > 0 {
+        stats.push(ReviewPanelStatChip {
+            count: unresolved_comments,
+            color: colors.primary,
+            label: rust_i18n::t!("inspector.filter_unresolved")
+                .into_owned()
+                .into(),
+        });
+    }
+    if resolved_comments > 0 {
+        stats.push(ReviewPanelStatChip {
+            count: resolved_comments,
+            color: colors.muted_foreground,
+            label: rust_i18n::t!("inspector.filter_resolved")
+                .into_owned()
+                .into(),
+        });
+    }
 
     let bookmark = props.can_advance_bookmark.then(|| {
         let callback = callbacks.on_toggle_bookmark.clone();
@@ -499,6 +421,7 @@ fn render_finish_tab(
     let on_export = callbacks.on_export_markdown.clone();
     let on_export_multi = callbacks.on_export_multi_repo.clone();
     let on_save = callbacks.on_save.clone();
+    let on_clear = callbacks.on_clear_draft.clone();
     let footer = div()
         .flex_shrink_0()
         .flex()
@@ -507,6 +430,16 @@ fn render_finish_tab(
         .flex_wrap()
         .when_some(bookmark, |row, bookmark| row.child(bookmark))
         .child(div().flex_1())
+        .when(props.has_content, |row| {
+            row.child(
+                Button::new("review-clear-draft")
+                    .icon(Icon::new(AssetIconName::Trash))
+                    .tooltip(rust_i18n::t!("inspector.clear_draft").into_owned())
+                    .accessibility_label(rust_i18n::t!("inspector.clear_draft").into_owned())
+                    .ghost()
+                    .on_click(move |_, window, cx| on_clear(window, cx)),
+            )
+        })
         .child(
             Button::new("review-preview-md")
                 .icon(Icon::new(AssetIconName::Eye))
@@ -549,24 +482,17 @@ fn render_finish_tab(
                 .on_click(move |_, window, cx| on_save(window, cx)),
         );
 
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(verdict_grid)
-        .children(counts_row)
-        .child(summary)
-        .child(footer)
-        .into_any_element()
-}
-
-fn stat_chip(count: usize, color: gpui_kit::Hsla, label: String) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(div().text_color(color).child(format!("{count}")))
-        .child(div().child(label))
-        .into_any_element()
+    render_review_finish_body(
+        ReviewFinishBodyProps {
+            composer_id_prefix: "review-summary-composer",
+            input_debug_selector: Some("review-summary-input-box"),
+            verdicts,
+            stats,
+            summary_input: &props.summary_input,
+            extra_top: None,
+            footer: footer.into_any_element(),
+        },
+        window,
+        cx,
+    )
 }

@@ -96,6 +96,10 @@ impl AppShell {
                     crate::plugin::SettingFieldKind::String {
                         default,
                         placeholder,
+                    }
+                    | crate::plugin::SettingFieldKind::Directory {
+                        default,
+                        placeholder,
                     } => {
                         if self.settings_form.plugin_text_inputs.contains_key(&map_key) {
                             continue;
@@ -286,7 +290,8 @@ impl AppShell {
             for field in &section.fields {
                 let map_key = (section.plugin_id.to_owned(), field.key.clone());
                 match &field.kind {
-                    crate::plugin::SettingFieldKind::String { placeholder, .. } => {
+                    crate::plugin::SettingFieldKind::String { placeholder, .. }
+                    | crate::plugin::SettingFieldKind::Directory { placeholder, .. } => {
                         if let Some(input) = self.settings_form.plugin_text_inputs.get(&map_key) {
                             let ph = placeholder
                                 .as_ref()

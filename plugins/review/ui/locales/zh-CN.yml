@@ -26,6 +26,9 @@ export:
   include_resolved_desc: 导出完整审查报告时包含已标记为解决的批注。
   include_code_excerpts: 包含代码片段
   include_code_excerpts_desc: 在每条审查批注下方附带对应的代码上下文片段。
+  default_dir: 默认导出目录
+  default_dir_desc: 导出 Markdown 审阅文件时直接保存到此目录，留空则每次弹出选择框。
+  default_dir_placeholder: 每次询问保存位置
 
 command:
   category: 代码审查
@@ -67,6 +70,7 @@ inspector:
   copy_markdown: 复制 Markdown 意见
   export_markdown: "导出为 Markdown 文件…"
   multi_export_tooltip: 合并导出多仓库草稿批注 (Markdown)…
+  clear_draft: 清空草稿
   save: 保存审阅
 
 report:
@@ -123,6 +127,8 @@ runtime:
   comment_placeholder: 填写审阅批注…
   comment_file_level: 文件级
   saved: 审阅已保存
+  exported_to: "已导出至 %{path}"
+  export_failed: "导出失败：%{error}"
   save_failed: "保存审阅失败：%{error}"
   copied: 已复制审阅 Markdown
   preview_title: "Markdown 预览 — %{name}"

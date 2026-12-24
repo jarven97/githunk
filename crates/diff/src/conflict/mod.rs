@@ -820,6 +820,8 @@ pub type ConflictLineClickCallback =
     Rc<dyn Fn(ConflictSide, usize, &mut Window, &mut gpui_kit::App)>;
 pub type ConflictWordSelectCallback =
     Rc<dyn Fn(ConflictSide, usize, usize, String, &mut Window, &mut gpui_kit::App)>;
+pub type ConflictLineTrailingRenderFn =
+    Rc<dyn Fn(ConflictSide, usize, Pixels, &mut Window, &mut gpui_kit::App) -> Option<AnyElement>>;
 pub type ConflictLineContextMenuCallback = Rc<
     dyn Fn(
         ConflictSide,
@@ -850,6 +852,7 @@ pub struct ConflictWorkspaceProps<'a> {
     pub font_size: Pixels,
     pub ui_zoom: f32,
     pub labels: &'a ConflictEditorLabels,
+    pub render_line_trailing: Option<ConflictLineTrailingRenderFn>,
 }
 
 pub struct ConflictWorkspaceCallbacks {

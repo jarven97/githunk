@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeRepoRef, ForgeStateFilter,
-    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary,
-    ReviewDecision, SubmitReviewRequest, percent_encode_query,
+    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeComment, ForgeRepoRef,
+    ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery,
+    PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
+    percent_encode_query,
 };
 
 use crate::GitHubForgeProvider;
-use crate::dto::{GhCheckRunsResponse, GhComment, GhIssue, GhPullRequest};
+use crate::dto::{GhCheckRunsResponse, GhComment, GhIssue, GhPullRequest, GhUser};
 
 impl GitHubForgeProvider {
     pub(crate) fn list_pull_requests_impl(
@@ -295,6 +296,57 @@ impl GitHubForgeProvider {
             let response = transport.send(http_req).await?;
             let issue: GhIssue = Self::parse_json(&host, &response)?;
             Ok(issue.into_summary())
+        })
+    }
+
+    pub(crate) fn create_issue_comment_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+        body: &str,
+    ) -> ForgeFuture<ForgeComment> {
+        let payload = serde_json::json!({ "body": body });
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Post,
+            url: format!(
+                "{}/repos/{}/{}/issues/{number}/comments",
+                Self::api_base_url(&repo.host),
+                repo.namespace,
+                repo.name
+            ),
+            headers: self.build_headers(&repo.host, true),
+            body: Some(payload.to_string()),
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let response = transport.send(http_req).await?;
+            let comment: GhComment = Self::parse_json(&host, &response)?;
+            Ok(comment.into_comment())
+        })
+    }
+
+    pub(crate) fn list_mentionable_users_impl(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<ForgeUser>> {
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/repos/{}/{}/assignees?per_page=100",
+                Self::api_base_url(&repo.host),
+                repo.namespace,
+                repo.name
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let response = transport.send(http_req).await?;
+            let users: Vec<GhUser> = Self::parse_json(&host, &response)?;
+            Ok(users.into_iter().map(Into::into).collect())
         })
     }
 

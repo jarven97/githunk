@@ -15,13 +15,23 @@ use gpui_kit::component::ThemeColor;
 
 /// Structural role of a review gutter marker cell within single- or multi-line spans.
 ///
-/// The interactive bubble always anchors on the bottom line (`max(start, end)`)
-/// to match GitHub PR review placement.
+/// Multi-line annotations render a left-gutter `[` bracket with the interactive
+/// comment bubble vertically centered at the midpoint line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffGutterMarkerKind {
-    Anchor { count: usize, continues_above: bool },
-    RangeStart,
-    RangeMiddle,
+    SingleAnchor {
+        count: usize,
+    },
+    BracketTop,
+    BracketMiddle,
+    BracketBottom,
+    BracketAnchor {
+        count: usize,
+        continues_above: bool,
+        continues_below: bool,
+        cap_top: bool,
+        cap_bottom: bool,
+    },
 }
 
 /// Formats a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
@@ -139,37 +149,71 @@ pub fn build_diff_gutter_markers(
     (keys, groups)
 }
 
-/// Classifies a gutter marker cell as a bottom-line anchor, range start, or range middle.
+/// Classifies a gutter marker cell as a centered anchor bubble or `[` bracket segment.
 pub fn classify_diff_gutter_marker(
     pos: &DiffLinePosition,
     comments: &[ReviewAnnotationData],
     active_popover: Option<&ActiveDiffPopover>,
 ) -> DiffGutterMarkerKind {
     let line = pos.line();
-    let continues_above = comments
-        .iter()
-        .any(|c| c.line.min(c.end_line).max(1) < line);
+    let mut continues_above = false;
+    let mut continues_below = false;
+    let mut cap_top = false;
+    let mut cap_bottom = false;
+    let mut mid_count = 0usize;
+    let mut has_multi_line = false;
+
+    for c in comments {
+        let start = c.line.min(c.end_line).max(1);
+        let end = c.line.max(c.end_line).max(start);
+        if start < line {
+            continues_above = true;
+        }
+        if end > line {
+            continues_below = true;
+        }
+        if start < end {
+            has_multi_line = true;
+            if start == line {
+                cap_top = true;
+            }
+            if end == line {
+                cap_bottom = true;
+            }
+        }
+        let mid = start + (end - start) / 2;
+        if mid == line {
+            mid_count += 1;
+        }
+    }
+
     let is_compose_anchor = comments.is_empty()
         || active_popover
             .is_some_and(|active| &active.anchor == pos && active.mode == DiffPopoverMode::Compose);
-    let ending_count = comments
-        .iter()
-        .filter(|c| c.line.max(c.end_line).max(1) == line)
-        .count();
 
-    if is_compose_anchor || ending_count > 0 {
-        DiffGutterMarkerKind::Anchor {
-            count: if ending_count > 0 {
-                ending_count
-            } else {
-                comments.len()
-            },
-            continues_above,
+    if is_compose_anchor || mid_count > 0 {
+        let count = if mid_count > 0 {
+            mid_count
+        } else {
+            comments.len()
+        };
+        if has_multi_line || continues_above || continues_below {
+            DiffGutterMarkerKind::BracketAnchor {
+                count,
+                continues_above,
+                continues_below,
+                cap_top,
+                cap_bottom,
+            }
+        } else {
+            DiffGutterMarkerKind::SingleAnchor { count }
         }
-    } else if !continues_above {
-        DiffGutterMarkerKind::RangeStart
+    } else if !continues_above && continues_below {
+        DiffGutterMarkerKind::BracketTop
+    } else if continues_above && !continues_below {
+        DiffGutterMarkerKind::BracketBottom
     } else {
-        DiffGutterMarkerKind::RangeMiddle
+        DiffGutterMarkerKind::BracketMiddle
     }
 }
 

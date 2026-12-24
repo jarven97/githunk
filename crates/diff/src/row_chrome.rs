@@ -11,7 +11,7 @@ use crate::indent_guides::RowGuides;
 use crate::labels::DiffLabels;
 use crate::overlay::{
     DiffDecoration, DiffGutterLane, FileHeaderActionRenderFn, GutterMarkerRenderFn,
-    InlineWidgetRenderFn,
+    InlineWidgetRenderFn, LineTrailingRenderFn,
 };
 use crate::types::{
     DiffInlineSlotAnchor, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffTextPosition,
@@ -42,6 +42,8 @@ pub type GutterAddCommentCallback = Rc<dyn Fn(DiffLineRange, &mut Window, &mut A
 pub(crate) type LineKey = (usize, DiffSide, usize);
 pub(crate) type SearchByLineMap = HashMap<LineKey, Vec<(Range<usize>, Option<Hsla>, bool)>>;
 
+pub(crate) const ANNOTATION_GUTTER_WIDTH: Pixels = px(20.0);
+
 #[derive(Clone)]
 pub(crate) struct NativeDiffRowContext {
     pub state: Entity<NativeDiffState>,
@@ -51,12 +53,12 @@ pub(crate) struct NativeDiffRowContext {
     pub space_width: Pixels,
     pub labels: DiffLabels,
     pub colors: ThemeColor,
-    pub active_line_bg: Option<Hsla>,
     pub mode: DiffMode,
     pub horizontal_scroll_x: Pixels,
     pub split_ratio: f32,
     pub line_num_w: Pixels,
     pub unified_line_num_w: Pixels,
+    pub annotation_gutter_w: Pixels,
     pub line_num_pad_x: Pixels,
     pub is_gutter_dragging: bool,
     pub is_text_dragging: bool,
@@ -74,6 +76,7 @@ pub(crate) struct NativeDiffRowContext {
     pub gutter_lanes: Rc<Vec<DiffGutterLane>>,
     pub render_inline_widget: Option<InlineWidgetRenderFn>,
     pub render_file_header_action: Option<FileHeaderActionRenderFn>,
+    pub render_line_trailing: Option<LineTrailingRenderFn>,
     pub render_hunk_actions: Option<HunkActionRenderFn>,
     pub on_expand_context: Option<ExpandContextCallback>,
     pub on_file_viewed_toggle: Option<FileViewedCallback>,
@@ -533,14 +536,16 @@ pub(crate) fn render_gutter_controls(
         .into_any_element()
 }
 
-/// Renders the zero-width floating overlay for existing comment bubbles and the
-/// hover `+` button directly over the line-number / sign boundary.
-pub(crate) fn render_floating_gutter_overlay(
+/// Renders the dedicated leading annotation gutter cell to the LEFT of line
+/// numbers so comment bubbles and brackets never overlap the `+/-` sign column.
+pub(crate) fn render_annotation_gutter_cell(
     pos: &DiffLinePosition,
-    float_x: Pixels,
     ctx: &NativeDiffRowContext,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    if ctx.annotation_gutter_w <= px(0.0) {
+        return None;
+    }
     let is_hovered = ctx.hovered_line.as_ref() == Some(pos);
     let has_marker = ctx.marker_set.contains(pos);
     let marker_el = if has_marker {
@@ -556,19 +561,13 @@ pub(crate) fn render_floating_gutter_overlay(
         && !ctx.is_gutter_dragging
         && !ctx.is_text_dragging;
 
-    if marker_el.is_none() && !show_plus {
-        return None;
-    }
-
     let state_down = ctx.state.clone();
     let pos_down = pos.clone();
     Some(
         div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(float_x)
-            .w(px(18.0))
+            .w(ctx.annotation_gutter_w)
+            .h_full()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()

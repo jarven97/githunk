@@ -255,6 +255,31 @@ impl ForgeProvider for GitLabForgeProvider {
         self.create_issue_impl(repo, request)
     }
 
+    fn create_pull_request_comment(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+        body: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::ForgeComment> {
+        self.create_pull_request_comment_impl(repo, number, body)
+    }
+
+    fn create_issue_comment(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+        body: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::ForgeComment> {
+        self.create_issue_comment_impl(repo, number, body)
+    }
+
+    fn list_mentionable_users(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::ForgeUser>> {
+        self.list_mentionable_users_impl(repo)
+    }
+
     fn get_repository(&self, repo: &ForgeRepoRef) -> ForgeFuture<ForgeRepositorySummary> {
         self.get_repository_impl(repo)
     }

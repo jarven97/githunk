@@ -58,6 +58,7 @@ pub struct ReviewBarCallbacks {
     pub on_export_markdown: ReviewActionCallback,
     pub on_export_multi_repo: ReviewWindowActionCallback,
     pub on_save: ReviewWindowActionCallback,
+    pub on_clear_draft: ReviewWindowActionCallback,
     pub on_toggle_annotations_visible: ReviewActionCallback,
 }
 
@@ -68,6 +69,7 @@ pub trait ReviewInspectorRenderer {
         &self,
         props: ReviewBarProps,
         callbacks: ReviewBarCallbacks,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> (AnyElement, AnyElement);
 }

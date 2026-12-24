@@ -26,6 +26,9 @@ export:
   include_resolved_desc: Include comments marked as resolved in exported Markdown reports.
   include_code_excerpts: Include code excerpts
   include_code_excerpts_desc: Embed surrounding code snippets under each review comment.
+  default_dir: Default export directory
+  default_dir_desc: Save exported Markdown review files directly here without prompting. Leave empty to ask each time.
+  default_dir_placeholder: "Ask every time"
 
 command:
   category: Review
@@ -67,6 +70,7 @@ inspector:
   copy_markdown: Copy Markdown feedback
   export_markdown: "Export as Markdown File…"
   multi_export_tooltip: "Merge & Export Multi-Repo Review Drafts (Markdown)…"
+  clear_draft: Clear draft
   save: Save review
 
 report:
@@ -123,6 +127,8 @@ runtime:
   comment_placeholder: "Write a review comment…"
   comment_file_level: File-level
   saved: Review saved
+  exported_to: "Exported to %{path}"
+  export_failed: "Export failed: %{error}"
   save_failed: "Failed to save review: %{error}"
   copied: Review Markdown copied
   preview_title: "Markdown Preview — %{name}"

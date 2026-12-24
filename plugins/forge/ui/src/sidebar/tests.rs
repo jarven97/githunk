@@ -435,3 +435,305 @@ fn fixed_qualifiers_tokenize_immediately_and_suggestions_match_live_catalog() {
     assert_eq!(content.tokens().len(), 1);
     assert_eq!(content.tokens()[0].token().id().as_ref(), "state:closed");
 }
+
+#[test]
+fn quote_reply_and_linkify_forge_markdown_behave_like_github() {
+    use super::detail_comments::{format_quote_reply, linkify_forge_markdown};
+
+    assert_eq!(
+        format_quote_reply("line1\n\nline2"),
+        "> line1\n>\n> line2\n\n"
+    );
+    assert_eq!(format_quote_reply("   \n  "), "");
+
+    let gh = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: "github.com".into(),
+        namespace: "acme".into(),
+        name: "app".into(),
+    };
+    let input = "Thanks @alice and see #42! Email foo@bar.com, `@bob`, [keep](https://x.test/@z)\n```\n@hidden #99\n```\n!12";
+    let gh_out = linkify_forge_markdown(input, &gh, false);
+    assert!(gh_out.contains("[@alice](https://github.com/alice)"));
+    assert!(gh_out.contains("[#42](https://github.com/acme/app/issues/42)"));
+    assert!(gh_out.contains("foo@bar.com"));
+    assert!(gh_out.contains("`@bob`"));
+    assert!(gh_out.contains("[keep](https://x.test/@z)"));
+    assert!(gh_out.contains("@hidden #99"));
+    assert!(!gh_out.contains("[!12]"));
+
+    let gl = ForgeRepoRef {
+        provider_id: "gitlab".into(),
+        host: "gitlab.com".into(),
+        namespace: "org/team".into(),
+        name: "repo".into(),
+    };
+    let gl_out = linkify_forge_markdown("See #7 and !19", &gl, true);
+    assert!(gl_out.contains("[#7](https://gitlab.com/org/team/repo/-/issues/7)"));
+    assert!(gl_out.contains("[!19](https://gitlab.com/org/team/repo/-/merge_requests/19)"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui_kit::test]
+async fn detail_comment_composer_suggests_mentions_quotes_and_submits(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::{ForgeSidebarMode, ForgeSidebarPanelView};
+    use githunk_plugin_api::PluginSettingsStore;
+    use githunk_plugin_forge_api::{
+        CiState, CreateIssueRequest, CreatePrRequest, ForgeAuthMethod, ForgeCapabilities,
+        ForgeComment, ForgeError, ForgeFuture, ForgeProvider, ForgeRegistry, ForgeUser,
+        IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail,
+        PullRequestSummary, SubmitReviewRequest,
+    };
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext as _, VisualTestContext};
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, HashMap};
+    use std::rc::Rc;
+
+    struct CommentMockProvider {
+        posted: Arc<std::sync::Mutex<Vec<(u64, String)>>>,
+    }
+
+    impl ForgeProvider for CommentMockProvider {
+        fn id(&self) -> &'static str {
+            "github"
+        }
+        fn display_name(&self) -> &'static str {
+            "GitHub"
+        }
+        fn capabilities(&self) -> ForgeCapabilities {
+            ForgeCapabilities::default()
+        }
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+        fn match_remote(&self, _url: &str) -> Option<ForgeRepoRef> {
+            None
+        }
+        fn set_token(&self, _host: &str, _token: Option<String>) {}
+        fn has_token(&self, _host: &str) -> bool {
+            true
+        }
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> ForgeFuture<PullRequestDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _req: CreatePrRequest,
+        ) -> ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _num: u64,
+            _req: SubmitReviewRequest,
+        ) -> ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_issue(&self, _repo: &ForgeRepoRef, _num: u64) -> ForgeFuture<IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _req: CreateIssueRequest,
+        ) -> ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_pull_request_comment(
+            &self,
+            _repo: &ForgeRepoRef,
+            number: u64,
+            body: &str,
+        ) -> ForgeFuture<ForgeComment> {
+            let posted = Arc::clone(&self.posted);
+            let body = body.to_owned();
+            Box::pin(async move {
+                posted.lock().expect("lock").push((number, body.clone()));
+                Ok(ForgeComment {
+                    id: "c-new".into(),
+                    author: ForgeUser {
+                        login: "me".into(),
+                        display_name: None,
+                        avatar_url: None,
+                    },
+                    body,
+                    path: None,
+                    line: None,
+                    created_at: "2026-12-25T12:00:00Z".into(),
+                })
+            })
+        }
+        fn list_mentionable_users(&self, _repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeUser>> {
+            Box::pin(async {
+                Ok(vec![ForgeUser {
+                    login: "collaborator".into(),
+                    display_name: Some("Collab".into()),
+                    avatar_url: None,
+                }])
+            })
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let posted = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let provider: Rc<dyn ForgeProvider> = Rc::new(CommentMockProvider {
+        posted: Arc::clone(&posted),
+    });
+    let repo = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: "github.com".into(),
+        namespace: "acme".into(),
+        name: "app".into(),
+    };
+    let registry = Rc::new(ForgeRegistry::new());
+    let settings = Rc::new(PluginSettingsStore::default()).scoped("forge");
+    let view_slot = Rc::new(RefCell::new(
+        None::<gpui_kit::Entity<ForgeSidebarPanelView>>,
+    ));
+    let view_ref = Rc::clone(&view_slot);
+
+    let (_root, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut v = ForgeSidebarPanelView::new(
+                ForgeSidebarMode::PullRequests,
+                registry,
+                Rc::new(Cell::new(0)),
+                Rc::new(BTreeMap::new()),
+                Rc::new(RefCell::new(HashMap::new())),
+                settings,
+                window,
+                cx,
+            );
+            v.target = Some((Rc::clone(&provider), repo.clone()));
+            v.authenticated = true;
+            v.selected_pr_detail = Some(PullRequestDetail {
+                summary: PullRequestSummary {
+                    number: 42,
+                    title: "Add comment composer".into(),
+                    state: ForgeItemState::Open,
+                    is_draft: false,
+                    author: ForgeUser {
+                        login: "alice".into(),
+                        display_name: Some("Alice".into()),
+                        avatar_url: None,
+                    },
+                    source_branch: "feat/comments".into(),
+                    target_branch: "main".into(),
+                    url: "https://github.com/acme/app/pull/42".into(),
+                    labels: Vec::new(),
+                    ci_state: CiState::Success,
+                    comments_count: 1,
+                    created_at: "2026-12-20T00:00:00Z".into(),
+                    updated_at: "2026-12-20T00:00:00Z".into(),
+                },
+                body: "Initial body".into(),
+                mergeable: Some(true),
+                head_sha: None,
+                base_sha: None,
+                node_id: None,
+                changed_files_count: None,
+                comments: vec![ForgeComment {
+                    id: "c-1".into(),
+                    author: ForgeUser {
+                        login: "bob".into(),
+                        display_name: Some("Bob".into()),
+                        avatar_url: None,
+                    },
+                    body: "Existing note".into(),
+                    path: None,
+                    line: None,
+                    created_at: "2026-12-21T00:00:00Z".into(),
+                }],
+            });
+            v
+        });
+        *view_ref.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let cx: &mut VisualTestContext = cx;
+    let view = view_slot.borrow().clone().expect("sidebar view");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("forge-detail-comment-input").is_some());
+    assert!(cx.debug_bounds("forge-detail-comment-submit").is_some());
+
+    // Autocomplete includes PR author (@alice) and comment participant (@bob).
+    let mentions: Vec<String> = view.read_with(cx, |v, _| {
+        v.build_composer_autocomplete(&provider, &repo)
+            .mentions
+            .into_iter()
+            .map(|m| m.login)
+            .collect()
+    });
+    assert!(mentions.contains(&"alice".to_owned()));
+    assert!(mentions.contains(&"bob".to_owned()));
+
+    // Typing `@al` while focused triggers the live autocomplete popup via subscription.
+    cx.update(|window, cx| {
+        let input = view.read(cx).detail_comment_input.clone();
+        input.update(cx, |s, cx| {
+            s.set_value("@al", window, cx);
+            s.set_selected_range(3..3, cx);
+            s.focus(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("comment-autocomplete-popup").is_some());
+
+    // Reset input before verifying quote reply and submission.
+    cx.update(|window, cx| {
+        let input = view.read(cx).detail_comment_input.clone();
+        input.update(cx, |s, cx| {
+            s.set_value(String::new(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    // Quoting inserts blockquote markdown, and submitting appends the new comment & clears input.
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.quote_into_detail_comment("Existing note", window, cx);
+            assert!(
+                v.detail_comment_input
+                    .read(cx)
+                    .value()
+                    .contains("> Existing note")
+            );
+            v.submit_detail_comment(window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(posted.lock().expect("lock").len(), 1);
+    assert_eq!(posted.lock().expect("lock")[0].0, 42);
+    view.read_with(cx, |v, cx| {
+        let detail = v.selected_pr_detail.as_ref().expect("detail");
+        assert_eq!(detail.comments.len(), 2);
+        assert_eq!(detail.summary.comments_count, 2);
+        assert!(v.detail_comment_input.read(cx).value().is_empty());
+    });
+}

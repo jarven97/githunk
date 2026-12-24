@@ -11,9 +11,8 @@ use gpui_kit::{Context, Focusable, Window};
 use crate::{ActiveDiffPopover, DiffPopoverMode, markdown_export_options_from_settings};
 
 use super::{
-    CommentSelection, ReviewController, build_review_record_async,
-    export_markdown_bytes_to_downloads, extract_excerpts_async, new_draft, now_ts,
-    open_markdown_preview_dialog,
+    CommentSelection, ReviewController, build_review_record_async, extract_excerpts_async,
+    new_draft, now_ts,
 };
 
 impl ReviewController {
@@ -505,6 +504,7 @@ impl ReviewController {
         {
             comment.resolved = !comment.resolved;
             draft.updated_at = now_ts();
+            self.dirty_draft_keys.insert(context.key);
         }
         self.notify_all(cx);
     }
@@ -521,6 +521,7 @@ impl ReviewController {
         if let Some(draft) = self.drafts.get_mut(&context.key) {
             draft.comments.retain(|comment| comment.id != id);
             draft.updated_at = now_ts();
+            self.dirty_draft_keys.insert(context.key.clone());
             if let Some(active) = self.active_popover.as_ref()
                 && active.mode == DiffPopoverMode::View
             {
@@ -691,6 +692,8 @@ impl ReviewController {
         let work_dir = context.work_dir.clone();
         let display_name = context.repo_name.clone();
         let export_options = self.markdown_export_options();
+        let preferred_dir = self.preferred_export_dir();
+        let ctrl_weak = cx.weak_entity();
         let window_handle = window.window_handle();
         cx.spawn(async move |_, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
@@ -704,12 +707,44 @@ impl ReviewController {
                 &export_options,
             );
             let filename = suggested_review_markdown_filename(&record, &display_name);
+            let async_cx = cx.clone();
             let _ = window_handle.update(cx, |_, window, cx| {
-                open_markdown_preview_dialog(
-                    display_name,
+                let labels = githunk_plugin_api::MarkdownPreviewLabels {
+                    dialog_title: rust_i18n::t!("runtime.preview_title", name = display_name)
+                        .into_owned(),
+                    copy: rust_i18n::t!("runtime.copy_markdown").into_owned(),
+                    export: rust_i18n::t!("runtime.export_markdown").into_owned(),
+                    close: rust_i18n::t!("runtime.dismiss").into_owned(),
+                };
+                let cb: githunk_plugin_api::ExportResultCallback = Rc::new(move |res| {
+                    let msg = match res {
+                        Ok(dest) => {
+                            let path_str = dest.display().to_string();
+                            githunk_logger::app_log::info("review", "export", path_str.clone());
+                            rust_i18n::t!("runtime.exported_to", path = path_str).into_owned()
+                        }
+                        Err((dest, error)) => {
+                            githunk_logger::app_log::warn(
+                                "review",
+                                "export-failed",
+                                format!("{}: {error}", dest.display()),
+                            );
+                            rust_i18n::t!("runtime.export_failed", error = error).into_owned()
+                        }
+                    };
+                    async_cx.update(|cx| {
+                        let _ = ctrl_weak.update(cx, |ctrl, cx| ctrl.notify_toast(msg, cx));
+                    });
+                });
+                githunk_plugin_api::open_markdown_preview_dialog_with_dir(
+                    "review",
+                    "review",
+                    preferred_dir,
                     filename,
                     markdown,
+                    labels,
                     host_service,
+                    Some(cb),
                     window,
                     cx,
                 );
@@ -738,6 +773,8 @@ impl ReviewController {
         let work_dir = context.work_dir.clone();
         let display_name = context.repo_name.clone();
         let export_options = self.markdown_export_options();
+        let preferred_dir = self.preferred_export_dir();
+        let ctrl_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
             let excerpts =
@@ -750,11 +787,35 @@ impl ReviewController {
                 &export_options,
             );
             let filename = suggested_review_markdown_filename(&record, &display_name);
+            let async_cx = cx.clone();
             cx.update(|cx| {
-                export_markdown_bytes_to_downloads(
+                let cb: githunk_plugin_api::ExportResultCallback = Rc::new(move |res| {
+                    let msg = match res {
+                        Ok(dest) => {
+                            let path_str = dest.display().to_string();
+                            githunk_logger::app_log::info("review", "export", path_str.clone());
+                            rust_i18n::t!("runtime.exported_to", path = path_str).into_owned()
+                        }
+                        Err((dest, error)) => {
+                            githunk_logger::app_log::warn(
+                                "review",
+                                "export-failed",
+                                format!("{}: {error}", dest.display()),
+                            );
+                            rust_i18n::t!("runtime.export_failed", error = error).into_owned()
+                        }
+                    };
+                    async_cx.update(|cx| {
+                        let _ = ctrl_weak.update(cx, |ctrl, cx| ctrl.notify_toast(msg, cx));
+                    });
+                });
+                githunk_plugin_api::export_file_bytes_to_dir_or_prompt(
+                    "review",
+                    preferred_dir,
                     filename,
                     markdown.into_bytes(),
                     host_service,
+                    Some(cb),
                     cx,
                 );
             });

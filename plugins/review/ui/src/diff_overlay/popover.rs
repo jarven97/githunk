@@ -45,102 +45,229 @@ pub fn render_review_gutter_popover(
     let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
 
     match marker_kind {
-        DiffGutterMarkerKind::RangeStart => div()
+        DiffGutterMarkerKind::BracketTop => div()
             .debug_selector(move || selector.clone())
             .relative()
             .w_full()
             .h(row_height)
-            .flex()
-            .items_end()
-            .justify_center()
             .child(
                 div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top(relative(0.5))
+                    .bottom_0()
                     .w(px(2.0))
-                    .h(relative(0.55))
-                    .rounded_t_full()
+                    .bg(bar_color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top(relative(0.5))
+                    .right(px(2.0))
+                    .h(px(2.0))
                     .bg(bar_color),
             )
             .into_any_element(),
-        DiffGutterMarkerKind::RangeMiddle => div()
+        DiffGutterMarkerKind::BracketMiddle => div()
             .debug_selector(move || selector.clone())
+            .relative()
             .w_full()
             .h(row_height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().w(px(2.0)).h_full().bg(bar_color))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.0))
+                    .bg(bar_color),
+            )
             .into_any_element(),
-        DiffGutterMarkerKind::Anchor {
+        DiffGutterMarkerKind::BracketBottom => div()
+            .debug_selector(move || selector.clone())
+            .relative()
+            .w_full()
+            .h(row_height)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top_0()
+                    .h(relative(0.5))
+                    .w(px(2.0))
+                    .bg(bar_color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top(relative(0.5))
+                    .right(px(2.0))
+                    .h(px(2.0))
+                    .bg(bar_color),
+            )
+            .into_any_element(),
+        DiffGutterMarkerKind::SingleAnchor { count } => render_comment_bubble_anchor(
+            pos,
+            count,
+            false,
+            false,
+            false,
+            false,
+            is_open,
+            has_unresolved,
+            tint,
+            bar_color,
+            side_tag,
+            selector,
+            overlay_ctx,
+            row_height,
+            colors,
+        ),
+        DiffGutterMarkerKind::BracketAnchor {
             count,
             continues_above,
-        } => {
-            let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
-            let pos_for_open = pos.clone();
-            let badge_bg = if has_unresolved {
-                colors.primary
-            } else {
-                colors.muted_foreground
-            };
-            div()
-                .relative()
-                .size(px(18.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(continues_above, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(-4.0))
-                            .w(px(2.0))
-                            .h(px(6.0))
-                            .bg(bar_color),
-                    )
-                })
-                .child(
-                    Button::new(ElementId::Name(
-                        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line())
-                            .into(),
-                    ))
-                    .debug_selector(move || selector.clone())
-                    .ghost()
-                    .p_0()
-                    .size(px(18.0))
-                    .rounded_full()
-                    .bg(colors.popover)
-                    .border_1()
-                    .border_color(tint.opacity(if is_open { 1.0 } else { 0.65 }))
-                    .accessibility_label(rust_i18n::t!("popover.comment_label").into_owned())
-                    .tooltip(rust_i18n::t!("popover.comment_label").into_owned())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, cx| {
-                        on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);
-                    })
-                    .child(
-                        Icon::new(AssetIconName::MessageSquare)
-                            .size(px(10.0))
-                            .text_color(tint),
-                    ),
-                )
-                .when(count > 1, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .right(px(-2.0))
-                            .top(px(-2.0))
-                            .px(px(2.5))
-                            .rounded_full()
-                            .bg(badge_bg)
-                            .text_color(colors.primary_foreground)
-                            .text_size(px(8.0))
-                            .line_height(px(10.0))
-                            .child(count.to_string()),
-                    )
-                })
-                .into_any_element()
-        }
+            continues_below,
+            cap_top,
+            cap_bottom,
+        } => render_comment_bubble_anchor(
+            pos,
+            count,
+            continues_above,
+            continues_below,
+            cap_top,
+            cap_bottom,
+            is_open,
+            has_unresolved,
+            tint,
+            bar_color,
+            side_tag,
+            selector,
+            overlay_ctx,
+            row_height,
+            colors,
+        ),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_comment_bubble_anchor(
+    pos: &DiffLinePosition,
+    count: usize,
+    continues_above: bool,
+    continues_below: bool,
+    cap_top: bool,
+    cap_bottom: bool,
+    is_open: bool,
+    has_unresolved: bool,
+    tint: gpui_kit::Hsla,
+    bar_color: gpui_kit::Hsla,
+    side_tag: &'static str,
+    selector: String,
+    overlay_ctx: &Rc<ReviewOverlayContext>,
+    row_height: Pixels,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
+    let pos_for_open = pos.clone();
+    let badge_bg = if has_unresolved {
+        colors.primary
+    } else {
+        colors.muted_foreground
+    };
+    div()
+        .relative()
+        .w_full()
+        .h(row_height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(continues_above, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top_0()
+                    .h(relative(0.5))
+                    .w(px(2.0))
+                    .bg(bar_color),
+            )
+        })
+        .when(continues_below, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top(relative(0.5))
+                    .bottom_0()
+                    .w(px(2.0))
+                    .bg(bar_color),
+            )
+        })
+        .when(cap_top, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .top(px(2.0))
+                    .right(px(2.0))
+                    .h(px(2.0))
+                    .bg(bar_color),
+            )
+        })
+        .when(cap_bottom, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(9.0))
+                    .bottom(px(2.0))
+                    .right(px(2.0))
+                    .h(px(2.0))
+                    .bg(bar_color),
+            )
+        })
+        .child(
+            Button::new(ElementId::Name(
+                format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+            ))
+            .debug_selector(move || selector.clone())
+            .ghost()
+            .p_0()
+            .size(px(16.0))
+            .rounded_full()
+            .bg(colors.popover)
+            .border_1()
+            .border_color(tint.opacity(if is_open { 1.0 } else { 0.65 }))
+            .accessibility_label(rust_i18n::t!("popover.comment_label").into_owned())
+            .tooltip(rust_i18n::t!("popover.comment_label").into_owned())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);
+            })
+            .child(
+                Icon::new(AssetIconName::MessageSquare)
+                    .size(px(9.0))
+                    .text_color(tint),
+            ),
+        )
+        .when(count > 1, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .right(px(0.0))
+                    .top(px(0.0))
+                    .px(px(2.5))
+                    .rounded_full()
+                    .bg(badge_bg)
+                    .text_color(colors.primary_foreground)
+                    .text_size(px(8.0))
+                    .line_height(px(10.0))
+                    .child(count.to_string()),
+            )
+        })
+        .into_any_element()
 }
 
 pub(super) fn render_review_view_popover_body(
@@ -439,13 +566,16 @@ pub(super) fn render_review_compose_popover_body(
             submit_disabled: false,
             min_rows: DEFAULT_COMPOSER_MIN_ROWS,
             max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+            embedded: true,
             input_debug_selector: Some("review-popover-input"),
             submit_debug_selector: Some("review-popover-save"),
             cancel_debug_selector: Some("review-popover-cancel"),
+            autocomplete: None,
         },
         &CommentComposerCallbacks {
             on_submit: Some(on_save),
             on_cancel: Some(on_cancel_composer),
+            preview_transform: None,
         },
         window,
         cx,
@@ -456,10 +586,13 @@ pub(super) fn render_review_compose_popover_body(
         .w_full()
         .flex()
         .flex_col()
-        .gap_2()
         .child(
             div()
                 .min_w_0()
+                .px_2p5()
+                .py_1p5()
+                .border_b_1()
+                .border_color(colors.border)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -554,6 +687,11 @@ pub(super) fn render_review_compose_popover_body(
         .when(has_siblings, |col| {
             col.child(
                 div()
+                    .px_2p5()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.2))
                     .flex()
                     .items_center()
                     .flex_wrap()

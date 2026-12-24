@@ -63,9 +63,14 @@ pub use commit_menu::CommitMenuHost;
 pub use diff_viewer::{
     BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
     DiffOverlayLayer, DiffViewerCallbacks, DiffViewerProps, FileHistoryViewLayer,
-    clear_blame_render_cache, clear_diff_viewer_caches, render_diff,
+    InlineBlameCallbacks, InlineBlameData, InlineBlameDetail, InlineBlameDiffKind,
+    InlineBlameDiffLine, clear_blame_render_cache, clear_diff_viewer_caches,
+    extract_mini_diff_snippet, format_blame_datetime, format_relative_time, render_diff,
+    render_inline_blame_trailing,
 };
-pub use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
+pub use file_preview::{
+    FilePreviewCallbacks, FilePreviewLineTrailingRenderFn, FilePreviewProps, render_file_preview,
+};
 pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeProps,
     FileTreeView, RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,

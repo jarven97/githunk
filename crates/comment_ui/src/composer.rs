@@ -9,12 +9,17 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent,
-    SharedString, Window, canvas, div, px, rems,
+    AnyElement, App, Bounds, ElementId, Entity, Focusable as _, FontWeight, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, canvas, div, px, rems,
 };
 
 use githunk_util::clamp_char_boundary;
 
+use crate::autocomplete::{
+    CommentComposerAutocomplete, ComposerAutocompleteState, attach_autocomplete_actions,
+    detect_active_trigger, filter_autocomplete_candidates, insert_trigger_char,
+    render_autocomplete_popup,
+};
 use crate::markdown::{
     CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps, format_suggestion_fence,
     render_comment_markdown,
@@ -50,6 +55,8 @@ pub struct CommentComposerLabels {
     pub ordered_list: SharedString,
     pub task_list: SharedString,
     pub suggestion: SharedString,
+    pub mention: SharedString,
+    pub reference: SharedString,
     pub markdown: CommentMarkdownLabels,
 }
 
@@ -72,17 +79,21 @@ impl Default for CommentComposerLabels {
                 .into(),
             task_list: crate::t!("comment.toolbar.task_list").into_owned().into(),
             suggestion: crate::t!("comment.toolbar.suggestion").into_owned().into(),
+            mention: crate::t!("comment.toolbar.mention").into_owned().into(),
+            reference: crate::t!("comment.toolbar.reference").into_owned().into(),
             markdown: CommentMarkdownLabels::default(),
         }
     }
 }
 
 pub type ComposerActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ComposerPreviewTransform = Rc<dyn Fn(&str) -> String>;
 
 #[derive(Clone, Default)]
 pub struct CommentComposerCallbacks {
     pub on_submit: Option<ComposerActionCallback>,
     pub on_cancel: Option<ComposerActionCallback>,
+    pub preview_transform: Option<ComposerPreviewTransform>,
 }
 
 pub const DEFAULT_COMPOSER_MIN_ROWS: usize = 3;
@@ -94,6 +105,7 @@ struct ComposerResizeState {
     manual_rows: Option<usize>,
     drag: Option<ComposerResizeDrag>,
     measured_height_px: Rc<Cell<f32>>,
+    wrap_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,9 +126,11 @@ pub struct CommentComposerProps<'a> {
     pub submit_disabled: bool,
     pub min_rows: usize,
     pub max_rows: usize,
+    pub embedded: bool,
     pub input_debug_selector: Option<&'a str>,
     pub submit_debug_selector: Option<&'a str>,
     pub cancel_debug_selector: Option<&'a str>,
+    pub autocomplete: Option<&'a CommentComposerAutocomplete>,
 }
 
 fn wrap_selection(
@@ -282,13 +296,70 @@ pub fn render_comment_composer(
         cx,
         |_, _| ComposerResizeState::default(),
     );
+    let ac_state = window.use_keyed_state(
+        ElementId::Name(format!("{}:autocomplete", props.id_prefix).into()),
+        cx,
+        |_, _| ComposerAutocompleteState::default(),
+    );
     let is_preview = *preview_state.read(cx);
     let is_dragging = resize_state.read(cx).drag.is_some();
     let measured_height_px = Rc::clone(&resize_state.read(cx).measured_height_px);
+    let wrap_bounds_cell = Rc::clone(&resize_state.read(cx).wrap_bounds);
     let min_rows = props.min_rows.max(1);
     let max_rows = props.max_rows.max(min_rows);
     let max_manual_rows = MAX_MANUAL_COMPOSER_ROWS.max(max_rows);
     let colors = props.colors;
+
+    let active_ac = if !is_preview
+        && let Some(ac) = props.autocomplete
+        && props.input.read(cx).focus_handle(cx).is_focused(window)
+    {
+        let input_ref = props.input.read(cx);
+        let sel = input_ref.selected_range();
+        if sel.start == sel.end {
+            let value = input_ref.value();
+            let trigger = detect_active_trigger(value.as_ref(), sel.end, ac.enable_bang_reference);
+            trigger.and_then(|trig| {
+                let query_key = (trig.replace_range.start, trig.query.clone());
+                let st = ac_state.read(cx);
+                if st.dismissed_key.as_ref() == Some(&query_key) {
+                    return None;
+                }
+                let candidates = filter_autocomplete_candidates(ac, &trig);
+                if candidates.is_empty() {
+                    return None;
+                }
+                let selected_ix = if st.last_query_key.as_ref() == Some(&query_key) {
+                    st.selected_ix.min(candidates.len() - 1)
+                } else {
+                    0
+                };
+                Some((trig, query_key, candidates, selected_ix))
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let autocomplete_popup = active_ac
+        .as_ref()
+        .map(|(trig, _key, candidates, selected_ix)| {
+            render_autocomplete_popup(
+                props.id_prefix,
+                trig.kind,
+                trig.replace_range.clone(),
+                candidates,
+                *selected_ix,
+                props.input,
+                &ac_state,
+                wrap_bounds_cell.get(),
+                colors,
+                window,
+                cx,
+            )
+        });
 
     let set_write = preview_state.clone();
     let set_preview = preview_state.clone();
@@ -339,6 +410,7 @@ pub fn render_comment_composer(
                 props.id_prefix,
                 props.input,
                 props.suggestion_source,
+                props.autocomplete,
                 props.labels,
                 colors,
             ))
@@ -347,9 +419,24 @@ pub fn render_comment_composer(
     let input_for_keys = props.input.clone();
     let on_submit_key = callbacks.on_submit.clone();
     let on_cancel_key = callbacks.on_cancel.clone();
+    let ac_key_ctx = active_ac
+        .as_ref()
+        .map(|(trig, query_key, candidates, selected_ix)| {
+            (
+                trig.replace_range.clone(),
+                query_key.clone(),
+                candidates[*selected_ix].insert_text.clone(),
+                *selected_ix,
+                candidates.len(),
+            )
+        });
 
     let body = if is_preview {
-        let value = props.input.read(cx).value().to_string();
+        let raw_value = props.input.read(cx).value().to_string();
+        let value = match callbacks.preview_transform.as_ref() {
+            Some(transform) => transform(&raw_value),
+            None => raw_value,
+        };
         div()
             .id(ElementId::Name(
                 format!("{}:preview-scroll", props.id_prefix).into(),
@@ -377,20 +464,28 @@ pub fn render_comment_composer(
             .into_any_element()
     } else {
         let measured_for_prepaint = Rc::clone(&measured_height_px);
-        let mut wrap =
-            div()
-                .w_full()
-                .p_1p5()
-                .bg(colors.background)
-                .on_prepaint(move |bounds, _, _| {
-                    measured_for_prepaint.set(f32::from(bounds.size.height));
-                });
+        let wrap_bounds_for_prepaint = Rc::clone(&wrap_bounds_cell);
+        let mut wrap = div()
+            .w_full()
+            .when(!props.embedded, |d| d.p_1p5())
+            .bg(colors.background)
+            .on_prepaint(move |bounds, _, _| {
+                measured_for_prepaint.set(f32::from(bounds.size.height));
+                wrap_bounds_for_prepaint.set(Some(bounds));
+            });
         if let Some(sel) = props.input_debug_selector {
             let sel = sel.to_owned();
             wrap = wrap.debug_selector(move || sel.clone());
         }
-        wrap.child(Textarea::new(props.input).w_full().appearance(true))
-            .into_any_element()
+        let textarea = if props.embedded {
+            Textarea::new(props.input)
+                .w_full()
+                .appearance(true)
+                .bordered(false)
+        } else {
+            Textarea::new(props.input).w_full().appearance(true)
+        };
+        wrap.child(textarea).into_any_element()
     };
 
     let resize_handle = (!is_preview).then(|| {
@@ -502,57 +597,64 @@ pub fn render_comment_composer(
         .size_0()
     });
 
-    let mut actions = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_1p5()
-        .px_2()
-        .py_1p5()
-        .border_t_1()
-        .border_color(colors.border)
-        .bg(colors.muted.opacity(0.25));
+    let has_actions = callbacks.on_cancel.is_some() || callbacks.on_submit.is_some();
+    let actions = has_actions.then(|| {
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_1p5()
+            .px_2()
+            .py_1p5()
+            .border_t_1()
+            .border_color(colors.border)
+            .bg(colors.muted.opacity(0.25));
 
-    if let Some(cancel_cb) = callbacks.on_cancel.clone() {
-        let mut btn = Button::new(ElementId::Name(
-            format!("{}:cancel", props.id_prefix).into(),
-        ))
-        .ghost()
-        .label(props.labels.cancel.clone())
-        .on_click(move |_, window, cx| cancel_cb(window, cx));
-        if let Some(sel) = props.cancel_debug_selector {
-            let sel = sel.to_owned();
-            btn = btn.debug_selector(move || sel.clone());
+        if let Some(cancel_cb) = callbacks.on_cancel.clone() {
+            let mut btn = Button::new(ElementId::Name(
+                format!("{}:cancel", props.id_prefix).into(),
+            ))
+            .ghost()
+            .label(props.labels.cancel.clone())
+            .on_click(move |_, window, cx| cancel_cb(window, cx));
+            if let Some(sel) = props.cancel_debug_selector {
+                let sel = sel.to_owned();
+                btn = btn.debug_selector(move || sel.clone());
+            }
+            actions = actions.child(btn);
         }
-        actions = actions.child(btn);
-    }
-    if let Some(submit_cb) = callbacks.on_submit.clone() {
-        let mut btn = Button::new(ElementId::Name(
-            format!("{}:submit", props.id_prefix).into(),
-        ))
-        .primary()
-        .disabled(props.submit_disabled)
-        .label(props.labels.submit.clone())
-        .on_click(move |_, window, cx| submit_cb(window, cx));
-        if let Some(sel) = props.submit_debug_selector {
-            let sel = sel.to_owned();
-            btn = btn.debug_selector(move || sel.clone());
+        if let Some(submit_cb) = callbacks.on_submit.clone() {
+            let mut btn = Button::new(ElementId::Name(
+                format!("{}:submit", props.id_prefix).into(),
+            ))
+            .primary()
+            .disabled(props.submit_disabled)
+            .label(props.labels.submit.clone())
+            .on_click(move |_, window, cx| submit_cb(window, cx));
+            if let Some(sel) = props.submit_debug_selector {
+                let sel = sel.to_owned();
+                btn = btn.debug_selector(move || sel.clone());
+            }
+            actions = actions.child(btn);
         }
-        actions = actions.child(btn);
-    }
+        actions
+    });
 
     let submit_disabled = props.submit_disabled;
-    div()
+    let ac_open = ac_key_ctx.is_some();
+    let container = div()
         .id(ElementId::Name(
             format!("{}:composer", props.id_prefix).into(),
         ))
         .w_full()
-        .rounded_sm()
-        .border_1()
-        .border_color(colors.border)
+        .when(!props.embedded, |d| {
+            d.rounded_sm().border_1().border_color(colors.border)
+        })
         .overflow_hidden()
         .flex()
-        .flex_col()
+        .flex_col();
+
+    attach_autocomplete_actions(container, ac_key_ctx, &ac_state, props.input)
         .capture_key_down(move |ev, window, cx| {
             let key = ev.keystroke.key.as_str();
             let mods = ev.keystroke.modifiers;
@@ -563,7 +665,7 @@ pub fn render_comment_composer(
                     cx.stop_propagation();
                     cb(window, cx);
                 }
-            } else if key == "escape" {
+            } else if key == "escape" && !ac_open {
                 if let Some(cb) = on_cancel_key.as_ref() {
                     cx.stop_propagation();
                     cb(window, cx);
@@ -600,8 +702,9 @@ pub fn render_comment_composer(
         .child(tab_bar)
         .child(body)
         .children(resize_handle)
-        .child(actions)
+        .children(actions)
         .children(drag_listener)
+        .children(autocomplete_popup)
         .into_any_element()
 }
 
@@ -642,6 +745,7 @@ fn render_format_toolbar(
     id_prefix: &str,
     input: &Entity<TextareaState>,
     suggestion_source: Option<&str>,
+    autocomplete: Option<&CommentComposerAutocomplete>,
     labels: &CommentComposerLabels,
     colors: ThemeColor,
 ) -> AnyElement {
@@ -714,6 +818,32 @@ fn render_format_toolbar(
                     apply_action_to_textarea(&input_clone, action, None, window, cx);
                 }),
         );
+    }
+    if let Some(ac) = autocomplete {
+        if !ac.mentions.is_empty() {
+            let input_clone = input.clone();
+            bar = bar.child(
+                Button::new(ElementId::Name(format!("{id_prefix}:fmt:mention").into()))
+                    .ghost()
+                    .tooltip(labels.mention.clone())
+                    .icon(Icon::new(AssetIconName::AtSign).text_color(colors.muted_foreground))
+                    .on_click(move |_, window, cx| {
+                        insert_trigger_char(&input_clone, '@', window, cx);
+                    }),
+            );
+        }
+        if !ac.references.is_empty() {
+            let input_clone = input.clone();
+            bar = bar.child(
+                Button::new(ElementId::Name(format!("{id_prefix}:fmt:ref").into()))
+                    .ghost()
+                    .tooltip(labels.reference.clone())
+                    .icon(Icon::new(AssetIconName::Hash).text_color(colors.muted_foreground))
+                    .on_click(move |_, window, cx| {
+                        insert_trigger_char(&input_clone, '#', window, cx);
+                    }),
+            );
+        }
     }
     if let Some(src) = suggestion_source {
         let input_clone = input.clone();

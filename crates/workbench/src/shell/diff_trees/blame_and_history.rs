@@ -6,6 +6,10 @@ impl AppShell {
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_rev_override = None;
         self.file_tree_diff.blame_rev_stack.clear();
+        self.file_tree_diff.last_blame_scroll_key = None;
+        self.file_tree_diff
+            .blame_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         ui::clear_blame_render_cache();
     }
 
@@ -80,6 +84,10 @@ impl AppShell {
         self.file_tree_diff.diff_blame_enabled = true;
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_rev_override = Some((prev_path, prev_rev));
+        self.file_tree_diff.last_blame_scroll_key = None;
+        self.file_tree_diff
+            .blame_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         self.ensure_active_blame_loaded(cx);
         cx.notify();
     }
@@ -91,6 +99,10 @@ impl AppShell {
         };
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_rev_override = rev.map(|r| (path, r));
+        self.file_tree_diff.last_blame_scroll_key = None;
+        self.file_tree_diff
+            .blame_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         self.ensure_active_blame_loaded(cx);
         cx.notify();
     }
@@ -99,6 +111,10 @@ impl AppShell {
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_rev_override = None;
         self.file_tree_diff.blame_rev_stack.clear();
+        self.file_tree_diff.last_blame_scroll_key = None;
+        self.file_tree_diff
+            .blame_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         self.ensure_active_blame_loaded(cx);
         cx.notify();
     }
@@ -148,6 +164,14 @@ impl AppShell {
         let Some(key) = self.active_blame_key(cx) else {
             return;
         };
+        self.ensure_blame_loaded_for_key(key, cx);
+    }
+
+    pub(crate) fn ensure_blame_loaded_for_key(
+        &mut self,
+        key: BlameCacheKey,
+        cx: &mut Context<Self>,
+    ) {
         if self.file_tree_diff.blame_cache.contains(&key) {
             return;
         }
@@ -246,6 +270,12 @@ impl AppShell {
         let mut error = None;
         let mut file_blame = None;
         if enabled && let Some(key) = self.active_blame_key(cx) {
+            if self.file_tree_diff.last_blame_scroll_key.as_ref() != Some(&key) {
+                self.file_tree_diff.last_blame_scroll_key = Some(key.clone());
+                self.file_tree_diff
+                    .blame_scroll
+                    .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+            }
             match self.file_tree_diff.blame_cache.peek(&key) {
                 Some(BlameCacheEntry::Loading) => loading = true,
                 Some(BlameCacheEntry::Loaded(blame)) => file_blame = Some(Arc::clone(blame)),
@@ -626,14 +656,13 @@ impl AppShell {
         self.reset_blame_view();
         tab.update(cx, |tab, cx| {
             tab.select_commit_single(oid);
-            tab.select_commit_path(path.clone());
+            tab.select_commit_path_unchecked(oid, path.clone());
             tab.error = None;
             cx.notify();
         });
         let has_files = tab.read(cx).commit_files(oid).is_some();
-        if has_files {
-            self.load_commit_diff(tab, cx);
-        } else {
+        self.load_commit_diff(tab.clone(), cx);
+        if !has_files {
             self.load_commit_files(tab, oid, cx);
         }
         self.sync_commit_file_tree(cx);

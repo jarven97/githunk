@@ -16,7 +16,7 @@ use rust_i18n::t;
 use super::*;
 
 impl Render for ForgeSidebarPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let prefix = self.mode.id_prefix();
         let slug = self
@@ -192,6 +192,7 @@ impl Render for ForgeSidebarPanelView {
                                             view.selected_pr_detail = None;
                                             view.selected_issue_detail = None;
                                             view.detail_loading = false;
+                                            view.ensure_mentionable_users_loaded(cx);
                                             if view.mode == ForgeSidebarMode::PullRequests
                                                 && view
                                                     .body_input
@@ -633,6 +634,7 @@ impl Render for ForgeSidebarPanelView {
             &search_query,
             &parsed_query,
             &colors,
+            window,
             cx,
         );
 

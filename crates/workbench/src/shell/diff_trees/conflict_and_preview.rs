@@ -8,6 +8,7 @@ impl AppShell {
         }
         self.file_tree_diff.file_preview_editor = None;
         self.file_tree_diff.file_preview_editor_key = None;
+        self.file_tree_diff._file_preview_editor_subscription = None;
     }
 
     pub fn clear_conflict_editor_state(&mut self) {
@@ -83,7 +84,13 @@ impl AppShell {
                 .searchable(false)
                 .context_menu(false)
         });
+        let sub = cx.observe(&editor, |app, _, cx| {
+            if app.is_showing_file_preview_editor(cx) {
+                cx.notify();
+            }
+        });
         self.file_tree_diff.file_preview_editor = Some(editor.clone());
+        self.file_tree_diff._file_preview_editor_subscription = Some(sub);
         editor
     }
 

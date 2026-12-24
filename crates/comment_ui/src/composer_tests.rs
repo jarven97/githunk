@@ -41,13 +41,16 @@ mod composer_ui_tests {
                     submit_disabled: false,
                     min_rows: DEFAULT_COMPOSER_MIN_ROWS,
                     max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+                    embedded: false,
                     input_debug_selector: Some("test-composer-input"),
                     submit_debug_selector: Some("test-composer-submit"),
                     cancel_debug_selector: Some("test-composer-cancel"),
+                    autocomplete: None,
                 },
                 &CommentComposerCallbacks {
                     on_submit: Some(Rc::new(move |_, _| submitted.set(submitted.get() + 1))),
                     on_cancel: Some(Rc::new(move |_, _| cancelled.set(cancelled.get() + 1))),
+                    preview_transform: None,
                 },
                 window,
                 cx,
@@ -156,5 +159,170 @@ mod composer_ui_tests {
             (h_reset - h_20).abs() < 1.0,
             "expected reset ({h_reset}) == cap ({h_20})"
         );
+    }
+
+    #[gpui_kit::test]
+    async fn embedded_composer_without_actions_renders_cleanly(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        struct EmbeddedHost {
+            input: Entity<TextareaState>,
+        }
+        impl gpui_kit::Render for EmbeddedHost {
+            fn render(
+                &mut self,
+                window: &mut gpui_kit::Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                let mono = cx.theme().mono_font_family.clone();
+                let labels = CommentComposerLabels::default();
+                render_comment_composer(
+                    CommentComposerProps {
+                        id_prefix: "embedded-no-actions",
+                        input: &self.input,
+                        suggestion_source: None,
+                        original_lines: &[],
+                        mono_font: &mono,
+                        colors,
+                        labels: &labels,
+                        submit_disabled: false,
+                        min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+                        max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+                        embedded: true,
+                        input_debug_selector: Some("embedded-input"),
+                        submit_debug_selector: Some("embedded-submit"),
+                        cancel_debug_selector: Some("embedded-cancel"),
+                        autocomplete: None,
+                    },
+                    &CommentComposerCallbacks::default(),
+                    window,
+                    cx,
+                )
+            }
+        }
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let input = cx.new(|cx| TextareaState::new(window, cx));
+            let host = cx.new(|_| EmbeddedHost { input });
+            Root::new(host, window, cx)
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("embedded-input").is_some());
+        assert!(cx.debug_bounds("embedded-submit").is_none());
+        assert!(cx.debug_bounds("embedded-cancel").is_none());
+    }
+
+    #[gpui_kit::test]
+    async fn comment_composer_autocomplete_popup_enter_and_escape(cx: &mut TestAppContext) {
+        use crate::{CommentComposerAutocomplete, ComposerMentionItem};
+
+        cx.update(gpui_kit::init);
+        let cancelled = Rc::new(Cell::new(0usize));
+        let input_slot = Rc::new(std::cell::RefCell::new(None::<Entity<TextareaState>>));
+        let input_ref = Rc::clone(&input_slot);
+
+        struct AcHost {
+            input: Entity<TextareaState>,
+            cancelled: Rc<Cell<usize>>,
+            autocomplete: CommentComposerAutocomplete,
+        }
+
+        impl gpui_kit::Render for AcHost {
+            fn render(
+                &mut self,
+                window: &mut gpui_kit::Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                let mono = cx.theme().mono_font_family.clone();
+                let labels = CommentComposerLabels::default();
+                let cancelled = Rc::clone(&self.cancelled);
+                render_comment_composer(
+                    CommentComposerProps {
+                        id_prefix: "ac-test",
+                        input: &self.input,
+                        suggestion_source: None,
+                        original_lines: &[],
+                        mono_font: &mono,
+                        colors,
+                        labels: &labels,
+                        submit_disabled: false,
+                        min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+                        max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+                        embedded: false,
+                        input_debug_selector: Some("ac-input"),
+                        submit_debug_selector: None,
+                        cancel_debug_selector: None,
+                        autocomplete: Some(&self.autocomplete),
+                    },
+                    &CommentComposerCallbacks {
+                        on_submit: None,
+                        on_cancel: Some(Rc::new(move |_, _| cancelled.set(cancelled.get() + 1))),
+                        preview_transform: None,
+                    },
+                    window,
+                    cx,
+                )
+            }
+        }
+
+        let ac = CommentComposerAutocomplete {
+            mentions: vec![ComposerMentionItem {
+                login: "alice".into(),
+                display_name: Some("Alice".into()),
+                badge: Some("Author".into()),
+            }],
+            references: Vec::new(),
+            enable_bang_reference: false,
+        };
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12));
+            *input_ref.borrow_mut() = Some(input.clone());
+            let host = cx.new(|_| AcHost {
+                input,
+                cancelled: Rc::clone(&cancelled),
+                autocomplete: ac,
+            });
+            Root::new(host, window, cx)
+        });
+        let cx: &mut VisualTestContext = cx;
+        let input = input_slot.borrow().clone().expect("textarea");
+
+        cx.update(|window, cx| {
+            input.update(cx, |s, cx| {
+                s.set_value("@al", window, cx);
+                s.set_selected_range(3..3, cx);
+                s.focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("comment-autocomplete-popup").is_some());
+
+        // Escape dismisses popup without invoking on_cancel.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("comment-autocomplete-popup").is_none());
+        assert_eq!(cancelled.get(), 0);
+
+        // Retype trigger and accept with Enter.
+        cx.update(|window, cx| {
+            input.update(cx, |s, cx| {
+                s.set_value("@a", window, cx);
+                s.set_selected_range(2..2, cx);
+                s.focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("comment-autocomplete-popup").is_some());
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |s, _| s.value().to_string()), "@alice ");
     }
 }

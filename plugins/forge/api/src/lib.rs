@@ -222,6 +222,38 @@ pub trait ForgeProvider: 'static {
         request: CreateIssueRequest,
     ) -> ForgeFuture<IssueSummary>;
 
+    fn create_pull_request_comment(
+        &self,
+        repo: &ForgeRepoRef,
+        _number: u64,
+        _body: &str,
+    ) -> ForgeFuture<ForgeComment> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "create_pull_request_comment not supported for {host}"
+            )))
+        })
+    }
+
+    fn create_issue_comment(
+        &self,
+        repo: &ForgeRepoRef,
+        _number: u64,
+        _body: &str,
+    ) -> ForgeFuture<ForgeComment> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "create_issue_comment not supported for {host}"
+            )))
+        })
+    }
+
+    fn list_mentionable_users(&self, _repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeUser>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     // ---- Account Repositories & CI ----
 
     fn get_repository(&self, repo: &ForgeRepoRef) -> ForgeFuture<ForgeRepositorySummary> {

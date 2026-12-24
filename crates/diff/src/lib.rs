@@ -50,12 +50,13 @@ pub use auto_scroll::{
 pub use conflict::{
     CONFLICT_RESULT_RIGHT_INSET, ConflictActionCallback, ConflictEditorLabels, ConflictHunk,
     ConflictHunkChoice, ConflictHunkChoiceCallback, ConflictHunkSideCallback,
-    ConflictLineClickCallback, ConflictLineContextMenuCallback, ConflictPaneScroll,
-    ConflictSegment, ConflictSide, ConflictStages, ConflictViewMode, ConflictWordSelectCallback,
-    ConflictWorkspaceCallbacks, ConflictWorkspaceProps, ThreeWayConflictModel,
-    changed_relative_to_base, clear_conflict_editor_caches, configure_conflict_result_scrollbar,
-    conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
-    conflict_side_line_numbers, render_conflict_workspace, step_sorted_line_numbers,
+    ConflictLineClickCallback, ConflictLineContextMenuCallback, ConflictLineTrailingRenderFn,
+    ConflictPaneScroll, ConflictSegment, ConflictSide, ConflictStages, ConflictViewMode,
+    ConflictWordSelectCallback, ConflictWorkspaceCallbacks, ConflictWorkspaceProps,
+    ThreeWayConflictModel, changed_relative_to_base, clear_conflict_editor_caches,
+    configure_conflict_result_scrollbar, conflict_inline_row_index_for_hunk,
+    conflict_row_index_for_hunk, conflict_row_index_for_line, conflict_side_line_numbers,
+    render_conflict_workspace, step_sorted_line_numbers,
 };
 pub use document::{
     DiffDocument, DiffDocumentFile, DiffFileStatus, DiffHunk, DiffSearchMatch, DiffSearchOptions,
@@ -90,7 +91,7 @@ pub use markdown::{
 };
 pub use overlay::{
     DiffDecoration, DiffGutterLane, DiffOverlayLayer, DiffSpanHighlight, FileHeaderActionRenderFn,
-    GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn,
+    GutterLaneRenderFn, GutterMarkerRenderFn, InlineWidgetRenderFn, LineTrailingRenderFn,
 };
 pub use overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, DiffOverviewKind, DiffOverviewMarker,

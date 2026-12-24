@@ -1,23 +1,58 @@
 use crate::pr_review::open_pr_review_workspace;
-use crate::review_dialog::{decision_label, open_push_review_dialog};
+use crate::review_dialog::decision_label;
+use githunk_comment_ui::{
+    CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
+    CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps,
+    DEFAULT_COMPOSER_MAX_ROWS, DEFAULT_COMPOSER_MIN_ROWS, render_comment_composer,
+    render_comment_markdown,
+};
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRepoRef, branch_name_for_issue};
 use gpui_kit::base::{Disableable as _, SelectableText};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::list::List;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, Context, FontWeight, SharedString, Window, div, px,
+};
 use rust_i18n::t;
 use std::rc::Rc;
 
 use super::actions::{render_mergeable_badge, render_state_badge};
+use super::detail_comments::{linkify_forge_markdown, render_quote_reply_button};
 use super::search_query::{ParsedForgeQuery, matches_issue_query, matches_pr_query};
 use super::*;
 
 fn selectable_text_block(id: String, text: String) -> SelectableText {
     SelectableText::new(SharedString::from(id), text).in_paint_order()
+}
+
+pub(super) fn render_markdown_body(
+    id_prefix: String,
+    body: &str,
+    colors: gpui_kit::component::ThemeColor,
+    mono_font: &SharedString,
+    md_labels: &CommentMarkdownLabels,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    render_comment_markdown(
+        CommentMarkdownProps {
+            id_prefix: &id_prefix,
+            body,
+            original_lines: &[],
+            mono_font,
+            colors,
+            labels: md_labels,
+            apply_disabled: true,
+        },
+        &CommentMarkdownCallbacks::default(),
+        window,
+        cx,
+    )
 }
 
 impl ForgeSidebarPanelView {
@@ -32,6 +67,7 @@ impl ForgeSidebarPanelView {
         search_query: &str,
         parsed_query: &ParsedForgeQuery,
         colors: &gpui_kit::component::ThemeColor,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         if self.creating {
@@ -57,52 +93,80 @@ impl ForgeSidebarPanelView {
                             .aria_label(t!("forge.common.target_branch").to_string()),
                     );
             }
-            form.child(
-                div().h(px(120.0)).child(
-                    Textarea::new(&self.body_input)
-                        .aria_label(t!("forge.common.description").to_string()),
-                ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(
-                        Button::new(SharedString::from(format!("{prefix}-submit-create")))
-                            .primary()
-                            .small()
-                            .disabled(self.loading)
-                            .label(match self.mode {
-                                ForgeSidebarMode::PullRequests => {
-                                    t!("forge.sidebar.create_pr").to_string()
-                                }
-                                ForgeSidebarMode::Issues => {
-                                    t!("forge.sidebar.create_issue").to_string()
-                                }
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.submit_create(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("{prefix}-cancel-create")))
-                            .ghost()
-                            .small()
-                            .label(t!("forge.common.cancel").to_string())
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.creating = false;
-                                view.error = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
+            let mono_font = cx.theme().mono_font_family.clone();
+            let composer_labels = CommentComposerLabels::default();
+            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let autocomplete = self.build_composer_autocomplete(provider, repo);
+            let repo_preview = repo.clone();
+            let preview_transform =
+                Rc::new(move |raw: &str| linkify_forge_markdown(raw, &repo_preview, is_gitlab));
+            let composer = render_comment_composer(
+                CommentComposerProps {
+                    id_prefix: &format!("{prefix}-create-composer"),
+                    input: &self.body_input,
+                    suggestion_source: None,
+                    original_lines: &[],
+                    mono_font: &mono_font,
+                    colors: *colors,
+                    labels: &composer_labels,
+                    submit_disabled: false,
+                    min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+                    max_rows: DEFAULT_COMPOSER_MAX_ROWS,
+                    embedded: false,
+                    input_debug_selector: None,
+                    submit_debug_selector: None,
+                    cancel_debug_selector: None,
+                    autocomplete: Some(&autocomplete),
+                },
+                &CommentComposerCallbacks {
+                    on_submit: None,
+                    on_cancel: None,
+                    preview_transform: Some(preview_transform),
+                },
+                window,
+                cx,
+            );
+            form.child(composer)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-submit-create")))
+                                .primary()
+                                .small()
+                                .disabled(self.loading)
+                                .label(match self.mode {
+                                    ForgeSidebarMode::PullRequests => {
+                                        t!("forge.sidebar.create_pr").to_string()
+                                    }
+                                    ForgeSidebarMode::Issues => {
+                                        t!("forge.sidebar.create_issue").to_string()
+                                    }
+                                })
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.submit_create(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-cancel-create")))
+                                .ghost()
+                                .small()
+                                .label(t!("forge.common.cancel").to_string())
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.creating = false;
+                                    view.error = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element()
         } else if self.detail_loading
             || self.selected_pr_detail.is_some()
             || self.selected_issue_detail.is_some()
         {
-            self.render_inline_detail_panel(prefix, provider, repo, colors, cx)
+            self.render_inline_detail_panel(prefix, provider, repo, colors, window, cx)
         } else if self.loading && item_count == 0 {
             div()
                 .flex_1()
@@ -273,14 +337,15 @@ impl ForgeSidebarPanelView {
         provider: &Rc<dyn ForgeProvider>,
         repo: &ForgeRepoRef,
         colors: &gpui_kit::component::ThemeColor,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let back_btn = Button::new(SharedString::from(format!("{prefix}-detail-back")))
             .ghost()
             .xsmall()
             .label(t!("forge.sidebar.back_to_list").to_string())
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.close_detail(cx);
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.close_detail(window, cx);
             }));
 
         if self.detail_loading {
@@ -301,6 +366,8 @@ impl ForgeSidebarPanelView {
         }
 
         let host_api = self.host.clone();
+        let mono_font = cx.theme().mono_font_family.clone();
+        let md_labels = CommentMarkdownLabels::default();
         let mut content = div()
             .id(SharedString::from(format!("{prefix}-detail-scroll")))
             .flex_1()
@@ -317,6 +384,8 @@ impl ForgeSidebarPanelView {
             let prov_rev = Rc::clone(provider);
             let repo_rev = repo.clone();
             let pr_for_review = detail.summary.clone();
+            let head_sha_rev = detail.head_sha.clone();
+            let node_id_rev = detail.node_id.clone();
             let prov_ws = Rc::clone(provider);
             let repo_ws = repo.clone();
             let pr_for_ws = detail.summary.clone();
@@ -388,6 +457,7 @@ impl ForgeSidebarPanelView {
                                         on_submitted,
                                         view.navigator.clone(),
                                         view.diff_host.clone(),
+                                        false,
                                         window,
                                         cx,
                                     );
@@ -434,13 +504,18 @@ impl ForgeSidebarPanelView {
                                             cx.notify();
                                         });
                                     });
-                                    open_push_review_dialog(
+                                    open_pr_review_workspace(
                                         Rc::clone(&prov_rev),
                                         repo_rev.clone(),
                                         pr_for_review.clone(),
+                                        head_sha_rev.clone(),
+                                        node_id_rev.clone(),
                                         view.authenticated,
                                         on_open_auth,
                                         on_submitted,
+                                        view.navigator.clone(),
+                                        view.diff_host.clone(),
+                                        true,
                                         window,
                                         cx,
                                     );
@@ -467,10 +542,35 @@ impl ForgeSidebarPanelView {
                 colors,
                 cx,
             );
-            let body_text = if detail.body.trim().is_empty() {
-                t!("forge.common.no_description").to_string()
+            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let quote_body_btn = (!detail.body.trim().is_empty()).then(|| {
+                let raw = detail.body.clone();
+                render_quote_reply_button(
+                    format!("{prefix}-detail-pr-{number}-body-quote"),
+                    t!("forge.detail.quote_reply").to_string().into(),
+                    move |view, window, cx| {
+                        view.quote_into_detail_comment(&raw, window, cx);
+                    },
+                    colors,
+                    cx,
+                )
+            });
+            let body_el = if detail.body.trim().is_empty() {
+                div()
+                    .text_color(colors.muted_foreground)
+                    .child(t!("forge.common.no_description").to_string())
+                    .into_any_element()
             } else {
-                detail.body.clone()
+                let linkified = linkify_forge_markdown(&detail.body, repo, is_gitlab);
+                render_markdown_body(
+                    format!("{prefix}-detail-pr-{number}-body"),
+                    &linkified,
+                    *colors,
+                    &mono_font,
+                    &md_labels,
+                    window,
+                    cx,
+                )
             };
             content = content
                 .child(header_row)
@@ -519,63 +619,28 @@ impl ForgeSidebarPanelView {
                         .border_1()
                         .border_color(colors.sidebar_border)
                         .bg(colors.background.opacity(0.45))
-                        .cursor_text()
-                        .text_sm()
-                        .text_color(colors.foreground)
-                        .whitespace_normal()
-                        .child(selectable_text_block(
-                            format!("{prefix}-detail-pr-{number}-body"),
-                            body_text,
-                        )),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .when_some(quote_body_btn, |box_el, btn| {
+                            box_el.child(div().flex().justify_end().child(btn))
+                        })
+                        .child(div().cursor_text().child(body_el)),
                 );
-            if !detail.comments.is_empty() {
-                content = content.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            t!("forge.common.comments_count", count = detail.comments.len())
-                                .to_string(),
-                        ),
-                );
-                for comment in &detail.comments {
-                    let comment_author = self.render_user_chip(
-                        format!("{prefix}-detail-pr-{number}-comment-{}-author", comment.id),
-                        repo,
-                        &comment.author,
-                        px(18.0),
-                        true,
-                        colors,
-                        cx,
-                    );
-                    content = content.child(
-                        div()
-                            .p_2()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(colors.sidebar_border)
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(comment_author)
-                            .child(
-                                div()
-                                    .cursor_text()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .whitespace_normal()
-                                    .child(selectable_text_block(
-                                        format!(
-                                            "{prefix}-detail-pr-{number}-comment-{}-body",
-                                            comment.id
-                                        ),
-                                        comment.body.clone(),
-                                    )),
-                            ),
-                    );
-                }
-            }
+            let comments_el = self.render_detail_comments_and_composer(
+                prefix,
+                "pr",
+                number,
+                &detail.comments,
+                provider,
+                repo,
+                colors,
+                &mono_font,
+                &md_labels,
+                window,
+                cx,
+            );
+            content = content.child(comments_el);
         } else if let Some(detail) = &self.selected_issue_detail {
             let number = detail.summary.number;
             let url = detail.summary.url.clone();
@@ -636,10 +701,35 @@ impl ForgeSidebarPanelView {
                 colors,
                 cx,
             );
-            let body_text = if detail.body.trim().is_empty() {
-                t!("forge.common.no_description").to_string()
+            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let quote_body_btn = (!detail.body.trim().is_empty()).then(|| {
+                let raw = detail.body.clone();
+                render_quote_reply_button(
+                    format!("{prefix}-detail-issue-{number}-body-quote"),
+                    t!("forge.detail.quote_reply").to_string().into(),
+                    move |view, window, cx| {
+                        view.quote_into_detail_comment(&raw, window, cx);
+                    },
+                    colors,
+                    cx,
+                )
+            });
+            let body_el = if detail.body.trim().is_empty() {
+                div()
+                    .text_color(colors.muted_foreground)
+                    .child(t!("forge.common.no_description").to_string())
+                    .into_any_element()
             } else {
-                detail.body.clone()
+                let linkified = linkify_forge_markdown(&detail.body, repo, is_gitlab);
+                render_markdown_body(
+                    format!("{prefix}-detail-issue-{number}-body"),
+                    &linkified,
+                    *colors,
+                    &mono_font,
+                    &md_labels,
+                    window,
+                    cx,
+                )
             };
             content = content
                 .child(header_row)
@@ -678,66 +768,28 @@ impl ForgeSidebarPanelView {
                         .border_1()
                         .border_color(colors.sidebar_border)
                         .bg(colors.background.opacity(0.45))
-                        .cursor_text()
-                        .text_sm()
-                        .text_color(colors.foreground)
-                        .whitespace_normal()
-                        .child(selectable_text_block(
-                            format!("{prefix}-detail-issue-{number}-body"),
-                            body_text,
-                        )),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .when_some(quote_body_btn, |box_el, btn| {
+                            box_el.child(div().flex().justify_end().child(btn))
+                        })
+                        .child(div().cursor_text().child(body_el)),
                 );
-            if !detail.comments.is_empty() {
-                content = content.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            t!("forge.common.comments_count", count = detail.comments.len())
-                                .to_string(),
-                        ),
-                );
-                for comment in &detail.comments {
-                    let comment_author = self.render_user_chip(
-                        format!(
-                            "{prefix}-detail-issue-{number}-comment-{}-author",
-                            comment.id
-                        ),
-                        repo,
-                        &comment.author,
-                        px(18.0),
-                        true,
-                        colors,
-                        cx,
-                    );
-                    content = content.child(
-                        div()
-                            .p_2()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(colors.sidebar_border)
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(comment_author)
-                            .child(
-                                div()
-                                    .cursor_text()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .whitespace_normal()
-                                    .child(selectable_text_block(
-                                        format!(
-                                            "{prefix}-detail-issue-{number}-comment-{}-body",
-                                            comment.id
-                                        ),
-                                        comment.body.clone(),
-                                    )),
-                            ),
-                    );
-                }
-            }
+            let comments_el = self.render_detail_comments_and_composer(
+                prefix,
+                "issue",
+                number,
+                &detail.comments,
+                provider,
+                repo,
+                colors,
+                &mono_font,
+                &md_labels,
+                window,
+                cx,
+            );
+            content = content.child(comments_el);
         } else {
             content = content.child(back_btn);
         }

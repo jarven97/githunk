@@ -145,6 +145,7 @@ fn side_panes_scroll_vertically_and_keep_hunk_buttons_sticky_horizontally(
                         font_size: px(12.0),
                         ui_zoom: 1.0,
                         labels: &ConflictEditorLabels::default(),
+                        render_line_trailing: None,
                     },
                     ConflictWorkspaceCallbacks {
                         on_toggle_side: Rc::new(|_, _, _, _| {}),
@@ -593,6 +594,7 @@ fn initial_conflict_scrolls_to_first_hunk_and_result_active_line_reaches_right_e
                         font_size: px(12.0),
                         ui_zoom: 1.0,
                         labels: &ConflictEditorLabels::default(),
+                        render_line_trailing: None,
                     },
                     ConflictWorkspaceCallbacks {
                         on_toggle_side: Rc::new(|_, _, _, _| {}),

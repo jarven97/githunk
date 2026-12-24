@@ -34,7 +34,6 @@ use githunk_diff::{
     DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     NativeDiffEvent as DiffEvent, NativeDiffState as DiffState,
 };
-use githunk_plugin_api::DiffDecoration;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -310,6 +309,16 @@ pub enum BlameCacheEntry {
 
 const BLAME_CACHE_CAPACITY: usize = 3;
 
+pub type InlineBlameDetailCacheKey = (u64, [u8; 20], PathBuf);
+
+#[derive(Clone)]
+pub enum InlineBlameDetailCacheEntry {
+    Loading,
+    Loaded(ui::InlineBlameDetail),
+}
+
+const INLINE_BLAME_DETAIL_CACHE_CAPACITY: usize = 16;
+
 pub type FileHistoryCacheKey = (u64, PathBuf, PathBuf, Option<(usize, usize)>);
 
 #[derive(Clone)]
@@ -330,6 +339,13 @@ pub type CommitFileTreeRevealKey = (
 );
 
 pub use diff_trees::MultiFileDiffScope;
+
+pub struct ActivePluginCenterView {
+    pub tab_id: u64,
+    pub view_id: String,
+    pub render: githunk_plugin_api::CenterViewRenderFn,
+    pub inspector: Option<githunk_plugin_api::CenterViewRenderFn>,
+}
 
 pub struct FileTreeDiffState {
     pub file_tree: Entity<TreeState>,
@@ -366,15 +382,17 @@ pub struct FileTreeDiffState {
     pub multi_file_diff_states: LruCache<(u64, PathBuf, MultiFileDiffScope), Entity<DiffState>>,
     pub multi_file_diffs: LruCache<(u64, PathBuf, MultiFileDiffScope), Arc<FileDiff>>,
     pub multi_file_diff_generation: u64,
-    pub active_plugin_center_view: Option<(u64, String, githunk_plugin_api::CenterViewRenderFn)>,
+    pub active_plugin_center_view: Option<ActivePluginCenterView>,
     pub diff_inline_mode: settings::DiffInlineMode,
     pub active_hunk_index: usize,
     pub diff_blame_enabled: bool,
     pub blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
+    pub inline_blame_detail_cache: LruCache<InlineBlameDetailCacheKey, InlineBlameDetailCacheEntry>,
     pub blame_expanded_line: Option<githunk_diff::DiffLinePosition>,
     pub blame_rev_override: Option<(PathBuf, String)>,
     pub blame_rev_stack: Vec<(PathBuf, Option<String>)>,
     pub blame_scroll: gpui_kit::UniformListScrollHandle,
+    pub last_blame_scroll_key: Option<BlameCacheKey>,
     pub file_history_open: bool,
     pub file_history_range: Option<(usize, usize)>,
     pub file_history_cache: LruCache<FileHistoryCacheKey, FileHistoryCacheEntry>,
@@ -382,6 +400,7 @@ pub struct FileTreeDiffState {
     pub empty_diff_state: Entity<DiffState>,
     pub file_preview_editor: Option<Entity<EditorState>>,
     pub file_preview_editor_key: Option<(u64, PathBuf, PathBuf, u64, usize)>,
+    pub _file_preview_editor_subscription: Option<gpui_kit::Subscription>,
     pub custom_diff_view: githunk_diff::DiffRendererViewSlot,
     pub custom_preview_view: githunk_diff::DiffRendererViewSlot,
     pub comparison_diff_states: LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,

@@ -7,8 +7,8 @@ use crate::types::{DiffLinePosition, DiffTextPosition};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ElementId, Font, Hsla, MouseButton, Pixels, ShapedLine, SharedString, StyledText,
-    TextRun, Window, canvas, div, px,
+    AnyElement, App, ElementId, Font, Hsla, MouseButton, Pixels, ShapedLine, SharedString,
+    StyledText, TextRun, Window, canvas, div, px,
 };
 
 use super::row_chrome::NativeDiffRowContext;
@@ -114,10 +114,12 @@ pub(crate) fn render_code_viewport(
     pos: DiffLinePosition,
     scroll_x: Pixels,
     has_selection_on_line: bool,
+    is_cursor: bool,
     guides: RowGuides,
     tab_size: usize,
     ctx: &NativeDiffRowContext,
-    window: &Window,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let cell_origin_x = Rc::new(Cell::new(px(0.0)));
     let origin_for_canvas = Rc::clone(&cell_origin_x);
@@ -371,15 +373,30 @@ pub(crate) fn render_code_viewport(
                 cb(None, window, cx);
             }
         })
-        .child(
+        .child({
+            let trailing_el = if is_cursor && let Some(renderer) = ctx.render_line_trailing.as_ref()
+            {
+                renderer(&pos, ctx.row_height, window, cx)
+            } else {
+                None
+            };
             div()
                 .ml(-scroll_x)
-                .whitespace_nowrap()
-                .text_size(ctx.font_size)
-                .font_family(ctx.font_family.clone())
-                .text_color(ctx.colors.foreground)
-                .child(styled),
-        )
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(ctx.font_size)
+                        .font_family(ctx.font_family.clone())
+                        .text_color(ctx.colors.foreground)
+                        .child(styled),
+                )
+                .when_some(trailing_el, |row, el| {
+                    row.child(div().pl_8().flex_shrink_0().child(el))
+                })
+        })
         .children(caret_el)
         .into_any_element()
 }

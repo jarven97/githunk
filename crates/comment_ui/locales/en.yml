@@ -19,6 +19,12 @@ comment:
     ordered_list: Ordered list
     task_list: Task list
     suggestion: Insert suggestion
+    mention: "Mention user (@)"
+    reference: "Reference PR or issue (#)"
+  autocomplete:
+    mentions: Mention
+    references: Reference
+    hint: "↑↓ · ↵"
   alert:
     note: Note
     tip: Tip
