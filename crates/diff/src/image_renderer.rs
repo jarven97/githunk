@@ -53,7 +53,7 @@ fn supports_image_resource(side: &DiffSideResource) -> bool {
         }
         #[cfg(target_family = "wasm")]
         DiffBlobSource::LocalFile(_) => false,
-        DiffBlobSource::Lazy(_) => false,
+        DiffBlobSource::Text(_) | DiffBlobSource::Lazy(_) => false,
     }
 }
 
@@ -73,7 +73,7 @@ impl ImageDiffSide {
             }
             #[cfg(target_family = "wasm")]
             DiffBlobSource::LocalFile(_) => return None,
-            DiffBlobSource::Lazy(_) => return None,
+            DiffBlobSource::Text(_) | DiffBlobSource::Lazy(_) => return None,
         };
         let size_bytes = if side.size_bytes > 0 {
             side.size_bytes

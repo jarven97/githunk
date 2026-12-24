@@ -14,14 +14,14 @@ use gpui_kit::{
 use super::row_chrome::NativeDiffRowContext;
 
 fn shape_code_line(
-    text: &str,
+    text: &SharedString,
     font_family: &SharedString,
     font_size: Pixels,
     color: Hsla,
     window: &Window,
 ) -> ShapedLine {
     window.text_system().shape_line(
-        SharedString::from(text.to_owned()),
+        text.clone(),
         font_size,
         &[TextRun {
             len: text.len(),
@@ -38,22 +38,24 @@ fn shape_code_line(
     )
 }
 
-pub(crate) fn compute_byte_offset_for_click(
-    text: &str,
-    local_x: Pixels,
+fn with_shaped_line<R>(
+    cache: &Rc<std::cell::RefCell<Option<ShapedLine>>>,
+    text: &SharedString,
     font_family: &SharedString,
     font_size: Pixels,
     color: Hsla,
     window: &Window,
-) -> usize {
-    if text.is_empty() || local_x <= px(0.0) {
-        return 0;
-    }
-    shape_code_line(text, font_family, font_size, color, window).closest_index_for_x(local_x)
+    f: impl FnOnce(&ShapedLine) -> R,
+) -> R {
+    let mut slot = cache.borrow_mut();
+    let shaped =
+        slot.get_or_insert_with(|| shape_code_line(text, font_family, font_size, color, window));
+    f(shaped)
 }
 
-fn compute_hover_byte_offset(
-    text: &str,
+fn compute_hover_byte_offset_cached(
+    cache: &Rc<std::cell::RefCell<Option<ShapedLine>>>,
+    text: &SharedString,
     local_x: Pixels,
     font_family: &SharedString,
     font_size: Pixels,
@@ -63,14 +65,23 @@ fn compute_hover_byte_offset(
     if text.is_empty() || local_x < px(0.0) {
         return None;
     }
-    let shaped = shape_code_line(text, font_family, font_size, color, window);
-    if local_x > shaped.width {
-        return None;
-    }
-    Some(
-        shaped
-            .index_for_x(local_x)
-            .unwrap_or_else(|| shaped.closest_index_for_x(local_x)),
+    with_shaped_line(
+        cache,
+        text,
+        font_family,
+        font_size,
+        color,
+        window,
+        |shaped| {
+            if local_x > shaped.width {
+                return None;
+            }
+            Some(
+                shaped
+                    .index_for_x(local_x)
+                    .unwrap_or_else(|| shaped.closest_index_for_x(local_x)),
+            )
+        },
     )
 }
 
@@ -92,7 +103,8 @@ fn compute_caret_x(
     if byte_offset == 0 {
         return px(0.0);
     }
-    shape_code_line(text, font_family, font_size, color, window).x_for_index(byte_offset)
+    let shared = SharedString::from(text.to_owned());
+    shape_code_line(&shared, font_family, font_size, color, window).x_for_index(byte_offset)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -111,8 +123,13 @@ pub(crate) fn render_code_viewport(
     let origin_for_canvas = Rc::clone(&cell_origin_x);
     let origin_for_down = Rc::clone(&cell_origin_x);
     let origin_for_move = Rc::clone(&cell_origin_x);
-    let text_for_down = text.to_owned();
-    let text_for_move = text.to_owned();
+    let shared_text = SharedString::from(text.to_owned());
+    let shaped_cache: Rc<std::cell::RefCell<Option<ShapedLine>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let shaped_for_down = Rc::clone(&shaped_cache);
+    let shaped_for_move = Rc::clone(&shaped_cache);
+    let text_for_down = shared_text.clone();
+    let text_for_move = shared_text;
     let font_down = ctx.font_family.clone();
     let font_move = ctx.font_family.clone();
     let font_size = ctx.font_size;
@@ -224,14 +241,19 @@ pub(crate) fn render_code_viewport(
         )
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let local_x = (event.position.x - origin_for_down.get() + scroll_x).max(px(0.0));
-            let byte_ix = compute_byte_offset_for_click(
-                &text_for_down,
-                local_x,
-                &font_down,
-                font_size,
-                fg,
-                window,
-            );
+            let byte_ix = if text_for_down.is_empty() || local_x <= px(0.0) {
+                0
+            } else {
+                with_shaped_line(
+                    &shaped_for_down,
+                    &text_for_down,
+                    &font_down,
+                    font_size,
+                    fg,
+                    window,
+                    |shaped| shaped.closest_index_for_x(local_x),
+                )
+            };
             let anchor = DiffTextAnchor {
                 path: pos_down.path().to_owned(),
                 side: pos_down.side(),
@@ -295,14 +317,20 @@ pub(crate) fn render_code_viewport(
         .on_mouse_move(move |event, window, cx| {
             let local_x = event.position.x - origin_for_move.get() + scroll_x;
             if event.pressed_button == Some(MouseButton::Left) {
-                let byte_ix = compute_byte_offset_for_click(
-                    &text_for_move,
-                    local_x.max(px(0.0)),
-                    &font_move,
-                    font_size,
-                    fg,
-                    window,
-                );
+                let clamped_x = local_x.max(px(0.0));
+                let byte_ix = if text_for_move.is_empty() || clamped_x <= px(0.0) {
+                    0
+                } else {
+                    with_shaped_line(
+                        &shaped_for_move,
+                        &text_for_move,
+                        &font_move,
+                        font_size,
+                        fg,
+                        window,
+                        |shaped| shaped.closest_index_for_x(clamped_x),
+                    )
+                };
                 state_move.update(cx, |s, cx| {
                     if !s.is_line_number_dragging()
                         && !s.is_gutter_dragging()
@@ -325,7 +353,8 @@ pub(crate) fn render_code_viewport(
             if let Some(cb) = on_line_hover.as_ref() {
                 cb(Some(&pos_move), window, cx);
             }
-            let hover_offset = compute_hover_byte_offset(
+            let hover_offset = compute_hover_byte_offset_cached(
+                &shaped_for_move,
                 &text_for_move,
                 local_x,
                 &font_move,

@@ -74,8 +74,8 @@ impl DiffViewFlags {
         let mode = props.diff_state.read(cx).mode();
         let is_submodule = props.submodule.is_some();
         let is_submodule_conflict =
-            props.is_worktree && props.change_is_conflict && props.has_diff && is_submodule;
-        let is_conflict_view = props.is_worktree
+            props.is_working_tree && props.change_is_conflict && props.has_diff && is_submodule;
+        let is_conflict_view = props.is_working_tree
             && props.change_is_conflict
             && props.has_diff
             && !is_submodule
@@ -136,7 +136,7 @@ pub fn render_diff(
     let conflict_bar = conflict_bar::render_conflict_bar(&props, &callbacks, &flags, colors, cx);
     let submodule_conflict_bar =
         conflict_bar::render_submodule_conflict_bar(&props, &callbacks, &flags, colors);
-    let hunk_bar = (props.is_worktree
+    let hunk_bar = (props.is_working_tree
         && !props.multi_file
         && props.has_change
         && !flags.is_conflict_view

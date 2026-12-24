@@ -8,6 +8,8 @@
 mod filter;
 mod model;
 mod view;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod view_tests;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -67,6 +69,7 @@ mod tests {
         }
 
         let cmd_group = PaletteGroup {
+            id: "actions".into(),
             label: "Actions".into(),
             items: vec![
                 PaletteEntry::new(
@@ -90,6 +93,7 @@ mod tests {
             ],
         };
         let file_group = PaletteGroup {
+            id: "files".into(),
             label: "Files".into(),
             items: vec![
                 PaletteEntry::new(

@@ -261,6 +261,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
             ),
         ]);
         groups.push(PaletteGroup {
+            id: "git".into(),
             label: crate::t!("command_palette.group.git").to_string().into(),
             items: git_items,
         });
@@ -344,6 +345,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                 })
                 .collect();
             groups.push(PaletteGroup {
+                id: "worktrees".into(),
                 label: crate::t!("command_palette.group.worktrees")
                     .to_string()
                     .into(),
@@ -440,6 +442,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                 );
             }
             groups.push(PaletteGroup {
+                id: "submodules".into(),
                 label: crate::t!("command_palette.group.submodules")
                     .to_string()
                     .into(),
@@ -553,6 +556,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                 .collect();
             if !items.is_empty() {
                 groups.push(PaletteGroup {
+                    id: SharedString::from(format!("workspace:{ws_name}")),
                     label: SharedString::from(ws_name.clone()),
                     items,
                 });
@@ -567,6 +571,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
             .collect();
         if !recent_items.is_empty() {
             groups.push(PaletteGroup {
+                id: "hub-recent".into(),
                 label: crate::t!("hub.recent").to_string().into(),
                 items: recent_items,
             });
@@ -616,6 +621,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
     })
     .collect();
     groups.push(PaletteGroup {
+        id: "appearance".into(),
         label: crate::t!("settings.appearance").to_string().into(),
         items: theme_items,
     });

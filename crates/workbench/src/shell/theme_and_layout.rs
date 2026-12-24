@@ -497,6 +497,13 @@ impl AppShell {
         app.restart_auto_refresh_timer(cx);
         app.start_idle_repo_park_timer(cx);
         app.start_remote_state_watcher(cx);
+        if app
+            .active_app_tab()
+            .is_none_or(|tab| tab.id == AppTabId::Hub)
+            && app.tab_state.hub_section == HubSection::Workspaces
+        {
+            app.ensure_hub_repo_statuses(false, cx);
+        }
         app
     }
 }

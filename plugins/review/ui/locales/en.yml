@@ -26,10 +26,6 @@ export:
   include_resolved_desc: Include comments marked as resolved in exported Markdown reports.
   include_code_excerpts: Include code excerpts
   include_code_excerpts_desc: Embed surrounding code snippets under each review comment.
-  custom_report_template: Custom report template
-  custom_report_template_desc: "Used when Preset is Custom. Variables: {{repo}}, {{target}}, {{verdict}}, {{comment_count}}, {{unresolved_count}}, {{resolved_count}}, {{reviewer}}, {{authors}}, {{time}}, {{coverage}}, {{summary}}, {{comments}}. Supports {{#if var}}...{{/if}}."
-  custom_comment_template: Custom comment template
-  custom_comment_template_desc: "Used per comment in Custom mode and single-comment copy. Variables: {{index}}, {{repo}}, {{target}}, {{file}}, {{location}}, {{lines}}, {{side}}, {{resolved}}, {{body}}, {{body_quoted}}, {{excerpt}}, {{code_block}}."
 
 command:
   category: Review
@@ -155,4 +151,27 @@ runtime:
   multi_export_selected_summary: "%{selected} of %{total} selected"
   multi_export_item_counts: "%{total} comments · %{unresolved} open"
   multi_export_preview_name: Multi-Repo Review
+
+template_editor:
+  default_name: Default Custom
+  name_placeholder: "Template name…"
+  report_placeholder: "Enter Markdown report template…"
+  comment_placeholder: "Enter per-comment Markdown template…"
+  custom_name: "Custom Template %{index}"
+  copy_name: "%{name} (Copy)"
+  untitled: Untitled
+  valid: Template syntax valid
+  new: New
+  duplicate: Duplicate
+  name_label: Name
+  tab_report: Report Template
+  tab_comment: Comment Template
+  reset: Reset
+  insert_var_hint: "Click to insert variable:"
+  live_preview: "Live Preview (single & multi-snippet samples)"
+  preview_rendered: Rendered
+  preview_raw: Raw Markdown
+  dialog_title: Review Export Markdown Template Editor
+  cancel: Cancel
+  save: Save & Apply
 

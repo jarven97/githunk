@@ -194,7 +194,6 @@ fn render_terminal_tab(
                 .px_1p5()
                 .py_0p5()
                 .rounded_sm()
-                .cursor_pointer()
                 .when(selected, |d| {
                     d.bg(colors.accent).text_color(colors.accent_foreground)
                 })

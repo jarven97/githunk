@@ -176,6 +176,9 @@ impl RepoTab {
         for review in self.reviews.values_mut() {
             review.evict_reloadable_caches(true, false);
         }
+        let active_worktree = &self.active_worktree;
+        self.reviews
+            .retain(|wt, review| wt == active_worktree || !review.commit_message.trim().is_empty());
         self.loading = false;
         self.refreshing = false;
         self.manual_refreshing = false;
@@ -718,7 +721,7 @@ impl RepoTab {
             let worktree_comparisons = review
                 .comparison_files
                 .iter()
-                .filter(|(target, _)| matches!(target, Comparison::Worktree { .. }))
+                .filter(|(target, _)| matches!(target, Comparison::WorkingTree { .. }))
                 .map(|(target, _)| *target)
                 .collect::<Vec<_>>();
             for target in worktree_comparisons {
@@ -726,8 +729,8 @@ impl RepoTab {
             }
             review
                 .comparison_files_loading
-                .retain(|target| !matches!(target, Comparison::Worktree { .. }));
-            if review.comparison_worktree_oid.is_some() {
+                .retain(|target| !matches!(target, Comparison::WorkingTree { .. }));
+            if review.comparison_working_tree_oid.is_some() {
                 review.clear_diff_contents();
             }
         }
@@ -746,7 +749,7 @@ impl RepoTab {
                 let review = self.review_mut();
                 review.selected_path = None;
                 review.selected_change_staged = false;
-                if matches!(review.active_diff, Some(ActiveDiff::Worktree { .. })) {
+                if matches!(review.active_diff, Some(ActiveDiff::WorkingTree { .. })) {
                     self.clear_active_diff();
                 }
             }

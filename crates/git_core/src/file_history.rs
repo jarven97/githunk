@@ -13,10 +13,6 @@ const RECORD_SEP: char = '\x1e';
 const FIELD_SEP: char = '\x1f';
 const MAX_FILE_HISTORY_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 
-fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_core::oid::parse_oid(hex)
-}
-
 /// Loads commit history for a single file, following renames (`git log --follow`).
 pub fn load_file_history(
     context: &RepoContext,
@@ -57,7 +53,7 @@ pub fn load_file_history(
         if parts.len() < 5 {
             continue;
         }
-        let Some(oid) = parse_oid_hex(parts[0]) else {
+        let Some(oid) = githunk_core::parse_oid(parts[0]) else {
             continue;
         };
         let short_oid = parts[1].to_owned();
@@ -150,7 +146,7 @@ pub fn load_line_history(
         if parts.len() < 5 {
             continue;
         }
-        let Some(oid) = parse_oid_hex(parts[0]) else {
+        let Some(oid) = githunk_core::parse_oid(parts[0]) else {
             continue;
         };
         let short_oid = parts[1].to_owned();

@@ -186,11 +186,10 @@ pub(super) fn render_change_item_row(
         .accessibility_label(accessibility)
         .pl(padding)
         .pr_2()
-        .when(file_path.is_some(), |item| {
+        .when_some(file_path, |item, selection_path| {
             let on_select_path = ctx.on_select_path.clone();
             let selection_tree = ctx.tree_state.clone();
             let selection_id = id.clone();
-            let selection_path = file_path.clone().expect("file row has a path");
             let selection_staged = section == ChangeSection::Staged;
             item.on_click(move |_, _, cx| {
                 cx.stop_propagation();

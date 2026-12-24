@@ -13,6 +13,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -532,7 +533,7 @@ fn open_forge_remote_repo_dialog_with_initial(
 
             if !accounts_rc.is_empty() {
                 let mut account_pills = div().flex().flex_wrap().items_center().gap_1p5();
-                for (idx, acc) in accounts_rc.iter().enumerate() {
+                for acc in accounts_rc.iter() {
                     let is_selected = st.selected_account_id.as_deref() == Some(acc.id.as_str());
                     let pill_label = if show_host_in_pill {
                         format!("@{} ({})", acc.login, acc.host)
@@ -544,16 +545,18 @@ fn open_forge_remote_repo_dialog_with_initial(
                     let host_click = Arc::clone(&host_api);
                     let cache_click = Rc::clone(&account_repos_cache);
                     let acc_click = acc.clone();
-                    let btn =
-                        Button::new(SharedString::from(format!("forge-remote-account-{idx}")))
-                            .xsmall()
-                            .disabled(st.busy)
-                            .label(pill_label)
-                            .aria_selected(is_selected);
+                    let btn = Button::new(SharedString::from(format!(
+                        "forge-remote-account-{}",
+                        acc.id
+                    )))
+                    .xsmall()
+                    .disabled(st.busy)
+                    .label(pill_label)
+                    .aria_selected(is_selected);
                     let btn = if is_selected {
-                        btn.primary()
+                        btn.secondary().selected(true)
                     } else {
-                        btn.secondary()
+                        btn.ghost()
                     };
                     account_pills = account_pills.child(btn.on_click(move |_, window, cx| {
                         state_click.update(cx, |s, cx| {

@@ -241,11 +241,7 @@ fn insert_paths_into_tree<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Tree
             .filter(|seg| !seg.is_empty())
             .peekable();
         while let Some(name) = segments.next() {
-            if node.children.contains_key(name) {
-                node = node.children.get_mut(name).expect("checked key");
-            } else {
-                node = node.children.entry(name.to_owned()).or_default();
-            }
+            node = node.children.entry(name.to_owned()).or_default();
             if segments.peek().is_none() {
                 node.file = Some(path);
             }

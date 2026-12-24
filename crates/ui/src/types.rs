@@ -7,7 +7,7 @@ use githunk_core::ops::ResetMode;
 use githunk_core::{
     GraphLayout, layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors,
 };
-use gpui_kit::{App, Global, Hsla, Pixels, hsla, px};
+use gpui_kit::{App, Global, Hsla, Pixels, px};
 
 use crate::settings;
 
@@ -251,50 +251,15 @@ impl WorkspaceColorExt for WorkspaceColor {
     }
 
     fn accent(self, is_dark: bool) -> Hsla {
-        match (self, is_dark) {
-            (Self::Blue, true) => hsla(214.0 / 360.0, 0.90, 0.68, 1.0),
-            (Self::Blue, false) => hsla(214.0 / 360.0, 0.82, 0.51, 1.0),
-            (Self::Red, true) => hsla(4.0 / 360.0, 0.86, 0.68, 1.0),
-            (Self::Red, false) => hsla(4.0 / 360.0, 0.78, 0.52, 1.0),
-            (Self::Yellow, true) => hsla(43.0 / 360.0, 0.94, 0.64, 1.0),
-            (Self::Yellow, false) => hsla(38.0 / 360.0, 0.90, 0.44, 1.0),
-            (Self::Green, true) => hsla(142.0 / 360.0, 0.64, 0.60, 1.0),
-            (Self::Green, false) => hsla(142.0 / 360.0, 0.68, 0.38, 1.0),
-            (Self::Pink, true) => hsla(330.0 / 360.0, 0.84, 0.72, 1.0),
-            (Self::Pink, false) => hsla(330.0 / 360.0, 0.74, 0.50, 1.0),
-            (Self::Purple, true) => hsla(270.0 / 360.0, 0.82, 0.74, 1.0),
-            (Self::Purple, false) => hsla(270.0 / 360.0, 0.68, 0.52, 1.0),
-            (Self::Cyan, true) => hsla(192.0 / 360.0, 0.80, 0.62, 1.0),
-            (Self::Cyan, false) => hsla(192.0 / 360.0, 0.82, 0.40, 1.0),
-            (Self::Orange, true) => hsla(24.0 / 360.0, 0.92, 0.66, 1.0),
-            (Self::Orange, false) => hsla(24.0 / 360.0, 0.88, 0.48, 1.0),
-            (Self::Custom(r, g, b), _) => {
-                let packed = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff;
-                gpui_kit::rgba(packed).into()
-            }
-        }
+        crate::themes::workspace_color_accent(self, is_dark)
     }
 
     fn soft_bg(self, is_dark: bool) -> Hsla {
-        let mut color = self.accent(is_dark);
-        color.a = if is_dark { 0.18 } else { 0.14 };
-        color
+        crate::themes::workspace_color_soft_bg(self, is_dark)
     }
 
     fn pill_fg(self, is_dark: bool) -> Hsla {
-        if let Self::Custom(r, g, b) = self {
-            let luminance = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
-            return if luminance > 150.0 {
-                hsla(0.0, 0.0, 0.08, 1.0)
-            } else {
-                hsla(0.0, 0.0, 1.0, 1.0)
-            };
-        }
-        if is_dark {
-            hsla(0.0, 0.0, 0.08, 1.0)
-        } else {
-            hsla(0.0, 0.0, 1.0, 1.0)
-        }
+        crate::themes::workspace_color_pill_fg(self, is_dark)
     }
 }
 

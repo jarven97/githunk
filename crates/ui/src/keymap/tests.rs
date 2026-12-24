@@ -225,3 +225,57 @@ fn plugin_shortcuts_round_trip_override_unbind_and_detect_conflicts() {
     assert!(store.unbind_plugin(&review_spec));
     assert!(!store.is_customized("review.toggle_annotations"));
 }
+
+#[test]
+fn plugin_keybinding_context_matches_mounted_gpui_contexts() {
+    use githunk_plugin_api::KeybindingContext;
+    assert_eq!(
+        plugin_keybinding_context_str(KeybindingContext::Global),
+        None
+    );
+    assert_eq!(
+        plugin_keybinding_context_str(KeybindingContext::ActiveRepo),
+        Some("Workspace")
+    );
+    assert_eq!(
+        plugin_keybinding_context_str(KeybindingContext::DiffFocus),
+        Some("Diff")
+    );
+    assert_eq!(
+        plugin_keybinding_context_str(KeybindingContext::BottomPanelOpen),
+        Some("BottomPanel")
+    );
+    assert_eq!(
+        plugin_keybinding_context_str(KeybindingContext::SidebarFocus),
+        Some("Sidebar")
+    );
+}
+
+#[gpui_kit::test]
+fn apply_plugin_keybindings_clears_previous_entries_when_empty(cx: &mut gpui_kit::TestAppContext) {
+    use githunk_plugin_api::{KeybindingContext, KeybindingSpec};
+    cx.update(|cx| {
+        let store = KeymapStore::default();
+        let command_specs = vec![(
+            "test.cmd".to_owned(),
+            KeybindingSpec::new("cmd-shift-y", KeybindingContext::ActiveRepo),
+        )];
+        apply_plugin_keybindings(&command_specs, &[], &store, cx);
+        let applied_before = cx
+            .try_global::<ActivePluginKeymapGlobal>()
+            .map(|g| g.applied.clone())
+            .unwrap_or_default();
+        assert_eq!(applied_before.len(), 1);
+        assert_eq!(
+            applied_before[0],
+            ("cmd-shift-y".to_owned(), Some("Workspace"))
+        );
+
+        apply_plugin_keybindings(&[], &[], &store, cx);
+        let applied_after = cx
+            .try_global::<ActivePluginKeymapGlobal>()
+            .map(|g| g.applied.clone())
+            .unwrap_or_default();
+        assert!(applied_after.is_empty());
+    });
+}

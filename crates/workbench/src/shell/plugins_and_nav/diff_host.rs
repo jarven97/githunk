@@ -201,7 +201,7 @@ impl WorkbenchDiffHostImpl {
 
         if matches!(
             tab_ref.active_diff_target(),
-            Some(ActiveDiff::Worktree { .. })
+            Some(ActiveDiff::WorkingTree { .. })
         ) {
             return None;
         }
@@ -209,7 +209,7 @@ impl WorkbenchDiffHostImpl {
         let (target, total_files, target_author) =
             if let Some(comparison) = tab_ref.comparison_target() {
                 match comparison {
-                    Comparison::Worktree { .. } => return None,
+                    Comparison::WorkingTree { .. } => return None,
                     Comparison::Commits(pair) => {
                         let base = oid_hex(&pair.base);
                         let tgt = oid_hex(&pair.target);
@@ -262,10 +262,9 @@ impl WorkbenchDiffHostImpl {
             repo_context: Some(snap.context.clone()),
             use_mailmap: shell
                 .plugins
-                .settings_store()
-                .get(githunk_shell_services::ACTIVITY_PLUGIN_ID, "use_mailmap")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
+                .services()
+                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
+                .is_none_or(|svc| svc.use_mailmap()),
         })
     }
 }

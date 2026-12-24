@@ -108,7 +108,7 @@ pub(super) fn open_connect_dialog(
         use gpui_kit::base::StyledExt as _;
         use gpui_kit::component::Icon;
         use gpui_kit::component::checkbox::Checkbox;
-        use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+        use gpui_kit::component::dialog::{DialogClose, DialogFooter};
         use gpui_kit::component::input::Input;
         use gpui_kit::component::{ActiveTheme as _, Disableable, Sizable, h_flex, v_flex};
 
@@ -159,8 +159,7 @@ pub(super) fn open_connect_dialog(
                     .disabled(is_connecting)
             }))
             .child(
-                DialogAction::new().child(
-                    Button::new("remote-ssh-connect")
+                Button::new("remote-ssh-connect")
                         .primary()
                         .disabled(is_connecting)
                         .label(if is_connecting {
@@ -395,7 +394,6 @@ pub(super) fn open_connect_dialog(
                                 })
                                 .detach();
                         }),
-                ),
             );
 
         #[cfg(not(target_family = "wasm"))]
@@ -462,7 +460,7 @@ pub(super) fn open_connect_dialog(
 
         let connected_section = (!is_ws_mode && !connected_ssh_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
-            for (idx, origin) in connected_ssh_origins.iter().enumerate() {
+            for origin in &connected_ssh_origins {
                 let githunk_core::RepoOrigin::RemoteSsh {
                     destination,
                     port,
@@ -489,7 +487,9 @@ pub(super) fn open_connect_dialog(
                 let i_in = identity_input.clone();
                 let path_in = path_input.clone();
                 chips = chips.child(
-                    Button::new(SharedString::from(format!("ssh-connected-chip:{idx}")))
+                    Button::new(SharedString::from(format!(
+                        "ssh-connected-chip:{dest_val}"
+                    )))
                         .xsmall()
                         .outline()
                         .disabled(is_connecting)
@@ -525,7 +525,7 @@ pub(super) fn open_connect_dialog(
         #[cfg(not(target_family = "wasm"))]
         let connected_ws_section = (is_ws_mode && !connected_web_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
-            for (idx, origin) in connected_web_origins.iter().enumerate() {
+            for origin in &connected_web_origins {
                 let githunk_core::RepoOrigin::RemoteWeb { endpoint } = origin else {
                     continue;
                 };
@@ -536,7 +536,7 @@ pub(super) fn open_connect_dialog(
                 let u_in = ws_url_input.clone();
                 let path_in = path_input.clone();
                 chips = chips.child(
-                    Button::new(SharedString::from(format!("ws-connected-chip:{idx}")))
+                    Button::new(SharedString::from(format!("ws-connected-chip:{url_val}")))
                         .xsmall()
                         .outline()
                         .disabled(is_connecting)
@@ -584,7 +584,7 @@ pub(super) fn open_connect_dialog(
                     .into_any_element(),
                 Some(hosts) => {
                     let mut chips = h_flex().flex_wrap().gap_1p5();
-                    for (idx, host) in hosts.into_iter().take(16).enumerate() {
+                    for host in hosts.into_iter().take(16) {
                         let alias = host.alias.clone();
                         let subtitle = host.display_subtitle();
                         let label = match subtitle {
@@ -596,7 +596,9 @@ pub(super) fn open_connect_dialog(
                         let i_in = identity_input.clone();
                         let path_in = path_input.clone();
                         chips = chips.child(
-                            Button::new(SharedString::from(format!("ssh-config-host:{idx}")))
+                            Button::new(SharedString::from(format!(
+                                "ssh-config-host:{alias}"
+                            )))
                                 .xsmall()
                                 .outline()
                                 .disabled(is_connecting)
@@ -712,12 +714,11 @@ pub(super) fn open_connect_dialog(
                                     Checkbox::new("remote-ssh-save-config")
                                         .checked(save_to_config)
                                         .label(t!("remote_ssh.save_to_config").to_string())
-                                        .on_click(move |checked, window, cx| {
+                                        .on_click(move |checked, _, cx| {
                                             toggle_save.update(cx, |slot, cx| {
                                                 *slot = *checked;
                                                 cx.notify();
                                             });
-                                            window.refresh();
                                         }),
                                 )
                                 .when(save_to_config, |inner| {
@@ -741,37 +742,23 @@ pub(super) fn open_connect_dialog(
                     .when(!is_ws_mode, |col| {
                         let advanced_label = t!("remote_ssh.advanced_options").to_string();
                         col.child(
-                            h_flex()
-                                .id("remote-ssh-advanced-toggle")
-                                .aria_label(advanced_label.clone())
+                            Button::new("remote-ssh-advanced-toggle")
+                                .ghost()
+                                .xsmall()
+                                .accessibility_label(advanced_label.clone())
                                 .aria_expanded(show_advanced)
-                                .items_center()
-                                .gap_1()
-                                .pt_1()
-                                .rounded_sm()
-                                .border_1()
-                                .border_color(gpui_kit::transparent_black())
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .hover(|s| s.text_color(colors.foreground))
-                                .focus_visible(|s| s.border_color(colors.ring))
-                                .on_click(move |_, window, cx| {
+                                .icon(Icon::new(if show_advanced {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                }))
+                                .label(advanced_label)
+                                .on_click(move |_, _, cx| {
                                     toggle_advanced.update(cx, |open, cx| {
                                         *open = !*open;
                                         cx.notify();
                                     });
-                                    window.refresh();
-                                })
-                                .child(
-                                    Icon::new(if show_advanced {
-                                        IconName::ChevronDown
-                                    } else {
-                                        IconName::ChevronRight
-                                    })
-                                    .size(px(12.0)),
-                                )
-                                .child(t!("remote_ssh.advanced_options").to_string()),
+                                }),
                         )
                     })
                     .when(!is_ws_mode && show_advanced, |col| {
@@ -855,7 +842,7 @@ pub(super) fn open_connect_dialog(
                                 .child(div().text_xs().text_color(colors.danger).child(msg))
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(hint),
                                 ),

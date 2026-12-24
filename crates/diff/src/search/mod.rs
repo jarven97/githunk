@@ -6,6 +6,7 @@ pub use overlay::*;
 mod tests;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::{DiffDecoration, DiffSpanHighlight};
 use crate::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide};
@@ -247,8 +248,8 @@ struct DiffHighlightsCacheKey {
 
 struct CachedDiffHighlights {
     key: DiffHighlightsCacheKey,
-    spans: Vec<DiffSpanHighlight>,
-    decorations: Vec<DiffDecoration>,
+    spans: Arc<Vec<DiffSpanHighlight>>,
+    decorations: Arc<Vec<DiffDecoration>>,
 }
 
 pub struct DiffSearchState {
@@ -837,7 +838,10 @@ impl DiffSearchState {
         if let Some(cached) = self.cached_highlights.as_ref()
             && cached.key == key
         {
-            return (cached.spans.clone(), cached.decorations.clone());
+            return (
+                cached.spans.as_ref().clone(),
+                cached.decorations.as_ref().clone(),
+            );
         }
 
         let mut spans = Vec::with_capacity(
@@ -918,11 +922,16 @@ impl DiffSearchState {
         push_search_highlights(&self.left, &mut spans, &mut decorations);
         push_search_highlights(&self.right, &mut spans, &mut decorations);
 
+        let spans = Arc::new(spans);
+        let decorations = Arc::new(decorations);
         self.cached_highlights = Some(CachedDiffHighlights {
             key,
-            spans: spans.clone(),
-            decorations: decorations.clone(),
+            spans: Arc::clone(&spans),
+            decorations: Arc::clone(&decorations),
         });
-        (spans, decorations)
+        (
+            Arc::try_unwrap(spans).unwrap_or_else(|arc| arc.as_ref().clone()),
+            Arc::try_unwrap(decorations).unwrap_or_else(|arc| arc.as_ref().clone()),
+        )
     }
 }

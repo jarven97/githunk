@@ -360,6 +360,7 @@ fn push_navigation_group(
         ),
     ]);
     groups.push(PaletteGroup {
+        id: "navigation".into(),
         label: crate::t!("command_palette.group.navigation")
             .to_string()
             .into(),
@@ -432,6 +433,7 @@ fn push_tabs_group(
     ];
 
     groups.push(PaletteGroup {
+        id: "tabs".into(),
         label: crate::t!("command_palette.group.tabs").to_string().into(),
         items: tab_items,
     });
@@ -747,6 +749,7 @@ fn push_view_group(
         ),
     ]);
     groups.push(PaletteGroup {
+        id: "view".into(),
         label: crate::t!("command_palette.group.view").to_string().into(),
         items: view_items,
     });

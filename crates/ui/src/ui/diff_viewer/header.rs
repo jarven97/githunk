@@ -20,7 +20,7 @@ pub(super) fn render_diff_header(
     let selected_path = &props.selected_path;
     let old_path = &props.old_path;
     let has_diff = props.has_diff;
-    let is_worktree = props.is_worktree;
+    let is_working_tree = props.is_working_tree;
     let has_change = props.has_change;
     let change_is_staged = props.change_is_staged;
     let added = props.added;
@@ -246,7 +246,7 @@ pub(super) fn render_diff_header(
         }
     }
 
-    if is_worktree && selected_path.is_some() && has_change && !is_multi_file {
+    if is_working_tree && selected_path.is_some() && has_change && !is_multi_file {
         let on_stage_selected = callbacks.on_stage_selected.clone();
         trailing.push(
             Button::new(format!("stage:{action_id}"))

@@ -88,6 +88,12 @@ pub trait ActivityRuntimeService: 'static {
     fn select_dimension(&self, dimension: ActivityDimension, window: &mut Window, cx: &mut App);
     fn set_visible(&self, visible: bool, cx: &mut App);
     fn is_sidebar_collapsed(&self, cx: &App) -> Option<bool>;
+    fn stored_sidebar_collapsed(&self) -> bool {
+        false
+    }
+    fn use_mailmap(&self) -> bool {
+        true
+    }
     fn set_sidebar_collapsed(&self, collapsed: bool, window: &mut Window, cx: &mut App);
     fn refresh_if_needed(&self, cx: &mut App);
     fn refresh_locale(&self, window: &mut Window, cx: &mut App);

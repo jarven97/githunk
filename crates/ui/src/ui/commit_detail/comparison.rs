@@ -134,7 +134,7 @@ pub(super) fn render_comparison_panes(
 
     let base_commit = target.and_then(|target| match target {
         Comparison::Commits(pair) => find_commit(pair.base),
-        Comparison::Worktree { oid } => find_commit(oid),
+        Comparison::WorkingTree { oid } => find_commit(oid),
     });
     let target_commit = pair.and_then(|pair| find_commit(pair.target));
     let on_swap = callbacks.on_swap_comparison.clone();
@@ -194,7 +194,7 @@ pub(super) fn render_comparison_panes(
             .into_any_element()
     } else if let Some(commit) = base_commit
         .as_ref()
-        .filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
+        .filter(|_| matches!(target, Some(Comparison::WorkingTree { .. })))
     {
         div()
             .id("commit-comparison-cards-scroll")

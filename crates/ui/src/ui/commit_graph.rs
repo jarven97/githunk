@@ -245,7 +245,7 @@ pub fn render(
             && t.comparison_target().is_none())
             || matches!(
                 t.comparison_target(),
-                Some(crate::state::Comparison::Worktree { .. })
+                Some(crate::state::Comparison::WorkingTree { .. })
             );
         let data = githunk_commit_graph::CommitGraphData {
             tab_id: t.id,

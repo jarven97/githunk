@@ -34,6 +34,85 @@ pub(super) fn append_plugin_groups(
     page
 }
 
+/// Builds a Settings group for toggleable modules that do not contribute a
+/// dedicated top-level `SettingsPlacement::Page`, ensuring every toggleable
+/// plugin exposes an enable/disable switch in Settings.
+pub(super) fn build_standalone_modules_group(
+    props: &SettingsProps<'_>,
+    callbacks: &SettingsCallbacks,
+) -> Option<SettingGroup> {
+    let mut covered_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for section in props.plugin_settings_sections {
+        if let SettingsPlacement::Page { id, .. } = &section.placement {
+            covered_ids.insert(id.as_str());
+            covered_ids.insert(section.plugin_id);
+        }
+    }
+    let standalone: Vec<_> = props
+        .plugins
+        .iter()
+        .filter(|item| item.toggleable && !covered_ids.contains(item.id))
+        .collect();
+    if standalone.is_empty() {
+        return None;
+    }
+
+    let mut group = SettingGroup::new()
+        .title(crate::t!("settings.modules.title").to_string())
+        .description(crate::t!("settings.modules.description").to_string());
+    for item in standalone {
+        let pid = item.id.to_owned();
+        let name = item.name.clone();
+        let version = item.version;
+        let enabled = item.enabled;
+        let on_toggle = callbacks.on_set_plugin_enabled.clone();
+        group = group.item(
+            SettingItem::render(move |_, _, cx| {
+                let colors = cx.theme().colors;
+                let pid_cb = pid.clone();
+                let on_toggle = on_toggle.clone();
+                h_flex()
+                    .id(ElementId::Name(format!("settings-module-row-{pid}").into()))
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(format!("v{version}")),
+                            ),
+                    )
+                    .child(
+                        Switch::new(ElementId::Name(
+                            format!("settings-module-toggle-{pid}").into(),
+                        ))
+                        .checked(enabled)
+                        .on_click(move |next, _, cx| {
+                            if let Some(cb) = &on_toggle {
+                                cb(pid_cb.clone(), *next, cx);
+                            }
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .keywords([item.name.clone(), item.id.to_owned()]),
+        );
+    }
+    Some(group)
+}
+
 /// Builds native top-level sidebar pages contributed by plugins via
 /// [`SettingsPlacement::Page`], grouping sections with the same `page.id` into
 /// one page ordered by `section.order`.

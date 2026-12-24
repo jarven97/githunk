@@ -116,7 +116,6 @@ pub(super) fn render_app_log_view(
                                 .px_3()
                                 .overflow_hidden()
                                 .rounded_sm()
-                                .cursor_pointer()
                                 .flex()
                                 .items_center()
                                 .gap_2()

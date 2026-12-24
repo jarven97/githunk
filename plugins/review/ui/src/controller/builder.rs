@@ -374,10 +374,6 @@ pub(crate) fn branch_ref_for<S: AsRef<str>>(
     }
 }
 
-pub(crate) fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_core::parse_oid(hex.trim())
-}
-
 pub(crate) fn count_comments(comments: &[ReviewComment]) -> (usize, usize) {
     let total = comments.len();
     let unresolved = comments.iter().filter(|comment| !comment.resolved).count();

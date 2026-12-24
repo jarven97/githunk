@@ -103,6 +103,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
         let mut groups = Vec::new();
         if !enabled_matches.is_empty() {
             groups.push(FilteredGroup {
+                key: "results".into(),
                 label: None,
                 items: enabled_matches
                     .into_iter()
@@ -112,6 +113,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
         }
         if !disabled_matches.is_empty() {
             groups.push(FilteredGroup {
+                key: "unavailable".into(),
                 label: Some(
                     rust_i18n::t!("palette.group.unavailable")
                         .to_string()
@@ -160,6 +162,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
                 .collect();
             if !recent_items.is_empty() {
                 groups.push(FilteredGroup {
+                    key: "recent".into(),
                     label: Some(rust_i18n::t!("palette.group.recent").to_string().into()),
                     items: recent_items,
                 });
@@ -187,6 +190,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
             }
             if !enabled_items.is_empty() {
                 groups.push(FilteredGroup {
+                    key: group.id.clone(),
                     label: Some(group.label.clone()),
                     items: enabled_items,
                 });
@@ -206,6 +210,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
                 }
                 if !enabled.is_empty() {
                     groups.push(FilteredGroup {
+                        key: source.group_id(),
                         label: Some(label),
                         items: enabled
                             .into_iter()
@@ -221,6 +226,7 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
 
         if !disabled_items.is_empty() {
             groups.push(FilteredGroup {
+                key: "unavailable".into(),
                 label: Some(
                     rust_i18n::t!("palette.group.unavailable")
                         .to_string()

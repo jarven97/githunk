@@ -8,7 +8,7 @@ use githunk_plugin_review_api::{
     format_multi_repo_review_markdown_with_options, suggested_multi_repo_review_markdown_filename,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Focusable, WeakEntity, Window};
+use gpui_kit::{App, Context, Focusable, WeakEntity, Window, rems};
 
 use super::{
     MultiRepoReviewCandidate, MultiRepoReviewCandidateInput, ReviewBuildRequest, ReviewContext,
@@ -316,11 +316,15 @@ fn open_multi_repo_export_dialog_window(
                     candidate.display_name
                 );
                 let selected_entity = selected_indices.clone();
+                let item_key = format!(
+                    "multi-repo-review:{}:{target_text}",
+                    candidate.record.repo_id
+                );
                 rows.push(
-                    Checkbox::new(SharedString::from(format!("multi-repo-review:{idx}")))
+                    Checkbox::new(SharedString::from(item_key))
                         .checked(checked)
                         .label(label)
-                        .on_click(move |is_checked, window, cx| {
+                        .on_click(move |is_checked, _, cx| {
                             selected_entity.update(cx, |set, cx| {
                                 if *is_checked {
                                     set.insert(idx);
@@ -329,7 +333,6 @@ fn open_multi_repo_export_dialog_window(
                                 }
                                 cx.notify();
                             });
-                            window.refresh();
                         })
                         .into_any_element(),
                 );
@@ -343,17 +346,14 @@ fn open_multi_repo_export_dialog_window(
                 .items_center()
                 .justify_between()
                 .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            rust_i18n::t!(
-                                "runtime.multi_export_selected_summary",
-                                selected = selected_count,
-                                total = total_count
-                            )
-                            .into_owned(),
-                        ),
+                    div().text_xs().text_color(colors.muted_foreground).child(
+                        rust_i18n::t!(
+                            "runtime.multi_export_selected_summary",
+                            selected = selected_count,
+                            total = total_count
+                        )
+                        .into_owned(),
+                    ),
                 )
                 .child(
                     div()
@@ -515,10 +515,10 @@ fn open_multi_repo_export_dialog_window(
             let body = div()
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap_2p5()
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(subtitle.clone()),
                 )
@@ -529,7 +529,7 @@ fn open_multi_repo_export_dialog_window(
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .child(title_label.clone()),
                         )
@@ -539,7 +539,7 @@ fn open_multi_repo_export_dialog_window(
                 .child(
                     div()
                         .w_full()
-                        .max_h(px(280.0))
+                        .max_h(rems(17.5))
                         .overflow_y_scrollbar()
                         .p_2()
                         .rounded_md()

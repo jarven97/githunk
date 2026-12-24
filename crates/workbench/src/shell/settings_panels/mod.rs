@@ -570,6 +570,14 @@ impl AppShell {
 
     pub fn reset_settings_view_state(&mut self) {
         self.settings_form.settings_view_state = None;
+        self.settings_form.inputs_initialized = false;
+        self.settings_form.branch_grouping_rule_inputs.clear();
+        self.settings_form
+            .branch_grouping_rule_subscriptions
+            .clear();
+        self.settings_form.plugin_text_inputs.clear();
+        self.settings_form.plugin_textarea_inputs.clear();
+        self.settings_form._plugin_input_subscriptions.clear();
         self.settings_form.active_section = SettingsSection::General;
         self.settings_form.pending_settings_page_id = None;
         self.settings_form.recording_keymap_action = None;

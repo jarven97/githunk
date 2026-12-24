@@ -78,21 +78,15 @@ impl AppShell {
                             )
                     })
                     .when(is_activity_tab, |left| {
-                        let stored_collapsed = self
-                            .plugins
-                            .settings_store()
-                            .get(
-                                githunk_shell_services::ACTIVITY_PLUGIN_ID,
-                                "sidebar_collapsed",
-                            )
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false);
                         let collapsed = self
                             .plugins
                             .services()
                             .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                            .and_then(|svc| svc.is_sidebar_collapsed(cx))
-                            .unwrap_or(stored_collapsed);
+                            .map(|svc| {
+                                svc.is_sidebar_collapsed(cx)
+                                    .unwrap_or_else(|| svc.stored_sidebar_collapsed())
+                            })
+                            .unwrap_or(false);
                         let label = if collapsed {
                             t!("sidebar.expand").to_string()
                         } else {
@@ -118,18 +112,9 @@ impl AppShell {
                                     .accessibility_label(label)
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         if let Some(svc) = app.ensure_activity_configured(cx) {
-                                            let stored_collapsed = app
-                                                .plugins
-                                                .settings_store()
-                                                .get(
-                                                    githunk_shell_services::ACTIVITY_PLUGIN_ID,
-                                                    "sidebar_collapsed",
-                                                )
-                                                .and_then(|v| v.as_bool())
-                                                .unwrap_or(false);
                                             let collapsed = svc
                                                 .is_sidebar_collapsed(cx)
-                                                .unwrap_or(stored_collapsed);
+                                                .unwrap_or_else(|| svc.stored_sidebar_collapsed());
                                             svc.set_sidebar_collapsed(!collapsed, window, cx);
                                         }
                                         cx.notify();

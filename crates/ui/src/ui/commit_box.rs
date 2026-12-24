@@ -217,7 +217,6 @@ pub fn render_pane_parts(
         .gap_2()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
-        .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |event, window, cx| on_toggle_collapsed(event, window, cx))
         .child(

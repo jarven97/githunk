@@ -287,6 +287,14 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         view.map(|v| v.read(cx).is_sidebar_collapsed())
     }
 
+    fn stored_sidebar_collapsed(&self) -> bool {
+        self.0.current_preferences().sidebar_collapsed
+    }
+
+    fn use_mailmap(&self) -> bool {
+        self.0.current_preferences().use_mailmap
+    }
+
     fn set_sidebar_collapsed(&self, collapsed: bool, window: &mut Window, cx: &mut App) {
         if let Some(view) = self.0.ensure_view(window, cx) {
             view.update(cx, |view, cx| {

@@ -177,7 +177,7 @@ struct WorktreeReview {
     commit_files: LruCache<[u8; 20], Vec<FileChange>>,
     commit_files_loading: HashSet<[u8; 20]>,
     comparison_pair: Option<CommitPair>,
-    comparison_worktree_oid: Option<[u8; 20]>,
+    comparison_working_tree_oid: Option<[u8; 20]>,
     comparison_selected_path: Option<PathBuf>,
     comparison_files: LruCache<Comparison, Vec<FileChange>>,
     comparison_files_loading: HashSet<Comparison>,
@@ -249,7 +249,7 @@ impl Default for WorktreeReview {
             ),
             commit_files_loading: HashSet::new(),
             comparison_pair: None,
-            comparison_worktree_oid: None,
+            comparison_working_tree_oid: None,
             comparison_selected_path: None,
             comparison_files: LruCache::new(
                 NonZeroUsize::new(COMPARISON_FILES_CACHE_CAPACITY).expect("nonzero cache capacity"),
@@ -481,7 +481,7 @@ impl RepoTab {
 impl WorktreeReview {
     fn clear_comparison(&mut self) {
         self.comparison_pair = None;
-        self.comparison_worktree_oid = None;
+        self.comparison_working_tree_oid = None;
         self.comparison_selected_path = None;
     }
 

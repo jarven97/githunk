@@ -520,10 +520,22 @@ impl CommandRegistry {
                     );
                     Vec::new()
                 }) {
-                    new_owner_links.push((cmd.id.clone(), owner));
                     if let Some(&idx) = index_by_id.get(&cmd.id) {
+                        let existing_owner = new_owner_links
+                            .iter()
+                            .find(|(id, _)| id == &cmd.id)
+                            .map(|(_, o)| *o);
+                        if existing_owner != Some(owner) {
+                            log::warn!(
+                                "plugin '{owner}' tried to register duplicate command id '{}' owned by '{}'; keeping first",
+                                cmd.id,
+                                existing_owner.unwrap_or("unknown")
+                            );
+                            continue;
+                        }
                         out[idx] = cmd;
                     } else {
+                        new_owner_links.push((cmd.id.clone(), owner));
                         let idx = out.len();
                         index_by_id.insert(cmd.id.clone(), idx);
                         out.push(cmd);
@@ -543,10 +555,22 @@ impl CommandRegistry {
                     );
                     Vec::new()
                 }) {
-                    new_owner_links.push((cmd.id.clone(), owner));
                     if let Some(&idx) = index_by_id.get(&cmd.id) {
+                        let existing_owner = new_owner_links
+                            .iter()
+                            .find(|(id, _)| id == &cmd.id)
+                            .map(|(_, o)| *o);
+                        if existing_owner != Some(owner) {
+                            log::warn!(
+                                "plugin '{owner}' tried to register duplicate command id '{}' owned by '{}'; keeping first",
+                                cmd.id,
+                                existing_owner.unwrap_or("unknown")
+                            );
+                            continue;
+                        }
                         out[idx] = cmd;
                     } else {
+                        new_owner_links.push((cmd.id.clone(), owner));
                         let idx = out.len();
                         index_by_id.insert(cmd.id.clone(), idx);
                         out.push(cmd);

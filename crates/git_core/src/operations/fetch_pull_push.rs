@@ -807,7 +807,7 @@ pub fn pull_from_remote_branch_and_track(
         if set_upstream(cli, context, &tracking, local).is_err() {
             let refspec =
                 format!("refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}");
-            let _ = cli.run(&context.work_dir, &["fetch", "--", remote, &refspec]);
+            cli.run(&context.work_dir, &["fetch", "--", remote, &refspec])?;
             set_upstream(cli, context, &tracking, local)?;
         }
     }

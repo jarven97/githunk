@@ -717,7 +717,7 @@ pub fn plugin_keybinding_context_str(
     match ctx {
         githunk_plugin_api::KeybindingContext::Global => None,
         githunk_plugin_api::KeybindingContext::ActiveRepo => Some("Workspace"),
-        githunk_plugin_api::KeybindingContext::DiffFocus => Some("DiffView"),
+        githunk_plugin_api::KeybindingContext::DiffFocus => Some("Diff"),
         githunk_plugin_api::KeybindingContext::BottomPanelOpen => Some("BottomPanel"),
         githunk_plugin_api::KeybindingContext::SidebarFocus => Some("Sidebar"),
     }

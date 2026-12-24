@@ -284,12 +284,21 @@ impl RenderOnce for NativeDiff {
             self.show_add_comment_gutter || effective_gutter_add.is_some();
 
         let mut search_by_line: SearchByLineMap = HashMap::new();
-        for h in &self.span_highlights {
-            let pos = h.position();
-            search_by_line
-                .entry((pos.path().to_owned(), pos.side(), pos.line()))
-                .or_default()
-                .push((h.span().clone(), h.background(), h.is_active()));
+        if !self.span_highlights.is_empty() {
+            let file_ix_by_path: HashMap<&str, usize> = files_rc
+                .iter()
+                .enumerate()
+                .map(|(ix, f)| (f.path.as_str(), ix))
+                .collect();
+            for h in &self.span_highlights {
+                let pos = h.position();
+                if let Some(&file_ix) = file_ix_by_path.get(pos.path()) {
+                    search_by_line
+                        .entry((file_ix, pos.side(), pos.line()))
+                        .or_default()
+                        .push((h.span().clone(), h.background(), h.is_active()));
+                }
+            }
         }
 
         let active_guide_block = cursor.as_ref().and_then(|c| {

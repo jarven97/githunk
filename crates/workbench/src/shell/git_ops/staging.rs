@@ -316,6 +316,9 @@ impl AppShell {
         let Some(tab) = self.repository_tab(id, cx) else {
             return;
         };
+        if tab.read(cx).busy.is_some() {
+            return;
+        }
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };

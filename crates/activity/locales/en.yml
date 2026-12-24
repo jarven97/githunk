@@ -98,11 +98,6 @@ activity.commits_count: "%{count} commits"
 activity.streak_days: "%{days} d"
 activity.repos_count: "%{count} repos"
 common.remove: Remove
-settings.activity.title: Activity
-settings.activity.defaults_title: Defaults
-settings.activity.defaults_description: Default branch scope, calendar boundaries, and thresholds.
-settings.activity.large_commit_threshold: Large commit threshold
-settings.activity.threshold_lines: "> %{count} lines"
 settings.activity.aliases_title: Author Aliases
 settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
 settings.activity.aliases_empty: No alias groups configured.

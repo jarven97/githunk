@@ -273,6 +273,20 @@ impl AppShell {
                 }
 
                 let Some(result) = result else {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, cx| {
+                            if tab.active_worktree == worktree
+                                && tab.accepts_operation(operation_generation)
+                            {
+                                tab.finish_operation(operation_generation);
+                                tab.refreshing = false;
+                                tab.manual_refreshing = false;
+                                tab.busy = None;
+                                cx.notify();
+                            }
+                        });
+                        app.enforce_warm_repository_budget(cx);
+                    }
                     cx.notify();
                     return;
                 };

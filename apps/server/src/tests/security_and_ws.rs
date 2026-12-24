@@ -202,6 +202,49 @@ fn client_rate_limit_key_ignores_spoofed_xff_when_untrusted() {
 }
 
 #[tokio::test]
+async fn health_with_stale_cookie_does_not_trigger_rate_limit_lockout() {
+    let state = ServerState::new(ServerConfig {
+        allowed_root: None,
+        read_only: true,
+        auth_token: Some("real-secret".to_owned()),
+        trust_repo_hooks: false,
+        allow_terminal: false,
+    });
+    let app = crate::web::build_router(state, false);
+    for _ in 0..15 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .header(header::HOST, "localhost:4173")
+                    .header(header::COOKIE, "githunk_session=expired-cookie")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["authenticated"], false);
+    }
+    let auth_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth")
+                .header(header::HOST, "localhost:4173")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"token":"real-secret"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auth_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn live_ws_stream_enforces_preauth_limits_and_serves_authenticated_ping() {
     let state = ServerState::new(ServerConfig {
         allowed_root: None,
@@ -417,8 +460,9 @@ async fn logout_revokes_session_cookie_and_multi_xff_uses_rightmost_untrusted_ip
         crate::web::client_rate_limit_key(&xff_headers, None, false),
         "local"
     );
-    // health_after above already counted 1 failure for "local", so 9 more hit the 10-failure limit.
-    for i in 0..9 {
+    // Passive /api/health with a stale cookie no longer counts as an auth failure,
+    // so all 10 active /api/auth failures trigger the 10-failure limit.
+    for i in 0..10 {
         let resp = app
             .clone()
             .oneshot(

@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn reject_unsafe_clone_flags_blocks_dangerous_options_and_allows_safe_ones() {
+    for bad in [
+        "-c",
+        "-cfoo=bar",
+        "-qc",
+        "-qu",
+        "--config",
+        "--config=core.pager=sh",
+        "--config-env",
+        "--config-env=core.pager=CMD",
+        "-u",
+        "--upload-pack=sh",
+        "--template=/tmp/t",
+        "--exec=sh",
+        "--separate-git-dir=/tmp/g",
+        "--reference=/tmp/r",
+        "--reference-if-able=/tmp/r",
+    ] {
+        let opts = githunk_core::CloneOptions {
+            custom_flags: vec![bad.to_owned()],
+            ..Default::default()
+        };
+        assert!(
+            reject_unsafe_clone_flags(&opts).is_err(),
+            "expected flag `{bad}` to be rejected"
+        );
+    }
+    let safe = githunk_core::CloneOptions {
+        custom_flags: vec![
+            "-q".into(),
+            "--depth=1".into(),
+            "--single-branch".into(),
+            "--filter=blob:none".into(),
+        ],
+        ..Default::default()
+    };
+    assert!(reject_unsafe_clone_flags(&safe).is_ok());
+}
+
+#[test]
 fn adds_fetches_edits_and_removes_remotes() {
     let repo = TestRepo::new(true);
     let cli = GitCli::default();

@@ -575,6 +575,7 @@ impl AppShell {
                         });
                     }
                 }
+                app.enforce_warm_repository_budget(cx);
                 cx.notify();
             });
         })
@@ -658,6 +659,7 @@ impl AppShell {
                         });
                     }
                 }
+                app.enforce_warm_repository_budget(cx);
                 cx.notify();
             });
         })
@@ -719,7 +721,14 @@ impl AppShell {
         had_merge: bool,
         cx: &mut Context<Self>,
     ) {
-        let (fallback_summary, context_opt, origin, conflict_paths, expected_worktree) = {
+        let (
+            fallback_summary,
+            context_opt,
+            origin,
+            conflict_paths,
+            expected_worktree,
+            expected_generation,
+        ) = {
             let tab_ref = tab.read(cx);
             let fallback_summary = if tab_ref.merge_head().is_some() {
                 Some("Merge branch")
@@ -749,6 +758,7 @@ impl AppShell {
                 tab_ref.origin.clone(),
                 conflict_paths,
                 tab_ref.active_worktree.clone(),
+                tab_ref.generation,
             )
         };
         let Some(fallback_summary) = fallback_summary else {
@@ -785,8 +795,9 @@ impl AppShell {
             );
             let _ = tab_weak.update(cx, |tab, cx| {
                 if tab.active_worktree == expected_worktree
+                    && tab.generation == expected_generation
                     && tab.has_commit_tx()
-                    && (!had_merge || tab.commit_message().trim().is_empty())
+                    && (tab.commit_message().trim().is_empty() || tab.is_tx_commit_message())
                 {
                     tab.set_tx_commit_message(message);
                     cx.notify();

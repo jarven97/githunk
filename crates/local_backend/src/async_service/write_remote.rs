@@ -25,9 +25,11 @@ impl LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::BackgroundFetch, move || {
-            githunk_git_core::fetch_all_background(&cli, &context).map_err(map_cli_err)
-        })
+        self.spawn_git_write(
+            GitExecutorPool::BackgroundFetch,
+            context.common_dir.clone(),
+            move || githunk_git_core::fetch_all_background(&cli, &context).map_err(map_cli_err),
+        )
     }
 
     pub(super) fn fetch_all_background_with_timeout_impl(
@@ -37,15 +39,19 @@ impl LocalAsyncGitService {
         cancel: Option<CancellationToken>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::BackgroundFetch, move || {
-            githunk_git_core::fetch_all_background_with_timeout(
-                &cli,
-                &context,
-                timeout,
-                cancel.as_ref(),
-            )
-            .map_err(map_cli_err)
-        })
+        self.spawn_git_write(
+            GitExecutorPool::BackgroundFetch,
+            context.common_dir.clone(),
+            move || {
+                githunk_git_core::fetch_all_background_with_timeout(
+                    &cli,
+                    &context,
+                    timeout,
+                    cancel.as_ref(),
+                )
+                .map_err(map_cli_err)
+            },
+        )
     }
 
     pub(super) fn fetch_remote_impl(

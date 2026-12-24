@@ -159,10 +159,42 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn has_commit_selection(&self, cx: &App) -> bool {
+        self.active_tab().is_some_and(|tab| {
+            let tab = tab.read(cx);
+            tab.selected_commit().is_some()
+                || tab.comparison_target().is_some()
+                || !tab.selected_commits().is_empty()
+        })
+    }
+
+    pub(crate) fn blur_commit_inputs_if_focused(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .search_inputs
+            .commit_summary_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+            || self
+                .search_inputs
+                .commit_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        {
+            self.focus_handle.focus(window, cx);
+        }
+    }
+
     pub fn select_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
         // Any selection made from the graph replaces a sidebar jump that was
         // still waiting for its row to be loaded.
         self.graph_ui.pending_reveal = None;
+        self.search_inputs.pending_blur_commit_inputs = true;
         self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
@@ -448,6 +480,7 @@ impl AppShell {
                                 tab.select_commit_single(oid);
                                 cx.notify();
                             });
+                            self.search_inputs.pending_blur_commit_inputs = true;
                             self.load_commit_files(tab, oid, cx);
                             self.sync_commit_file_tree(cx);
                         }
@@ -513,17 +546,18 @@ impl AppShell {
             (tab_ref.comparison_target(), tab_ref.selected_commit())
         };
         match comparison {
-            Some(Comparison::Worktree { oid }) => {
+            Some(Comparison::WorkingTree { oid }) => {
                 self.select_commit(oid, cx);
             }
             _ => {
                 if let Some(oid) = selected {
                     tab.update(cx, |tab, cx| {
                         tab.select_commit_single(oid);
-                        tab.compare_commit_with_worktree(oid);
+                        tab.compare_commit_with_working_tree(oid);
                         cx.notify();
                     });
-                    let target = Comparison::Worktree { oid };
+                    let target = Comparison::WorkingTree { oid };
+                    self.search_inputs.pending_blur_commit_inputs = true;
                     self.sync_commit_file_tree(cx);
                     self.load_comparison_files(tab.clone(), target, cx);
                     self.load_comparison_diff(tab, cx);
@@ -546,6 +580,7 @@ impl AppShell {
     }
 
     pub fn select_commit_for_comparison(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        self.search_inputs.pending_blur_commit_inputs = true;
         self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         let Some(tab) = self.active_tab() else {
             return;
@@ -559,10 +594,10 @@ impl AppShell {
         if wip_currently_selected {
             tab.update(cx, |tab, cx| {
                 tab.select_commit_single(oid);
-                tab.compare_commit_with_worktree(oid);
+                tab.compare_commit_with_working_tree(oid);
                 cx.notify();
             });
-            let target = Comparison::Worktree { oid };
+            let target = Comparison::WorkingTree { oid };
             if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
                 self.reveal_commit_lane(index, cx);
             }

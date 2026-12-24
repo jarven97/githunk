@@ -28,19 +28,19 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 use rust_i18n::t;
 
-/// Unified alias for [`SshRemotePlugin`] backed by [`RemoteRegistry`].
-pub type RemotePlugin = SshRemotePlugin;
+/// Backwards-compatible alias for [`RemotePlugin`].
+pub type SshRemotePlugin = RemotePlugin;
 
 /// Pluggable Remote plugin implementing [`WorkbenchPlugin`], aggregating
 /// [`RemoteTransportProvider`] backends in [`RemoteRegistry`], and
 /// self-registering [`RemoteSessionKey`] during [`WorkbenchPlugin::on_mount`].
-pub struct SshRemotePlugin {
+pub struct RemotePlugin {
     registry: RemoteRegistry,
     #[cfg(not(target_family = "wasm"))]
     ws_provider: Option<Rc<WebSocketOriginBackendProvider>>,
 }
 
-impl Default for SshRemotePlugin {
+impl Default for RemotePlugin {
     fn default() -> Self {
         Self::new(None)
     }
@@ -51,7 +51,7 @@ impl CommandMarker for RemoteSshConnectCommand {
     const ID: &'static str = "remote_ssh.connect";
 }
 
-impl SshRemotePlugin {
+impl RemotePlugin {
     pub const ID: &'static str = "remote_ssh";
     pub const CMD_CONNECT: &'static str = RemoteSshConnectCommand::ID;
 
@@ -236,6 +236,8 @@ impl SshRemotePlugin {
 }
 
 mod connect_dialog;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod connect_dialog_tests;
 use connect_dialog::open_connect_dialog;
 
 #[cfg(test)]

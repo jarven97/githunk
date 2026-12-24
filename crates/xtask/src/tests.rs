@@ -81,10 +81,17 @@ fn parse_desktop_args_supports_plugin_toggles_and_app_arg_passthrough() {
     assert_eq!(
         opts.plugins,
         DesktopPluginSelection {
-            remote: true,
-            github: true,
             gitlab: false,
+            ..DesktopPluginSelection::all()
         }
+    );
+    assert_eq!(
+        opts.plugins.cargo_feature_args(),
+        args(&[
+            "--no-default-features",
+            "--features",
+            "plugin-pet,plugin-activity,plugin-terminal,plugin-log-panel,plugin-git-cli,plugin-remote,plugin-github,plugin-review"
+        ])
     );
     assert!(opts.release);
     assert_eq!(opts.app_args, args(&["/tmp/repo", "--flag"]));
@@ -93,9 +100,8 @@ fn parse_desktop_args_supports_plugin_toggles_and_app_arg_passthrough() {
     assert_eq!(
         from_none.plugins,
         DesktopPluginSelection {
-            remote: false,
             github: true,
-            gitlab: false,
+            ..DesktopPluginSelection::none()
         }
     );
     assert_eq!(from_none.plugins.summary(), "github");
@@ -121,8 +127,8 @@ fn parse_desktop_bundle_args_supports_plugins_and_packaging_flags() {
         opts.plugins,
         DesktopPluginSelection {
             remote: true,
-            github: false,
             gitlab: true,
+            ..DesktopPluginSelection::none()
         }
     );
     assert!(opts.debug);

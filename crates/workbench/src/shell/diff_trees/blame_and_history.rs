@@ -123,7 +123,7 @@ impl AppShell {
                 Some((tab_id, worktree, path, None))
             }
             CenterView::Diff => match tab_ref.active_diff_target()? {
-                ActiveDiff::Worktree { path } => Some((tab_id, worktree, path, None)),
+                ActiveDiff::WorkingTree { path } => Some((tab_id, worktree, path, None)),
                 ActiveDiff::Commit { oid, path } => {
                     Some((tab_id, worktree, path, Some(githunk_core::oid_hex(&oid))))
                 }
@@ -134,7 +134,7 @@ impl AppShell {
                         path,
                         Some(githunk_core::oid_hex(&pair.target)),
                     )),
-                    Comparison::Worktree { .. } => Some((tab_id, worktree, path, None)),
+                    Comparison::WorkingTree { .. } => Some((tab_id, worktree, path, None)),
                 },
             },
             CenterView::Graph | CenterView::PluginView => None,
@@ -530,7 +530,7 @@ impl AppShell {
             match tab_ref.active_diff_target() {
                 Some(ActiveDiff::Commit { oid, .. }) => Some(oid),
                 Some(ActiveDiff::Comparison {
-                    comparison: Comparison::Worktree { oid },
+                    comparison: Comparison::WorkingTree { oid },
                     ..
                 }) => Some(oid),
                 _ => None,
@@ -654,12 +654,12 @@ impl AppShell {
         self.reset_blame_view();
         tab.update(cx, |tab, cx| {
             tab.select_commit_single(oid);
-            tab.compare_commit_with_worktree(oid);
+            tab.compare_commit_with_working_tree(oid);
             tab.select_comparison_path(path.clone());
             tab.error = None;
             cx.notify();
         });
-        let target = Comparison::Worktree { oid };
+        let target = Comparison::WorkingTree { oid };
         self.sync_commit_file_tree(cx);
         self.load_comparison_files(tab.clone(), target, cx);
         self.load_comparison_diff(tab, cx);

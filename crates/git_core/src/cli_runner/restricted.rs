@@ -5,13 +5,17 @@ use std::time::SystemTime;
 
 const RESTRICTED_OVERRIDE_CACHE_CAP: usize = 16;
 
+type FileStamp = (SystemTime, u64);
+type IncludeStamp = (PathBuf, Option<FileStamp>);
+
 struct CachedRestrictedOverrides {
     dir: PathBuf,
     common_dir: PathBuf,
     config_path: PathBuf,
-    config_stamp: Option<(SystemTime, u64)>,
+    config_stamp: Option<FileStamp>,
     worktree_config_path: PathBuf,
-    worktree_config_stamp: Option<(SystemTime, u64)>,
+    worktree_config_stamp: Option<FileStamp>,
+    include_stamps: Vec<IncludeStamp>,
     flags: Vec<String>,
     blocked_reason: Option<String>,
 }
@@ -21,9 +25,74 @@ fn override_cache() -> &'static Mutex<Vec<CachedRestrictedOverrides>> {
     CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(RESTRICTED_OVERRIDE_CACHE_CAP)))
 }
 
-fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+fn file_stamp(path: &Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+fn dir_inside_git_repo(dir: &Path) -> bool {
+    dir.ancestors()
+        .any(|ancestor| ancestor.join(".git").exists())
+}
+
+fn fail_closed_repo_overrides() -> Vec<String> {
+    vec![
+        "-c".to_owned(),
+        "core.sshCommand=false".to_owned(),
+        "-c".to_owned(),
+        "credential.helper=".to_owned(),
+        "-c".to_owned(),
+        "protocol.file.allow=never".to_owned(),
+        "-c".to_owned(),
+        "submodule.fetchJobs=0".to_owned(),
+    ]
+}
+
+fn collect_include_stamps(
+    repo: &gix::Repository,
+    config_path: &Path,
+    worktree_config_path: &Path,
+) -> (Vec<IncludeStamp>, bool) {
+    let config = repo.config_snapshot();
+    let plumbing = config.plumbing();
+    let mut stamps = Vec::new();
+    let mut has_dynamic_include = false;
+    for section_name in ["include", "includeIf"] {
+        let Some(sections) = plumbing.sections_by_name(section_name) else {
+            continue;
+        };
+        for section in sections {
+            if !matches!(
+                section.meta().source,
+                gix::config::Source::Local | gix::config::Source::Worktree
+            ) {
+                continue;
+            }
+            let base_dir = if section.meta().source == gix::config::Source::Worktree {
+                worktree_config_path.parent()
+            } else {
+                config_path.parent()
+            };
+            for val in section.values("path") {
+                let raw = val.to_string();
+                if raw.starts_with('~') {
+                    has_dynamic_include = true;
+                    continue;
+                }
+                let candidate = PathBuf::from(&raw);
+                let resolved = if candidate.is_absolute() {
+                    candidate
+                } else if let Some(base) = base_dir {
+                    base.join(candidate)
+                } else {
+                    has_dynamic_include = true;
+                    continue;
+                };
+                stamps.push((resolved.clone(), file_stamp(&resolved)));
+            }
+        }
+    }
+    (stamps, has_dynamic_include)
 }
 
 pub(crate) fn evict_restricted_cache(work_dir: &Path, common_dir: Option<&Path>) {
@@ -52,7 +121,11 @@ pub(super) fn restricted_repo_overrides(dir: &Path) -> Result<Vec<String>, Strin
         if let Some(pos) = entries.iter().position(|e| e.dir == dir) {
             let fresh = file_stamp(&entries[pos].config_path) == entries[pos].config_stamp
                 && file_stamp(&entries[pos].worktree_config_path)
-                    == entries[pos].worktree_config_stamp;
+                    == entries[pos].worktree_config_stamp
+                && entries[pos]
+                    .include_stamps
+                    .iter()
+                    .all(|(p, stamp)| file_stamp(p) == *stamp);
             if fresh {
                 let entry = entries.remove(pos);
                 let res = match &entry.blocked_reason {
@@ -67,13 +140,19 @@ pub(super) fn restricted_repo_overrides(dir: &Path) -> Result<Vec<String>, Strin
     }
 
     let Ok(repo) = crate::open_repo_uncached(dir) else {
-        return Ok(Vec::new());
+        return Ok(if dir_inside_git_repo(dir) {
+            fail_closed_repo_overrides()
+        } else {
+            Vec::new()
+        });
     };
     let common_dir = repo.common_dir().to_path_buf();
     let config_path = common_dir.join("config");
     let config_stamp = file_stamp(&config_path);
     let worktree_config_path = repo.git_dir().join("config.worktree");
     let worktree_config_stamp = file_stamp(&worktree_config_path);
+    let (include_stamps, has_dynamic_include) =
+        collect_include_stamps(&repo, &config_path, &worktree_config_path);
     let (flags, blocked_reason) = collect_restricted_flags(&repo);
 
     let res = match &blocked_reason {
@@ -81,7 +160,7 @@ pub(super) fn restricted_repo_overrides(dir: &Path) -> Result<Vec<String>, Strin
         None => Ok(flags.clone()),
     };
 
-    {
+    if !has_dynamic_include {
         let mut entries = override_cache()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -97,6 +176,7 @@ pub(super) fn restricted_repo_overrides(dir: &Path) -> Result<Vec<String>, Strin
             config_stamp,
             worktree_config_path,
             worktree_config_stamp,
+            include_stamps,
             flags,
             blocked_reason,
         });

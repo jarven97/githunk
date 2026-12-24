@@ -486,7 +486,6 @@ fn render_mode_tab(
         } else {
             colors.background.opacity(0.0)
         })
-        .cursor_pointer()
         .hover(|s| s.text_color(colors.foreground))
         .on_click(on_click)
         .child(label)

@@ -12,6 +12,7 @@ use crate::ServiceKey;
 pub struct DiffRendererRegistryService {
     builtins: DiffRendererRegistry,
     plugin_entries: RefCell<Vec<(&'static str, Arc<dyn DiffRenderer>)>>,
+    cached_registry: RefCell<Option<Arc<DiffRendererRegistry>>>,
 }
 
 impl Default for DiffRendererRegistryService {
@@ -25,6 +26,7 @@ impl DiffRendererRegistryService {
         Self {
             builtins: DiffRendererRegistry::with_builtins(),
             plugin_entries: RefCell::new(Vec::new()),
+            cached_registry: RefCell::new(None),
         }
     }
 
@@ -33,21 +35,31 @@ impl DiffRendererRegistryService {
         let mut entries = self.plugin_entries.borrow_mut();
         entries.retain(|(_, existing)| existing.descriptor().id != id);
         entries.push((owner, renderer));
+        *self.cached_registry.borrow_mut() = None;
     }
 
     pub(crate) fn unregister_by_owner(&self, owner: &str) -> usize {
         let mut entries = self.plugin_entries.borrow_mut();
         let before = entries.len();
         entries.retain(|(entry_owner, _)| *entry_owner != owner);
-        before - entries.len()
+        let removed = before - entries.len();
+        if removed > 0 {
+            *self.cached_registry.borrow_mut() = None;
+        }
+        removed
     }
 
-    pub fn snapshot_registry(&self) -> DiffRendererRegistry {
+    pub fn snapshot_registry(&self) -> Arc<DiffRendererRegistry> {
+        if let Some(cached) = self.cached_registry.borrow().as_ref() {
+            return Arc::clone(cached);
+        }
         let mut merged = self.builtins.clone();
         for (_, renderer) in self.plugin_entries.borrow().iter() {
             merged.register(Arc::clone(renderer));
         }
-        merged
+        let arc = Arc::new(merged);
+        *self.cached_registry.borrow_mut() = Some(Arc::clone(&arc));
+        arc
     }
 
     pub fn resolve_diff(&self, input: &DiffRenderInput) -> Option<Arc<dyn DiffRenderer>> {

@@ -399,11 +399,10 @@ pub fn render_generic_file_tree(
                         .pl(padding)
                         .pr_2()
                         .selected(is_selected)
-                        .when(file_path.is_some(), |row| {
+                        .when_some(file_path, |row, path| {
                             let on_select = on_select_path.clone();
                             let tree = tree_state.clone();
                             let selection_id = id.clone();
-                            let path = file_path.clone().expect("file row has a path");
                             row.on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 tree.update(cx, |tree, cx| {

@@ -122,11 +122,10 @@ pub fn build_diff_render_input(
         let before = diff
             .markdown_before
             .as_ref()
-            .map(|s| DiffSideResource::from_bytes(&diff.path, Arc::new(s.as_bytes().to_vec())));
-        let after = diff
-            .markdown_preview
-            .as_ref()
-            .map(|s| DiffSideResource::from_bytes(&diff.path, Arc::new(s.as_bytes().to_vec())));
+            .map(|s| DiffSideResource::from_text(&diff.path, Arc::clone(s), diff.fingerprint));
+        let after = diff.markdown_preview.as_ref().map(|s| {
+            DiffSideResource::from_text(&diff.path, Arc::clone(s), diff.fingerprint.wrapping_add(1))
+        });
         let patch = if !diff.full_patch.is_empty() {
             Some(Arc::clone(&diff.full_patch))
         } else if !diff.patch.is_empty() {
@@ -189,10 +188,16 @@ pub fn build_preview_side_resource(
             text,
             is_markdown: true,
             ..
-        } => Some(DiffSideResource::from_bytes(
-            path,
-            Arc::new(text.as_bytes().to_vec()),
-        )),
+        } => {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            path.as_os_str().as_encoded_bytes().hash(&mut hasher);
+            text.as_bytes().hash(&mut hasher);
+            Some(DiffSideResource::from_text(
+                path,
+                Arc::clone(text),
+                hasher.finish(),
+            ))
+        }
         RepoFilePreviewContent::Binary { size_bytes }
         | RepoFilePreviewContent::TooLarge { size_bytes } => {
             let local_path = work_dir.map(|root| root.join(path))?;

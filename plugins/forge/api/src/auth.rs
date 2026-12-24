@@ -316,6 +316,15 @@ enum LoopbackRequestOutcome {
 }
 
 #[cfg(not(target_family = "wasm"))]
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= usize::from(x ^ y);
+    }
+    diff == 0
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn handle_loopback_request(request: &str, expected_state: &str) -> LoopbackRequestOutcome {
     let target = request
         .lines()
@@ -330,6 +339,11 @@ fn handle_loopback_request(request: &str, expected_state: &str) -> LoopbackReque
     }
 
     let (status_line, html_body, result) = parse_oauth_callback_request(request, expected_state);
+    if matches!(&result, Err(ForgeError::Protocol(msg)) if msg == "OAuth state mismatch") {
+        return LoopbackRequestOutcome::Ignore {
+            response: "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 95\r\nConnection: close\r\n\r\n<html><body><h3>Invalid OAuth state</h3><p>Please retry sign-in from GitHunk.</p></body></html>",
+        };
+    }
     let response = format!(
         "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html_body}",
         html_body.len()
@@ -361,7 +375,10 @@ fn parse_oauth_callback_request(
         }
     }
 
-    if state.as_deref() != Some(expected_state) {
+    let state_matches = state
+        .as_deref()
+        .is_some_and(|s| constant_time_eq(s.as_bytes(), expected_state.as_bytes()));
+    if !state_matches {
         (
             "HTTP/1.1 400 Bad Request",
             "<html><body><h3>Invalid OAuth state</h3><p>Please retry sign-in from GitHunk.</p></body></html>",
@@ -462,6 +479,18 @@ mod tests {
             }
             LoopbackRequestOutcome::Handled { .. } => {
                 panic!("favicon probe should be ignored, not handled as OAuth callback");
+            }
+        }
+
+        match handle_loopback_request(
+            "GET /callback?code=fake&state=wrong HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "state-ok",
+        ) {
+            LoopbackRequestOutcome::Ignore { response } => {
+                assert!(response.starts_with("HTTP/1.1 400 Bad Request"));
+            }
+            LoopbackRequestOutcome::Handled { .. } => {
+                panic!("mismatched OAuth state must not abort the loopback listener");
             }
         }
 

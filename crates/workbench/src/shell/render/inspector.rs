@@ -281,7 +281,7 @@ impl AppShell {
             {
                 self.render_active_commit_detail(window, cx)
             }
-            Some(ActiveDiff::Worktree { .. }) | None => self.render_working_tree_inspector(cx),
+            Some(ActiveDiff::WorkingTree { .. }) | None => self.render_working_tree_inspector(cx),
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
                 self.render_active_commit_detail(window, cx)
             }
@@ -636,31 +636,41 @@ impl AppShell {
             return div().size_full().into_any_element();
         };
         let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
-        service.render_panel(
-            ui::LogPanelProps {
-                active_tab: Self::to_log_panel_tab(&active_tab),
-                minimized,
-                has_repo: repo_tab.is_some(),
-                terminal: terminal.map(|view| div().size_full().child(view).into_any_element()),
-                terminal_tabs,
-                active_terminal_index,
-                terminal_tabs_scroll,
-                terminal_tab_drag_indicator: terminal_tab_drag_indicator
-                    .map(|(id, side)| (id, Self::to_log_panel_drag_side(side))),
-                repo_log_directories,
-                repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
-                repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
-                repo_log_scroll,
-                reflog_entries: &self.bottom_panel.reflog_entries,
-                reflog_loading: self.bottom_panel.reflog_loading,
-                reflog_error: self.bottom_panel.reflog_error.as_deref(),
-                reflog_scroll,
-                app_log_filter: self.bottom_panel.app_log_filter,
-                app_log_scroll,
-                cached_list_body,
-            },
-            callbacks,
-            cx,
-        )
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .key_context("BottomPanel")
+            .child(
+                service.render_panel(
+                    ui::LogPanelProps {
+                        active_tab: Self::to_log_panel_tab(&active_tab),
+                        minimized,
+                        has_repo: repo_tab.is_some(),
+                        terminal: terminal
+                            .map(|view| div().size_full().child(view).into_any_element()),
+                        terminal_tabs,
+                        active_terminal_index,
+                        terminal_tabs_scroll,
+                        terminal_tab_drag_indicator: terminal_tab_drag_indicator
+                            .map(|(id, side)| (id, Self::to_log_panel_drag_side(side))),
+                        repo_log_directories,
+                        repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
+                        repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
+                        repo_log_scroll,
+                        reflog_entries: &self.bottom_panel.reflog_entries,
+                        reflog_loading: self.bottom_panel.reflog_loading,
+                        reflog_error: self.bottom_panel.reflog_error.as_deref(),
+                        reflog_scroll,
+                        app_log_filter: self.bottom_panel.app_log_filter,
+                        app_log_scroll,
+                        cached_list_body,
+                    },
+                    callbacks,
+                    cx,
+                ),
+            )
+            .into_any_element()
     }
 }

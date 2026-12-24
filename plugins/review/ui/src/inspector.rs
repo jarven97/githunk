@@ -55,7 +55,6 @@ pub fn render_review_bar_pane_parts(
         .gap_2()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
-        .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |_, _, cx| on_toggle(cx))
         .child(
@@ -296,7 +295,6 @@ fn render_comments_tab(
                     .bg(colors
                         .background
                         .opacity(if comment.resolved { 0.35 } else { 0.65 }))
-                    .cursor_pointer()
                     .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
                     .on_click(move |_, window, cx| on_jump(comment_id_for_jump.clone(), window, cx))
                     .flex()

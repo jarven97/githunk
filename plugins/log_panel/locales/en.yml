@@ -1,9 +1,7 @@
 _version: 1
 common.refresh: Refresh
 common.cancel: Cancel
-log_panel.button: Console
 log_panel.tooltip: Toggle Console
-log_panel.title: Console
 log_panel.tab_terminal: Terminal
 log_panel.tab_repo: Repo Log
 log_panel.tab_app: App Log
@@ -12,18 +10,14 @@ log_panel.filter_errors: Errors
 log_panel.filter_warnings: Warnings
 log_panel.app_empty_warnings: No warnings recorded.
 log_panel.app_empty_errors: No errors recorded.
-log_panel.app_filter_alerts: Warnings & Errors
 log_panel.copy_all: Copy All
 log_panel.copy_entry: Copy Log Entry
 log_panel.copy_detail: Copy Detail
-log_panel.copied: Log copied to clipboard
-log_panel.entry_copied: Log entry copied to clipboard
 log_panel.clear: Clear
 log_panel.close: Close Console
 log_panel.empty: No operations recorded for this repository yet.
 log_panel.empty_errors: No failed commands recorded for this repository.
 log_panel.app_empty: No application log entries recorded yet.
-log_panel.app_empty_alerts: No warnings or errors recorded yet.
 log_panel.no_repo: Open a repository to view repository execution logs.
 log_panel.status_action: action
 log_panel.status_running: Running
@@ -46,8 +40,6 @@ command_palette.action.open_reflog: Open Git Reflog
 log_panel.minimize: Minimize Console to header
 log_panel.restore: Expand Console
 reflog.button: Reflog
-reflog.tooltip: Open Git Reflog Browser for Commit Recovery
-reflog.title: Git Reflog (HEAD Recovery)
 reflog.description: "Recent HEAD movements (%{count} entries). Recover dropped commits via Checkout, Create Branch, or Reset."
 reflog.empty: No reflog entries found for this repository.
 reflog.loading: Loading reflog…

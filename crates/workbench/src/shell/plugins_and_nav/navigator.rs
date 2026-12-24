@@ -373,17 +373,7 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
 }
 
 pub(crate) fn parse_hex_oid(hex: &str) -> Option<[u8; 20]> {
-    let bytes = hex.as_bytes();
-    if bytes.len() != 40 {
-        return None;
-    }
-    let mut out = [0u8; 20];
-    for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
-        let hi = (chunk[0] as char).to_digit(16)? as u8;
-        let lo = (chunk[1] as char).to_digit(16)? as u8;
-        out[idx] = (hi << 4) | lo;
-    }
-    Some(out)
+    githunk_core::parse_oid(hex)
 }
 
 pub(crate) fn validate_revision_spec(rev: &str) -> Result<&str, String> {

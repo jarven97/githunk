@@ -135,6 +135,7 @@ impl AppShell {
                     cx.defer(move |cx| {
                         app.update(cx, |app, cx| {
                             app.tab_state.hub_section = HubSection::Workspaces;
+                            app.ensure_hub_repo_statuses(false, cx);
                             if let Some(svc) =
                                 app.plugins
                                     .services()
@@ -544,6 +545,7 @@ impl AppShell {
                 self.graph_ui
                     .commit_graph_view
                     .update(cx, |view, cx| view.clear(cx));
+                self.ensure_hub_repo_statuses(false, cx);
             }
             AppTabId::Settings => {
                 app_log::info("app", "switch-tab", "settings");

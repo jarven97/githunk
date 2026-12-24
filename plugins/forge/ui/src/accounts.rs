@@ -55,8 +55,24 @@ pub(crate) fn repo_binding_key(repo: &ForgeRepoRef) -> String {
     format!("{}:{}/{}", repo.provider_id, repo.host, repo.full_name())
 }
 
-pub(crate) fn match_reason_label(reason: AccountMatchReason) -> &'static str {
-    reason.label(crate::is_zh_locale())
+pub(crate) fn match_reason_label(reason: AccountMatchReason) -> String {
+    match reason {
+        AccountMatchReason::ExplicitRepoBinding => {
+            rust_i18n::t!("forge.account.match_reason.explicit_binding").to_string()
+        }
+        AccountMatchReason::SshHostAlias => {
+            rust_i18n::t!("forge.account.match_reason.ssh_alias").to_string()
+        }
+        AccountMatchReason::OwnerOrOrg => {
+            rust_i18n::t!("forge.account.match_reason.owner_or_org").to_string()
+        }
+        AccountMatchReason::LocalGitEmail => {
+            rust_i18n::t!("forge.account.match_reason.local_git_email").to_string()
+        }
+        AccountMatchReason::HostDefault => {
+            rust_i18n::t!("forge.account.match_reason.host_default").to_string()
+        }
+    }
 }
 
 pub(crate) fn parse_ssh_aliases_input(raw: &str) -> Vec<String> {

@@ -1,6 +1,5 @@
 use crate::pr_review::open_pr_review_workspace;
 use crate::review_dialog::{decision_label, open_push_review_dialog};
-use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRepoRef, branch_name_for_issue};
 use gpui_kit::base::{Disableable as _, SelectableText};
 use gpui_kit::component::Sizable as _;
@@ -10,6 +9,7 @@ use gpui_kit::component::list::List;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, FontWeight, SharedString, Window, div, px};
+use rust_i18n::t;
 use std::rc::Rc;
 
 use super::actions::{render_mergeable_badge, render_state_badge};
@@ -43,18 +43,25 @@ impl ForgeSidebarPanelView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Input::new(&self.title_input).aria_label(tr("标题", "Title")));
+                .child(
+                    Input::new(&self.title_input).aria_label(t!("forge.common.title").to_string()),
+                );
             if self.mode == ForgeSidebarMode::PullRequests {
                 form = form
-                    .child(Input::new(&self.source_input).aria_label(tr("源分支", "Source branch")))
                     .child(
-                        Input::new(&self.target_input).aria_label(tr("目标分支", "Target branch")),
+                        Input::new(&self.source_input)
+                            .aria_label(t!("forge.common.source_branch").to_string()),
+                    )
+                    .child(
+                        Input::new(&self.target_input)
+                            .aria_label(t!("forge.common.target_branch").to_string()),
                     );
             }
             form.child(
-                div()
-                    .h(px(120.0))
-                    .child(Textarea::new(&self.body_input).aria_label(tr("描述", "Description"))),
+                div().h(px(120.0)).child(
+                    Textarea::new(&self.body_input)
+                        .aria_label(t!("forge.common.description").to_string()),
+                ),
             )
             .child(
                 div()
@@ -68,9 +75,11 @@ impl ForgeSidebarPanelView {
                             .disabled(self.loading)
                             .label(match self.mode {
                                 ForgeSidebarMode::PullRequests => {
-                                    tr("创建 PR / MR", "Create PR / MR")
+                                    t!("forge.sidebar.create_pr").to_string()
                                 }
-                                ForgeSidebarMode::Issues => tr("创建 Issue", "Create Issue"),
+                                ForgeSidebarMode::Issues => {
+                                    t!("forge.sidebar.create_issue").to_string()
+                                }
                             })
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.submit_create(cx);
@@ -80,7 +89,7 @@ impl ForgeSidebarPanelView {
                         Button::new(SharedString::from(format!("{prefix}-cancel-create")))
                             .ghost()
                             .small()
-                            .label(tr("取消", "Cancel"))
+                            .label(t!("forge.common.cancel").to_string())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.creating = false;
                                 view.error = None;
@@ -104,10 +113,8 @@ impl ForgeSidebarPanelView {
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
-                    ForgeSidebarMode::PullRequests => {
-                        tr("正在加载 Pull Requests...", "Loading Pull Requests...")
-                    }
-                    ForgeSidebarMode::Issues => tr("正在加载 Issues...", "Loading Issues..."),
+                    ForgeSidebarMode::PullRequests => t!("forge.sidebar.loading_prs").to_string(),
+                    ForgeSidebarMode::Issues => t!("forge.sidebar.loading_issues").to_string(),
                 })
                 .into_any_element()
         } else if item_count == 0 {
@@ -120,8 +127,8 @@ impl ForgeSidebarPanelView {
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
-                    ForgeSidebarMode::PullRequests => tr("暂无 Pull Request", "No Pull Requests"),
-                    ForgeSidebarMode::Issues => tr("暂无 Issue", "No Issues"),
+                    ForgeSidebarMode::PullRequests => t!("forge.sidebar.empty_prs").to_string(),
+                    ForgeSidebarMode::Issues => t!("forge.sidebar.empty_issues").to_string(),
                 })
                 .into_any_element()
         } else if matched_count == 0 && parsed_query.has_local_filters() {
@@ -134,13 +141,15 @@ impl ForgeSidebarPanelView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(div().text_xs().text_color(colors.muted_foreground).child(
-                    if is_zh_locale() {
-                        format!("未找到匹配 \"{query_preview}\" 的结果")
-                    } else {
-                        format!("No results matching \"{query_preview}\"")
-                    },
-                ))
+                .child(
+                    div().text_xs().text_color(colors.muted_foreground).child(
+                        t!(
+                            "forge.sidebar.no_search_results",
+                            query = query_preview.as_str()
+                        )
+                        .to_string(),
+                    ),
+                )
                 .child(
                     div()
                         .flex()
@@ -150,7 +159,7 @@ impl ForgeSidebarPanelView {
                             Button::new(SharedString::from(format!("{prefix}-empty-clear-search")))
                                 .secondary()
                                 .xsmall()
-                                .label(tr("清除搜索", "Clear search"))
+                                .label(t!("forge.sidebar.clear_search").to_string())
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.clear_search(window, cx);
                                 })),
@@ -162,7 +171,7 @@ impl ForgeSidebarPanelView {
                                 )))
                                 .ghost()
                                 .xsmall()
-                                .label(tr("加载更多", "Load More"))
+                                .label(t!("forge.common.load_more").to_string())
                                 .on_click(cx.listener(
                                     |view, _, _, cx| {
                                         view.load_more(cx);
@@ -208,7 +217,7 @@ impl ForgeSidebarPanelView {
                     .justify_center()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(tr("正在加载更多...", "Loading more..."))
+                    .child(t!("forge.common.loading_more").to_string())
             } else if self.has_more {
                 div()
                     .flex_none()
@@ -220,7 +229,7 @@ impl ForgeSidebarPanelView {
                         Button::new(SharedString::from(format!("{prefix}-load-more")))
                             .ghost()
                             .xsmall()
-                            .label(tr("加载更多", "Load More"))
+                            .label(t!("forge.common.load_more").to_string())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.load_more(cx);
                             })),
@@ -234,11 +243,7 @@ impl ForgeSidebarPanelView {
                     .justify_center()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(if is_zh_locale() {
-                        format!("已加载全部 ({item_count})")
-                    } else {
-                        format!("All loaded ({item_count})")
-                    })
+                    .child(t!("forge.common.all_loaded", count = item_count).to_string())
             };
 
             div()
@@ -273,7 +278,7 @@ impl ForgeSidebarPanelView {
         let back_btn = Button::new(SharedString::from(format!("{prefix}-detail-back")))
             .ghost()
             .xsmall()
-            .label(tr("← 返回列表", "← Back"))
+            .label(t!("forge.sidebar.back_to_list").to_string())
             .on_click(cx.listener(|view, _, _, cx| {
                 view.close_detail(cx);
             }));
@@ -290,7 +295,7 @@ impl ForgeSidebarPanelView {
                     div()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(tr("正在加载详情...", "Loading details...")),
+                        .child(t!("forge.common.loading_details").to_string()),
                 )
                 .into_any_element();
         }
@@ -330,23 +335,24 @@ impl ForgeSidebarPanelView {
                         .items_center()
                         .gap_1()
                         .child(
-                            Button::new(SharedString::from(format!("{prefix}-detail-review-files")))
-                                .secondary()
-                                .xsmall()
-                                .label(tr("审阅变更", "Review Files"))
-                                .tooltip(tr(
-                                    "打开多文件 PR 评审工作区（行内讨论、代码建议、已阅标记与批量提交）",
-                                    "Open multi-file PR review workspace (inline threads, suggestions, viewed state, and batch submit)",
-                                ))
-                                .on_click(cx.listener(move |view, _, window, cx| {
+                            Button::new(SharedString::from(format!(
+                                "{prefix}-detail-review-files"
+                            )))
+                            .secondary()
+                            .xsmall()
+                            .label(t!("forge.sidebar.review_files").to_string())
+                            .tooltip(t!("forge.sidebar.review_files_tooltip").to_string())
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
                                     let this_auth = cx.weak_entity();
                                     #[allow(clippy::type_complexity)]
-                                    let on_open_auth: Rc<dyn Fn(&mut Window, &mut App)> =
-                                        Rc::new(move |window, cx| {
-                                            let _ = this_auth.update(cx, |v, cx| {
-                                                v.open_auth(window, cx);
-                                            });
+                                    let on_open_auth: Rc<
+                                        dyn Fn(&mut Window, &mut App),
+                                    > = Rc::new(move |window, cx| {
+                                        let _ = this_auth.update(cx, |v, cx| {
+                                            v.open_auth(window, cx);
                                         });
+                                    });
                                     let this_done = cx.weak_entity();
                                     #[allow(clippy::type_complexity)]
                                     let on_submitted: Rc<
@@ -357,17 +363,15 @@ impl ForgeSidebarPanelView {
                                         ),
                                     > = Rc::new(move |pr_num, decision, cx| {
                                         let _ = this_done.update(cx, |v, cx| {
-                                            v.status = Some(if is_zh_locale() {
-                                                format!(
-                                                    "已向 #{pr_num} 提交评审（{}）",
-                                                    decision_label(decision)
+                                            let dec_label = decision_label(decision);
+                                            v.status = Some(
+                                                t!(
+                                                    "forge.review.submitted_status",
+                                                    number = pr_num,
+                                                    decision = dec_label.as_str()
                                                 )
-                                            } else {
-                                                format!(
-                                                    "Submitted review to #{pr_num} ({})",
-                                                    decision_label(decision)
-                                                )
-                                            });
+                                                .to_string(),
+                                            );
                                             v.error = None;
                                             v.error_needs_auth = false;
                                             cx.notify();
@@ -387,26 +391,25 @@ impl ForgeSidebarPanelView {
                                         window,
                                         cx,
                                     );
-                                })),
+                                },
+                            )),
                         )
                         .child(
                             Button::new(SharedString::from(format!("{prefix}-detail-review-pr")))
                                 .ghost()
                                 .xsmall()
-                                .label("Push Review")
-                                .tooltip(tr(
-                                    "向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）",
-                                    "Submit a review (Comment / Approve / Request Changes) to this PR / MR",
-                                ))
+                                .label(t!("forge.detail.push_review").to_string())
+                                .tooltip(t!("forge.detail.push_review_tooltip").to_string())
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     let this_auth = cx.weak_entity();
                                     #[allow(clippy::type_complexity)]
-                                    let on_open_auth: Rc<dyn Fn(&mut Window, &mut App)> =
-                                        Rc::new(move |window, cx| {
-                                            let _ = this_auth.update(cx, |v, cx| {
-                                                v.open_auth(window, cx);
-                                            });
+                                    let on_open_auth: Rc<
+                                        dyn Fn(&mut Window, &mut App),
+                                    > = Rc::new(move |window, cx| {
+                                        let _ = this_auth.update(cx, |v, cx| {
+                                            v.open_auth(window, cx);
                                         });
+                                    });
                                     let this_done = cx.weak_entity();
                                     #[allow(clippy::type_complexity)]
                                     let on_submitted: Rc<
@@ -417,17 +420,15 @@ impl ForgeSidebarPanelView {
                                         ),
                                     > = Rc::new(move |pr_num, decision, cx| {
                                         let _ = this_done.update(cx, |v, cx| {
-                                            v.status = Some(if is_zh_locale() {
-                                                format!(
-                                                    "已向 #{pr_num} 提交评审（{}）",
-                                                    decision_label(decision)
+                                            let dec_label = decision_label(decision);
+                                            v.status = Some(
+                                                t!(
+                                                    "forge.review.submitted_status",
+                                                    number = pr_num,
+                                                    decision = dec_label.as_str()
                                                 )
-                                            } else {
-                                                format!(
-                                                    "Submitted review to #{pr_num} ({})",
-                                                    decision_label(decision)
-                                                )
-                                            });
+                                                .to_string(),
+                                            );
                                             v.error = None;
                                             v.error_needs_auth = false;
                                             cx.notify();
@@ -449,7 +450,7 @@ impl ForgeSidebarPanelView {
                             Button::new(SharedString::from(format!("{prefix}-detail-open-pr")))
                                 .secondary()
                                 .xsmall()
-                                .label(tr("在浏览器打开", "Open in Browser"))
+                                .label(t!("forge.common.open_in_browser").to_string())
                                 .on_click(move |_, _, _| {
                                     if let Some(host) = host_api.as_ref() {
                                         let _ = host.open_url(&url);
@@ -467,7 +468,7 @@ impl ForgeSidebarPanelView {
                 cx,
             );
             let body_text = if detail.body.trim().is_empty() {
-                tr("（无描述）", "(No description)").to_owned()
+                t!("forge.common.no_description").to_string()
             } else {
                 detail.body.clone()
             };
@@ -533,11 +534,10 @@ impl ForgeSidebarPanelView {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
-                        .child(if is_zh_locale() {
-                            format!("评论 ({})", detail.comments.len())
-                        } else {
-                            format!("Comments ({})", detail.comments.len())
-                        }),
+                        .child(
+                            t!("forge.common.comments_count", count = detail.comments.len())
+                                .to_string(),
+                        ),
                 );
                 for comment in &detail.comments {
                     let comment_author = self.render_user_chip(
@@ -601,17 +601,16 @@ impl ForgeSidebarPanelView {
                             )))
                             .ghost()
                             .xsmall()
-                            .label("Copy Branch")
+                            .label(t!("forge.detail.copy_branch").to_string())
                             .on_click(cx.listener(
                                 move |view, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         branch_cmd.clone(),
                                     ));
-                                    view.status = Some(if is_zh_locale() {
-                                        format!("已复制 #{number} 分支命令")
-                                    } else {
-                                        format!("Copied branch command for #{number}")
-                                    });
+                                    view.status = Some(
+                                        t!("forge.detail.branch_copied", number = number)
+                                            .to_string(),
+                                    );
                                     cx.notify();
                                 },
                             )),
@@ -620,7 +619,7 @@ impl ForgeSidebarPanelView {
                             Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
                                 .secondary()
                                 .xsmall()
-                                .label(tr("在浏览器打开", "Open in Browser"))
+                                .label(t!("forge.common.open_in_browser").to_string())
                                 .on_click(move |_, _, _| {
                                     if let Some(host) = host_api.as_ref() {
                                         let _ = host.open_url(&url);
@@ -638,7 +637,7 @@ impl ForgeSidebarPanelView {
                 cx,
             );
             let body_text = if detail.body.trim().is_empty() {
-                tr("（无描述）", "(No description)").to_owned()
+                t!("forge.common.no_description").to_string()
             } else {
                 detail.body.clone()
             };
@@ -694,11 +693,10 @@ impl ForgeSidebarPanelView {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
-                        .child(if is_zh_locale() {
-                            format!("评论 ({})", detail.comments.len())
-                        } else {
-                            format!("Comments ({})", detail.comments.len())
-                        }),
+                        .child(
+                            t!("forge.common.comments_count", count = detail.comments.len())
+                                .to_string(),
+                        ),
                 );
                 for comment in &detail.comments {
                     let comment_author = self.render_user_chip(

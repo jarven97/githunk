@@ -21,9 +21,8 @@ use crate::{CommitGraphColumn, CommitHistoryAction, DragInsertSide};
 /// Unified, backend-agnostic host adapter contract for the shared `githunk-ui`
 /// workspace layer.
 ///
-/// Both `apps/desktop` (local `git_core` + native OS services) and `crates/workbench`
-/// / `apps/web` (WebSocket RPC / demo backend) implement this single trait, and
-/// [`WorkspaceHostAdapter`] automatically derives every component callback bundle
+/// Implemented by `crates/workbench` (`WorkbenchWorkspaceHost`) across both
+/// Desktop (`apps/desktop`) and Web (`apps/web`), and [`WorkspaceHostAdapter`] automatically derives every component callback bundle
 /// (`CommitMenuHost`, `SidebarHost`, `CommitGraphBodyHost`, `CommitGraphCallbacks`,
 /// `CommitDetailCallbacks`, `DiffViewerCallbacks`, `FileTreeCallbacks`,
 /// `CommitBoxCallbacks`).

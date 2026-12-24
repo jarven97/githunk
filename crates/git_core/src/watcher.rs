@@ -86,7 +86,7 @@ impl RepoIgnoreMatcher {
         self.search = build_ignore_search(&self.common_dir, &self.workdir);
     }
 
-    fn is_ignored(&self, path: &Path) -> bool {
+    fn is_ignored_with_dir(&self, path: &Path, is_dir: bool) -> bool {
         let Some(relative) = self
             .work_roots
             .iter()
@@ -126,7 +126,6 @@ impl RepoIgnoreMatcher {
             cursor = dir_end + 1;
         }
 
-        let is_dir = path.is_dir();
         self.search
             .pattern_matching_relative_path(normalized.as_str().into(), Some(is_dir), case)
             .is_some_and(|m| !m.pattern.is_negative())
@@ -205,7 +204,7 @@ pub fn spawn_watcher_with_callback(
         {
             let mut scope = WatchScope::EMPTY;
             let mut needs_reload = false;
-            let mut needs_ignore_check = false;
+            let mut ignore_candidates: Vec<&Path> = Vec::new();
             for path in &event.paths {
                 match classify_fast_path(path, &work_roots, &relevant_metadata) {
                     FastPathOutcome::Resolved {
@@ -216,12 +215,21 @@ pub fn spawn_watcher_with_callback(
                         needs_reload |= reload_ignores;
                     }
                     FastPathOutcome::NeedsIgnoreCheck => {
-                        needs_ignore_check = true;
+                        ignore_candidates.push(path.as_path());
                     }
                 }
             }
-            let check_ignores = needs_ignore_check && !scope.contains(WatchScope::WORKTREE_FILES);
+            let check_ignores =
+                !ignore_candidates.is_empty() && !scope.contains(WatchScope::WORKTREE_FILES);
             if needs_reload || check_ignores {
+                let candidate_dirs: Vec<(&Path, bool)> = if check_ignores {
+                    ignore_candidates
+                        .into_iter()
+                        .map(|p| (p, p.is_dir()))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let mut matchers = ignore_matchers.lock();
                 if needs_reload {
                     for matcher in matchers.iter_mut() {
@@ -229,12 +237,8 @@ pub fn spawn_watcher_with_callback(
                     }
                 }
                 if check_ignores {
-                    for path in &event.paths {
-                        if matches!(
-                            classify_fast_path(path, &work_roots, &relevant_metadata),
-                            FastPathOutcome::NeedsIgnoreCheck
-                        ) && !matchers.iter().any(|m| m.is_ignored(path))
-                        {
+                    for (path, is_dir) in candidate_dirs {
+                        if !matchers.iter().any(|m| m.is_ignored_with_dir(path, is_dir)) {
                             scope = scope.union(WatchScope::WORKTREE_FILES);
                             break;
                         }
@@ -448,7 +452,10 @@ fn classify_change_with_ignores(
     match classify_fast_path(path, work_roots, metadata_paths) {
         FastPathOutcome::Resolved { scope, .. } => scope,
         FastPathOutcome::NeedsIgnoreCheck => {
-            if ignore_matchers.iter().any(|m| m.is_ignored(path)) {
+            if ignore_matchers
+                .iter()
+                .any(|m| m.is_ignored_with_dir(path, path.is_dir()))
+            {
                 WatchScope::EMPTY
             } else {
                 WatchScope::WORKTREE_FILES

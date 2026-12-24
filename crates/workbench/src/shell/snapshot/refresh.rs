@@ -529,7 +529,7 @@ impl AppShell {
                             !tab_ref.changes().is_empty()
                                 && matches!(
                                     tab_ref.active_diff(),
-                                    Some(ActiveDiff::Worktree { .. })
+                                    Some(ActiveDiff::WorkingTree { .. })
                                 )
                         };
                     if reload_worktree_diff {
@@ -626,6 +626,7 @@ impl AppShell {
                 if should_notify {
                     cx.notify();
                 }
+                app.enforce_warm_repository_budget(cx);
             });
             if let Some(delay) = remaining_spin {
                 cx.background_executor().timer(delay).await;
@@ -638,6 +639,7 @@ impl AppShell {
                                 cx.notify();
                             }
                         });
+                        app.enforce_warm_repository_budget(cx);
                         cx.notify();
                     }
                 });

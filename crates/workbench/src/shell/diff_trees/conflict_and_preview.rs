@@ -339,7 +339,7 @@ impl AppShell {
         let (target, change_is_conflict, is_submodule_diff, busy) = {
             let tab_ref = tab.read(cx);
             let target = tab_ref.active_diff_target();
-            let change_is_conflict = matches!(target, Some(ActiveDiff::Worktree { .. }))
+            let change_is_conflict = matches!(target, Some(ActiveDiff::WorkingTree { .. }))
                 && tab_ref.selected_change().is_some_and(|c| c.is_conflict());
             let is_submodule_diff = tab_ref.diff().is_some_and(|d| d.submodule.is_some());
             (
@@ -349,7 +349,7 @@ impl AppShell {
                 tab_ref.busy.is_some(),
             )
         };
-        let Some(ActiveDiff::Worktree { path }) = target else {
+        let Some(ActiveDiff::WorkingTree { path }) = target else {
             return false;
         };
         if !change_is_conflict || is_submodule_diff {
@@ -457,10 +457,10 @@ impl AppShell {
         if tab_ref.center_view() != CenterView::Diff {
             return false;
         }
-        let is_worktree = tab_ref.selected_commit().is_none()
+        let is_working_tree = tab_ref.selected_commit().is_none()
             && tab_ref.comparison_target().is_none()
             && tab_ref.selected_commits().is_empty();
-        is_worktree
+        is_working_tree
             && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
             && tab_ref.diff().is_none_or(|d| d.submodule.is_none())
     }
@@ -651,8 +651,8 @@ impl AppShell {
                 Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
                 _ => tab_ref.diff().cloned(),
             };
-            let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
-            let is_conflict_editor = is_worktree
+            let is_working_tree = matches!(target, Some(ActiveDiff::WorkingTree { .. }));
+            let is_conflict_editor = is_working_tree
                 && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
                 && self.file_tree_diff.conflict_model.is_some();
             (target, active_diff, is_conflict_editor)
@@ -711,7 +711,7 @@ impl AppShell {
             if tab_ref.center_view() != CenterView::Diff || tab_ref.busy.is_some() {
                 return false;
             }
-            let Some(ActiveDiff::Worktree { .. }) = tab_ref.active_diff_target() else {
+            let Some(ActiveDiff::WorkingTree { .. }) = tab_ref.active_diff_target() else {
                 return false;
             };
             let Some(change) = tab_ref.selected_change() else {

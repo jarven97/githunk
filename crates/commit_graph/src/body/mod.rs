@@ -296,6 +296,7 @@ pub struct CommitGraphBodyView {
     pub(super) tooltip_show_task: Option<gpui_kit::Task<()>>,
     pub(super) tooltip_hide_task: Option<gpui_kit::Task<()>>,
     pub(super) expanded_ref_stack: Option<ExpandedRefStack>,
+    pub(super) hovered_single_ref: Option<([u8; 20], u64)>,
     pub(super) ref_stack_menu_open: bool,
     pub(super) ref_stack_menu_sub: Option<gpui_kit::Subscription>,
     pub(super) text_cache: CommitTextCacheHandle,
@@ -325,6 +326,7 @@ impl CommitGraphBodyView {
             tooltip_show_task: None,
             tooltip_hide_task: None,
             expanded_ref_stack: None,
+            hovered_single_ref: None,
             ref_stack_menu_open: false,
             ref_stack_menu_sub: None,
             text_cache: CommitTextCacheHandle::default(),
@@ -510,10 +512,15 @@ impl CommitGraphBodyView {
         let Some(commit) = commits.commits.get(commit_index) else {
             return self.expanded_ref_stack.take().is_some();
         };
-        let badges = build_ref_slot_badges(&commit.refs, ref_metadata);
-        if badges.len() <= 1 {
+        if self.hovered_single_ref == Some((commit.oid, ref_metadata.fingerprint)) {
             return self.expanded_ref_stack.take().is_some();
         }
+        let badges = build_ref_slot_badges(&commit.refs, ref_metadata);
+        if badges.len() <= 1 {
+            self.hovered_single_ref = Some((commit.oid, ref_metadata.fingerprint));
+            return self.expanded_ref_stack.take().is_some();
+        }
+        self.hovered_single_ref = None;
         let stack_row_height = f32::from(rems(REF_STACK_ROW_HEIGHT_REMS).to_pixels(rem_size));
         let min_w = f32::from(rems(9.25).to_pixels(rem_size));
         let max_w = f32::from(rems(16.25).to_pixels(rem_size));

@@ -417,6 +417,7 @@ impl AppShell {
                 if applied {
                     app.after_history_applied(current, prev_search_match, cx);
                 }
+                app.enforce_warm_repository_budget(cx);
             });
         })
         .detach();
@@ -520,7 +521,7 @@ impl AppShell {
             let selected_commit = tab.selected_commit();
             let active_diff_loaded = match tab.active_diff_target() {
                 Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff().is_some(),
-                Some(ActiveDiff::Worktree { .. } | ActiveDiff::Commit { .. }) => {
+                Some(ActiveDiff::WorkingTree { .. } | ActiveDiff::Commit { .. }) => {
                     tab.diff().is_some()
                 }
                 None => true,

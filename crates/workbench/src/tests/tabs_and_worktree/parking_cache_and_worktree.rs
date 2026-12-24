@@ -136,6 +136,7 @@ fn idle_ttl_parks_expired_inactive_tabs_without_touching_active_or_recent_tabs(
     });
     let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
+        app.tab_state.warm_inactive_repo_budget = 2;
         app.open_repository(repo_a.path.clone(), cx);
         app.open_repository(repo_b.path.clone(), cx);
         app.open_repository(repo_c.path.clone(), cx);
@@ -263,7 +264,7 @@ fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestApp
                 };
                 app.finish_diff_load_timed(
                     tab.clone(),
-                    ActiveDiff::Worktree {
+                    ActiveDiff::WorkingTree {
                         path: PathBuf::from("a.txt"),
                     },
                     generation,

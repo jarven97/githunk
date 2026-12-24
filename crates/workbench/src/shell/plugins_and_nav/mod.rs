@@ -89,14 +89,19 @@ impl AppShell {
 
     pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
         let plugin_shortcuts = self.plugins.shortcuts();
-        if !plugin_shortcuts.is_empty() {
-            githunk_ui::keymap::apply_plugin_keybindings(
-                &[],
-                plugin_shortcuts,
-                &self.settings_form.keymap,
-                cx,
-            );
-        }
+        let read_ctx = self.plugin_read_context(cx);
+        let command_specs: Vec<(String, githunk_plugin_api::KeybindingSpec)> = self
+            .plugins
+            .collect_commands(&read_ctx)
+            .into_iter()
+            .filter_map(|cmd| cmd.default_keybinding.map(|kb| (cmd.id, kb)))
+            .collect();
+        githunk_ui::keymap::apply_plugin_keybindings(
+            &command_specs,
+            plugin_shortcuts,
+            &self.settings_form.keymap,
+            cx,
+        );
     }
 
     pub(crate) fn reapply_all_keybindings(&self, cx: &mut App) {

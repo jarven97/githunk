@@ -5,10 +5,6 @@ use crate::context::RepoContext;
 
 pub use githunk_core::ReflogEntry;
 
-fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_core::oid::parse_oid(hex)
-}
-
 /// Loads up to `limit` entries from the `HEAD` reflog, reading `.git/logs/HEAD`
 /// directly via `gix` and falling back to `git reflog show` only if needed.
 pub fn load_reflog(
@@ -39,7 +35,7 @@ pub fn load_reflog(
         if parts.len() < 6 {
             continue;
         }
-        let Some(oid) = parse_oid_hex(parts[0]) else {
+        let Some(oid) = githunk_core::parse_oid(parts[0]) else {
             continue;
         };
         entries.push(ReflogEntry {

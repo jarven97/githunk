@@ -270,28 +270,17 @@ impl Render for AppShell {
 
         self.sync_repo_error_to_console(window, cx);
         let has_repository_tab = self.active_tab().is_some();
-        let has_commit_selection = self.active_tab().is_some_and(|tab| {
-            let tab = tab.read(cx);
-            tab.selected_commit().is_some()
-                || tab.comparison_target().is_some()
-                || !tab.selected_commits().is_empty()
-        });
-        if has_repository_tab
-            && has_commit_selection
-            && (self
-                .search_inputs
-                .commit_summary_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-                || self
-                    .search_inputs
-                    .commit_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window))
-        {
-            self.focus_handle.focus(window, cx);
+        if has_repository_tab && self.search_inputs.pending_blur_commit_inputs {
+            self.search_inputs.pending_blur_commit_inputs = false;
+            let app = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                app.update(cx, |app, cx| {
+                    if app.has_commit_selection(cx) {
+                        app.blur_commit_inputs_if_focused(window, cx);
+                    }
+                })
+                .ok();
+            });
         }
 
         self.workspace_dock.set_dock_active(has_repository_tab, cx);
@@ -300,7 +289,19 @@ impl Render for AppShell {
         let main_body = if !has_repository_tab {
             let page = match active {
                 Some(ACTIVITY_PLUGIN_TAB) => self.render_activity_page(window, cx),
-                Some(AppTabId::Plugin(_)) => div().size_full().into_any_element(),
+                Some(AppTabId::Plugin(view_id)) => {
+                    let render_fn = self
+                        .visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx)
+                        .into_iter()
+                        .find(|v| v.id == view_id)
+                        .map(|v| std::rc::Rc::clone(&v.render));
+                    if let Some(render) = render_fn {
+                        let ctx = self.plugin_read_context(cx);
+                        render(&ctx, window, cx)
+                    } else {
+                        div().size_full().into_any_element()
+                    }
+                }
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
@@ -318,6 +319,7 @@ impl Render for AppShell {
                     .max(px(140.0));
                 div()
                     .debug_selector(|| "non-repo-bottom-log-panel".into())
+                    .key_context("BottomPanel")
                     .flex_shrink_0()
                     .w_full()
                     .when(!self.bottom_panel.non_repo_log_panel_minimized, |el| {
@@ -338,7 +340,15 @@ impl Render for AppShell {
                 .when_some(bottom_console, |this, panel| this.child(panel))
                 .into_any_element()
         } else {
-            self.render_repository_workspace(window, cx)
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .key_context("Workspace")
+                .child(self.render_repository_workspace(window, cx))
+                .into_any_element()
         };
         let status_bar = self.render_status_bar(active, has_repository_tab, window, cx);
 
@@ -586,9 +596,9 @@ impl Render for AppShell {
                         .flex()
                         .justify_center()
                         .items_start()
-                        .pt(px(36.0))
-                        .px(px(16.0))
-                        .pb(px(16.0))
+                        .pt_9()
+                        .px_4()
+                        .pb_4()
                         .bg(gpui_kit::black().opacity(0.35))
                         .on_mouse_down(
                             MouseButton::Left,

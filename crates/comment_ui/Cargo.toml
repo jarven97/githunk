@@ -12,5 +12,8 @@ gpui-kit.workspace = true
 rust-i18n.workspace = true
 similar.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

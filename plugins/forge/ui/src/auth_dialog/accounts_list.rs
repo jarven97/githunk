@@ -7,10 +7,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, SharedString, div, rems};
+use rust_i18n::t;
 
 use crate::accounts::{clear_account_token_from_host, load_forge_config, save_forge_config};
-use crate::{is_zh_locale, provider_icon_path, tr};
+use crate::provider_icon_path;
 
 use super::ForgeAuthDialogState;
 
@@ -32,15 +33,12 @@ pub(super) fn render_accounts_section(
             .bg(colors.muted.opacity(0.3))
             .text_xs()
             .text_color(colors.muted_foreground)
-            .child(tr(
-                "尚未添加任何 GitHub / GitLab 账号，请在下方选择平台登录或粘贴 Token。",
-                "No GitHub / GitLab accounts added yet. Sign in or paste a token below.",
-            ))
+            .child(t!("forge.auth.empty").to_string())
             .into_any_element();
     }
 
     let mut rows = div().flex().flex_col().gap_1();
-    for (idx, acc) in config.accounts.iter().enumerate() {
+    for acc in &config.accounts {
         let acc_id_default = acc.id.clone();
         let acc_id_remove = acc.id.clone();
         let acc_provider = acc.provider.clone();
@@ -64,7 +62,7 @@ pub(super) fn render_accounts_section(
         };
         let mut subtitle = format!("{provider_label} · {}", acc.host);
         if acc.is_default {
-            subtitle.push_str(tr(" · 默认", " · Default"));
+            subtitle.push_str(&t!("forge.auth.default_suffix"));
         }
         if !acc.ssh_hosts.is_empty() {
             subtitle.push_str(&format!(" · SSH: {}", acc.ssh_hosts.join(", ")));
@@ -127,36 +125,39 @@ pub(super) fn render_accounts_section(
                         .when(!acc.is_default, |row| {
                             row.child(
                                 Button::new(SharedString::from(format!(
-                                    "forge-account-default-{idx}"
+                                    "forge-account-default-{acc_id_default}"
                                 )))
                                 .ghost()
                                 .xsmall()
-                                .label(tr("设为默认", "Set Default"))
+                                .label(t!("forge.auth.set_default").to_string())
                                 .on_click(
-                                    move |_, window, cx| {
+                                    move |_, _, cx| {
                                         let mut next = load_forge_config(&settings_default);
                                         next.set_default_account(&acc_id_default);
                                         save_forge_config(&settings_default, &next);
                                         state_default.update(cx, |s, cx| {
                                             s.error = None;
-                                            s.status = Some(if is_zh_locale() {
-                                                format!("已将 @{acc_login} 设为默认账号")
-                                            } else {
-                                                format!("Set @{acc_login} as default account")
-                                            });
+                                            s.status = Some(
+                                                t!(
+                                                    "forge.auth.set_default_done",
+                                                    login = acc_login.as_str()
+                                                )
+                                                .to_string(),
+                                            );
                                             cx.notify();
                                         });
                                         notify_default(cx);
-                                        window.refresh();
                                     },
                                 ),
                             )
                         })
                         .child(
-                            Button::new(SharedString::from(format!("forge-account-remove-{idx}")))
+                            Button::new(SharedString::from(format!(
+                                "forge-account-remove-{acc_id_remove}"
+                            )))
                                 .danger()
                                 .xsmall()
-                                .label(tr("删除", "Remove"))
+                                .label(t!("forge.common.remove").to_string())
                                 .on_click(move |_, window, cx| {
                                     let mut token_clear_err = None;
                                     if let Some(p) =
@@ -178,19 +179,19 @@ pub(super) fn render_accounts_section(
                                     save_forge_config(&settings_remove, &next);
                                     state_remove.update(cx, |s, cx| {
                                         s.error = token_clear_err.map(|err| {
-                                            if is_zh_locale() {
-                                                format!("账号已移除，但清理凭据失败：{err}")
-                                            } else {
-                                                format!(
-                                                    "Account removed, but clearing saved token failed: {err}"
-                                                )
-                                            }
+                                            t!(
+                                                "forge.auth.remove_token_error",
+                                                error = err.as_str()
+                                            )
+                                            .to_string()
                                         });
-                                        s.status = Some(if is_zh_locale() {
-                                            format!("已删除账号 @{acc_login_remove}")
-                                        } else {
-                                            format!("Removed account @{acc_login_remove}")
-                                        });
+                                        s.status = Some(
+                                            t!(
+                                                "forge.auth.removed_done",
+                                                login = acc_login_remove.as_str()
+                                            )
+                                            .to_string(),
+                                        );
                                         cx.notify();
                                     });
                                     notify_remove(cx);
@@ -215,12 +216,14 @@ pub(super) fn render_accounts_section(
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.muted_foreground)
-                .child(if is_zh_locale() {
-                    format!("已添加账号 ({})", config.accounts.len())
-                } else {
-                    format!("Connected Accounts ({})", config.accounts.len())
-                }),
+                .child(
+                    t!(
+                        "forge.auth.connected_accounts",
+                        count = config.accounts.len()
+                    )
+                    .to_string(),
+                ),
         )
-        .child(div().max_h(px(180.0)).overflow_y_scrollbar().child(rows))
+        .child(div().max_h(rems(11.25)).overflow_y_scrollbar().child(rows))
         .into_any_element()
 }

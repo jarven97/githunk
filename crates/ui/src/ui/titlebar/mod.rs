@@ -322,10 +322,12 @@ pub fn render(
         .when(cfg!(target_os = "windows"), |actions| {
             actions.pr(rems(10.5).to_pixels(window.rem_size()))
         })
-        .when(
-            props.show_tab_mode_toggle && on_toggle_tab_mode.is_some(),
-            |actions| {
-                let cb = on_toggle_tab_mode.expect("checked is_some");
+        .when_some(
+            props
+                .show_tab_mode_toggle
+                .then_some(on_toggle_tab_mode)
+                .flatten(),
+            |actions, cb| {
                 actions
                     .child(
                         Button::new("titlebar-tab-bar-mode")

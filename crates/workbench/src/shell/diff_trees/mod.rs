@@ -35,7 +35,7 @@ pub(crate) fn set_tree_items_preserving_scroll(
 impl AppShell {
     pub fn load_active_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         match tab.read(cx).active_diff_target() {
-            Some(ActiveDiff::Worktree { .. }) => self.load_diff(tab, cx),
+            Some(ActiveDiff::WorkingTree { .. }) => self.load_diff(tab, cx),
             Some(ActiveDiff::Commit { .. }) => self.load_commit_diff(tab, cx),
             Some(ActiveDiff::Comparison { comparison, .. }) => {
                 self.load_comparison_files(tab.clone(), comparison, cx);
@@ -52,7 +52,7 @@ impl AppShell {
         let Some((id, context, target, changes, staged, generation, worktree, diff_generation)) =
             tab.update(cx, |tab, _| {
                 let target = match tab.active_diff_target()? {
-                    ActiveDiff::Worktree { path } => ActiveDiff::Worktree { path },
+                    ActiveDiff::WorkingTree { path } => ActiveDiff::WorkingTree { path },
                     _ => return None,
                 };
                 let changes = tab.selected_changes();
@@ -78,7 +78,7 @@ impl AppShell {
         };
         let started = Instant::now();
         let diff_kind = match &target {
-            ActiveDiff::Worktree { path } => format!("worktree:{}", path.display()),
+            ActiveDiff::WorkingTree { path } => format!("worktree:{}", path.display()),
             ActiveDiff::Commit { oid, path } => {
                 format!(
                     "commit:{} path={}",
@@ -280,7 +280,7 @@ impl AppShell {
                 Comparison::Commits(pair) => {
                     bundle.read.load_commit_pair_files(context, pair).await
                 }
-                Comparison::Worktree { oid } => {
+                Comparison::WorkingTree { oid } => {
                     bundle.read.commit_worktree_files(context, oid).await
                 }
             };
@@ -321,7 +321,7 @@ impl AppShell {
         result: Result<Vec<githunk_core::FileChange>, githunk_backend::BackendError>,
         cx: &mut Context<Self>,
     ) {
-        let worktree_refresh = matches!(target, Comparison::Worktree { .. }) && result.is_ok();
+        let worktree_refresh = matches!(target, Comparison::WorkingTree { .. }) && result.is_ok();
         let tab_id = current.read(cx).id;
         let accepted = current.update(cx, |tab, cx| {
             tab.finish_comparison_files_load(&worktree, target);

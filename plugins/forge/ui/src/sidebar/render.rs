@@ -1,16 +1,17 @@
 use crate::accounts::{ci_badge_label, match_reason_label};
 use crate::provider_icon_path;
-use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{CiState, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InlineTokenClickEvent, Input};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, FontWeight, Render, SharedString, Window, div, px};
+use rust_i18n::t;
 
 use super::*;
 
@@ -80,17 +81,14 @@ impl Render for ForgeSidebarPanelView {
                             let ci_url = ci.target_url.clone();
                             let badge = ci_badge_label(ci.state).unwrap_or("CI");
                             let ci_label = format!("{badge} {branch}");
-                            let ci_tip = if is_zh_locale() {
-                                format!(
-                                    "分支 {branch} CI: {badge} ({}/{} 通过)",
-                                    ci.passed_count, ci.total_count
-                                )
-                            } else {
-                                format!(
-                                    "Branch {branch} CI: {badge} ({}/{} passed)",
-                                    ci.passed_count, ci.total_count
-                                )
-                            };
+                            let ci_tip = t!(
+                                "forge.sidebar.branch_ci_tooltip",
+                                branch = branch.as_str(),
+                                badge = badge,
+                                passed = ci.passed_count,
+                                total = ci.total_count
+                            )
+                            .to_string();
                             let ci_color = match ci.state {
                                 CiState::Success => colors.success,
                                 CiState::Failure => colors.danger,
@@ -126,17 +124,13 @@ impl Render for ForgeSidebarPanelView {
                             .relative()
                             .child({
                                 let auth_tooltip = if self.authenticated {
-                                    if is_zh_locale() {
-                                        format!("账号管理（已连接 {provider_name}）")
-                                    } else {
-                                        format!("Accounts ({provider_name} connected)")
-                                    }
-                                } else {
-                                    tr(
-                                        "账号管理（未连接，点击登录或添加账号）",
-                                        "Accounts (not connected, click to sign in)",
+                                    t!(
+                                        "forge.sidebar.auth_connected_tooltip",
+                                        provider = provider_name.as_str()
                                     )
-                                    .to_owned()
+                                    .to_string()
+                                } else {
+                                    t!("forge.sidebar.auth_disconnected_tooltip").to_string()
                                 };
                                 Button::new(SharedString::from(format!("{prefix}-auth")))
                                     .icon(Icon::new(AssetIconName::Globe).size_3p5())
@@ -171,9 +165,9 @@ impl Render for ForgeSidebarPanelView {
                         actions
                             .child({
                                 let create_label = if self.creating {
-                                    tr("返回列表", "Back")
+                                    t!("forge.common.back").to_string()
                                 } else {
-                                    tr("新建", "New")
+                                    t!("forge.common.new").to_string()
                                 };
                                 Button::new(SharedString::from(format!("{prefix}-create-toggle")))
                                     .icon(
@@ -187,7 +181,7 @@ impl Render for ForgeSidebarPanelView {
                                     .ghost()
                                     .xsmall()
                                     .p_0p5()
-                                    .tooltip(create_label)
+                                    .tooltip(create_label.clone())
                                     .accessibility_label(create_label)
                                     .aria_expanded(self.creating)
                                     .on_click(cx.listener(|view, _, window, cx| {
@@ -257,14 +251,14 @@ impl Render for ForgeSidebarPanelView {
                                     }))
                             })
                             .child({
-                                let refresh_label = tr("刷新", "Refresh");
+                                let refresh_label = t!("forge.common.refresh").to_string();
                                 Button::new(SharedString::from(format!("{prefix}-refresh")))
                                     .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                                     .ghost()
                                     .xsmall()
                                     .p_0p5()
                                     .disabled(self.loading)
-                                    .tooltip(refresh_label)
+                                    .tooltip(refresh_label.clone())
                                     .accessibility_label(refresh_label)
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.restore_from_cache_or_load(true, cx);
@@ -291,17 +285,14 @@ impl Render for ForgeSidebarPanelView {
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(tr(
-                                    "当前仓库未检测到 GitHub / GitLab 远程地址。",
-                                    "No GitHub or GitLab remote detected for this repository.",
-                                )),
+                                .child(t!("forge.sidebar.no_remote").to_string()),
                         )
                         .child(
                             Button::new(SharedString::from(format!("{prefix}-connect-empty")))
                                 .secondary()
                                 .small()
                                 .icon(Icon::new(AssetIconName::Globe).size_3p5())
-                                .label(tr("账号管理", "Accounts"))
+                                .label(t!("forge.hub.accounts").to_string())
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.open_auth(window, cx);
                                 })),
@@ -313,7 +304,7 @@ impl Render for ForgeSidebarPanelView {
             || (!self.all_remotes.is_empty() && !self.unsupported_remotes.is_empty())
         {
             let mut pills = div().flex().flex_wrap().items_center().gap_1();
-            for (idx, remote) in self.all_remotes.iter().enumerate() {
+            for remote in &self.all_remotes {
                 let is_selected = self
                     .selected_remote_name
                     .as_deref()
@@ -326,16 +317,19 @@ impl Render for ForgeSidebarPanelView {
                     remote.repo.host,
                     remote.repo.full_name()
                 );
-                let mut btn = Button::new(SharedString::from(format!("{prefix}-remote-{idx}")))
-                    .xsmall()
-                    .label(label)
-                    .tooltip(tooltip)
-                    .aria_selected(is_selected);
+                let mut btn = Button::new(SharedString::from(format!(
+                    "{prefix}-remote-{}",
+                    remote.remote_name
+                )))
+                .xsmall()
+                .label(label)
+                .tooltip(tooltip)
+                .aria_selected(is_selected);
                 if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
                     btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
                 }
                 let btn = if is_selected {
-                    btn.primary()
+                    btn.secondary().selected(true)
                 } else {
                     btn.ghost()
                 };
@@ -353,11 +347,10 @@ impl Render for ForgeSidebarPanelView {
                         .bg(colors.muted.opacity(0.45))
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(if is_zh_locale() {
-                            format!("未支持: {names}")
-                        } else {
-                            format!("Unsupported: {names}")
-                        }),
+                        .child(
+                            t!("forge.sidebar.unsupported_remotes", names = names.as_str())
+                                .to_string(),
+                        ),
                 );
             }
             Some(
@@ -415,8 +408,8 @@ impl Render for ForgeSidebarPanelView {
             && self.selected_issue_detail.is_none();
         let search_bar = show_search_bar.then(|| {
             let search_aria_label = match self.mode {
-                ForgeSidebarMode::PullRequests => tr("搜索 Pull Requests", "Search Pull Requests"),
-                ForgeSidebarMode::Issues => tr("搜索 Issues", "Search Issues"),
+                ForgeSidebarMode::PullRequests => t!("forge.sidebar.search_prs").to_string(),
+                ForgeSidebarMode::Issues => t!("forge.sidebar.search_issues").to_string(),
             };
             let token_colors = colors;
             div()
@@ -464,16 +457,18 @@ impl Render for ForgeSidebarPanelView {
         let account_bar = if !self.host_accounts.is_empty() {
             let mut switcher = div().flex().flex_wrap().items_center().gap_1();
             if self.host_accounts.len() >= 2 {
-                for (idx, acc) in self.host_accounts.iter().enumerate() {
+                for acc in &self.host_accounts {
                     let is_active = active_account_id.as_deref() == Some(acc.id.as_str());
                     let acc_id = acc.id.clone();
-                    let btn =
-                        Button::new(SharedString::from(format!("{prefix}-switch-account-{idx}")))
-                            .xsmall()
-                            .label(format!("@{}", acc.login))
-                            .aria_selected(is_active);
+                    let btn = Button::new(SharedString::from(format!(
+                        "{prefix}-switch-account-{}",
+                        acc.id
+                    )))
+                    .xsmall()
+                    .label(format!("@{}", acc.login))
+                    .aria_selected(is_active);
                     let btn = if is_active {
-                        btn.primary()
+                        btn.secondary().selected(true)
                     } else {
                         btn.ghost()
                     };
@@ -494,7 +489,7 @@ impl Render for ForgeSidebarPanelView {
                 .resolved_account
                 .as_ref()
                 .map(|(_, reason)| match_reason_label(*reason))
-                .unwrap_or("");
+                .unwrap_or_default();
             Some(
                 div()
                     .flex_none()
@@ -521,30 +516,30 @@ impl Render for ForgeSidebarPanelView {
             None
         };
 
-        let other_host_accounts: Vec<(usize, ForgeAccountRecord)> = self
+        let other_host_accounts: Vec<ForgeAccountRecord> = self
             .host_accounts
             .iter()
-            .enumerate()
-            .filter(|(_, acc)| active_account_id.as_deref() != Some(acc.id.as_str()))
-            .map(|(idx, acc)| (idx, acc.clone()))
+            .filter(|acc| active_account_id.as_deref() != Some(acc.id.as_str()))
+            .cloned()
             .collect();
 
         let auth_banner = if self.error_is_access_denied && !other_host_accounts.is_empty() {
             let switch_buttons: Vec<_> = other_host_accounts
                 .into_iter()
-                .map(|(idx, acc)| {
+                .map(|acc| {
                     let acc_id = acc.id.clone();
-                    Button::new(SharedString::from(format!("{prefix}-quick-switch-{idx}")))
-                        .primary()
-                        .xsmall()
-                        .label(if is_zh_locale() {
-                            format!("切换到 @{}", acc.login)
-                        } else {
-                            format!("Switch to @{}", acc.login)
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.switch_account(&acc_id, cx);
-                        }))
+                    Button::new(SharedString::from(format!(
+                        "{prefix}-quick-switch-{}",
+                        acc.id
+                    )))
+                    .primary()
+                    .xsmall()
+                    .label(
+                        t!("forge.sidebar.switch_account", login = acc.login.as_str()).to_string(),
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.switch_account(&acc_id, cx);
+                    }))
                 })
                 .collect();
             Some(
@@ -565,13 +560,13 @@ impl Render for ForgeSidebarPanelView {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.foreground)
-                            .child(tr("当前账号无权访问此仓库", "Current account does not have access to this repository")),
+                            .child(t!("forge.sidebar.no_access_title").to_string()),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(colors.muted_foreground)
-                            .child(tr("检测到该主机存在其他已连接账号，点击一键切换并绑定当前仓库：", "Other connected accounts exist for this host. Click to switch and bind this repository:")),
+                            .child(t!("forge.sidebar.no_access_desc").to_string()),
                     )
                     .when_some(self.error.clone(), |box_el, detail| {
                         box_el.child(div().text_xs().text_color(colors.danger).child(detail))
@@ -597,11 +592,20 @@ impl Render for ForgeSidebarPanelView {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.foreground)
-                            .child(if is_zh_locale() { format!("{provider_name} API 请求受限") } else { format!("{provider_name} API rate limit reached") }),
+                            .child(
+                                t!(
+                                    "forge.sidebar.rate_limit_title",
+                                    provider = provider_name.as_str()
+                                )
+                                .to_string(),
+                            ),
                     )
-                    .child(div().text_xs().text_color(colors.muted_foreground).child(
-                        tr("未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。", "Unauthenticated requests are limited by public IP quota. Sign in to raise limits and access private repos."),
-                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(t!("forge.sidebar.rate_limit_desc").to_string()),
+                    )
                     .when_some(self.error.clone(), |box_el, detail| {
                         box_el.child(div().text_xs().text_color(colors.danger).child(detail))
                     })
@@ -610,7 +614,7 @@ impl Render for ForgeSidebarPanelView {
                             .primary()
                             .xsmall()
                             .icon(Icon::new(AssetIconName::Globe).size_3())
-                            .label(tr("立即登录账号", "Sign In Now"))
+                            .label(t!("forge.sidebar.sign_in_now").to_string())
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.open_auth(window, cx);
                             })),

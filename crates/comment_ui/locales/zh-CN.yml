@@ -1,13 +1,11 @@
 comment:
   write: 撰写
   preview: 预览
-  placeholder: 添加批注（支持 Markdown）…
   empty_preview: 暂无预览内容
   suggested_change: 建议修改
   copy_suggestion: 复制
   copied_suggestion: 已复制
   apply_suggestion: 应用建议
-  insert_suggestion: 插入建议修改
   submit: 提交批注
   cancel: 取消
   toolbar:

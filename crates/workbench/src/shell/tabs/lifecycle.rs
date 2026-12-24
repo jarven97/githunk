@@ -106,6 +106,18 @@ impl AppShell {
             .diff_center_view
             .update(cx, |view, _| view.clear_if_tab(tab_id));
         if self
+            .file_tree_diff
+            .commit_detail_decorations_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.tab_id == tab_id)
+        {
+            *self
+                .file_tree_diff
+                .commit_detail_decorations_cache
+                .borrow_mut() = None;
+        }
+        if self
             .active_tab()
             .is_none_or(|active| active.read(cx).id == tab_id)
         {

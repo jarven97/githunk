@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, div, rems};
 
 use super::export::format_comment_line_suffix;
-use super::{format_commits_count, format_files_covered, format_review_counts, oid_hex};
+use super::{format_commits_count, format_files_covered, format_review_counts};
 
 pub(super) fn render_member_inline_detail(
     row: &MonthlyReportRow,
@@ -81,8 +81,8 @@ pub(super) fn render_member_inline_detail(
                 v_flex()
                     .gap_1()
                     .children(row.large_commits.iter().map(|commit| {
-                        let hex = oid_hex(&commit.oid);
-                        let short = &hex[..7];
+                        let hex = githunk_core::oid_hex(&commit.oid);
+                        let short = hex.get(..7).unwrap_or(hex.as_str());
                         let work_dir = commit.repo_work_dir.clone();
                         let oid = commit.oid;
                         let on_reveal = callbacks.on_reveal_commit.clone();

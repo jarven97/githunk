@@ -110,6 +110,8 @@ pub fn render_review_gutter_popover(
                     .bg(colors.popover)
                     .border_1()
                     .border_color(tint.opacity(if is_open { 1.0 } else { 0.65 }))
+                    .accessibility_label(rust_i18n::t!("popover.comment_label").into_owned())
+                    .tooltip(rust_i18n::t!("popover.comment_label").into_owned())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, window, cx| {
                         on_toggle_popover(pos_for_open.clone(), !is_open, window, cx);

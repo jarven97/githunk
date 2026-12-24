@@ -21,7 +21,7 @@ impl AppShell {
         }
         let target = tab_ref.active_diff_target()?;
         let (scope, mut changes) = match target {
-            ActiveDiff::Worktree { .. } => {
+            ActiveDiff::WorkingTree { .. } => {
                 let staged = tab_ref.selected_change_is_staged();
                 let changes: Vec<FileChange> = tab_ref
                     .changes()
@@ -160,7 +160,7 @@ impl AppShell {
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let synthetic_target = match &scope {
-                MultiFileDiffScope::Worktree { .. } => ActiveDiff::Worktree {
+                MultiFileDiffScope::Worktree { .. } => ActiveDiff::WorkingTree {
                     path: PathBuf::from("__all__"),
                 },
                 MultiFileDiffScope::Commit(oid) => ActiveDiff::Commit {

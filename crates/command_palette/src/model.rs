@@ -213,6 +213,7 @@ impl<A> PaletteEntry<A> {
 
 #[derive(Clone, Debug)]
 pub struct PaletteGroup<A> {
+    pub id: SharedString,
     pub label: SharedString,
     pub items: Vec<PaletteEntry<A>>,
 }
@@ -224,6 +225,10 @@ pub type PaletteUnfilteredGroup<A> = (SharedString, Vec<PaletteEntry<A>>, Vec<Pa
 /// collections (e.g., thousands of branches or workspace files) without
 /// building eager [`PaletteEntry`] instances up front.
 pub trait PaletteLazySource<A: Clone + 'static>: 'static {
+    fn group_id(&self) -> SharedString {
+        "lazy".into()
+    }
+
     fn scope(&self) -> PaletteEntryScope;
 
     fn match_query(
@@ -285,6 +290,7 @@ pub(crate) struct FilteredEntry<A> {
 
 #[derive(Clone, Debug)]
 pub(crate) struct FilteredGroup<A> {
+    pub(crate) key: SharedString,
     pub(crate) label: Option<SharedString>,
     pub(crate) items: Vec<FilteredEntry<A>>,
 }
@@ -292,6 +298,7 @@ pub(crate) struct FilteredGroup<A> {
 #[derive(Clone, Debug)]
 pub(crate) enum PaletteRow<A> {
     Heading {
+        key: SharedString,
         label: SharedString,
         separator_above: bool,
     },
@@ -313,6 +320,7 @@ impl<A: Clone> FilteredCommandPalette<A> {
         for (ix, group) in groups.iter().enumerate() {
             if let Some(label) = &group.label {
                 rows.push(PaletteRow::Heading {
+                    key: group.key.clone(),
                     label: label.clone(),
                     separator_above: ix > 0,
                 });

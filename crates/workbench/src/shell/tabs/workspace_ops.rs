@@ -668,7 +668,7 @@ impl AppShell {
                 );
             dialog
                 .title(t!("hub.rename_repo_title").to_string())
-                .w(px(440.0))
+                .w(gpui_kit::px(440.0))
                 .child(
                     v_flex()
                         .gap_2()

@@ -1,6 +1,5 @@
 _version: 1
 hub.title: GitHunk Workspaces
-hub.subtitle: Organize repositories by workspace, switch fast, and review changes.
 hub.open: Open repository
 hub.open_workspace: Open workspace
 hub.workspace_empty: "No Git repositories found in %{path}"
@@ -34,7 +33,6 @@ hub.status_missing: Path missing
 hub.status_clean: Clean
 hub.status_no_upstream: No upstream
 hub.status_worktree: Linked worktree
-hub.status_detached: Detached HEAD
 common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General
@@ -58,14 +56,12 @@ settings.auto_refresh.title: Auto Refresh
 settings.auto_refresh.description: Periodically refresh the active repository in the background.
 settings.auto_refresh.interval_label: Interval
 settings.auto_refresh.off: Off
-settings.auto_refresh.30s: 30s
 settings.auto_refresh.1m: 1m
 settings.auto_refresh.5m: 5m
 settings.auto_refresh.10m: 10m
 settings.auto_refresh.15m: 15m
 settings.auto_refresh.30m: 30m
 settings.appearance: Appearance
-settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
@@ -74,39 +70,12 @@ settings.code_diff_font_size.description: Used in diff, blame, and file preview 
 settings.code_diff_font_size.reset: Reset
 settings.highlight_commit_chain.label: Highlight related commits
 settings.highlight_commit_chain.description: Dim unrelated commits and graph lines on selection
-settings.pet.title: Desktop Pet
-settings.pet.description: An activity-driven companion for the status bar or window.
-settings.pet.group_companion: Companion
-settings.pet.group_behavior: Placement & Roaming
-settings.pet.group_interactions: Interactions
-settings.pet.species: Companion
-settings.pet.nickname: Nickname
-settings.pet.nickname_placeholder: Leave empty for default (max 16 chars)
-settings.pet.accessory: Accessory
-settings.pet.accessory_locked: "Locked — unlock via activity milestones"
-settings.pet.habitat: Placement
-settings.pet.habitat_docked: Status bar
-settings.pet.habitat_roam: Free roam
-settings.pet.allow_wander: Autonomous wandering
-settings.pet.allow_wander_desc: Occasionally stroll and avoid the cursor while roaming
-settings.pet.wander_zone: Roaming area
-settings.pet.wander_zone_edges: Edges preferred
-settings.pet.wander_zone_full: Full window
-settings.pet.activity_scope: Activity scope
-settings.pet.activity_scope_all: All repos
-settings.pet.activity_scope_current: Current repo
-settings.pet.weekend_freeze: Weekend streak freeze
-settings.pet.weekend_freeze_desc: Skipping weekend commits won't break streaks
-settings.pet.typing_accompaniment: Typing accompaniment
-settings.pet.workspace_awareness: Workspace awareness
-settings.pet.daily_routine: Daily routine
-settings.pet.quiet_mode: Quiet mode
-settings.pet.quiet_mode_desc: Pause spontaneous pet speech bubbles and animations.
 settings.language: Language
-settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
 settings.language.en: English
+settings.modules.title: Modules
+settings.modules.description: Enable or disable optional feature modules.
 settings.branch_grouping.label: Branch Grouping
 settings.branch_grouping.description: Regex rules applied in order to group branches; invalid rules are ignored.
 settings.branch_grouping.placeholder: "/"
@@ -116,10 +85,6 @@ settings.branch_grouping.remove_rule: Delete rule
 settings.branch_grouping.empty: No rules; branches are shown flat.
 settings.branch_grouping.invalid_regex: "Invalid regular expression: %{error}. This rule is ignored."
 common.loading: Loading…
-files.title: Files
-files.reviewed: "%{reviewed}/%{total} reviewed"
-files.view_list: List
-files.view_tree: Tree
 files.expand_all: Expand All
 files.collapse_all: Collapse All
 files.stage_all: Stage all
@@ -144,8 +109,6 @@ files.ignored_pattern: "Added '%{pattern}' to .gitignore"
 files.open_default: Open in default program
 files.show_in_finder: Show in Finder
 files.copy_path: Copy file path
-files.copied_path: Copied file path
-files.copied_patch: Copied file patch
 files.delete_file: Delete file
 files.delete_file_confirm_title: Delete file?
 files.delete_file_confirm_description: "This will permanently delete %{path} from disk. This action cannot be undone."
@@ -160,7 +123,6 @@ commit.summary_label: Commit summary
 commit.summary_placeholder: Commit summary
 commit.description_label: Description
 commit.description_placeholder: Description
-commit.message_label: Commit message
 commit.no_verify: Skip Git hook
 commit.push_after_commit: Push after committing
 commit.template: Template
@@ -184,59 +146,24 @@ diff.no_file_selected: No file selected
 diff.loading: Loading diff…
 diff.load_failed: "Could not load diff: %{error}"
 diff.select_file_hint: Select a file to review its changes
-diff.mode_split: Split
-diff.mode_unified: Unified
 diff.close: Close diff
-diff.previous_change: Previous change
-diff.next_change: Next change
 diff.stage: Stage
 diff.unstage: Unstage
 diff.preview: Preview
 diff.diff: Diff
 diff.visual: Preview
-diff.patch: Patch
-diff.expand_context: Expand context
-diff.collapse_context: Compact context
-diff.expand_up: "Expand up %{count}"
-diff.expand_down: "Expand down %{count}"
-diff.expand_all: "Expand all (%{count} lines)"
-diff.viewed: Viewed
-diff.add_comment: Add comment
-diff.binary_file: Binary file not shown
-diff.large_file: File too large to display diff
-diff.inline_char: Characters
-diff.inline_word: Words
-diff.inline_lines: Whole lines
-diff.copy_patch: Copy patch
-diff.copied_patch: Patch copied
 diff.submodule_title: Submodule commit
 diff.submodule_before: Previous
 diff.submodule_after: Current
 diff.submodule_dirty: Dirty
 diff.submodule_open: Open submodule
-diff.image_before: Before
-diff.image_after: After
-diff.image_deleted: Image deleted
 diff.not_present: Not present
-image.zoom_out: Zoom out
-image.zoom_in: Zoom in
-image.reset_zoom: Reset zoom & pan
-image.fit: Reset
 diff.search: Find in diff
 diff.search_placeholder: Find…
 diff.search_match_case: Match Case
 diff.search_whole_word: Match Whole Word
 diff.search_regex: Use Regular Expression
-diff.search_no_results: No results
-diff.search_previous: Previous Match (Shift+Enter)
-diff.search_next: Next Match (Enter)
-diff.search_close: Close (Esc)
-diff.selection_match_count: "%{total} matches"
-diff.selection_multi_count: "%{selected} / %{total} selected"
 diff.select_next_match: Add Next Occurrence (Cmd/Ctrl+D)
-diff.clear_selection_matches: Clear Selection Matches (Esc)
-diff.search_side_before: Before
-diff.search_side_after: After
 blame.toggle: Blame
 blame.tooltip: Toggle Git Blame annotations
 blame.loading: Loading Git Blame…
@@ -248,7 +175,6 @@ blame.annotate_previous: Annotate Previous Revision
 blame.back: Back
 blame.reset_current: Current Revision
 blame.revision_label: "Blame @ %{rev}"
-blame.open_full_view: Open Full Blame View
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview
@@ -260,19 +186,10 @@ preview.too_large_title: File too large to preview
 preview.too_large_description: "This file is %{size}, which exceeds the inline preview limit."
 preview.missing: File not found in working tree.
 commit_detail.title: Commit details
-commit_detail.one_selected: 1 commit selected
 commit_detail.two_selected: 2 commits selected
-commit_detail.worktree_comparison: Commit vs Working Tree
+commit_detail.working_tree_comparison: Commit vs Working Tree
 commit_detail.working_tree: Working Tree
-commit_detail.commit: Commit
-commit_detail.author: Author
-commit_detail.authored: Authored
-commit_detail.parent: Parent
-commit_detail.none: None
-commit_detail.compact_meta: "%{date} by %{author}"
 commit_detail.swap_comparison: Swap comparison direction
-commit_detail.select_another: Select another commit to compare
-commit_detail.select_file: Select a file to compare
 commit_detail.changed_files: Changed files
 commit_detail.loading_files: Loading files…
 commit_detail.no_changed_files: No changed files
@@ -295,7 +212,6 @@ sidebar.collapse_group: Collapse
 sidebar.expand_group: Expand
 sidebar.group_action: "%{action} %{title}"
 sidebar.show_group: "Show %{title} (%{count})"
-sidebar.search_placeholder: Search branches, tags…
 sidebar.search_placeholder_branches: Search branches…
 sidebar.search_placeholder_tags: Search tags…
 sidebar.search_placeholder_stashes: Search stashes…
@@ -307,7 +223,6 @@ sidebar.empty_group: No items
 sidebar.add_remote: "Add remote…"
 sidebar.add_worktree: "Add worktree…"
 sidebar.add_submodule: "Add submodule…"
-sidebar.activity_git_refs: Source Control & References
 sidebar.activity_file_tree: Explorer (Files)
 sidebar.repo_files_search: Filter files…
 sidebar_menu.context_action: "%{name}, context menu"
@@ -342,13 +257,10 @@ sidebar_menu.drop_stash: Drop stash
 sidebar_menu.remove_worktree_title: Remove worktree?
 sidebar_menu.remove_worktree_description: "Remove the worktree at %{path}? Git refuses dirty or locked worktrees."
 sidebar_menu.remove_worktree: Remove worktree
-sidebar_menu.checkout_tag: "Checkout %{name}"
-sidebar_menu.view_tag_commit: "View commit for %{name}"
 sidebar_menu.apply_stash: "Apply %{reference}"
 sidebar_menu.pop_stash: "Pop %{reference}"
 sidebar_menu.open_worktree: "Open %{path}"
 sidebar_menu.copy_path: Copy path
-sidebar_menu.path_copied: Path copied
 sidebar_menu.open_submodule: Open submodule
 sidebar_menu.init_submodule: Initialize
 sidebar_menu.update_submodule: Update
@@ -363,7 +275,6 @@ sidebar_menu.fetch_remote: "Fetch %{name}"
 sidebar_menu.edit_remote: "Edit %{name}…"
 sidebar_menu.remove_remote: "Remove %{name}…"
 sidebar_menu.copy_remote_link: "Copy link to remote: %{name}"
-sidebar_menu.remote_link_copied: Remote link copied
 sidebar_menu.fetching_remote: "Fetching %{name}…"
 sidebar_menu.remote_fetched: "Fetched %{name}"
 sidebar_menu.adding_remote: "Adding remote %{name}…"
@@ -433,49 +344,13 @@ submodule_dialog.path_label: Path (optional)
 submodule_dialog.path_placeholder: "libs/repo"
 submodule_dialog.add_submit: Add
 submodule_dialog.url_required: Enter a repository URL.
-submodule_dialog.commit_title: "Commit submodule: %{path}"
-submodule_dialog.commit_message_label: Commit message
-submodule_dialog.commit_message_placeholder: "chore: update submodule %{path}"
-submodule_dialog.commit_message_required: Enter a commit message.
-submodule_dialog.commit_submit: Commit
-graph.no_commits: No commits yet
-graph.loading_history: Loading history…
-graph.loading_more: Loading more…
-graph.load_more: Load More
-graph.history_not_loaded: Commit history is not loaded
 graph.search_commits: "Search commits (since: until: author: no-merges)"
-graph.search_empty: 0 of 0
-graph.search_position: "%{position} of %{count}"
-graph.previous_match: Previous commit match
-graph.previous_match_tooltip: Previous match (Shift+Enter)
-graph.next_match: Next commit match
-graph.next_match_tooltip: Next match (Enter)
-graph.author: Author
-graph.filter_authors: Filter authors
-graph.no_authors: No authors found
-graph.unknown_author: Unknown author
-graph.author_one_commit: "%{name} · 1 commit"
-graph.author_commit_count: "%{name} · %{count} commits"
-graph.author_one_commit_detail: "%{name} · %{email} · 1 commit"
-graph.author_detail: "%{name} · %{email} · %{count} commits"
-graph.clear_author_filter: Clear author filter
-graph.solo_banner: "Soloing: %{name}"
 graph.solo_auto_exited: "Exited Solo mode and jumped to %{branch}"
-graph.hidden_banner: "Hidden: %{name}"
-graph.visibility_more: "%{names} +%{count}"
-graph.column_refs: Refs
-graph.column_graph: Graph
-graph.column_description: Description
-graph.column_date: Date
-graph.column_author: Author
-graph.column_commit: Hash
-graph.reset_columns: Reset Columns
 tabs.close: Close
 tabs.close_others: Close Others
 tabs.close_to_right: Close to the Right
 tabs.close_to_left: Close to the Left
 tabs.close_all: Close All
-graph.date: "%{day} %{month} %{year}"
 update.title: Updates
 update.window_title: GitHunk Updates
 update.check: Check for updates
@@ -523,7 +398,6 @@ workspace.delete: Delete workspace
 workspace.open_all: Open all
 workspace.pull_all: Pull all
 workspace.pull_all_ff_tooltip: "Fast-forward pull clean repositories (--ff-only)"
-workspace.pull_all_rebase: Rebase pull
 workspace.pull_all_rebase_tooltip: "Pull repositories with --rebase --autostash"
 workspace.pulling_all: Pulling…
 hub.pull_queued: Queued
@@ -539,8 +413,6 @@ hub.pull_failed: Pull failed
 workspace.ungrouped: Ungrouped
 workspace.empty_group: No repositories in this workspace
 workspace.repo_count: "%{count} repos"
-workspace.reused_notice: "Opened existing workspace %{name}"
-workspace.created_notice: "Created workspace %{name}"
 workspace.name_label: Workspace name
 workspace.name_placeholder: e.g. Frontend, Personal
 workspace.name_required: Enter a workspace name.
@@ -567,14 +439,12 @@ workspace.color.purple: Purple
 workspace.color.cyan: Cyan
 workspace.color.orange: Orange
 workspace.export_reviews: Export Workspace Reviews…
-navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches
 navigation.search_repository: Search repositories
 titlebar.close_tab: "Close %{name}"
 toolbar.fetch: Fetch
 toolbar.pull: Pull
-toolbar.pull_tooltip: Pull changes from the remote
 toolbar.pull_options: Pull options
 toolbar.pull_fetch_all: Fetch All
 toolbar.pull_ff: Pull (fast-forward if possible)
@@ -588,13 +458,11 @@ toolbar.stash_tooltip: Stash changes in the active worktree
 toolbar.pop: Pop
 toolbar.pop_tooltip: Pop the latest stash in the active worktree
 toolbar.undo: Undo
-toolbar.undo_tooltip: Undo the last Git operation
 toolbar.undo_action: "Undo: %{action}"
 toolbar.undo_empty: Nothing to undo
 toolbar.undoing: "Undoing %{action}…"
 toolbar.undone: "Undid %{action}"
 toolbar.redo: Redo
-toolbar.redo_tooltip: Redo the last undone Git operation
 toolbar.redo_action: "Redo: %{action}"
 toolbar.redo_empty: Nothing to redo
 toolbar.redoing: "Redoing %{action}…"
@@ -604,14 +472,11 @@ undo.dirty_confirm_title: "Undo with uncommitted changes?"
 undo.dirty_confirm_description: "Your working tree has uncommitted changes. Undoing '%{action}' may overwrite or conflict with unstaged edits. Continue?"
 undo.dirty_confirm_ok: "Undo Anyway"
 undo.dirty_worktree_blocked: "Working tree has uncommitted changes; stash or commit before undoing."
-toolbar.open: Open
 open_in.finder: Finder
 open_in.terminal: Terminal
 open_in.tooltip: Open in %{app}
 open_in.open_with: Open With
 open_in.menu_label: Choose app to open repository
-footer.changed: "%{count} changed"
-graph.filter_by_author: Filter by author name or email
 commit.created: Commit created
 commit.amended: Commit amended
 commit.no_stash: No stash to pop
@@ -674,20 +539,16 @@ commit_menu.rename_branch_title: "Rename branch %{name}"
 commit_menu.rename_branch_description: Only the local branch is renamed; the remote is untouched.
 commit_menu.rename_branch_label: New name
 commit_menu.rename_branch_unavailable: Rename branch (no other local branch here)
-commit_menu.delete_remote_branch: Delete remote branch
-commit_menu.delete_remote_branch_unavailable: Delete remote branch (no remote branch here)
 commit_menu.delete_remote_branch_title: "Delete remote branch %{name}?"
 commit_menu.delete_remote_branch_description: "This deletes %{name} on %{remote}. Collaborators see it immediately."
 commit_menu.delete_both: Delete local and remote branch
 commit_menu.delete_both_named: "Delete %{name} and %{remote}"
-commit_menu.delete_both_unavailable: Delete local and remote branch (no matching remote branch)
 commit_menu.delete_both_title: "Delete %{name} and its remote branch?"
 commit_menu.delete_both_description: "This deletes both the local branch %{name} and the remote branch %{remote}."
 commit_menu.solo: Solo
 commit_menu.solo_named: "Solo %{name}"
 commit_menu.solo_stop_named: "Stop soloing %{name}"
 commit_menu.solo_with_remote: "Solo %{branch} + %{remote}"
-commit_menu.solo_more_hint: Use sidebar search to solo other branches
 commit_menu.solo_exit: Stop Soloing
 commit_menu.hide: Hide
 commit_menu.hide_named: "Hide %{name}"
@@ -724,7 +585,6 @@ commit_menu.create_annotated_tag: Create annotated tag here
 commit_menu.delete_tag: Delete tag
 commit_menu.delete_tag_named: "Delete tag %{name}"
 commit_menu.delete_remote_tag: Delete remote tag
-commit_menu.delete_remote_tag_named: "Delete remote tag %{name} (%{remote})"
 commit_menu.delete_remote_tag_title: "Delete remote tag %{name}?"
 commit_menu.delete_remote_tag_description: "This deletes tag %{name} on %{remote}. Collaborators see it immediately."
 commit_menu.delete_tag_everywhere: Delete local and remote tag
@@ -754,7 +614,6 @@ commit_menu.copy_branch_link: "Copy link to this branch on remote: %{remote}"
 commit_menu.delete_tag_locally: "Delete %{name} locally"
 commit_menu.delete_tag_from_remote: "Delete %{name} from %{remote}"
 commit_menu.worktree_from_commit: Create worktree from this commit
-commit_menu.worktree_from_branch: "Create worktree from %{name}"
 commit_menu.submenu_rewrite: Rewrite & history
 commit_menu.submenu_compare_review: Compare & review
 commit_menu.submenu_copy_patch: Copy & patch
@@ -785,7 +644,6 @@ commit_menu.tag_created: "Tag %{name} created"
 commit_menu.cherry_picked: Commit cherry picked
 commit_menu.reset_complete: Reset complete
 commit_menu.reverted: Revert commit created
-commit_menu.no_commit: No commit at this position
 commit_menu.copy_branch: Copy branch name to clipboard
 commit_menu.copy_branch_unavailable: Copy branch name (no branch ref)
 commit_menu.copy_sha: Copy commit SHA to clipboard
@@ -794,7 +652,7 @@ commit_menu.copy_remote_link: Copy link to this commit on remote
 commit_menu.copy_remote_link_unavailable: Copy link to this commit on remote (no supported remote)
 commit_menu.create_patch_from_commit: Create patch from commit
 commit_menu.create_patch: Create patch
-commit_menu.compare_worktree: Compare commit against working directory
+commit_menu.compare_working_tree: Compare commit against working directory
 commit_menu.compare_default_branch: "Compare with %{branch}"
 commit_menu.compare_merge_base: "Compare with merge-base (%{branch})"
 commit_menu.compare_already_at_base: "Commit is already the merge-base with %{branch}"
@@ -805,47 +663,9 @@ commit_menu.short_sha_copied: Short SHA copied
 commit_menu.link_copied: Commit link copied
 commit_menu.format_patch_copied: format-patch copied to clipboard
 commit_menu.patch_copied: Parent-relative patch copied to clipboard
-graph.loading_repository: Loading repository…
-graph.wip_label: // WIP
-graph.merge_wip_label: // Merging
-log_panel.button: Console
 log_panel.tooltip: Toggle Console
 log_panel.title: Console
-log_panel.tab_terminal: Terminal
-log_panel.tab_repo: Repo Log
-log_panel.tab_app: App Log
-log_panel.filter_all: All
-log_panel.filter_errors: Errors
-log_panel.filter_warnings: Warnings
-log_panel.app_empty_warnings: No warnings recorded.
-log_panel.app_empty_errors: No errors recorded.
-log_panel.app_filter_alerts: Warnings & Errors
-log_panel.copy_all: Copy All
-log_panel.copy_entry: Copy Log Entry
-log_panel.copy_detail: Copy Detail
-log_panel.copied: Log copied to clipboard
-log_panel.entry_copied: Log entry copied to clipboard
-log_panel.clear: Clear
-log_panel.close: Close Console
-log_panel.empty: No operations recorded for this repository yet.
-log_panel.empty_errors: No failed commands recorded for this repository.
-log_panel.app_empty: No application log entries recorded yet.
-log_panel.app_empty_alerts: No warnings or errors recorded yet.
-log_panel.no_repo: Open a repository to view repository execution logs.
-log_panel.status_action: action
-log_panel.status_running: Running
-log_panel.status_ok: ok
-log_panel.status_exit: "exit %{code}"
-log_panel.status_failed: failed
-log_panel.exit_terminated_by_signal: "Process was terminated by a signal without producing stdout or stderr output."
-log_panel.exit_no_output: "Process exited with code %{code} without producing stdout or stderr output."
-log_panel.exit_failed_no_output: "Command failed without producing stdout or stderr output."
-terminal.new: New terminal
-terminal.close: Close terminal
-terminal.restart: Restart
-terminal.clear: Clear
 common.dismiss: Dismiss
-common.remove: Remove
 worktree.main: Main worktree
 worktree.linked: Linked worktree
 worktree.breadcrumb_main: "Main worktree"
@@ -854,64 +674,14 @@ worktree.back_to_main: "Return to main worktree (%{name})"
 worktree.status_uncommitted: "%{count} uncommitted changes"
 worktree.status_ahead: "%{count} ahead"
 worktree.status_behind: "%{count} behind"
-dock.sidebar: Sidebar
 dock.history: History
 dock.inspector: Inspector
 inspector.collapse: Collapse inspector
 inspector.expand: Expand inspector
-hub.activity: Activity & Review Stats
 commit_menu.view_author_activity: View author activity
 activity.tab: Activity
-activity.branch_scope: Branch Scope
-activity.scope_local_and_head: Local Branches + HEAD
-activity.scope_head_only: HEAD Only
-activity.scope_all_refs: All Refs (incl. Remotes)
-activity.include_merges: Include Merge Commits
-activity.use_mailmap: Respect .mailmap
-activity.week_start: Week Starts On
-activity.week_sunday: Sunday
-activity.week_monday: Monday
-activity.date_basis: Timestamp Basis
-activity.date_author: Author Date
-activity.date_committer: Commit Date
-review.menu.incremental: "Incremental review (since last reviewed)"
-review.menu.compare_base: "Review against base branch…"
-review.menu.clear_bookmark: "Clear review bookmark"
-review.verdict_label: Verdict
-review.verdict.approved: Approved
-review.verdict.commented: Commented
-review.verdict.changes_requested: Changes requested
-review.summary_label: Review summary
-review.summary_placeholder: "Summarize the overall review…"
-review.comment_label: Comment
-review.comment_placeholder: "Describe the issue or suggestion…"
-review.comment_add: Add comment
-review.comment_cancel: Cancel
-review.comment_delete: Delete comment
-review.comment_file_level: File level
-review.copy_markdown: Copy Markdown feedback
-review.copied: Markdown feedback copied
-review.save: Save review
-review.saved: Review saved
-review.save_failed: "Failed to save review: %{error}"
-review.reviewer_me: Me
-review.bookmark.advance: "Advance %{branch} bookmark to %{oid}"
-review.bookmark.toggle: Advance bookmark
-review.bookmark.cleared: Review bookmark cleared
-review.bookmark.rebased_fallback: "Branch history was rewritten; showing full diff against %{base}"
-review.no_base_branch: "No base branch found for review"
-review.branch_missing: "Branch %{branch} no longer exists"
-review.nothing_to_review: "No new commits since the last review"
 command_palette.title: Command Palette
 command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P) · File Search (Cmd/Ctrl+P)"
-command_palette.placeholder: "Search files, or type > for commands, branches, worktrees, repos…"
-command_palette.empty: No matching results
-command_palette.count: "%{count} results"
-command_palette.connecting: Connecting…
-command_palette.hints: "> Commands & Branches · File name · ↑↓ · ↵ · Esc"
-command_palette.mode.commands: Commands
-command_palette.mode.files: Files
-command_palette.group.recent: Recently Used
 command_palette.group.tabs: Open Tabs
 command_palette.group.files: Workspace Files
 command_palette.group.git: Git
@@ -920,9 +690,6 @@ command_palette.group.worktrees: Worktrees
 command_palette.group.submodules: Submodules
 command_palette.group.navigation: Open & Navigate
 command_palette.group.view: View & Panels
-command_palette.group.settings: Preferences
-command_palette.group.pet: Desktop pet
-command_palette.group.unavailable: Unavailable
 command_palette.category.tab: Tab
 command_palette.category.file: File
 command_palette.category.repo: Repo
@@ -932,9 +699,7 @@ command_palette.category.worktree: Worktree
 command_palette.category.submodule: Submodule
 command_palette.category.view: View
 command_palette.category.terminal: Terminal
-command_palette.category.logs: Logs
 command_palette.category.settings: Settings
-command_palette.category.pet: Pet
 command_palette.action.refresh: Refresh Repository
 command_palette.action.commit: Commit Staged Changes
 command_palette.action.stash: Stash Changes
@@ -951,7 +716,6 @@ command_palette.action.focus_branch_search: Search Branches
 command_palette.action.toggle_tab_bar_mode: Toggle Tab Bar Workspace Grouping
 command_palette.action.reset_graph_columns: Reset Commit Graph Columns
 command_palette.action.switch_branch: "Switch to %{branch}"
-command_palette.action.switch_tab: "Switch to %{name}"
 command_palette.action.return_to_parent: Return to Parent Repository
 command_palette.action.return_to_parent_named: "Return to Parent (%{name})"
 command_palette.action.close_current_tab: Close Current Tab
@@ -973,23 +737,14 @@ command_palette.action.open_sidebar: Open Sidebar
 command_palette.action.close_sidebar: Close Sidebar
 command_palette.action.open_inspector: Open Inspector
 command_palette.action.close_inspector: Close Inspector
-command_palette.action.open_log_panel: Open Console
-command_palette.action.close_log_panel: Close Console
-command_palette.action.open_app_log: Open Application Log
-command_palette.action.open_repo_log: Open Repository Git Log
-command_palette.action.open_reflog: Open Git Reflog
-command_palette.action.refresh_activity: Refresh Activity Statistics
-command_palette.action.open_terminal: Open Terminal
-command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings
-command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.install_cli: "Shell Command: Install 'githunk' command in PATH"
 command_palette.action.uninstall_cli: "Shell Command: Uninstall 'githunk' command from PATH"
 settings.cli.title: "CLI (githunk)"
 settings.cli.description: "Install to PATH to open repos from terminal (e.g. githunk .)."
 settings.cli.install: "Install 'githunk'"
 settings.cli.uninstall: "Uninstall 'githunk'"
-settings.cli.status_checking: "Checking CLI status..."
+settings.cli.status_checking: "Checking CLI status…"
 settings.cli.status_installed: "Installed at %{path}"
 settings.cli.status_not_installed: "Not installed (target: %{path})"
 settings.cli.status_conflict: "Conflict at %{path} (currently points to %{existing})"
@@ -998,11 +753,9 @@ settings.cli.uninstalled_notice: "Removed 'githunk' CLI from %{path}"
 settings.cli.install_failed: "Failed to install CLI: %{error}"
 settings.cli.uninstall_failed: "Failed to uninstall CLI: %{error}"
 settings.keymap.title: "Keyboard Shortcuts"
-settings.keymap.description: "Customize keyboard shortcuts."
 settings.keymap.hint: "Click an input to record; Esc to cancel, × to clear."
 settings.keymap.reset_all: "Reset All"
-settings.keymap.record: "Record"
-settings.keymap.recording: "Press keys..."
+settings.keymap.recording: "Press keys…"
 settings.keymap.unbind: "Unbind"
 settings.keymap.unbound: "Unbound"
 settings.keymap.reset: "Reset"
@@ -1036,8 +789,6 @@ settings.keymap.action.zoom_reset: "Reset Zoom"
 settings.keymap.action.prev_workspace_group: "Previous Workspace Group"
 settings.keymap.action.next_workspace_group: "Next Workspace Group"
 command_palette.action.theme: "Theme: %{name}"
-command_palette.action.pet_wake: Show desktop pet
-command_palette.action.pet_toggle_focus: Toggle focus session (25m)
 conflict.progress: "%{resolved} / %{total} conflicts resolved"
 conflict.all_resolved: "All %{count} conflicts resolved — ready to save"
 conflict.no_markers: "No conflict markers remaining — ready to stage"
@@ -1066,18 +817,8 @@ conflict.next_unresolved: Next unresolved conflict
 conflict.queue_badge: "%{remaining} conflicted files"
 conflict.pane_current: Current (Ours)
 conflict.pane_incoming: Incoming (Theirs)
-conflict.pane_result: Result (Editable)
 conflict.accept_current: Accept Current
-conflict.accepted_current: Current ✓
 conflict.accept_incoming: Accept Incoming
-conflict.accepted_incoming: Incoming ✓
-conflict.both_current_first: Both (C→I)
-conflict.both_incoming_first: Both (I→C)
-conflict.base_ancestor: Base (Common Ancestor)
-conflict.base_empty: (empty in base)
-conflict.empty_side: (empty)
-conflict.manual_edited: Edited
-conflict.sync_from_choices: Reset Edits
 conflict.edit_inline: Edit
 conflict.back_to_hunks: Conflict Blocks
 conflict.undo: Undo
@@ -1155,8 +896,6 @@ repo_dialog.init_path_is_file: "%{path} is an existing file, not a directory."
 repo_dialog.initializing_status: "Initializing repository at %{target}…"
 repo_dialog.dir_required: Please choose or enter a directory path.
 repo_dialog.branch_invalid: Branch name cannot start with '-' or contain whitespace.
-log_panel.minimize: Minimize Console to header
-log_panel.restore: Expand Console
 terminal.close_running_title: Close Console and terminate running tasks?
 terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing Console will terminate them. Minimize Console instead to keep them running."
 terminal.close_running_confirm: Close & Terminate
@@ -1202,15 +941,6 @@ rebase.continuing: Continuing rebase…
 rebase.continued: Rebase continued
 rebase.skipping: Skipping rebase commit…
 rebase.skipped: Rebase commit skipped
-reflog.button: Reflog
-reflog.tooltip: Open Git Reflog Browser for Commit Recovery
-reflog.title: Git Reflog (HEAD Recovery)
-reflog.description: "Recent HEAD movements (%{count} entries). Recover dropped commits via Checkout, Create Branch, or Reset."
-reflog.empty: No reflog entries found for this repository.
-reflog.loading: Loading reflog…
-reflog.checkout: Checkout
-reflog.create_branch: Branch
-reflog.reset_mixed: Reset
 reflog.recovering: Recovering from reflog…
 reflog.recovered: Recovered commit from reflog
 bisect.menu_start_good: "Start Bisect (Mark as Good)"
@@ -1223,36 +953,9 @@ bisect.starting: Starting bisect…
 bisect.marking: Marking bisect step…
 bisect.resetting: Resetting bisect…
 bisect.reset_done: Bisect session ended
-review.export_markdown: "Export as Markdown File…"
-review.comments_tab: Comments
-review.finish_tab: Finish
-review.filter.all: All
-review.filter.unresolved: Open
-review.filter.resolved: Resolved
-review.comment_update: Update
-review.comment_edit: Edit comment
-review.comment_copy: Copy comment
-review.comment_resolve: Mark resolved
-review.comment_unresolve: Reopen comment
-review.comments_empty: "No comments yet. Right-click a line or selection in code to add one."
-review.hide_annotations: Hide annotation markers
-review.show_annotations: Show annotation markers
-review.preview_markdown: Preview Markdown
-review.preview_title: "Review Preview · %{name}"
 markdown_preview.title: "Preview · %{name}"
 markdown_preview.copy: Copy Markdown
 markdown_preview.export: "Export as Markdown File…"
-review.multi_export.button_tooltip: Merge & Export Multi-Repo Review Drafts (Markdown)…
-review.multi_export.dialog_title: Export Multi-Repo Review Drafts
-review.multi_export.description: Select review drafts across repositories to combine into a single Markdown review report.
-review.multi_export.title_label: Requirement / Report Title (optional)
-review.multi_export.title_placeholder: e.g. Order Refactor Review
-review.multi_export.preview_name: Multi-Repo Review
-review.multi_export.item_counts: "%{total} comments · %{unresolved} open"
-review.multi_export.empty: No review drafts are available to combine.
-review.multi_export.select_all: Select All
-review.multi_export.clear_selection: Clear
-review.multi_export.selected_summary: "%{selected} / %{total} selected"
 zoom.in: Zoom In
 zoom.out: Zoom Out
 zoom.reset: "Reset Zoom (100%)"
@@ -1268,7 +971,6 @@ code_menu.accept_both_current_first: Accept Both (Current First)
 code_menu.accept_both_incoming_first: Accept Both (Incoming First)
 code_menu.next_unresolved_conflict: Next Unresolved Conflict
 settings.startup.title: Startup
-settings.startup.description: Startup and system tray behavior.
 settings.startup.launch_at_login.label: Launch at login
 settings.startup.launch_at_login.description: Start automatically at login
 settings.startup.silent_start.label: Silent start to tray
@@ -1291,42 +993,12 @@ worktree_force_remove.title: Force Remove Worktree?
 worktree_force_remove.description_changes: "The worktree \"%{path}\" contains modified or untracked files. Force removing it will permanently delete those uncommitted changes."
 worktree_force_remove.description_submodules: "The worktree \"%{path}\" contains submodules and cannot be removed normally. Force removing it will permanently delete the worktree directory and any uncommitted changes inside it."
 worktree_force_remove.confirm: Force Remove
-worktree_force_remove.forcing: Force removing worktree...
-hub.web.connected_hint: Select a repository from the connected GitHunk Server to open it in a tab, or launch the interactive Demo Repo.
-hub.web.disconnected_hint: Connect to a GitHunk Server (`cargo web --root <path>`) or open the built-in Demo Repo.
-hub.web.open_demo: Open Demo Repo
-hub.web.open_badge: Open
-hub.web.empty_title: No server repositories discovered
-hub.web.empty_hint: Run `cargo web --root /path/to/repo` to expose local repositories over WebSocket RPC, or click "Open Demo Repo" above.
-remote.demo: Demo
-remote.connected: "Remote: Connected"
-remote.connecting: "Remote: Connecting…"
-remote.offline: "Remote: Offline"
-toolbar.reset_demo: Reset Demo
-toolbar.clear_compare: Clear Compare
-toolbar.reveal_host: Reveal repository in file manager (on server host)
-toolbar.open_editor_host: Open repository in editor (on server host)
-dialog.create_branch.title: Create New Branch
-dialog.create_branch.subtitle: Creates a new branch at HEAD and checks it out immediately.
-dialog.create_branch.confirm: Create & Checkout
-dialog.create_tag.title: Create New Tag
-dialog.create_tag.subtitle: Creates a new lightweight tag pointing at HEAD.
-dialog.create_tag.confirm: Create Tag
-dialog.name_required: Name cannot be empty
-command_palette.web.placeholder: Type a command or repository…
-command_palette.web.open_hub: Open Workspaces (Hub)
-command_palette.web.open_activity: Open Activity Dashboard
-command_palette.web.open_settings: Open Settings
-command_palette.web.new_branch: New Branch…
-command_palette.web.new_tag: New Tag…
-command_palette.web.toggle_pet: Toggle Companion Pet Mode (Docked / Free Roam)
-command_palette.web.cycle_theme: Cycle Built-in Theme
-command_palette.web.switch_repo: "Switch Repo: %{name}"
+worktree_force_remove.forcing: Force removing worktree…
 hub.filter_all: "All (%{count})"
 hub.filter_local: "Local (%{count})"
 hub.filter_remote: "Remote (%{count})"
 hub.remote_status_connected: "Remote connected"
-hub.remote_status_connecting: "Connecting to remote..."
+hub.remote_status_connecting: "Connecting to remote…"
 hub.remote_status_disconnected: "Remote disconnected (connects on open)"
 hub.remote_status_error: "Remote connection error: %{error}"
 hub.empty_filtered: "No repositories match the current filter."
@@ -1352,6 +1024,4 @@ files.ignore_dir: "All files in '%{dir}'"
 files.create_patch: Create patch from file changes
 sidebar.repo_files_title: Files
 sidebar.repo_files_empty: No files in repository
-diff.multi_file_on: Show all changed files
-diff.multi_file_off: Show single file
 diff.all_files_count: "All changed files (%{count})"

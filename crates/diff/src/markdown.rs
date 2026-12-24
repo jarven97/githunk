@@ -468,6 +468,9 @@ fn is_markdown_path(path: &std::path::Path) -> bool {
 }
 
 fn markdown_text_from_resource(side: &crate::renderer::DiffSideResource) -> Option<Arc<String>> {
+    if let Some(text) = side.text() {
+        return Some(Arc::clone(text));
+    }
     let bytes = side.bytes()?;
     std::str::from_utf8(bytes)
         .ok()

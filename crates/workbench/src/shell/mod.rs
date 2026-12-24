@@ -418,6 +418,7 @@ pub struct FileTreeDiffState {
     pub wt_staged_collapsed: bool,
     pub cd_commits_collapsed: bool,
     pub wt_pane_stack: Entity<ui::AccordionPaneStackState>,
+    pub commit_detail_decorations_cache: std::cell::RefCell<Option<CommitDetailDecorationsCache>>,
     pub cd_pane_stack: Entity<ui::AccordionPaneStackState>,
     pub diff_center_view: Entity<render::DiffCenterView>,
     pub unstaged_section_view: Entity<render::ChangedFilesSectionView>,
@@ -668,6 +669,15 @@ pub struct AppShell {
     pub git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub git_slots: GitTaskSlots,
     pub sync_registry: sync_registry::RepoSyncRegistry,
+}
+
+pub struct CommitDetailDecorationsCache {
+    pub tab_id: u64,
+    pub worktree: PathBuf,
+    pub oids: Vec<[u8; 20]>,
+    pub locale: String,
+    pub plugin_revision: u64,
+    pub lines: std::rc::Rc<HashMap<String, Vec<crate::plugin::TextDecoration>>>,
 }
 
 #[derive(Default)]

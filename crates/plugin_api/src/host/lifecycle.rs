@@ -253,6 +253,11 @@ impl PluginHost {
         }
         let deps: Vec<&'static str> = self.entries[idx].manifest.dependencies.to_vec();
         for dep in deps {
+            if dep == id {
+                self.entries[idx].status =
+                    PluginStatus::Failed(format!("plugin '{id}' cannot depend on itself"));
+                return new_backends;
+            }
             let dep_entry = self.entries.iter().find(|e| e.plugin.id() == dep);
             match dep_entry.map(|e| &e.status) {
                 None => {
@@ -318,6 +323,30 @@ impl PluginHost {
         id: &'static str,
         cx: &mut App,
     ) -> Result<bool, PluginError> {
+        let mut visiting = HashSet::new();
+        self.activate_plugin_recursive(id, &mut visiting, cx)
+    }
+
+    fn activate_plugin_recursive(
+        &mut self,
+        id: &'static str,
+        visiting: &mut HashSet<&'static str>,
+        cx: &mut App,
+    ) -> Result<bool, PluginError> {
+        if !visiting.insert(id) {
+            return Err(PluginError::CyclicDependency(id));
+        }
+        let res = self.activate_plugin_step(id, visiting, cx);
+        visiting.remove(id);
+        res
+    }
+
+    fn activate_plugin_step(
+        &mut self,
+        id: &'static str,
+        visiting: &mut HashSet<&'static str>,
+        cx: &mut App,
+    ) -> Result<bool, PluginError> {
         let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
             return Err(PluginError::MissingDependency(id));
         };
@@ -341,32 +370,38 @@ impl PluginHost {
             return Ok(false);
         }
 
-        // Check that all declared dependencies are active.
+        // Check that all declared dependencies are active (activating mounted
+        // lazy dependencies transitively with cycle protection).
         let deps: Vec<&'static str> = self.entries[idx].manifest.dependencies.to_vec();
         for dep in deps {
-            let dep_active = self
+            let dep_status = self
                 .entries
                 .iter()
                 .find(|e| e.plugin.id() == dep)
-                .is_some_and(|e| e.status == PluginStatus::Active);
-            if !dep_active {
-                return Err(PluginError::MissingDependency(dep));
+                .map(|e| e.status.clone());
+            match dep_status {
+                Some(PluginStatus::Active) => {}
+                Some(PluginStatus::Mounted) => {
+                    if !self.activate_plugin_recursive(dep, visiting, cx)? {
+                        return Err(PluginError::MissingDependency(dep));
+                    }
+                }
+                _ => {
+                    return Err(PluginError::MissingDependency(dep));
+                }
             }
         }
 
         let plugin = Rc::clone(&self.entries[idx].plugin);
-        let prev_view_ids: HashSet<&'static str> = self.views.iter().map(|v| v.id).collect();
-        let prev_shortcut_ids: HashSet<String> = self
-            .shortcuts
-            .iter()
-            .map(|s| s.command_id.clone())
-            .collect();
-
         let active_token = Rc::new(Cell::new(true));
         let mut registrar = ActivePluginRegistrar {
             plugin_id: id,
             shortcuts: &mut self.shortcuts,
+            runtime_shortcut_ids: &mut self.runtime_shortcut_ids,
+            overwritten_static_shortcuts: &mut self.overwritten_static_shortcuts,
             views: &mut self.views,
+            runtime_view_ids: &mut self.runtime_view_ids,
+            overwritten_static_views: &mut self.overwritten_static_views,
             file_icons: &mut self.file_icons,
             settings_store: &self.settings_store,
             services: &self.services,
@@ -377,21 +412,10 @@ impl PluginHost {
                 .unwrap_or_else(|msg| Err(PluginError::ActivateFailed(format!("panic: {msg}"))));
         match activate_result {
             Ok(()) => {
-                for view in &self.views {
-                    if view.plugin_id == id && !prev_view_ids.contains(view.id) {
-                        self.runtime_view_ids.insert(view.id);
-                    }
-                }
-                for shortcut in &self.shortcuts {
-                    if shortcut.plugin_id == id && !prev_shortcut_ids.contains(&shortcut.command_id)
-                    {
-                        self.runtime_shortcut_ids
-                            .insert(shortcut.command_id.clone());
-                    }
-                }
                 self.views.sort_by_key(|v| v.order);
                 self.entries[idx].active_token = Some(active_token);
                 self.entries[idx].status = PluginStatus::Active;
+                self.lifecycle_revision = self.lifecycle_revision.wrapping_add(1);
                 self.event_bus.record(WorkbenchEvent::PluginActivated {
                     plugin_id: id.to_owned(),
                 });
@@ -399,18 +423,10 @@ impl PluginHost {
             }
             Err(err) => {
                 active_token.set(false);
-                for shortcut in &self.shortcuts {
-                    if shortcut.plugin_id == id && !prev_shortcut_ids.contains(&shortcut.command_id)
-                    {
-                        self.runtime_shortcut_ids
-                            .insert(shortcut.command_id.clone());
-                    }
-                }
                 self.reclaim_runtime_resources(id);
-                self.views
-                    .retain(|v| !(v.plugin_id == id && !prev_view_ids.contains(v.id)));
                 self.entries[idx].active_token = None;
                 self.entries[idx].status = PluginStatus::Failed(err.to_string());
+                self.lifecycle_revision = self.lifecycle_revision.wrapping_add(1);
                 Err(err)
             }
         }
@@ -501,6 +517,7 @@ impl PluginHost {
             self.entries[idx].status = PluginStatus::Disabled;
         }
         if was_active {
+            self.lifecycle_revision = self.lifecycle_revision.wrapping_add(1);
             self.event_bus.record(WorkbenchEvent::PluginDeactivated {
                 plugin_id: static_id.to_owned(),
             });
@@ -537,6 +554,27 @@ impl PluginHost {
             }
             !drop_it
         });
+        let restored_views: Vec<ViewContribution> = self
+            .overwritten_static_views
+            .keys()
+            .filter(|(owner, _)| *owner == plugin_id)
+            .copied()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|key| self.overwritten_static_views.remove(&key))
+            .collect();
+        for view in restored_views {
+            if let Some(existing) = self
+                .views
+                .iter_mut()
+                .find(|v| v.plugin_id == plugin_id && v.id == view.id)
+            {
+                *existing = view;
+            } else {
+                self.views.push(view);
+            }
+        }
+        self.views.sort_by_key(|v| v.order);
 
         let rt_shortcuts = &mut self.runtime_shortcut_ids;
         self.shortcuts.retain(|s| {
@@ -546,6 +584,26 @@ impl PluginHost {
             }
             !drop_it
         });
+        let restored_shortcuts: Vec<PluginShortcutSpec> = self
+            .overwritten_static_shortcuts
+            .keys()
+            .filter(|(owner, _)| *owner == plugin_id)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|key| self.overwritten_static_shortcuts.remove(&key))
+            .collect();
+        for spec in restored_shortcuts {
+            if let Some(existing) = self
+                .shortcuts
+                .iter_mut()
+                .find(|s| s.plugin_id == plugin_id && s.command_id == spec.command_id)
+            {
+                *existing = spec;
+            } else {
+                self.shortcuts.push(spec);
+            }
+        }
     }
 
     pub(super) fn reclaim_all_resources(&mut self, plugin_id: &'static str) {
@@ -584,6 +642,10 @@ impl PluginHost {
                 true
             }
         });
+        self.overwritten_static_views
+            .retain(|(owner, _), _| *owner != plugin_id);
+        self.overwritten_static_shortcuts
+            .retain(|(owner, _), _| *owner != plugin_id);
         self.settings_sections.retain(|s| s.plugin_id != plugin_id);
     }
 
@@ -618,5 +680,6 @@ impl PluginHost {
             }
             self.reclaim_all_resources(id);
         }
+        self.lifecycle_revision = self.lifecycle_revision.wrapping_add(1);
     }
 }

@@ -58,6 +58,7 @@ pub struct CommitDetailProps {
     pub plugin_section_collapsed: bool,
     pub pane_stack: Entity<AccordionPaneStackState>,
     pub plugin_section: Option<(AnyElement, AnyElement)>,
+    pub extra_plugin_sections: Vec<(gpui_kit::SharedString, AnyElement)>,
     pub files_body_override: Option<AnyElement>,
 }
 
@@ -114,15 +115,15 @@ pub fn render(
     let target = tab.read(cx).comparison_target();
     let pair = target.and_then(|target| match target {
         Comparison::Commits(pair) => Some(pair),
-        Comparison::Worktree { .. } => None,
+        Comparison::WorkingTree { .. } => None,
     });
     let selected = tab.read(cx).selected_commit();
     let commit = selected
         .and_then(|selected| tab.read(cx).commit_by_oid(selected))
         .cloned();
     let colors = cx.theme().colors;
-    let title = if matches!(target, Some(Comparison::Worktree { .. })) {
-        crate::t!("commit_detail.worktree_comparison").to_string()
+    let title = if matches!(target, Some(Comparison::WorkingTree { .. })) {
+        crate::t!("commit_detail.working_tree_comparison").to_string()
     } else if pair.is_some() {
         crate::t!("commit_detail.two_selected").to_string()
     } else {
@@ -178,6 +179,14 @@ pub fn render(
         .flex()
         .flex_col()
         .child(div().flex_1().min_h_0().min_w_0().child(content))
+        .children(props.extra_plugin_sections.into_iter().map(|(id, body)| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(colors.border)
+                .child(body)
+        }))
 }
 
 pub fn render_files_body(

@@ -176,6 +176,14 @@ impl AppShell {
     }
 
     pub fn active_code_selection_range(&self, cx: &App) -> Option<DiffLineRange> {
+        self.active_code_selection_range_with_selected(None, cx)
+    }
+
+    pub fn active_code_selection_range_with_selected(
+        &self,
+        precomputed_selected: Option<&str>,
+        cx: &App,
+    ) -> Option<DiffLineRange> {
         let active_path = self.active_code_file_path(cx)?;
         if self.file_tree_diff.diff_blame_enabled {
             return None;
@@ -190,7 +198,14 @@ impl AppShell {
             let (side, lo, hi) = normalize_diff_line_range(range, files);
             return Some(DiffLineRange::new(active_path, side, lo, hi));
         }
-        let selected_text = state.selected_text();
+        let selected_text_owned;
+        let selected_text: &str = match precomputed_selected {
+            Some(text) => text,
+            None => {
+                selected_text_owned = state.selected_text();
+                &selected_text_owned
+            }
+        };
         let drag_endpoints = self
             .file_tree_diff
             .code_text_drag_anchor
@@ -232,7 +247,7 @@ impl AppShell {
         resolve_code_selection_range(
             &active_path,
             selected_lines,
-            &selected_text,
+            selected_text,
             drag_endpoints,
             original_lines,
             modified_lines,

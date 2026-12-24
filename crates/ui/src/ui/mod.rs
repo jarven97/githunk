@@ -12,6 +12,7 @@ pub mod pane_stack;
 pub mod rebase_dialog;
 pub mod remote_dialog;
 pub mod repo_dialogs;
+pub mod search_options;
 pub mod settings;
 pub mod sidebar;
 pub mod sidebar_branches;

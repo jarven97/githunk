@@ -56,7 +56,6 @@ pub fn collapsible_section_header(
         .items_center()
         .gap_1p5()
         .bg(colors.sidebar)
-        .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |_, _, cx| on_toggle(cx))
         .child(

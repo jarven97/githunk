@@ -64,8 +64,8 @@ pub(super) struct WebAppState {
 }
 
 /// Global in-flight frame memory budget in 64 KiB units (4096 * 64 KiB = 256 MiB).
-pub(super) const FRAME_MEM_BUDGET_UNITS: usize = 4096;
-pub(super) const FRAME_MEM_UNIT_BYTES: usize = 64 * 1024;
+pub(crate) const FRAME_MEM_BUDGET_UNITS: usize = 4096;
+pub(crate) const FRAME_MEM_UNIT_BYTES: usize = 64 * 1024;
 const CSP_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 pub fn build_router(state: ServerState, trust_proxy: bool) -> Router {
@@ -198,7 +198,6 @@ async fn health_handler(
             app.rate_limiter.clear(&key);
             true
         } else {
-            app.rate_limiter.record_failure(&key);
             false
         }
     } else {

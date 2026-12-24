@@ -106,7 +106,7 @@ fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
     }
     let name_arc: Arc<str> = Arc::from(name);
     if let Some(oid_hex) = parts.next()
-        && let Some(oid) = parse_oid_hex(oid_hex)
+        && let Some(oid) = githunk_core::parse_oid(oid_hex)
     {
         out.branch_tips.push((Arc::clone(&name_arc), oid));
     }
@@ -177,7 +177,7 @@ fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) 
     if let Some(name) = refname.strip_prefix("refs/remotes/") {
         if !name.is_empty() && !name.ends_with("/HEAD") {
             let name_arc: Arc<str> = Arc::from(name);
-            if let Some(oid) = parse_oid_hex(object_hex) {
+            if let Some(oid) = githunk_core::parse_oid(object_hex) {
                 out.remote_branch_tips.push((Arc::clone(&name_arc), oid));
             }
             out.remote_branches.push(name_arc);
@@ -191,7 +191,7 @@ fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) 
         } else {
             object_hex.trim()
         };
-        if let Some(oid) = parse_oid_hex(resolved_hex) {
+        if let Some(oid) = githunk_core::parse_oid(resolved_hex) {
             out.tag_tips.push((Arc::clone(&name_arc), oid));
         }
         out.tags.push(name_arc);
@@ -320,10 +320,6 @@ fn oid_bytes(id: &gix::oid) -> Option<[u8; 20]> {
     id.as_bytes().try_into().ok()
 }
 
-pub(super) fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_core::parse_oid(hex)
-}
-
 pub(super) fn stashes(
     repo: &gix::Repository,
     cli: &GitCli,
@@ -344,7 +340,7 @@ pub(super) fn stashes(
             let Some(new_hex) = parts.next() else {
                 continue;
             };
-            if let Some(oid) = parse_oid_hex(new_hex) {
+            if let Some(oid) = githunk_core::parse_oid(new_hex) {
                 parsed.push((oid, subject.to_owned()));
             }
         }
@@ -368,7 +364,7 @@ pub(super) fn stashes(
         .filter_map(|line| {
             let (oid_hex, rest) = line.split_once('\0')?;
             let (reference, subject) = rest.split_once('\0')?;
-            let oid = parse_oid_hex(oid_hex.trim())?;
+            let oid = githunk_core::parse_oid(oid_hex.trim())?;
             Some(StashInfo {
                 oid,
                 reference: reference.to_owned(),

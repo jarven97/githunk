@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, IndexPath, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Task, Window, div, px};
 
-use crate::tr;
+use rust_i18n::t;
 
 use super::ForgeSidebarMode;
 
@@ -324,7 +324,7 @@ pub(crate) fn suggest_forge_tokens(
             .into_iter()
             .map(|login| SearchSuggestion {
                 insert_text: format!("author:@{login}"),
-                description: tr("按作者筛选", "Filter by author").to_owned(),
+                description: t!("forge.search.filter_author").to_string(),
                 is_prefix: false,
             })
             .collect();
@@ -335,7 +335,7 @@ pub(crate) fn suggest_forge_tokens(
             .into_iter()
             .map(|label| SearchSuggestion {
                 insert_text: format!("label:{label}"),
-                description: tr("按标签筛选", "Filter by label").to_owned(),
+                description: t!("forge.search.filter_label").to_string(),
                 is_prefix: false,
             })
             .collect();
@@ -348,7 +348,7 @@ pub(crate) fn suggest_forge_tokens(
             .into_iter()
             .map(|branch| SearchSuggestion {
                 insert_text: format!("branch:{branch}"),
-                description: tr("按分支筛选", "Filter by branch").to_owned(),
+                description: t!("forge.search.filter_branch").to_string(),
                 is_prefix: false,
             })
             .collect();
@@ -359,7 +359,7 @@ pub(crate) fn suggest_forge_tokens(
             .into_iter()
             .map(|login| SearchSuggestion {
                 insert_text: format!("author:@{login}"),
-                description: tr("按作者筛选", "Filter by author").to_owned(),
+                description: t!("forge.search.filter_author").to_string(),
                 is_prefix: false,
             })
             .collect();
@@ -368,41 +368,41 @@ pub(crate) fn suggest_forge_tokens(
     let mut static_items = vec![
         SearchSuggestion {
             insert_text: "state:open".to_owned(),
-            description: tr("仅显示开放中", "Open items").to_owned(),
+            description: t!("forge.search.state_open").to_string(),
             is_prefix: false,
         },
         SearchSuggestion {
             insert_text: "state:closed".to_owned(),
-            description: tr("仅显示已关闭", "Closed items").to_owned(),
+            description: t!("forge.search.state_closed").to_string(),
             is_prefix: false,
         },
     ];
     if mode == ForgeSidebarMode::PullRequests {
         static_items.push(SearchSuggestion {
             insert_text: "state:merged".to_owned(),
-            description: tr("仅显示已合并", "Merged PRs").to_owned(),
+            description: t!("forge.search.state_merged").to_string(),
             is_prefix: false,
         });
         static_items.push(SearchSuggestion {
             insert_text: "is:draft".to_owned(),
-            description: tr("仅显示草稿 PR", "Draft PRs").to_owned(),
+            description: t!("forge.search.is_draft").to_string(),
             is_prefix: false,
         });
     }
     static_items.push(SearchSuggestion {
         insert_text: "author:".to_owned(),
-        description: tr("按作者筛选", "Filter by author").to_owned(),
+        description: t!("forge.search.filter_author").to_string(),
         is_prefix: true,
     });
     static_items.push(SearchSuggestion {
         insert_text: "label:".to_owned(),
-        description: tr("按标签筛选", "Filter by label").to_owned(),
+        description: t!("forge.search.filter_label").to_string(),
         is_prefix: true,
     });
     if mode == ForgeSidebarMode::PullRequests {
         static_items.push(SearchSuggestion {
             insert_text: "branch:".to_owned(),
-            description: tr("按分支筛选", "Filter by branch").to_owned(),
+            description: t!("forge.search.filter_branch").to_string(),
             is_prefix: true,
         });
     }
@@ -415,29 +415,22 @@ pub(crate) fn suggest_forge_tokens(
         let mut out = Vec::new();
         let aliases: &[(&str, &str, &str)] = if mode == ForgeSidebarMode::PullRequests {
             &[
-                ("open", "state:open", "Open items"),
-                ("closed", "state:closed", "Closed items"),
-                ("merged", "state:merged", "Merged PRs"),
-                ("draft", "is:draft", "Draft PRs"),
+                ("open", "state:open", "forge.search.state_open"),
+                ("closed", "state:closed", "forge.search.state_closed"),
+                ("merged", "state:merged", "forge.search.state_merged"),
+                ("draft", "is:draft", "forge.search.is_draft"),
             ]
         } else {
             &[
-                ("open", "state:open", "Open items"),
-                ("closed", "state:closed", "Closed items"),
+                ("open", "state:open", "forge.search.state_open"),
+                ("closed", "state:closed", "forge.search.state_closed"),
             ]
         };
-        for (suffix, insert, en_desc) in aliases {
+        for (suffix, insert, key) in aliases {
             if is_rest.is_empty() || suffix.starts_with(is_rest) {
-                let desc = match *insert {
-                    "state:open" => tr("仅显示开放中", en_desc),
-                    "state:closed" => tr("仅显示已关闭", en_desc),
-                    "state:merged" => tr("仅显示已合并", en_desc),
-                    "is:draft" => tr("仅显示草稿 PR", en_desc),
-                    _ => en_desc,
-                };
                 out.push(SearchSuggestion {
                     insert_text: (*insert).to_owned(),
-                    description: desc.to_owned(),
+                    description: t!(*key).to_string(),
                     is_prefix: false,
                 });
             }

@@ -149,6 +149,10 @@ impl RepoTab {
         review.commit_message_for_tx = for_tx;
     }
 
+    pub fn is_tx_commit_message(&self) -> bool {
+        self.review().commit_message_for_tx
+    }
+
     /// Clears a commit message that was populated for an in-progress merge,
     /// cherry-pick, or revert once the repository snapshot confirms no such
     /// transaction is active anymore.
@@ -255,7 +259,7 @@ impl RepoTab {
         review.selected_path = Some(path.clone());
         review.selected_change_staged = staged;
         review.diff_request = None;
-        self.set_active_diff_preserving(ActiveDiff::Worktree { path });
+        self.set_active_diff_preserving(ActiveDiff::WorkingTree { path });
     }
 
     fn select_change(&mut self, path: PathBuf, staged: bool) {
@@ -263,7 +267,7 @@ impl RepoTab {
         let review = self.review_mut();
         review.selected_path = Some(path.clone());
         review.selected_change_staged = staged;
-        self.set_active_diff(ActiveDiff::Worktree { path });
+        self.set_active_diff(ActiveDiff::WorkingTree { path });
     }
 
     pub fn apply_diff(&mut self, target: ActiveDiff, diff: FileDiff) {

@@ -29,9 +29,41 @@ impl AppShell {
             self.file_tree_diff.diff_full_context = parsed.diff_full_context;
             self.file_tree_diff.diff_inline_mode = parsed.diff_inline_mode;
             self.file_tree_diff.diff_markdown_preview = parsed.diff_markdown_preview;
+            let prev_settings = self.plugins.settings_store().snapshot();
+            let prev_disabled = self.settings_form.settings.disabled_plugins.clone();
             self.plugins
                 .settings_store()
                 .replace_all(parsed.plugins.clone());
+            for (plugin_id, value) in &parsed.plugins {
+                let prev_val = prev_settings.get(plugin_id);
+                if let Some(obj) = value.as_object() {
+                    let prev_obj = prev_val.and_then(|v| v.as_object());
+                    for (key, field_val) in obj {
+                        if prev_obj.and_then(|o| o.get(key)) != Some(field_val) {
+                            self.emit_plugin_event(
+                                crate::plugin::WorkbenchEvent::PluginSettingChanged {
+                                    plugin_id: plugin_id.clone(),
+                                    key: key.clone(),
+                                    value: field_val.clone(),
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                }
+            }
+            if prev_disabled != parsed.disabled_plugins {
+                self.plugins
+                    .set_disabled_plugins(parsed.disabled_plugins.iter().cloned());
+                for id in prev_disabled.difference(&parsed.disabled_plugins) {
+                    if let Err(err) = self.plugins.activate_plugin(id, cx) {
+                        log::warn!("remote bootstrap failed to activate plugin '{id}': {err}");
+                    }
+                }
+                for id in parsed.disabled_plugins.difference(&prev_disabled) {
+                    self.plugins.deactivate_plugin(id, cx);
+                }
+            }
             self.sync_activity_view_preferences(cx);
         }
 
@@ -40,6 +72,7 @@ impl AppShell {
         {
             self.settings_form.keymap = parsed;
             githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.apply_plugin_keybindings_only(cx);
         }
 
         if let Some(json) = workspaces_json
@@ -75,6 +108,7 @@ impl AppShell {
         }
         self.sync_activity_host_state(cx);
         self.sync_remote_connection_badge(cx);
+        self.ensure_hub_repo_statuses(false, cx);
         cx.notify();
     }
 

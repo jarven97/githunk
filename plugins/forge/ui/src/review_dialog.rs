@@ -7,22 +7,23 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, FontWeight, SharedString, Window, div, px, rems};
+use rust_i18n::t;
 
 use crate::accounts::is_auth_recoverable_error;
-use crate::{is_zh_locale, tr};
 
-pub(crate) fn decision_label(decision: ReviewDecision) -> &'static str {
+pub(crate) fn decision_label(decision: ReviewDecision) -> String {
     match decision {
-        ReviewDecision::Comment => tr("评论", "Comment"),
-        ReviewDecision::Approve => tr("批准", "Approve"),
-        ReviewDecision::RequestChanges => tr("请求修改", "Request Changes"),
+        ReviewDecision::Comment => t!("forge.review.decision.comment").to_string(),
+        ReviewDecision::Approve => t!("forge.review.decision.approve").to_string(),
+        ReviewDecision::RequestChanges => t!("forge.review.decision.request_changes").to_string(),
     }
 }
 
@@ -34,13 +35,10 @@ pub(crate) fn decision_label(decision: ReviewDecision) -> &'static str {
 pub(crate) fn validate_and_build_push_review(
     decision: ReviewDecision,
     raw_body: &str,
-) -> Result<SubmitReviewRequest, &'static str> {
+) -> Result<SubmitReviewRequest, String> {
     let trimmed = raw_body.trim();
     if trimmed.is_empty() && !matches!(decision, ReviewDecision::Approve) {
-        return Err(tr(
-            "提交评论或请求修改时，评审说明不能为空。",
-            "Review comment cannot be empty for Comment or Request Changes.",
-        ));
+        return Err(t!("forge.review.body_required").to_string());
     }
     Ok(SubmitReviewRequest {
         decision,
@@ -83,10 +81,7 @@ pub(crate) fn open_push_review_dialog(
 ) {
     let body_input = cx.new(|cx| {
         TextareaState::new(window, cx)
-            .placeholder(tr(
-                "输入评审总结或修改建议（选择「批准」时可留空）...",
-                "Enter review summary or feedback (optional when approving)...",
-            ))
+            .placeholder(t!("forge.review.summary_placeholder").to_string())
             .soft_wrap(true)
     });
     let state = cx.new(|_| PushReviewDialogState::default());
@@ -98,40 +93,47 @@ pub(crate) fn open_push_review_dialog(
             let pr_number = pr.number;
 
             let decision_buttons: Vec<_> = [
-                (ReviewDecision::Comment, tr("评论 (Comment)", "Comment")),
-                (ReviewDecision::Approve, tr("批准 (Approve)", "Approve")),
+                (
+                    ReviewDecision::Comment,
+                    "comment",
+                    t!("forge.review.decision.comment").to_string(),
+                ),
+                (
+                    ReviewDecision::Approve,
+                    "approve",
+                    t!("forge.review.decision.approve").to_string(),
+                ),
                 (
                     ReviewDecision::RequestChanges,
-                    tr("请求修改 (Request Changes)", "Request Changes"),
+                    "request-changes",
+                    t!("forge.review.decision.request_changes").to_string(),
                 ),
             ]
             .into_iter()
-            .enumerate()
-            .map(|(idx, (decision, label))| {
+            .map(|(decision, key, label)| {
                 let is_selected = st.decision == decision;
                 let state_click = state.clone();
-                let btn = Button::new(SharedString::from(format!("forge-review-decision-{idx}")))
+                let btn = Button::new(SharedString::from(format!("forge-review-decision-{key}")))
                     .small()
                     .disabled(st.submitting)
                     .label(label)
                     .aria_selected(is_selected);
                 let btn = if is_selected {
-                    btn.primary()
+                    btn.secondary().selected(true)
                 } else {
-                    btn.secondary()
+                    btn.ghost()
                 };
-                btn.on_click(move |_, window, cx| {
+                btn.on_click(move |_, _, cx| {
                     state_click.update(cx, |s, cx| {
                         s.decision = decision;
                         s.error = None;
                         cx.notify();
                     });
-                    window.refresh();
                 })
             })
             .collect();
 
-            let mut body = div().flex().flex_col().gap(px(10.0)).child(
+            let mut body = div().flex().flex_col().gap_2p5().child(
                 div()
                     .p_2p5()
                     .rounded_md()
@@ -180,17 +182,14 @@ pub(crate) fn open_push_review_dialog(
                                 .flex_1()
                                 .text_xs()
                                 .text_color(colors.foreground)
-                                .child(tr(
-                                    "当前未登录账号，提交评审需要先连接对应平台账号。",
-                                    "Not signed in. Connect an account for this host to submit a review.",
-                                )),
+                                .child(t!("forge.review.not_signed_in").to_string()),
                         )
                         .child(
                             Button::new("forge-review-open-auth")
                                 .primary()
                                 .xsmall()
                                 .icon(Icon::new(AssetIconName::Globe).size_3())
-                                .label(tr("账号管理", "Accounts"))
+                                .label(t!("forge.hub.accounts").to_string())
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     (on_open_auth_banner)(window, cx);
@@ -209,7 +208,7 @@ pub(crate) fn open_push_review_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(tr("评审结论", "Verdict")),
+                                .child(t!("forge.review.verdict").to_string()),
                         )
                         .child(
                             div()
@@ -229,12 +228,12 @@ pub(crate) fn open_push_review_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(tr("评审说明", "Review Summary")),
+                                .child(t!("forge.review.summary").to_string()),
                         )
                         .child(
-                            div().h(px(140.0)).child(
+                            div().h(rems(8.75)).child(
                                 Textarea::new(&body_input)
-                                    .aria_label(tr("评审说明", "Review Summary")),
+                                    .aria_label(t!("forge.review.summary").to_string()),
                             ),
                         ),
                 );
@@ -258,7 +257,7 @@ pub(crate) fn open_push_review_dialog(
                                     .secondary()
                                     .xsmall()
                                     .icon(Icon::new(AssetIconName::Globe).size_3())
-                                    .label(tr("前往登录账号", "Sign In"))
+                                    .label(t!("forge.review.sign_in_btn").to_string())
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         (on_open_auth_err)(window, cx);
@@ -276,88 +275,79 @@ pub(crate) fn open_push_review_dialog(
             let decision_to_submit = st.decision;
 
             let submit_label = if st.submitting {
-                tr("提交中...", "Submitting...")
+                t!("forge.review.submitting").to_string()
             } else {
-                tr("提交评审", "Submit Review")
+                t!("forge.review.submit").to_string()
             };
 
-            let title = if is_zh_locale() {
-                format!("提交评审 (Push Review) · #{pr_number}")
-            } else {
-                format!("Push Review · #{pr_number}")
-            };
+            let title = t!("forge.review.dialog_title", number = pr_number).to_string();
 
-            dialog
-                .width(px(520.0))
-                .title(title)
-                .child(body)
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|b| b.label(tr("取消", "Cancel")).disabled(st.submitting)),
-                        )
-                        .child(
-                            Button::new("forge-review-submit")
-                                .primary()
-                                .small()
-                                .disabled(st.submitting || !authenticated)
-                                .label(submit_label)
-                                .on_click(move |_, window, cx| {
-                                    let raw_body = body_input_submit.read(cx).value().to_string();
-                                    let req = match validate_and_build_push_review(
-                                        decision_to_submit,
-                                        &raw_body,
-                                    ) {
-                                        Ok(req) => req,
-                                        Err(msg) => {
-                                            state_submit.update(cx, |s, cx| {
-                                                s.error = Some(msg.to_owned());
-                                                s.error_needs_auth = false;
-                                                cx.notify();
-                                            });
-                                            window.refresh();
-                                            return;
-                                        }
-                                    };
+            dialog.width(px(520.0)).title(title).child(body).footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| {
+                        b.label(t!("forge.common.cancel").to_string())
+                            .disabled(st.submitting)
+                    }))
+                    .child(
+                        Button::new("forge-review-submit")
+                            .primary()
+                            .small()
+                            .disabled(st.submitting || !authenticated)
+                            .label(submit_label)
+                            .on_click(move |_, window, cx| {
+                                let raw_body = body_input_submit.read(cx).value().to_string();
+                                let req = match validate_and_build_push_review(
+                                    decision_to_submit,
+                                    &raw_body,
+                                ) {
+                                    Ok(req) => req,
+                                    Err(msg) => {
+                                        state_submit.update(cx, |s, cx| {
+                                            s.error = Some(msg.to_owned());
+                                            s.error_needs_auth = false;
+                                            cx.notify();
+                                        });
+                                        window.refresh();
+                                        return;
+                                    }
+                                };
 
-                                    state_submit.update(cx, |s, cx| {
-                                        s.submitting = true;
-                                        s.error = None;
-                                        s.error_needs_auth = false;
-                                        cx.notify();
-                                    });
-                                    window.refresh();
+                                state_submit.update(cx, |s, cx| {
+                                    s.submitting = true;
+                                    s.error = None;
+                                    s.error_needs_auth = false;
+                                    cx.notify();
+                                });
+                                window.refresh();
 
-                                    let prov = Rc::clone(&prov_submit);
-                                    let repo = repo_submit.clone();
-                                    let state_done = state_submit.clone();
-                                    let on_done = Rc::clone(&on_submitted_cb);
-                                    window
-                                        .spawn(cx, async move |cx| {
-                                            let res =
-                                                prov.submit_review(&repo, pr_number, req).await;
-                                            let _ = cx.update(|window, cx| match res {
-                                                Ok(()) => {
-                                                    window.close_dialog(cx);
-                                                    (on_done)(pr_number, decision_to_submit, cx);
-                                                }
-                                                Err(err) => {
-                                                    state_done.update(cx, |s, cx| {
-                                                        s.submitting = false;
-                                                        s.error_needs_auth =
-                                                            is_auth_recoverable_error(&err);
-                                                        s.error = Some(err.to_string());
-                                                        cx.notify();
-                                                    });
-                                                    window.refresh();
-                                                }
-                                            });
-                                        })
-                                        .detach();
-                                }),
-                        ),
-                )
+                                let prov = Rc::clone(&prov_submit);
+                                let repo = repo_submit.clone();
+                                let state_done = state_submit.clone();
+                                let on_done = Rc::clone(&on_submitted_cb);
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let res = prov.submit_review(&repo, pr_number, req).await;
+                                        let _ = cx.update(|window, cx| match res {
+                                            Ok(()) => {
+                                                window.close_dialog(cx);
+                                                (on_done)(pr_number, decision_to_submit, cx);
+                                            }
+                                            Err(err) => {
+                                                state_done.update(cx, |s, cx| {
+                                                    s.submitting = false;
+                                                    s.error_needs_auth =
+                                                        is_auth_recoverable_error(&err);
+                                                    s.error = Some(err.to_string());
+                                                    cx.notify();
+                                                });
+                                                window.refresh();
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                            }),
+                    ),
+            )
         });
     });
 }

@@ -25,8 +25,10 @@ pub trait DiffBlobLoader: 'static {
 /// Content source for one side (before/after or single preview) of a diff.
 #[derive(Clone)]
 pub enum DiffBlobSource {
-    /// Already loaded in memory (small images, Markdown, WASM, demo repos).
+    /// Already loaded in memory (small images, WASM, demo repos).
     Bytes(Arc<Vec<u8>>),
+    /// Already decoded UTF-8 text (Markdown diffs/previews without re-copying bytes).
+    Text(Arc<String>),
     /// Path on local disk (videos, audio, large PDFs) for streaming/lazy reads.
     LocalFile(PathBuf),
     /// Deferred fetch (remote SSH, Git object database, HTTP range streams).
@@ -54,6 +56,17 @@ impl DiffSideResource {
             size_bytes,
             content_hash: hasher.finish(),
             source: DiffBlobSource::Bytes(bytes),
+        }
+    }
+
+    pub fn from_text(path: impl Into<PathBuf>, text: Arc<String>, content_hash: u64) -> Self {
+        let size_bytes = text.len() as u64;
+        Self {
+            path: path.into(),
+            mime: None,
+            size_bytes,
+            content_hash,
+            source: DiffBlobSource::Text(text),
         }
     }
 
@@ -98,7 +111,18 @@ impl DiffSideResource {
     pub fn bytes(&self) -> Option<&Arc<Vec<u8>>> {
         match &self.source {
             DiffBlobSource::Bytes(bytes) => Some(bytes),
-            DiffBlobSource::LocalFile(_) | DiffBlobSource::Lazy(_) => None,
+            DiffBlobSource::Text(_) | DiffBlobSource::LocalFile(_) | DiffBlobSource::Lazy(_) => {
+                None
+            }
+        }
+    }
+
+    pub fn text(&self) -> Option<&Arc<String>> {
+        match &self.source {
+            DiffBlobSource::Text(text) => Some(text),
+            DiffBlobSource::Bytes(_) | DiffBlobSource::LocalFile(_) | DiffBlobSource::Lazy(_) => {
+                None
+            }
         }
     }
 }

@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, div, px, rems};
 use std::path::PathBuf;
@@ -633,7 +633,11 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                                         .on_click(move |_, window, cx| {
                                                             on_filter(filter, window, cx);
                                                         });
-                                                    if active { btn.primary() } else { btn.ghost() }
+                                                    if active {
+                                                        btn.secondary().selected(true)
+                                                    } else {
+                                                        btn.ghost()
+                                                    }
                                                 };
                                                 h_flex()
                                                     .items_center()

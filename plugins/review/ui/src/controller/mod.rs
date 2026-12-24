@@ -273,8 +273,8 @@ impl ReviewController {
                 target_oid: target,
                 ..
             } => {
-                let base_oid = parse_oid_hex(base)?;
-                let target_oid = parse_oid_hex(target)?;
+                let base_oid = githunk_core::parse_oid(base)?;
+                let target_oid = githunk_core::parse_oid(target)?;
                 let pair = CommitPair::new(base_oid, target_oid);
                 let branch_match = branch.filter(|b| {
                     b.common_dir == diff.common_dir
@@ -307,7 +307,7 @@ impl ReviewController {
                 })
             }
             ActiveDiffTarget::Commit { oid } => {
-                let parsed = parse_oid_hex(oid)?;
+                let parsed = githunk_core::parse_oid(oid)?;
                 let key = draft_key_for_commit(&diff.repo_id, diff.submodule_path.as_deref(), oid);
                 Some(ReviewContext {
                     key,
@@ -531,7 +531,7 @@ impl ReviewController {
         let label = rust_i18n::t!(
             "runtime.bookmark_advance",
             branch = branch.branch_name.clone(),
-            oid = short[..7].to_string()
+            oid = short.get(..7).unwrap_or(short.as_str()).to_string()
         )
         .into_owned();
         (true, Some(label))

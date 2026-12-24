@@ -55,6 +55,14 @@ fn disable_terminal_overrides_loopback_and_allow_terminal() {
 }
 
 #[cfg(unix)]
+async fn wait_for_socket(sock_path: &std::path::Path, timeout: std::time::Duration) {
+    let deadline = std::time::Instant::now() + timeout;
+    while !sock_path.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+}
+
+#[cfg(unix)]
 async fn read_rpc_frame(
     stream: &mut tokio::net::UnixStream,
 ) -> githunk_plugin_remote_proto::ResponseEnvelope {
@@ -95,12 +103,7 @@ async fn daemon_enforces_socket_permissions_auth_and_chunked_rpc() {
         let _ = crate::daemon::run_daemon(&daemon_sock, state).await;
     });
 
-    for _ in 0..50 {
-        if sock_path.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_for_socket(&sock_path, std::time::Duration::from_secs(3)).await;
     assert!(sock_path.exists(), "daemon socket should exist");
 
     let dir_mode = std::fs::symlink_metadata(&sock_dir)
@@ -192,12 +195,7 @@ async fn daemon_rejects_world_writable_parent_dir_and_unauth_oversized_frame() {
     let handle = tokio::spawn(async move {
         let _ = crate::daemon::run_daemon(&ds, state_auth).await;
     });
-    for _ in 0..50 {
-        if sock_path.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_for_socket(&sock_path, std::time::Duration::from_secs(3)).await;
     let mut stream = UnixStream::connect(&sock_path).await.unwrap();
     let oversized_len = (crate::dispatch::MAX_UNAUTH_FRAME_SIZE + 1) as u32;
     let mut header = [0u8; githunk_plugin_remote_proto::FRAME_HEADER_LEN];

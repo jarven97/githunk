@@ -175,6 +175,15 @@ impl<A: Clone + 'static> CommandPaletteView<A> {
         }
     }
 
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub(crate) fn execute_selected_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.execute_selected(window, cx);
+    }
+
     fn close_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog_id) = self.dialog_id.get() {
             window.close_dialog_by_id(dialog_id, cx);
@@ -284,10 +293,11 @@ impl<A: Clone + 'static> Render for CommandPaletteView<A> {
                             range
                                 .map(|ix| match &filtered_for_list.rows[ix] {
                                     PaletteRow::Heading {
+                                        key,
                                         label,
                                         separator_above,
                                     } => div()
-                                        .id(SharedString::from(format!("palette-heading:{label}")))
+                                        .id(SharedString::from(format!("palette-heading:{key}")))
                                         .h(px(PALETTE_ROW_HEIGHT_PX))
                                         .w_full()
                                         .px_3()
@@ -340,8 +350,7 @@ impl<A: Clone + 'static> Render for CommandPaletteView<A> {
                                                     .text_color(colors.accent_foreground)
                                             })
                                             .when(!entry.disabled, |this| {
-                                                this.cursor_pointer()
-                                                    .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                                                this.hover(|s| s.bg(colors.list_hover.opacity(0.6)))
                                             })
                                             .when(entry.disabled, |this| this.opacity(0.55))
                                             .on_click(move |_, window, cx| {

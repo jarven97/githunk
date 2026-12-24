@@ -289,6 +289,59 @@ impl PluginContext {
     }
 }
 
+fn register_owned_shortcut(
+    plugin_id: &'static str,
+    shortcuts: &mut Vec<PluginShortcutSpec>,
+    mut spec: PluginShortcutSpec,
+) -> Option<PluginShortcutSpec> {
+    spec.plugin_id = plugin_id;
+    if let Some(existing) = shortcuts
+        .iter_mut()
+        .find(|s| s.command_id == spec.command_id)
+    {
+        if existing.plugin_id != plugin_id {
+            log::warn!(
+                "plugin '{plugin_id}' attempted to overwrite shortcut '{}' owned by '{}'",
+                spec.command_id,
+                existing.plugin_id
+            );
+            return None;
+        }
+        return Some(std::mem::replace(existing, spec));
+    }
+    shortcuts.push(spec);
+    None
+}
+
+fn register_owned_view(
+    plugin_id: &'static str,
+    views: &mut Vec<ViewContribution>,
+    mut view: ViewContribution,
+) -> Option<ViewContribution> {
+    view.plugin_id = plugin_id;
+    if let ViewSlot::SettingsPageHeader { page_id } = view.slot
+        && page_id != plugin_id
+    {
+        log::warn!(
+            "plugin '{plugin_id}' registered SettingsPageHeader for foreign page_id '{page_id}'; normalizing to '{plugin_id}'"
+        );
+        view.slot = ViewSlot::SettingsPageHeader { page_id: plugin_id };
+    }
+    if let Some(existing) = views.iter_mut().find(|v| v.id == view.id) {
+        if existing.plugin_id != plugin_id {
+            log::warn!(
+                "plugin '{plugin_id}' attempted to overwrite view '{}' owned by '{}'",
+                view.id,
+                existing.plugin_id
+            );
+            return None;
+        }
+        return Some(std::mem::replace(existing, view));
+    }
+    views.push(view);
+    None
+}
+
 /// Registrar passed to [`WorkbenchPlugin::on_mount`] allowing a plugin to
 /// statically declare commands, keybindings, views, icon providers, settings
 /// schemas, CLI subcommands, origin extensions, and cross-plugin services.
@@ -329,26 +382,8 @@ impl<'a> PluginRegistrar<'a> {
         }
     }
 
-    pub fn register_shortcut(&mut self, mut spec: PluginShortcutSpec) {
-        spec.plugin_id = self.plugin_id;
-        if let Some(existing) = self
-            .shortcuts
-            .iter_mut()
-            .find(|s| s.command_id == spec.command_id)
-        {
-            if existing.plugin_id != self.plugin_id {
-                log::warn!(
-                    "plugin '{}' attempted to overwrite shortcut '{}' owned by '{}'",
-                    self.plugin_id,
-                    spec.command_id,
-                    existing.plugin_id
-                );
-                return;
-            }
-            *existing = spec;
-        } else {
-            self.shortcuts.push(spec);
-        }
+    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+        let _ = register_owned_shortcut(self.plugin_id, self.shortcuts, spec);
     }
 
     /// Registers a static CLI subcommand together with its handler (supports
@@ -359,35 +394,8 @@ impl<'a> PluginRegistrar<'a> {
         }
     }
 
-    pub fn register_view(&mut self, mut view: ViewContribution) {
-        view.plugin_id = self.plugin_id;
-        if let ViewSlot::SettingsPageHeader { page_id } = view.slot
-            && page_id != self.plugin_id
-        {
-            log::warn!(
-                "plugin '{}' registered SettingsPageHeader for foreign page_id '{}'; normalizing to '{}'",
-                self.plugin_id,
-                page_id,
-                self.plugin_id
-            );
-            view.slot = ViewSlot::SettingsPageHeader {
-                page_id: self.plugin_id,
-            };
-        }
-        if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
-            if existing.plugin_id != self.plugin_id {
-                log::warn!(
-                    "plugin '{}' attempted to overwrite view '{}' owned by '{}'",
-                    self.plugin_id,
-                    view.id,
-                    existing.plugin_id
-                );
-                return;
-            }
-            *existing = view;
-        } else {
-            self.views.push(view);
-        }
+    pub fn register_view(&mut self, view: ViewContribution) {
+        let _ = register_owned_view(self.plugin_id, self.views, view);
     }
 
     pub fn register_origin_extension(&mut self, ext: Rc<dyn OriginExtension>) {
@@ -446,7 +454,13 @@ impl<'a> PluginRegistrar<'a> {
 pub struct ActivePluginRegistrar<'a> {
     plugin_id: &'static str,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
+    runtime_shortcut_ids: &'a mut std::collections::HashSet<String>,
+    overwritten_static_shortcuts:
+        &'a mut std::collections::HashMap<(&'static str, String), PluginShortcutSpec>,
     views: &'a mut Vec<ViewContribution>,
+    runtime_view_ids: &'a mut std::collections::HashSet<&'static str>,
+    overwritten_static_views:
+        &'a mut std::collections::HashMap<(&'static str, &'static str), ViewContribution>,
     file_icons: &'a mut FileIconRegistry,
     settings_store: &'a Rc<PluginSettingsStore>,
     services: &'a Rc<ServiceRegistry>,
@@ -491,56 +505,50 @@ impl<'a> ActivePluginRegistrar<'a> {
         }
     }
 
-    pub fn register_shortcut(&mut self, mut spec: PluginShortcutSpec) {
-        spec.plugin_id = self.plugin_id;
-        if let Some(existing) = self
-            .shortcuts
-            .iter_mut()
-            .find(|s| s.command_id == spec.command_id)
-        {
-            if existing.plugin_id != self.plugin_id {
-                log::warn!(
-                    "plugin '{}' attempted to overwrite shortcut '{}' owned by '{}'",
-                    self.plugin_id,
-                    spec.command_id,
-                    existing.plugin_id
-                );
-                return;
+    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+        let cmd_id = spec.command_id.clone();
+        match register_owned_shortcut(self.plugin_id, self.shortcuts, spec) {
+            Some(previous) => {
+                if previous.plugin_id == self.plugin_id
+                    && !self.runtime_shortcut_ids.contains(&cmd_id)
+                {
+                    self.overwritten_static_shortcuts
+                        .entry((self.plugin_id, cmd_id))
+                        .or_insert(previous);
+                }
             }
-            *existing = spec;
-        } else {
-            self.shortcuts.push(spec);
+            None => {
+                if self
+                    .shortcuts
+                    .iter()
+                    .any(|s| s.plugin_id == self.plugin_id && s.command_id == cmd_id)
+                {
+                    self.runtime_shortcut_ids.insert(cmd_id);
+                }
+            }
         }
     }
 
-    pub fn register_view(&mut self, mut view: ViewContribution) {
-        view.plugin_id = self.plugin_id;
-        if let ViewSlot::SettingsPageHeader { page_id } = view.slot
-            && page_id != self.plugin_id
-        {
-            log::warn!(
-                "plugin '{}' registered SettingsPageHeader for foreign page_id '{}'; normalizing to '{}'",
-                self.plugin_id,
-                page_id,
-                self.plugin_id
-            );
-            view.slot = ViewSlot::SettingsPageHeader {
-                page_id: self.plugin_id,
-            };
-        }
-        if let Some(existing) = self.views.iter_mut().find(|v| v.id == view.id) {
-            if existing.plugin_id != self.plugin_id {
-                log::warn!(
-                    "plugin '{}' attempted to overwrite view '{}' owned by '{}'",
-                    self.plugin_id,
-                    view.id,
-                    existing.plugin_id
-                );
-                return;
+    pub fn register_view(&mut self, view: ViewContribution) {
+        let view_id = view.id;
+        match register_owned_view(self.plugin_id, self.views, view) {
+            Some(previous) => {
+                if previous.plugin_id == self.plugin_id && !self.runtime_view_ids.contains(view_id)
+                {
+                    self.overwritten_static_views
+                        .entry((self.plugin_id, view_id))
+                        .or_insert(previous);
+                }
             }
-            *existing = view;
-        } else {
-            self.views.push(view);
+            None => {
+                if self
+                    .views
+                    .iter()
+                    .any(|v| v.plugin_id == self.plugin_id && v.id == view_id)
+                {
+                    self.runtime_view_ids.insert(view_id);
+                }
+            }
         }
     }
 

@@ -380,6 +380,9 @@ fn path_matches_targets(dir: &Path, targets: &[PathBuf]) -> bool {
 }
 
 #[cfg(not(target_family = "wasm"))]
+const MAX_CACHED_CANONICAL_DIRS: usize = 256;
+
+#[cfg(not(target_family = "wasm"))]
 fn path_matches_targets_cached(
     dir: &Path,
     targets: &[PathBuf],
@@ -388,10 +391,16 @@ fn path_matches_targets_cached(
     if targets.iter().any(|target| target == dir) {
         return true;
     }
-    let canonical = canonical_dirs
-        .entry(dir.to_path_buf())
-        .or_insert_with(|| normalize_dir(dir));
-    targets.iter().any(|target| target == canonical)
+    if let Some(canonical) = canonical_dirs.get(dir) {
+        return targets.iter().any(|target| target == canonical);
+    }
+    let canonical = normalize_dir(dir);
+    let matched = targets.iter().any(|target| target == &canonical);
+    if canonical_dirs.len() >= MAX_CACHED_CANONICAL_DIRS {
+        canonical_dirs.clear();
+    }
+    canonical_dirs.insert(dir.to_path_buf(), canonical);
+    matched
 }
 
 /// Streams chronological operation log entries whose working directory matches

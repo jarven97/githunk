@@ -76,7 +76,7 @@ pub enum ActiveToolbarOperation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Comparison {
     Commits(CommitPair),
-    Worktree { oid: [u8; 20] },
+    WorkingTree { oid: [u8; 20] },
 }
 
 impl From<CommitPair> for Comparison {
@@ -87,7 +87,7 @@ impl From<CommitPair> for Comparison {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ActiveDiff {
-    Worktree {
+    WorkingTree {
         path: PathBuf,
     },
     Commit {
@@ -103,9 +103,9 @@ pub enum ActiveDiff {
 impl ActiveDiff {
     pub fn path(&self) -> &Path {
         match self {
-            Self::Worktree { path } | Self::Commit { path, .. } | Self::Comparison { path, .. } => {
-                path
-            }
+            Self::WorkingTree { path }
+            | Self::Commit { path, .. }
+            | Self::Comparison { path, .. } => path,
         }
     }
 }

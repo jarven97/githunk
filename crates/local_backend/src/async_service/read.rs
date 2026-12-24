@@ -589,16 +589,9 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
-            let Ok(canon_git_dir) = std::fs::canonicalize(&context.git_dir) else {
-                return Ok(None);
-            };
-            let Ok(canon_msg) = std::fs::canonicalize(context.git_dir.join("MERGE_MSG")) else {
-                return Ok(None);
-            };
-            if !canon_msg.starts_with(&canon_git_dir) {
-                return Ok(None);
-            }
-            Ok(std::fs::read_to_string(&canon_msg).ok())
+            Ok(githunk_git_core::operations::read_merge_message_bounded(
+                &context,
+            ))
         })
     }
 
@@ -608,16 +601,9 @@ impl AsyncRepoReadService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<GitUserIdentity, BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
-            let read_key = |key: &str| {
-                cli.output_unchecked(&context.work_dir, &["config", "--get", key], None)
-                    .ok()
-                    .filter(|out| out.status.success())
-                    .and_then(|out| {
-                        let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                        (!text.is_empty()).then_some(text)
-                    })
-            };
-            Ok((read_key("user.name"), read_key("user.email")))
+            Ok(githunk_git_core::operations::read_git_user_identity(
+                &cli, &context,
+            ))
         })
     }
 
@@ -654,17 +640,8 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                     "invalid reference: {reference}"
                 )));
             }
-            if let Some(hex) = githunk_git_core::operations::resolve_ref_hex(&context, trimmed) {
-                return Ok(Some(hex));
-            }
-            let out = cli
-                .output_unchecked(&context.work_dir, &["rev-parse", "--verify", trimmed], None)
-                .map_err(map_cli_err)?;
-            if !out.status.success() {
-                return Ok(None);
-            }
-            let hex = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            Ok((!hex.is_empty()).then_some(hex))
+            githunk_git_core::operations::resolve_ref_hex_with_cli(&cli, &context, trimmed)
+                .map_err(map_cli_err)
         })
     }
 

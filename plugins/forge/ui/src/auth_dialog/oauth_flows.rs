@@ -10,8 +10,9 @@ use gpui_kit::component::{Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, div};
 
+use rust_i18n::t;
+
 use crate::accounts::{finalize_account_authentication, parse_ssh_aliases_input};
-use crate::{is_zh_locale, tr};
 
 use super::ForgeAuthDialogState;
 
@@ -41,10 +42,7 @@ pub(super) fn render_auth_method_section(
             Button::new("forge-open-pat-url")
                 .secondary()
                 .small()
-                .label(tr(
-                    "在浏览器中创建 Personal Access Token",
-                    "Create Personal Access Token in Browser",
-                ))
+                .label(t!("forge.auth.create_pat_browser").to_string())
                 .on_click(move |_, _, _| {
                     let _ = host_open.open_url(&url);
                 })
@@ -62,7 +60,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             .primary()
             .small()
             .disabled(ctx.st.busy)
-            .label(tr("浏览器 OAuth 登录", "Sign In via Browser OAuth"))
+            .label(t!("forge.auth.device_start").to_string())
             .on_click(move |_, _window, cx| {
                 let prov = Rc::clone(&prov_start);
                 let host = host_start.clone();
@@ -70,7 +68,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 state.update(cx, |s, cx| {
                     s.busy = true;
                     s.error = None;
-                    s.status = Some(tr("正在请求设备授权码...", "Requesting device code...").into());
+                    s.status = Some(t!("forge.auth.device_requesting").to_string());
                     cx.notify();
                 });
                 cx.spawn(async move |cx| {
@@ -80,17 +78,13 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             s.busy = false;
                             match res {
                                 Ok(challenge) => {
-                                    s.status = Some(if is_zh_locale() {
-                                        format!(
-                                            "请在浏览器中输入授权码 {}，完成后点击「完成登录」。",
-                                            challenge.user_code
+                                    s.status = Some(
+                                        t!(
+                                            "forge.auth.device_enter_code",
+                                            code = challenge.user_code.as_str()
                                         )
-                                    } else {
-                                        format!(
-                                            "Enter code {} in your browser, then click Complete Sign In.",
-                                            challenge.user_code
-                                        )
-                                    });
+                                        .to_string(),
+                                    );
                                     s.device_challenge = Some(challenge);
                                 }
                                 Err(err) => {
@@ -114,11 +108,13 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             Button::new("forge-device-open")
                 .secondary()
                 .small()
-                .label(if is_zh_locale() {
-                    format!("复制 {} 并打开浏览器", challenge.user_code)
-                } else {
-                    format!("Copy {} & Open Browser", challenge.user_code)
-                })
+                .label(
+                    t!(
+                        "forge.auth.device_copy_open",
+                        code = challenge.user_code.as_str()
+                    )
+                    .to_string(),
+                )
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code_for_copy.clone()));
                     let _ = host_for_open.open_url(&uri_for_open);
@@ -138,7 +134,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 .primary()
                 .small()
                 .disabled(ctx.st.busy)
-                .label(tr("完成登录", "Complete Sign In"))
+                .label(t!("forge.auth.device_poll").to_string())
                 .on_click(move |_, _window, cx| {
                     let prov = Rc::clone(&prov_poll);
                     let host = host_poll.clone();
@@ -170,17 +166,14 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                             Ok(acc) => {
                                                 authed = true;
                                                 s.device_challenge = None;
-                                                s.status = Some(if is_zh_locale() {
-                                                    format!(
-                                                        "已添加账号 @{} ({})",
-                                                        acc.login, acc.host
+                                                s.status = Some(
+                                                    t!(
+                                                        "forge.auth.added_account",
+                                                        login = acc.login.as_str(),
+                                                        host = acc.host.as_str()
                                                     )
-                                                } else {
-                                                    format!(
-                                                        "Added account @{} ({})",
-                                                        acc.login, acc.host
-                                                    )
-                                                });
+                                                    .to_string(),
+                                                );
                                             }
                                             Err(err) => s.error = Some(err),
                                         }
@@ -198,44 +191,30 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                         match other {
                                             Ok(DevicePollOutcome::Pending) => {
                                                 s.status = Some(
-                                                    tr(
-                                                        "等待浏览器完成授权...",
-                                                        "Waiting for browser authorization...",
-                                                    )
-                                                    .into(),
+                                                    t!("forge.auth.device_waiting").to_string(),
                                                 );
                                             }
                                             Ok(DevicePollOutcome::SlowDown {
                                                 next_interval_secs,
                                             }) => {
-                                                s.status = Some(if is_zh_locale() {
-                                                    format!(
-                                                        "请等待 {next_interval_secs} 秒后重试。"
+                                                s.status = Some(
+                                                    t!(
+                                                        "forge.auth.device_slow_down",
+                                                        seconds = next_interval_secs
                                                     )
-                                                } else {
-                                                    format!(
-                                                        "Please wait {next_interval_secs} seconds before retrying."
-                                                    )
-                                                });
+                                                    .to_string(),
+                                                );
                                             }
                                             Ok(DevicePollOutcome::Denied) => {
                                                 s.device_challenge = None;
                                                 s.error = Some(
-                                                    tr(
-                                                        "授权已被拒绝。",
-                                                        "Authorization was denied.",
-                                                    )
-                                                    .into(),
+                                                    t!("forge.auth.device_denied").to_string(),
                                                 );
                                             }
                                             Ok(DevicePollOutcome::Expired) => {
                                                 s.device_challenge = None;
                                                 s.error = Some(
-                                                    tr(
-                                                        "授权码已过期，请重新开始。",
-                                                        "Device code expired. Please try again.",
-                                                    )
-                                                    .into(),
+                                                    t!("forge.auth.device_expired").to_string(),
                                                 );
                                             }
                                             Err(err) => s.error = Some(err.to_string()),
@@ -269,17 +248,13 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             .primary()
             .small()
             .disabled(ctx.st.busy)
-            .label(if is_zh_locale() {
-                format!(
-                    "使用 {} 浏览器登录 (OAuth PKCE)",
-                    ctx.provider.display_name()
+            .label(
+                t!(
+                    "forge.auth.pkce_start",
+                    provider = ctx.provider.display_name()
                 )
-            } else {
-                format!(
-                    "Sign In with {} in Browser (OAuth PKCE)",
-                    ctx.provider.display_name()
-                )
-            })
+                .to_string(),
+            )
             .on_click(move |_, _window, cx| {
                 let prov = Rc::clone(&prov_pkce);
                 let host = host_pkce.clone();
@@ -329,13 +304,7 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 state.update(cx, |s, cx| {
                     s.busy = true;
                     s.error = None;
-                    s.status = Some(
-                        tr(
-                            "等待浏览器 OAuth 回调...",
-                            "Waiting for browser OAuth callback...",
-                        )
-                        .into(),
-                    );
+                    s.status = Some(t!("forge.auth.pkce_waiting").to_string());
                     cx.notify();
                 });
                 let expected_state = pkce.state.clone();
@@ -371,11 +340,14 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             match saved {
                                 Ok(acc) => {
                                     authed = true;
-                                    s.status = Some(if is_zh_locale() {
-                                        format!("已添加账号 @{} ({})", acc.login, acc.host)
-                                    } else {
-                                        format!("Added account @{} ({})", acc.login, acc.host)
-                                    });
+                                    s.status = Some(
+                                        t!(
+                                            "forge.auth.added_account",
+                                            login = acc.login.as_str(),
+                                            host = acc.host.as_str()
+                                        )
+                                        .to_string(),
+                                    );
                                 }
                                 Err(err) => {
                                     s.error = Some(err);
@@ -398,10 +370,7 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         div()
             .text_xs()
             .text_color(ctx.colors.muted_foreground)
-            .child(tr(
-                "Web 模式下不支持本地 OAuth 回调，请使用下方 Personal Access Token 添加账号。",
-                "Local OAuth callback is unavailable in Web mode. Use a Personal Access Token below.",
-            ))
+            .child(t!("forge.auth.pkce_wasm_unsupported").to_string())
             .into_any_element()
     }
 }
@@ -424,10 +393,7 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             div()
                 .text_xs()
                 .text_color(ctx.colors.muted_foreground)
-                .child(tr(
-                    "Personal Access Token（支持自建域名与多账号）",
-                    "Personal Access Token (supports self-hosted domains & multiple accounts)",
-                )),
+                .child(t!("forge.auth.pat_label").to_string()),
         )
         .child(
             div()
@@ -444,14 +410,12 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     Button::new("forge-pat-save")
                         .secondary()
                         .disabled(ctx.st.busy)
-                        .label(tr("添加账号", "Add Account"))
+                        .label(t!("forge.auth.add_account").to_string())
                         .on_click(move |_, window, cx| {
                             let token = pat_save.read(cx).value().trim().to_owned();
                             if token.is_empty() {
                                 state_save.update(cx, |s, cx| {
-                                    s.error = Some(
-                                        tr("Token 不能为空。", "Token cannot be empty.").into(),
-                                    );
+                                    s.error = Some(t!("forge.auth.pat_empty").to_string());
                                     cx.notify();
                                 });
                                 return;
@@ -471,8 +435,7 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             state_save.update(cx, |s, cx| {
                                 s.busy = true;
                                 s.error = None;
-                                s.status =
-                                    Some(tr("正在验证账号信息...", "Verifying account...").into());
+                                s.status = Some(t!("forge.auth.pat_verifying").to_string());
                                 cx.notify();
                             });
                             let prov = Rc::clone(&prov_save);
@@ -494,17 +457,14 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                             Ok(acc) => {
                                                 ok = true;
                                                 s.error = None;
-                                                s.status = Some(if is_zh_locale() {
-                                                    format!(
-                                                        "已添加账号 @{} ({})",
-                                                        acc.login, acc.host
+                                                s.status = Some(
+                                                    t!(
+                                                        "forge.auth.added_account",
+                                                        login = acc.login.as_str(),
+                                                        host = acc.host.as_str()
                                                     )
-                                                } else {
-                                                    format!(
-                                                        "Added account @{} ({})",
-                                                        acc.login, acc.host
-                                                    )
-                                                });
+                                                    .to_string(),
+                                                );
                                             }
                                             Err(err) => {
                                                 s.error = Some(err);

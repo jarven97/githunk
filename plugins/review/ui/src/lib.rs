@@ -118,10 +118,11 @@ struct ReviewCommandProvider {
 
 impl CommandProvider for ReviewCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        let category = rust_i18n::t!("command.category").into_owned();
         vec![
             CommandSpec::for_marker::<ReviewAddCommentCommand>(
-                "Review",
-                "Add Review Comment",
+                category.clone(),
+                rust_i18n::t!("command.add_comment").into_owned(),
                 IconName::Plus,
             )
             .with_keywords(vec![
@@ -131,8 +132,8 @@ impl CommandProvider for ReviewCommandProvider {
                 "diff".into(),
             ]),
             CommandSpec::for_marker::<ReviewStartBranchIncrementalCommand>(
-                "Review",
-                "Review Unreviewed Branch Changes",
+                category.clone(),
+                rust_i18n::t!("command.start_branch_incremental").into_owned(),
                 IconName::GitBranch,
             )
             .with_keywords(vec![
@@ -141,26 +142,26 @@ impl CommandProvider for ReviewCommandProvider {
                 "incremental".into(),
             ]),
             CommandSpec::for_marker::<ReviewStartBranchBaseCommand>(
-                "Review",
-                "Review Branch Against Base",
+                category.clone(),
+                rust_i18n::t!("command.start_branch_base").into_owned(),
                 IconName::GitCompare,
             )
             .with_keywords(vec!["review".into(), "branch".into(), "base".into()]),
             CommandSpec::for_marker::<ReviewClearBookmarkCommand>(
-                "Review",
-                "Clear Branch Review Bookmark",
+                category.clone(),
+                rust_i18n::t!("command.clear_bookmark").into_owned(),
                 IconName::Trash,
             )
             .with_keywords(vec!["review".into(), "bookmark".into(), "clear".into()]),
             CommandSpec::for_marker::<ReviewExportMultiRepoCommand>(
-                "Review",
-                "Export Multi-Repo Review Markdown",
+                category.clone(),
+                rust_i18n::t!("command.export_multi_repo").into_owned(),
                 IconName::FileText,
             )
             .with_keywords(vec!["review".into(), "export".into(), "markdown".into()]),
             CommandSpec::for_marker::<ReviewToggleAnnotationsCommand>(
-                "Review",
-                "Toggle Review Gutter Annotations",
+                category,
+                rust_i18n::t!("command.toggle_annotations").into_owned(),
                 IconName::Eye,
             )
             .with_keywords(vec![

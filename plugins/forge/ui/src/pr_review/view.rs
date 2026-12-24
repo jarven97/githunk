@@ -14,13 +14,13 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, ElementId, FontWeight, Window, div, px, rems};
+use rust_i18n::t;
 
 use super::state::PrReviewWorkspaceView;
 use super::thread_card::build_pr_review_overlay;
-use crate::{is_zh_locale, tr};
 
 impl Render for PrReviewWorkspaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -32,13 +32,9 @@ impl Render for PrReviewWorkspaceView {
         let overlay = build_pr_review_overlay(self, cx.weak_entity(), colors, cx);
 
         let finish_label = if pending_count > 0 {
-            if is_zh_locale() {
-                format!("提交评审 ({pending_count})")
-            } else {
-                format!("Finish review ({pending_count})")
-            }
+            t!("forge.pr_review.finish_count", count = pending_count).to_string()
         } else {
-            tr("提交评审", "Finish review").to_owned()
+            t!("forge.pr_review.finish").to_string()
         };
 
         let weak_tree_toggle = cx.weak_entity();
@@ -64,7 +60,7 @@ impl Render for PrReviewWorkspaceView {
                         .xsmall()
                         .toggled(self.file_tree_open)
                         .icon(Icon::new(AssetIconName::PanelLeft).size_3p5())
-                        .tooltip(tr("文件列表", "Toggle files"))
+                        .tooltip(t!("forge.pr_review.toggle_files").to_string())
                         .on_click(move |_, _, cx| {
                             let _ = weak_tree_toggle.update(cx, |view, cx| {
                                 view.toggle_file_tree(cx);
@@ -99,11 +95,14 @@ impl Render for PrReviewWorkspaceView {
                         } else {
                             colors.muted_foreground
                         })
-                        .child(if is_zh_locale() {
-                            format!("{viewed_count} / {total_files} 已阅")
-                        } else {
-                            format!("{viewed_count} / {total_files} viewed")
-                        }),
+                        .child(
+                            t!(
+                                "forge.pr_review.viewed_progress",
+                                viewed = viewed_count,
+                                total = total_files
+                            )
+                            .to_string(),
+                        ),
                 )
                 .into_any_element(),
         ];
@@ -113,7 +112,7 @@ impl Render for PrReviewWorkspaceView {
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                .tooltip(tr("刷新", "Refresh"))
+                .tooltip(t!("forge.common.refresh").to_string())
                 .disabled(self.loading)
                 .on_click(move |_, _, cx| {
                     let _ = weak_refresh.update(cx, |view, cx| view.load_review_data(cx));
@@ -144,7 +143,8 @@ impl Render for PrReviewWorkspaceView {
         toolbar_props.show_inline_unit_toggle = has_files;
         toolbar_props.show_mode_toggle = has_files;
         toolbar_props.show_close = on_close_cb.is_some();
-        toolbar_props.labels = DiffToolbarLabels::default().close(tr("关闭评审", "Close review"));
+        toolbar_props.labels =
+            DiffToolbarLabels::default().close(t!("forge.pr_review.close_review").to_string());
         toolbar_props.leading = leading;
         toolbar_props.trailing = trailing;
 
@@ -184,11 +184,20 @@ impl Render for PrReviewWorkspaceView {
 
         let finish_drawer = self.finish_panel_open.then(|| {
             let decisions = [
-                (ReviewDecision::Comment, tr("评论", "Comment")),
-                (ReviewDecision::Approve, tr("批准", "Approve")),
+                (
+                    ReviewDecision::Comment,
+                    "comment",
+                    t!("forge.review.decision.comment").to_string(),
+                ),
+                (
+                    ReviewDecision::Approve,
+                    "approve",
+                    t!("forge.review.decision.approve").to_string(),
+                ),
                 (
                     ReviewDecision::RequestChanges,
-                    tr("请求修改", "Request Changes"),
+                    "request-changes",
+                    t!("forge.review.decision.request_changes").to_string(),
                 ),
             ];
             div()
@@ -209,12 +218,12 @@ impl Render for PrReviewWorkspaceView {
                         .justify_between()
                         .gap_2()
                         .child(div().flex().items_center().gap_1p5().children(
-                            decisions.into_iter().enumerate().map(|(ix, (dec, label))| {
+                            decisions.into_iter().map(|(dec, key, label)| {
                                 let active = self.decision == dec;
-                                Button::new(ElementId::Name(format!("pr-review-dec:{ix}").into()))
+                                Button::new(ElementId::Name(format!("pr-review-dec:{key}").into()))
                                     .xsmall()
-                                    .when(active, |b| b.primary())
-                                    .when(!active, |b| b.secondary())
+                                    .when(active, |b| b.secondary().selected(true))
+                                    .when(!active, |b| b.ghost())
                                     .label(label)
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.set_decision(dec, cx);
@@ -222,16 +231,15 @@ impl Render for PrReviewWorkspaceView {
                             }),
                         ))
                         .child(div().text_xs().text_color(colors.muted_foreground).child(
-                            if is_zh_locale() {
-                                format!("将合并提交 {pending_count} 条待提交批注")
-                            } else {
-                                format!("Submitting {pending_count} pending inline comments")
-                            },
+                            t!("forge.pr_review.pending_count", count = pending_count).to_string(),
                         )),
                 )
-                .child(div().h(px(76.0)).child(
-                    Textarea::new(&self.summary_input).aria_label(tr("评审总结", "Review summary")),
-                ))
+                .child(
+                    div().h(px(76.0)).child(
+                        Textarea::new(&self.summary_input)
+                            .aria_label(t!("forge.pr_review.summary_aria").to_string()),
+                    ),
+                )
                 .child(
                     div()
                         .flex()
@@ -241,7 +249,7 @@ impl Render for PrReviewWorkspaceView {
                             Button::new("pr-review-submit-cancel")
                                 .ghost()
                                 .xsmall()
-                                .label(tr("收起", "Close"))
+                                .label(t!("forge.common.close").to_string())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.set_finish_panel_open(false, cx);
                                 })),
@@ -252,9 +260,9 @@ impl Render for PrReviewWorkspaceView {
                                 .xsmall()
                                 .disabled(self.submitting_review || !self.authenticated)
                                 .label(if self.submitting_review {
-                                    tr("提交中...", "Submitting...")
+                                    t!("forge.review.submitting").to_string()
                                 } else {
-                                    tr("确认提交评审", "Submit review")
+                                    t!("forge.pr_review.submit_confirm").to_string()
                                 })
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.submit_batch_review(cx);
@@ -286,7 +294,7 @@ impl Render for PrReviewWorkspaceView {
                             Button::new("pr-review-err-auth")
                                 .secondary()
                                 .xsmall()
-                                .label(tr("登录账号", "Sign in"))
+                                .label(t!("forge.common.sign_in").to_string())
                                 .on_click(move |_, window, cx| (on_auth)(window, cx)),
                         )
                     })
@@ -336,8 +344,8 @@ impl Render for PrReviewWorkspaceView {
                 })
                 .collect();
             let labels = FileTreeLabels::default()
-                .title(tr("变更文件", "Changed files"))
-                .empty_label(tr("暂无变更文件", "No changed files"));
+                .title(t!("forge.pr_review.changed_files").to_string())
+                .empty_label(t!("forge.pr_review.no_changed_files").to_string());
             let weak_select = cx.weak_entity();
             let weak_view = cx.weak_entity();
             let weak_expand = cx.weak_entity();
@@ -391,10 +399,7 @@ impl Render for PrReviewWorkspaceView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(tr(
-                    "正在加载 PR 变更与讨论...",
-                    "Loading PR files and threads...",
-                ))
+                .child(t!("forge.pr_review.loading").to_string())
                 .into_any_element()
         } else if self.files.is_empty() {
             div()
@@ -405,7 +410,7 @@ impl Render for PrReviewWorkspaceView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(tr("暂无变更文件", "No changed files"))
+                .child(t!("forge.pr_review.no_changed_files").to_string())
                 .into_any_element()
         } else {
             div()

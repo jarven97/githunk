@@ -145,6 +145,20 @@ pub fn load_blob_bytes(
     Ok(Arc::new(std::mem::take(&mut object.data)))
 }
 
+/// Reads a raw Git blob addressed by a revspec (such as `<oid>:<path>`) from
+/// the cached repository handle, checking object kind and `max_bytes` before
+/// allocating the payload.
+pub fn read_blob_bytes_by_spec(work_dir: &Path, spec: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    let repo = open_repo_cached(work_dir).ok()?;
+    let id = repo.rev_parse_single(spec).ok()?;
+    let header = repo.find_header(id).ok()?;
+    if header.kind() != gix::object::Kind::Blob || header.size() > max_bytes as u64 {
+        return None;
+    }
+    let mut object = repo.find_object(id).ok()?;
+    Some(std::mem::take(&mut object.data))
+}
+
 pub use bisect::{
     BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status,
 };

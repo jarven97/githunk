@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::*;
@@ -24,14 +24,17 @@ pub struct PluginHost {
     cli_registry: Rc<CliCommandRegistry>,
     shortcuts: Vec<PluginShortcutSpec>,
     runtime_shortcut_ids: HashSet<String>,
+    overwritten_static_shortcuts: HashMap<(&'static str, String), PluginShortcutSpec>,
     pub(super) views: Vec<ViewContribution>,
     pub(super) runtime_view_ids: HashSet<&'static str>,
+    overwritten_static_views: HashMap<(&'static str, &'static str), ViewContribution>,
     file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
     pub(super) settings_store: Rc<PluginSettingsStore>,
     services: Rc<ServiceRegistry>,
     event_bus: EventBus,
     current_locale: String,
+    lifecycle_revision: u64,
 }
 
 impl Default for PluginHost {
@@ -66,15 +69,24 @@ impl PluginHost {
             cli_registry,
             shortcuts: Vec::new(),
             runtime_shortcut_ids: HashSet::new(),
+            overwritten_static_shortcuts: HashMap::new(),
             views: Vec::new(),
             runtime_view_ids: HashSet::new(),
+            overwritten_static_views: HashMap::new(),
             file_icons: FileIconRegistry::new(),
             settings_sections: Vec::new(),
             settings_store: Rc::new(PluginSettingsStore::default()),
             services,
             event_bus: EventBus::new(128),
             current_locale: "en".to_owned(),
+            lifecycle_revision: 0,
         }
+    }
+
+    /// Monotonic counter bumped whenever plugins activate, deactivate, unmount,
+    /// or switch locale — used by UI caches keyed on plugin output.
+    pub fn lifecycle_revision(&self) -> u64 {
+        self.lifecycle_revision
     }
 
     /// Configures the initial set of user-disabled plugin IDs before mounting.
@@ -104,6 +116,7 @@ impl PluginHost {
     /// Updates the host locale and broadcasts it to every registered plugin.
     pub fn set_locale(&mut self, locale: &str) {
         self.current_locale = locale.to_owned();
+        self.lifecycle_revision = self.lifecycle_revision.wrapping_add(1);
         for entry in &self.entries {
             let id = entry.plugin.id();
             let _ = Self::run_isolated(id, "set_locale", || entry.plugin.set_locale(locale));

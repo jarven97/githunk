@@ -21,8 +21,9 @@ use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription
 use super::{
     PendingInlineComment, build_pr_diff_document, diff_side_to_pr_side, pr_side_to_diff_side,
 };
+use rust_i18n::t;
+
 use crate::accounts::is_auth_recoverable_error;
-use crate::{is_zh_locale, tr};
 
 pub type OnPrReviewSubmittedFn = Rc<dyn Fn(u64, ReviewDecision, &mut App)>;
 pub type OnOpenAuthFn = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -85,8 +86,14 @@ pub struct PrReviewWorkspaceView {
     pub(super) status: Option<String>,
     pub(super) in_flight_threads: HashSet<String>,
     pub(super) loading_gaps: HashSet<(usize, usize)>,
-    pub(super) cached_blobs: HashMap<String, Arc<Vec<Arc<str>>>>,
+    pub(super) cached_blobs: lru::LruCache<String, CachedBlobEntry>,
+    pub(super) cached_blobs_bytes: usize,
 }
+
+type CachedBlobEntry = (Arc<Vec<Arc<str>>>, usize);
+
+const PR_REVIEW_BLOB_CACHE_CAP: usize = 16;
+const PR_REVIEW_BLOB_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 impl PrReviewWorkspaceView {
     #[allow(clippy::too_many_arguments)]
@@ -178,10 +185,7 @@ impl PrReviewWorkspaceView {
             });
         let summary_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(tr(
-                    "输入总体评审说明（选择「批准」且无待提交批注时可留空）...",
-                    "Enter review summary (optional when approving)...",
-                ))
+                .placeholder(t!("forge.pr_review.summary_placeholder").to_string())
                 .soft_wrap(true)
         });
 
@@ -231,7 +235,10 @@ impl PrReviewWorkspaceView {
             status: None,
             in_flight_threads: HashSet::new(),
             loading_gaps: HashSet::new(),
-            cached_blobs: HashMap::new(),
+            cached_blobs: lru::LruCache::new(
+                std::num::NonZeroUsize::new(PR_REVIEW_BLOB_CACHE_CAP).expect("nonzero cap"),
+            ),
+            cached_blobs_bytes: 0,
         };
         this.load_review_data(cx);
         this
@@ -439,10 +446,7 @@ impl PrReviewWorkspaceView {
     ) {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(tr(
-                    "输入行内评审意见（支持 ```suggestion 代码建议块）...",
-                    "Write a review comment (supports ```suggestion blocks)...",
-                ))
+                .placeholder(t!("forge.pr_review.inline_placeholder").to_string())
                 .soft_wrap(true)
         });
         self.active_composer = Some(ActiveInlineComposer { range, input });
@@ -615,7 +619,7 @@ impl PrReviewWorkspaceView {
         let Some((old_start, new_start, count)) = bounds else {
             return;
         };
-        if let Some(blob_lines) = self.cached_blobs.get(&path).cloned() {
+        if let Some((blob_lines, _)) = self.cached_blobs.get(&path).cloned() {
             self.inject_gap_from_blob(
                 file_ix,
                 gap_ix,
@@ -645,7 +649,26 @@ impl PrReviewWorkspaceView {
                                 .map(|l| Arc::from(l.trim_end_matches('\r')))
                                 .collect(),
                         );
-                        view.cached_blobs.insert(path.clone(), Arc::clone(&lines));
+                        let entry_bytes: usize = lines.iter().map(|l| l.len()).sum();
+                        if entry_bytes <= PR_REVIEW_BLOB_CACHE_MAX_BYTES {
+                            if let Some((_, (_, old_bytes))) = view.cached_blobs.pop_entry(&path) {
+                                view.cached_blobs_bytes =
+                                    view.cached_blobs_bytes.saturating_sub(old_bytes);
+                            }
+                            while view.cached_blobs_bytes + entry_bytes
+                                > PR_REVIEW_BLOB_CACHE_MAX_BYTES
+                            {
+                                let Some((_, (_, evicted_bytes))) = view.cached_blobs.pop_lru()
+                                else {
+                                    break;
+                                };
+                                view.cached_blobs_bytes =
+                                    view.cached_blobs_bytes.saturating_sub(evicted_bytes);
+                            }
+                            view.cached_blobs_bytes += entry_bytes;
+                            view.cached_blobs
+                                .put(path.clone(), (Arc::clone(&lines), entry_bytes));
+                        }
                         view.inject_gap_from_blob(
                             file_ix, gap_ix, old_start, new_start, count, &lines, cx,
                         );
@@ -715,7 +738,7 @@ impl PrReviewWorkspaceView {
             .or_insert_with(|| {
                 cx.new(|cx| {
                     TextareaState::new(window, cx)
-                        .placeholder(tr("回复此讨论...", "Reply to this thread..."))
+                        .placeholder(t!("forge.pr_review.reply_placeholder").to_string())
                         .soft_wrap(true)
                 })
             });
@@ -724,7 +747,12 @@ impl PrReviewWorkspaceView {
     }
 
     pub fn close_reply_box(&mut self, cx: &mut Context<Self>) {
-        self.active_reply_thread = None;
+        if let Some(thread_id) = self.active_reply_thread.take()
+            && let Some(input) = self.reply_inputs.get(&thread_id)
+            && input.read(cx).value().trim().is_empty()
+        {
+            self.reply_inputs.remove(&thread_id);
+        }
         cx.notify();
     }
 
@@ -844,13 +872,7 @@ impl PrReviewWorkspaceView {
             && self.pending_comments.is_empty()
             && !matches!(self.decision, ReviewDecision::Approve)
         {
-            self.error = Some(
-                tr(
-                    "提交评论或请求修改时，需要填写说明或添加行内批注。",
-                    "Add a summary or at least one inline comment for Comment or Request Changes.",
-                )
-                .to_owned(),
-            );
+            self.error = Some(t!("forge.pr_review.body_or_comment_required").to_string());
             cx.notify();
             return;
         }
@@ -887,11 +909,8 @@ impl PrReviewWorkspaceView {
                         let count = view.pending_comments.len();
                         view.pending_comments.clear();
                         view.finish_panel_open = false;
-                        view.status = Some(if is_zh_locale() {
-                            format!("已提交评审（含 {count} 条行内批注）")
-                        } else {
-                            format!("Submitted review ({count} inline comments)")
-                        });
+                        view.status =
+                            Some(t!("forge.pr_review.submitted_count", count = count).to_string());
                         (view.on_submitted)(number, decision, cx);
                         view.load_review_data(cx);
                     }

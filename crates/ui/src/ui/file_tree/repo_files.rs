@@ -8,14 +8,12 @@ use githunk_file_tree::{FileTreeView, file_path_from_tree_id, folder_path_from_t
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
+    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputState,
 };
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable as _, Sizable, ThemeColor,
-};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Hsla, Window, div};
 
@@ -232,9 +230,13 @@ pub fn render_repo_files(
         .child({
             let options = props.search_options;
             let has_error = props.search_error.is_some();
-            let on_toggle_case = callbacks.on_set_search_options.clone();
-            let on_toggle_word = callbacks.on_set_search_options.clone();
-            let on_toggle_regex = callbacks.on_set_search_options.clone();
+            let search_option_buttons = crate::ui::search_options::render_search_option_buttons(
+                "repo-files-search",
+                options,
+                props.search_error.map(ToOwned::to_owned),
+                callbacks.on_set_search_options.clone(),
+                false,
+            );
             div()
                 .flex_shrink_0()
                 .px_2()
@@ -262,51 +264,7 @@ pub fn render_repo_files(
                             InputGroupAddon::new("repo-files-search-options")
                                 .align(InputGroupAddonAlignment::InlineEnd)
                                 .gap_0p5()
-                                .child(
-                                    InputGroupButton::new("repo-files-search-case")
-                                        .label("Aa")
-                                        .px_1p5()
-                                        .when(options.case_sensitive, |b| b.secondary())
-                                        .when(!options.case_sensitive, |b| b.ghost())
-                                        .selected(options.case_sensitive)
-                                        .tooltip(crate::t!("diff.search_match_case").to_string())
-                                        .on_click(move |_, _, cx| {
-                                            let mut next = options;
-                                            next.case_sensitive = !next.case_sensitive;
-                                            on_toggle_case(next, cx);
-                                        }),
-                                )
-                                .child(
-                                    InputGroupButton::new("repo-files-search-word")
-                                        .label("ab")
-                                        .px_1p5()
-                                        .when(options.whole_word, |b| b.secondary())
-                                        .when(!options.whole_word, |b| b.ghost())
-                                        .selected(options.whole_word)
-                                        .tooltip(crate::t!("diff.search_whole_word").to_string())
-                                        .on_click(move |_, _, cx| {
-                                            let mut next = options;
-                                            next.whole_word = !next.whole_word;
-                                            on_toggle_word(next, cx);
-                                        }),
-                                )
-                                .child(
-                                    InputGroupButton::new("repo-files-search-regex")
-                                        .label(".*")
-                                        .px_1p5()
-                                        .when(options.regex, |b| b.secondary())
-                                        .when(!options.regex, |b| b.ghost())
-                                        .selected(options.regex)
-                                        .tooltip(props.search_error.map_or_else(
-                                            || crate::t!("diff.search_regex").to_string(),
-                                            ToOwned::to_owned,
-                                        ))
-                                        .on_click(move |_, _, cx| {
-                                            let mut next = options;
-                                            next.regex = !next.regex;
-                                            on_toggle_regex(next, cx);
-                                        }),
-                                ),
+                                .children(search_option_buttons),
                         ),
                 )
         })
@@ -430,11 +388,10 @@ pub fn render_repo_files(
                             .accessibility_label(item.label.to_string())
                             .pl(padding)
                             .pr_2()
-                            .when(file_path.is_some(), |row| {
+                            .when_some(file_path, |row, path| {
                                 let on_select = on_select_file.clone();
                                 let tree = tree_state.clone();
                                 let selection_id = id.clone();
-                                let path = file_path.clone().expect("file row has a path");
                                 row.on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     tree.update(cx, |tree, cx| {

@@ -607,7 +607,7 @@ fn loads_stash_oids_and_worktree_main_dirty_and_ahead_behind_counts() {
         .output(&temp.0, &["rev-parse", "stash@{0}"], None)
         .expect("rev-parse stash");
     let expected_stash_oid =
-        parse_oid_hex(String::from_utf8_lossy(&stash_rev.stdout).trim()).unwrap();
+        githunk_core::parse_oid(String::from_utf8_lossy(&stash_rev.stdout).trim()).unwrap();
 
     // Add a linked worktree with uncommitted changes.
     let linked = TempRepo::new("worktree-meta-linked");

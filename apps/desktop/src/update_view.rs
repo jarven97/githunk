@@ -108,8 +108,7 @@ impl UpdateView {
                     .into_any_element(),
             );
         }
-        if state.release().is_some() {
-            let release = state.release().expect("checked release");
+        if let Some(release) = state.release() {
             let awaiting = state.is_awaiting_prerelease_confirmation();
             let has_asset = release.asset().is_some();
             let label = if awaiting {

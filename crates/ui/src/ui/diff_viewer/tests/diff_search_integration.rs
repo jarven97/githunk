@@ -73,7 +73,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         old_path: None,
                         has_diff: true,
                         error: None,
-                        is_worktree: false,
+                        is_working_tree: false,
                         has_change: false,
                         change_is_staged: false,
                         change_is_conflict: false,

@@ -128,7 +128,13 @@ fn is_loopback_authority(authority: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
-const WS_IDLE_RECV_TIMEOUT: Duration = Duration::from_millis(500);
+const WS_IDLE_BACKOFF_STEPS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
 const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_ACTIVE_BACKOFF_STEPS: [Duration; 5] = [
     Duration::from_millis(1),
@@ -321,6 +327,7 @@ fn run_ws_io_loop(
         }
     };
     let mut backoff_idx = 0usize;
+    let mut idle_backoff_idx = 0usize;
 
     loop {
         let mut did_work = false;
@@ -369,8 +376,14 @@ fn run_ws_io_loop(
         let is_idle = pending.is_empty() && outbox.is_empty() && write_blocked_since.is_none();
         if is_idle {
             backoff_idx = 0;
-            match rx.recv_timeout(WS_IDLE_RECV_TIMEOUT) {
+            if did_work {
+                idle_backoff_idx = 0;
+            }
+            let idle_wait = WS_IDLE_BACKOFF_STEPS[idle_backoff_idx];
+            idle_backoff_idx = (idle_backoff_idx + 1).min(WS_IDLE_BACKOFF_STEPS.len() - 1);
+            match rx.recv_timeout(idle_wait) {
                 Ok(cmd) => {
+                    idle_backoff_idx = 0;
                     if !handle_ws_command(
                         cmd,
                         &mut ws,
@@ -392,7 +405,9 @@ fn run_ws_io_loop(
             }
         } else if did_work {
             backoff_idx = 0;
+            idle_backoff_idx = 0;
         } else {
+            idle_backoff_idx = 0;
             let wait = WS_ACTIVE_BACKOFF_STEPS[backoff_idx];
             backoff_idx = (backoff_idx + 1).min(WS_ACTIVE_BACKOFF_STEPS.len() - 1);
             match rx.recv_timeout(wait) {

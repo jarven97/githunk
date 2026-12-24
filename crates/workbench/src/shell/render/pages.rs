@@ -16,7 +16,6 @@ impl AppShell {
         if self.tab_state.hub_section == HubSection::Activity {
             self.render_activity_page(window, cx)
         } else {
-            self.ensure_hub_repo_statuses(false, cx);
             let app_handle = cx.weak_entity();
             let app_nav_activity = app_handle.clone();
             let enabled_nav_dims = self.enabled_hub_navigation_dimensions();

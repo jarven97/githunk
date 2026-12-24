@@ -6,6 +6,8 @@ pub fn set_locale(locale: &str) {
 }
 
 pub mod composer;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod composer_tests;
 pub mod markdown;
 
 pub use composer::{

@@ -229,8 +229,9 @@ impl ListDelegate for ForgeItemsListDelegate {
         let tip_text = format!("{title_text}\n{url}");
         let link_color = colors.link;
 
+        let row_dom_id = format!("{prefix}-{}-{number}", if is_pr { "pr" } else { "issue" });
         Some(
-            ListItem::new(ix.row)
+            ListItem::new(SharedString::from(row_dom_id))
                 .w_full()
                 .h(px(height))
                 .px_2()
@@ -246,7 +247,6 @@ impl ListDelegate for ForgeItemsListDelegate {
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background.opacity(0.4))
-                        .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             let _ = sidebar_for_click.update(cx, |view, cx| {
                                 if is_pr {

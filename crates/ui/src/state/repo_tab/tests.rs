@@ -69,8 +69,8 @@ fn apply_refs_only_snapshot_preserves_worktree_comparison_when_worktree_unchange
     });
     tab.apply_snapshot(base.clone());
 
-    let target = Comparison::Worktree { oid: [1; 20] };
-    tab.compare_commit_with_worktree([1; 20]);
+    let target = Comparison::WorkingTree { oid: [1; 20] };
+    tab.compare_commit_with_working_tree([1; 20]);
     tab.apply_comparison_files(target, base.changes.clone());
     tab.select_comparison_path(PathBuf::from("notes.txt"));
     tab.apply_comparison_diff(
@@ -136,10 +136,10 @@ fn diff_and_operation_generations_reject_stale_completions() {
     let mut tab = RepoTab::new(1, path.clone());
     tab.apply_snapshot(sample_snapshot(&path));
 
-    let target_a = ActiveDiff::Worktree {
+    let target_a = ActiveDiff::WorkingTree {
         path: PathBuf::from("a.rs"),
     };
-    let target_b = ActiveDiff::Worktree {
+    let target_b = ActiveDiff::WorkingTree {
         path: PathBuf::from("b.rs"),
     };
 

@@ -77,10 +77,15 @@ impl<T: Clone + 'static> CheckableListDelegate<T> {
         items: Vec<T>,
         on_toggle: CheckableToggleFn<T>,
         render_row: CheckableRenderFn<T>,
-    ) {
-        self.items = items;
+    ) where
+        T: PartialEq,
+    {
         self.on_toggle = on_toggle;
         self.render_row = render_row;
+        if self.items == items {
+            return;
+        }
+        self.items = items;
         if let Some(ix) = self.selected_index
             && ix.row >= self.items.len()
         {

@@ -414,60 +414,25 @@ impl ServerState {
             }
             RpcRequest::LoadMergeMessage { context } => {
                 let ctx = self.resolve_allowed_repo(&context.work_dir)?;
-                let merge_msg_path = ctx.git_dir.join("MERGE_MSG");
-                let msg = match std::fs::symlink_metadata(&merge_msg_path) {
-                    Ok(meta) if meta.file_type().is_file() => {
-                        match githunk_plugin_remote_proto::canonicalize_within_root(
-                            &ctx.git_dir,
-                            &merge_msg_path,
-                        ) {
-                            Ok(resolved) => {
-                                use std::io::Read as _;
-                                const MAX_MERGE_MSG_BYTES: u64 = 256 * 1024;
-                                std::fs::File::open(&resolved).ok().and_then(|file| {
-                                    let mut buf = Vec::new();
-                                    file.take(MAX_MERGE_MSG_BYTES).read_to_end(&mut buf).ok()?;
-                                    String::from_utf8(buf).ok()
-                                })
-                            }
-                            Err(_) => None,
-                        }
-                    }
-                    _ => None,
-                };
+                let msg = githunk_git_core::operations::read_merge_message_bounded(&ctx);
                 Ok(RpcResponse::OptionalText(msg))
             }
             RpcRequest::ReadGitUserIdentity { context } => {
                 let ctx = self.validate_wire_context(&context)?;
-                let read_key = |key: &str| {
-                    self.cli
-                        .output_unchecked(&ctx.work_dir, &["config", "--get", key], None)
-                        .ok()
-                        .filter(|out| out.status.success())
-                        .and_then(|out| {
-                            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                            (!text.is_empty()).then_some(text)
-                        })
-                };
-                let identity = (read_key("user.name"), read_key("user.email"));
+                let identity =
+                    githunk_git_core::operations::read_git_user_identity(&self.cli, &ctx);
                 encode_bytes(&identity)
             }
             RpcRequest::ResolveRefHex { context, reference } => {
                 validate_ref_arg(&reference, "reference")?;
                 let ctx = self.validate_wire_context(&context)?;
-                let trimmed = reference.trim();
-                if let Some(hex) = githunk_git_core::operations::resolve_ref_hex(&ctx, trimmed) {
-                    return Ok(RpcResponse::OptionalText(Some(hex)));
-                }
-                let out = self
-                    .cli
-                    .output_unchecked(&ctx.work_dir, &["rev-parse", "--verify", trimmed], None)
-                    .map_err(git_err)?;
-                if !out.status.success() {
-                    return Ok(RpcResponse::OptionalText(None));
-                }
-                let hex = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                Ok(RpcResponse::OptionalText((!hex.is_empty()).then_some(hex)))
+                let hex = githunk_git_core::operations::resolve_ref_hex_with_cli(
+                    &self.cli,
+                    &ctx,
+                    reference.trim(),
+                )
+                .map_err(git_err)?;
+                Ok(RpcResponse::OptionalText(hex))
             }
             RpcRequest::TagAnnotation { context, tag } => {
                 validate_ref_arg(&tag, "tag")?;

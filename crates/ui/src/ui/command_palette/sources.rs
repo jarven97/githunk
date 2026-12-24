@@ -119,6 +119,10 @@ pub(super) struct LazyBranchSource {
 }
 
 impl PaletteLazySource<CommandPaletteAction> for LazyBranchSource {
+    fn group_id(&self) -> SharedString {
+        "branches".into()
+    }
+
     fn scope(&self) -> PaletteEntryScope {
         PaletteEntryScope::Command
     }
@@ -333,6 +337,10 @@ pub(super) struct LazyFileSource {
 }
 
 impl PaletteLazySource<CommandPaletteAction> for LazyFileSource {
+    fn group_id(&self) -> SharedString {
+        "files".into()
+    }
+
     fn scope(&self) -> PaletteEntryScope {
         PaletteEntryScope::File
     }

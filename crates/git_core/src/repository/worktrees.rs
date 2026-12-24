@@ -84,7 +84,7 @@ pub(super) fn worktrees_with_options(
                 .map(|(path, is_current, _, branch)| {
                     let is_current = *is_current;
                     scope.spawn(move || {
-                        let opened = crate::open_repo_cached(path);
+                        let opened = crate::open_repo_uncached(path);
                         let changes = if is_current {
                             // Filled in from the status list by the caller.
                             0

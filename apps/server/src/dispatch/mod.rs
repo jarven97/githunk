@@ -1,3 +1,4 @@
+mod activity;
 mod core;
 mod full_parity;
 mod host;
@@ -397,12 +398,14 @@ impl ServerState {
             .and_then(|n| n.to_str())
             .unwrap_or("repository")
             .to_owned();
-        let head_branch = self
-            .cli
-            .output_unchecked(&canonical, &["symbolic-ref", "--short", "HEAD"], None)
+        let head_branch = githunk_git_core::open_repo_uncached(&canonical)
             .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .and_then(|repo| {
+                repo.head_name()
+                    .ok()
+                    .flatten()
+                    .map(|name| name.shorten().to_string())
+            })
             .filter(|s| !s.is_empty());
         Some(RepoSummary {
             path: canonical.to_string_lossy().into_owned(),
@@ -549,6 +552,13 @@ pub(super) fn read_git_blob(
     relative_path: &str,
 ) -> Option<Vec<u8>> {
     let spec = format!("{oid}:{relative_path}");
+    if let Some(bytes) = githunk_git_core::read_blob_bytes_by_spec(
+        work_dir,
+        &spec,
+        githunk_core::diff_engine::MAX_DIFF_BYTES,
+    ) {
+        return Some(bytes);
+    }
     let size_out = cli
         .output_unchecked(work_dir, &["cat-file", "-s", "--", &spec], None)
         .ok()?;

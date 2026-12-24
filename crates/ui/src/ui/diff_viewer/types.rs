@@ -14,7 +14,7 @@ pub struct DiffViewerProps {
     pub old_path: Option<PathBuf>,
     pub has_diff: bool,
     pub error: Option<String>,
-    pub is_worktree: bool,
+    pub is_working_tree: bool,
     pub has_change: bool,
     pub change_is_staged: bool,
     pub change_is_conflict: bool,

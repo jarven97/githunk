@@ -75,7 +75,7 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         markdown_before: None,
         conflict_stages: None,
     };
-    let target = ActiveDiff::Worktree { path: "src".into() };
+    let target = ActiveDiff::WorkingTree { path: "src".into() };
     let diffs = vec![first, second];
     let (combined, files) =
         combine_change_diffs(&target, diffs.clone()).expect("combine valid file patches");
@@ -93,7 +93,7 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         combine_change_diffs(&target, diffs.clone()).expect("repeat the same combination");
     assert_eq!(combined.fingerprint, repeated.fingerprint);
 
-    let other_target = ActiveDiff::Worktree {
+    let other_target = ActiveDiff::WorkingTree {
         path: "other".into(),
     };
     let (other, _) =
@@ -127,7 +127,7 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
             let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
             let (target, generation, worktree, diff_generation) = tab.update(cx, |tab, _| {
                 tab.select("notes.txt".into());
-                let target = ActiveDiff::Worktree {
+                let target = ActiveDiff::WorkingTree {
                     path: "notes.txt".into(),
                 };
                 let diff_generation = tab.begin_diff_load(target.clone()).unwrap();

@@ -459,13 +459,13 @@ impl AppShell {
         let tab_for_worktree = tab.clone();
         let scope_for_compare = scope.clone();
         let mut menu = menu.item(
-            PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
+            PopupMenuItem::new(t!("commit_menu.compare_working_tree").to_string())
                 .icon(AssetIconName::GitCompareArrows)
                 .on_click(move |_, _, cx| {
                     let scope = scope_for_compare.clone();
                     app_for_compare
                         .update(cx, |app, cx| {
-                            app.compare_commit_with_worktree(
+                            app.compare_commit_with_working_tree(
                                 &tab_for_worktree,
                                 commit.oid,
                                 scope,
@@ -611,7 +611,7 @@ impl AppShell {
         .detach();
     }
 
-    pub fn compare_commit_with_worktree(
+    pub fn compare_commit_with_working_tree(
         &mut self,
         tab: &Entity<RepoTab>,
         oid: [u8; 20],
@@ -626,7 +626,7 @@ impl AppShell {
                 return false;
             }
             tab.select_commit_single(oid);
-            tab.compare_commit_with_worktree(oid);
+            tab.compare_commit_with_working_tree(oid);
             tab.error = None;
             tab.notice = None;
             cx.notify();
@@ -635,7 +635,8 @@ impl AppShell {
         if !updated {
             return;
         }
-        let target = Comparison::Worktree { oid };
+        let target = Comparison::WorkingTree { oid };
+        self.search_inputs.pending_blur_commit_inputs = true;
         self.sync_commit_file_tree(cx);
         self.load_comparison_files(tab.clone(), target, cx);
         self.load_comparison_diff(tab.clone(), cx);
@@ -670,6 +671,7 @@ impl AppShell {
             return;
         }
         let target = Comparison::Commits(githunk_core::CommitPair::new(base_oid, target_oid));
+        self.search_inputs.pending_blur_commit_inputs = true;
         self.sync_commit_file_tree(cx);
         self.load_comparison_files(tab.clone(), target, cx);
         self.load_comparison_diff(tab.clone(), cx);
@@ -772,112 +774,109 @@ impl AppShell {
         );
     }
 
-    pub fn abort_merge(&mut self, cx: &mut Context<Self>) {
+    #[allow(clippy::too_many_arguments)]
+    fn run_active_tab_conflict_operation<F>(
+        &mut self,
+        op: state::ActiveToolbarOperation,
+        busy_label: String,
+        log_detail: &str,
+        notice: String,
+        action: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: FnOnce(
+                Rc<githunk_backend::RepoServiceBundle>,
+                githunk_core::RepoContext,
+            )
+                -> githunk_backend::BoxFuture<'static, Result<(), githunk_backend::BackendError>>
+            + 'static,
+    {
         let Some(tab) = self.active_tab() else {
             return;
         };
         self.run_toolbar_git_operation_full(
             tab,
-            Some(state::ActiveToolbarOperation::AbortMerge),
-            t!("conflict.aborting_merge").to_string(),
-            "merge --abort".to_owned(),
-            |bundle, context| Box::pin(async move { bundle.advanced.abort_merge(context).await }),
-            Some(t!("conflict.merge_aborted").to_string()),
+            Some(op),
+            busy_label,
+            log_detail.to_owned(),
+            action,
+            Some(notice),
             true,
             None,
+            cx,
+        );
+    }
+
+    pub fn abort_merge(&mut self, cx: &mut Context<Self>) {
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::AbortMerge,
+            t!("conflict.aborting_merge").to_string(),
+            "merge --abort",
+            t!("conflict.merge_aborted").to_string(),
+            |bundle, context| Box::pin(async move { bundle.advanced.abort_merge(context).await }),
             cx,
         );
     }
 
     pub fn continue_merge(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        self.run_toolbar_git_operation_full(
-            tab,
-            Some(state::ActiveToolbarOperation::ContinueMerge),
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::ContinueMerge,
             t!("conflict.completing_merge").to_string(),
-            "merge --continue".to_owned(),
+            "merge --continue",
+            t!("conflict.merge_completed").to_string(),
             |bundle, context| {
                 Box::pin(async move { bundle.advanced.continue_merge(context).await })
             },
-            Some(t!("conflict.merge_completed").to_string()),
-            true,
-            None,
             cx,
         );
     }
 
     pub fn abort_cherry_pick(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        self.run_toolbar_git_operation_full(
-            tab,
-            Some(state::ActiveToolbarOperation::AbortCherryPick),
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::AbortCherryPick,
             t!("conflict.aborting_cherry_pick").to_string(),
-            "cherry-pick --abort".to_owned(),
+            "cherry-pick --abort",
+            t!("conflict.cherry_pick_aborted").to_string(),
             |bundle, context| {
                 Box::pin(async move { bundle.advanced.abort_cherry_pick(context).await })
             },
-            Some(t!("conflict.cherry_pick_aborted").to_string()),
-            true,
-            None,
             cx,
         );
     }
 
     pub fn continue_cherry_pick(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        self.run_toolbar_git_operation_full(
-            tab,
-            Some(state::ActiveToolbarOperation::ContinueCherryPick),
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::ContinueCherryPick,
             t!("conflict.continuing_cherry_pick").to_string(),
-            "cherry-pick --continue".to_owned(),
+            "cherry-pick --continue",
+            t!("conflict.cherry_pick_completed").to_string(),
             |bundle, context| {
                 Box::pin(async move { bundle.advanced.continue_cherry_pick(context).await })
             },
-            Some(t!("conflict.cherry_pick_completed").to_string()),
-            true,
-            None,
             cx,
         );
     }
 
     pub fn abort_revert(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        self.run_toolbar_git_operation_full(
-            tab,
-            Some(state::ActiveToolbarOperation::AbortRevert),
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::AbortRevert,
             t!("conflict.aborting_revert").to_string(),
-            "revert --abort".to_owned(),
+            "revert --abort",
+            t!("conflict.revert_aborted").to_string(),
             |bundle, context| Box::pin(async move { bundle.advanced.abort_revert(context).await }),
-            Some(t!("conflict.revert_aborted").to_string()),
-            true,
-            None,
             cx,
         );
     }
 
     pub fn continue_revert(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        self.run_toolbar_git_operation_full(
-            tab,
-            Some(state::ActiveToolbarOperation::ContinueRevert),
+        self.run_active_tab_conflict_operation(
+            state::ActiveToolbarOperation::ContinueRevert,
             t!("conflict.continuing_revert").to_string(),
-            "revert --continue".to_owned(),
+            "revert --continue",
+            t!("conflict.revert_completed").to_string(),
             |bundle, context| {
                 Box::pin(async move { bundle.advanced.continue_revert(context).await })
             },
-            Some(t!("conflict.revert_completed").to_string()),
-            true,
-            None,
             cx,
         );
     }

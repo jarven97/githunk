@@ -10,6 +10,7 @@ use githunk_plugin_api::{ActiveRepoInfo, PluginSettingsScope};
 use githunk_plugin_forge_api::{DeviceCodeChallenge, ForgeProvider, ForgeRegistry};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -17,11 +18,12 @@ use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, FontWeight, SharedString, Window, div, px};
+use rust_i18n::t;
 
 use crate::accounts::{
     default_host_for_provider, load_forge_config, sync_custom_hosts_from_config,
 };
-use crate::{is_zh_locale, provider_icon_path, tr};
+use crate::provider_icon_path;
 
 pub(crate) type OnAuthChanged = Rc<dyn Fn(&mut App)>;
 
@@ -78,10 +80,8 @@ pub(crate) fn open_forge_auth_dialog(
         input
     });
     let ssh_aliases_input = cx.new(|cx| {
-        let mut input = InputState::new(window, cx).placeholder(tr(
-            "SSH Host 别名，如 github-work（可选，逗号分隔）",
-            "SSH Host aliases, e.g. github-work (optional, comma-separated)",
-        ));
+        let mut input = InputState::new(window, cx)
+            .placeholder(t!("forge.auth.ssh_aliases_placeholder").to_string());
         if !initial_ssh_alias.is_empty() {
             input.set_value(initial_ssh_alias, window, cx);
         }
@@ -132,19 +132,21 @@ pub(crate) fn open_forge_auth_dialog(
                     let state = state.clone();
                     let host_input = host_input.clone();
                     let providers_rc = Rc::clone(&providers_rc);
+                    let prov_id = p.id();
                     let label = p.display_name().to_owned();
-                    let mut btn = Button::new(SharedString::from(format!("forge-auth-prov-{idx}")))
-                        .small()
-                        .label(label)
-                        .aria_selected(selected);
-                    if let Some(icon_path) = provider_icon_path(p.id()) {
+                    let mut btn =
+                        Button::new(SharedString::from(format!("forge-auth-prov-{prov_id}")))
+                            .small()
+                            .label(label)
+                            .aria_selected(selected);
+                    if let Some(icon_path) = provider_icon_path(prov_id) {
                         btn =
                             btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
                     }
                     let btn = if selected {
-                        btn.primary()
+                        btn.secondary().selected(true)
                     } else {
-                        btn.secondary()
+                        btn.ghost()
                     };
                     btn.on_click(move |_, window, cx| {
                         let next_host = default_host_for_provider(providers_rc[idx].id());
@@ -158,7 +160,6 @@ pub(crate) fn open_forge_auth_dialog(
                             s.error = None;
                             cx.notify();
                         });
-                        window.refresh();
                     })
                 })
                 .collect();
@@ -189,7 +190,7 @@ pub(crate) fn open_forge_auth_dialog(
             let body = div()
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap_2p5()
                 .child(accounts_section)
                 .child(
                     div()
@@ -208,7 +209,7 @@ pub(crate) fn open_forge_auth_dialog(
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(colors.foreground)
-                                        .child(tr("添加账号", "Add Account")),
+                                        .child(t!("forge.auth.add_account").to_string()),
                                 )
                                 .children(provider_buttons),
                         )
@@ -221,13 +222,14 @@ pub(crate) fn open_forge_auth_dialog(
                                     colors.muted_foreground
                                 })
                                 .child(if host_account_count > 0 {
-                                    if is_zh_locale() {
-                                        format!("{host_account_count} 个已登录 ({current_host})")
-                                    } else {
-                                        format!("{host_account_count} connected ({current_host})")
-                                    }
+                                    t!(
+                                        "forge.auth.connected_count",
+                                        count = host_account_count,
+                                        host = current_host.as_str()
+                                    )
+                                    .to_string()
                                 } else {
-                                    tr("未登录", "Not connected").to_owned()
+                                    t!("forge.auth.not_connected").to_string()
                                 }),
                         ),
                 )
@@ -240,10 +242,7 @@ pub(crate) fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(tr(
-                                    "Host (支持自建 GitHub Enterprise / GitLab 域名)",
-                                    "Host (supports self-hosted GitHub Enterprise / GitLab)",
-                                )),
+                                .child(t!("forge.auth.host_label").to_string()),
                         )
                         .child(Input::new(&host_input).aria_label("Host")),
                 )
@@ -256,14 +255,11 @@ pub(crate) fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(tr(
-                                    "SSH Host 别名（可选，匹配 ~/.ssh/config Host）",
-                                    "SSH Host aliases (optional, matches ~/.ssh/config Host)",
-                                )),
+                                .child(t!("forge.auth.ssh_aliases_label").to_string()),
                         )
                         .child(
                             Input::new(&ssh_aliases_input)
-                                .aria_label(tr("SSH Host 别名", "SSH Host aliases")),
+                                .aria_label(t!("forge.auth.ssh_aliases_aria").to_string()),
                         ),
                 )
                 .child(oauth_flows::render_auth_method_section(
@@ -280,15 +276,11 @@ pub(crate) fn open_forge_auth_dialog(
 
             dialog
                 .width(px(580.0))
-                .title(tr(
-                    "账号管理（GitHub / GitLab）",
-                    "Accounts (GitHub / GitLab)",
-                ))
+                .title(t!("forge.auth.title").to_string())
                 .child(body)
-                .footer(
-                    DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.label(tr("关闭", "Close")))),
-                )
+                .footer(DialogFooter::new().child(
+                    DialogClose::new().trigger(|b| b.label(t!("forge.common.close").to_string())),
+                ))
         });
     });
 }

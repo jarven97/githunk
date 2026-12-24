@@ -7,6 +7,8 @@ pub fn set_locale(locale: &str) {
 
 pub use githunk_util::order as file_order;
 pub mod generic_tree;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod generic_tree_tests;
 pub mod language_icons;
 pub mod search;
 pub mod tree_builder;

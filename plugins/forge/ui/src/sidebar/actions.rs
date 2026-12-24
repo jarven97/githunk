@@ -1,12 +1,12 @@
 use crate::accounts::{is_access_denied_error, is_auth_recoverable_error, state_badge_label};
 use crate::auth_dialog::open_forge_auth_dialog;
-use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{
     CreateIssueRequest, CreatePrRequest, ForgeItemState, ForgeStateFilter, ListIssueQuery,
     ListPrQuery,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, Window, div, px};
+use rust_i18n::t;
 use std::rc::Rc;
 
 use super::*;
@@ -300,7 +300,7 @@ impl ForgeSidebarPanelView {
         let title = self.title_input.read(cx).value().trim().to_owned();
         let body = self.body_input.read(cx).value().to_string();
         if title.is_empty() {
-            self.error = Some(tr("标题不能为空", "Title cannot be empty").to_owned());
+            self.error = Some(t!("forge.sidebar.title_empty").to_string());
             self.error_needs_auth = false;
             cx.notify();
             return;
@@ -310,13 +310,7 @@ impl ForgeSidebarPanelView {
                 let source = self.source_input.read(cx).value().trim().to_owned();
                 let target = self.target_input.read(cx).value().trim().to_owned();
                 if source.is_empty() || target.is_empty() {
-                    self.error = Some(
-                        tr(
-                            "源分支和目标分支不能为空",
-                            "Source and target branches cannot be empty",
-                        )
-                        .to_owned(),
-                    );
+                    self.error = Some(t!("forge.sidebar.branches_empty").to_string());
                     self.error_needs_auth = false;
                     cx.notify();
                     return;
@@ -347,11 +341,9 @@ impl ForgeSidebarPanelView {
                         match res {
                             Ok(pr) => {
                                 view.creating = false;
-                                view.status = Some(if is_zh_locale() {
-                                    format!("已创建 PR #{}", pr.number)
-                                } else {
-                                    format!("Created PR #{}", pr.number)
-                                });
+                                view.status = Some(
+                                    t!("forge.sidebar.created_pr", number = pr.number).to_string(),
+                                );
                                 view.error = None;
                                 view.error_needs_auth = false;
                                 view.pr_cache.clear();
@@ -393,11 +385,10 @@ impl ForgeSidebarPanelView {
                         match res {
                             Ok(issue) => {
                                 view.creating = false;
-                                view.status = Some(if is_zh_locale() {
-                                    format!("已创建 Issue #{}", issue.number)
-                                } else {
-                                    format!("Created Issue #{}", issue.number)
-                                });
+                                view.status = Some(
+                                    t!("forge.sidebar.created_issue", number = issue.number)
+                                        .to_string(),
+                                );
                                 view.error = None;
                                 view.error_needs_auth = false;
                                 view.issue_cache.clear();
@@ -528,9 +519,9 @@ pub(super) fn render_mergeable_badge(
     colors: &gpui_kit::component::ThemeColor,
 ) -> gpui_kit::AnyElement {
     let (label, color) = if mergeable {
-        (tr("可合并", "Mergeable"), colors.success)
+        (t!("forge.sidebar.mergeable").to_string(), colors.success)
     } else {
-        (tr("存在冲突", "Conflicts"), colors.danger)
+        (t!("forge.sidebar.conflicts").to_string(), colors.danger)
     };
     div()
         .px(px(5.0))

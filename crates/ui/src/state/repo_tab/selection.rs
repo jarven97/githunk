@@ -92,7 +92,7 @@ impl RepoTab {
             review.comparison_selected_path = None;
         }
         review.comparison_pair = pair;
-        review.comparison_worktree_oid = None;
+        review.comparison_working_tree_oid = None;
         pair
     }
 
@@ -104,16 +104,16 @@ impl RepoTab {
         let review = self.review();
         review.comparison_pair.map(Comparison::Commits).or_else(|| {
             review
-                .comparison_worktree_oid
-                .map(|oid| Comparison::Worktree { oid })
+                .comparison_working_tree_oid
+                .map(|oid| Comparison::WorkingTree { oid })
         })
     }
 
-    pub fn compare_commit_with_worktree(&mut self, oid: [u8; 20]) {
+    pub fn compare_commit_with_working_tree(&mut self, oid: [u8; 20]) {
         self.diff_generation += 1;
         let review = self.review_mut();
         review.comparison_pair = None;
-        review.comparison_worktree_oid = Some(oid);
+        review.comparison_working_tree_oid = Some(oid);
         review.comparison_selected_path = None;
         self.clear_active_diff();
     }
@@ -125,7 +125,7 @@ impl RepoTab {
         review.active_commit = Some(target);
         review.selected_commit_path = None;
         review.comparison_pair = Some(CommitPair::new(base, target));
-        review.comparison_worktree_oid = None;
+        review.comparison_working_tree_oid = None;
         review.comparison_selected_path = None;
         self.clear_active_diff();
     }

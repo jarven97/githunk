@@ -22,7 +22,23 @@ impl CommandProvider for PetStaticCommandProvider {
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let settings = load_pet_settings(&ctx.settings);
         if settings.species.is_visible() {
-            return Vec::new();
+            return vec![
+                CommandSpec::for_marker::<PetToggleVisibleCommand>(
+                    crate::tr("pet.card.title").to_string(),
+                    LocalizedText::bilingual("Hide desktop pet", "隐藏桌面宠物")
+                        .resolve(&crate::locale()),
+                    IconName::EyeOff,
+                )
+                .with_keywords(vec![
+                    "pet".into(),
+                    "hide".into(),
+                    "toggle".into(),
+                    "cat".into(),
+                    "宠物".into(),
+                    "隐藏".into(),
+                    "桌面宠物".into(),
+                ]),
+            ];
         }
         vec![
             CommandSpec::for_marker::<PetWakeCommand>(

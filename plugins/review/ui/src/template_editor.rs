@@ -15,11 +15,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, px, rems,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,15 +63,10 @@ impl ReviewTemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let is_zh = matches!(locale, MarkdownLocale::ZhCn);
         if templates.is_empty() {
             templates.push(NamedMarkdownTemplate {
                 id: "default-custom".to_owned(),
-                name: if is_zh {
-                    "默认自定义模板".to_owned()
-                } else {
-                    "Default Custom".to_owned()
-                },
+                name: rust_i18n::t!("template_editor.default_name").to_string(),
                 report_template: fallback_report,
                 comment_template: fallback_comment,
             });
@@ -84,29 +81,20 @@ impl ReviewTemplateEditorView {
             .unwrap_or_else(|| templates[0].clone());
 
         let name_input = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(if is_zh {
-                "模板名称…"
-            } else {
-                "Template name…"
-            });
+            let mut state = InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("template_editor.name_placeholder").to_string());
             state.set_value(active.name.clone(), window, cx);
             state
         });
         let report_input = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder(if is_zh {
-                "输入 Markdown 报告模板…"
-            } else {
-                "Enter Markdown report template…"
-            });
+            let mut state = TextareaState::new(window, cx)
+                .placeholder(rust_i18n::t!("template_editor.report_placeholder").to_string());
             state.set_value(active.report_template.clone(), window, cx);
             state
         });
         let comment_input = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder(if is_zh {
-                "输入单条批注 Markdown 模板…"
-            } else {
-                "Enter per-comment Markdown template…"
-            });
+            let mut state = TextareaState::new(window, cx)
+                .placeholder(rust_i18n::t!("template_editor.comment_placeholder").to_string());
             state.set_value(active.comment_template.clone(), window, cx);
             state
         });
@@ -183,13 +171,8 @@ impl ReviewTemplateEditorView {
     }
 
     pub fn create_new_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_zh = matches!(self.locale, MarkdownLocale::ZhCn);
         let idx = self.templates.len() + 1;
-        let name = if is_zh {
-            format!("自定义模板 {idx}")
-        } else {
-            format!("Custom Template {idx}")
-        };
+        let name = rust_i18n::t!("template_editor.custom_name", index = idx).to_string();
         let tpl = NamedMarkdownTemplate::new_default(new_ledger_id(), name);
         let new_id = tpl.id.clone();
         self.templates.push(tpl);
@@ -198,7 +181,6 @@ impl ReviewTemplateEditorView {
     }
 
     pub fn duplicate_active_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_zh = matches!(self.locale, MarkdownLocale::ZhCn);
         let Some(current) = self
             .templates
             .iter()
@@ -207,11 +189,8 @@ impl ReviewTemplateEditorView {
         else {
             return;
         };
-        let copy_name = if is_zh {
-            format!("{} (副本)", current.name.trim())
-        } else {
-            format!("{} (Copy)", current.name.trim())
-        };
+        let copy_name =
+            rust_i18n::t!("template_editor.copy_name", name = current.name.trim()).to_string();
         let dup = NamedMarkdownTemplate {
             id: new_ledger_id(),
             name: copy_name,
@@ -318,7 +297,6 @@ impl ReviewTemplateEditorView {
 impl Render for ReviewTemplateEditorView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let is_zh = matches!(self.locale, MarkdownLocale::ZhCn);
         let active_text = match self.active_tab {
             TemplateEditorTab::Report => self.report_input.read(cx).value().to_string(),
             TemplateEditorTab::Comment => self.comment_input.read(cx).value().to_string(),
@@ -339,7 +317,7 @@ impl Render for ReviewTemplateEditorView {
             let tpl_id = tpl.id.clone();
             let is_active = tpl_id == self.active_id;
             let label = if tpl.name.trim().is_empty() {
-                if is_zh { "未命名" } else { "Untitled" }.to_owned()
+                rust_i18n::t!("template_editor.untitled").to_string()
             } else {
                 tpl.name.clone()
             };
@@ -347,7 +325,7 @@ impl Render for ReviewTemplateEditorView {
                 .label(label)
                 .xsmall();
             let btn = if is_active {
-                btn.primary()
+                btn.secondary().selected(true)
             } else {
                 btn.ghost()
             };
@@ -397,11 +375,7 @@ impl Render for ReviewTemplateEditorView {
                 .text_xs()
                 .text_color(colors.success)
                 .child(Icon::new(AssetIconName::Check).xsmall())
-                .child(if is_zh {
-                    "模板语法校验通过"
-                } else {
-                    "Template syntax valid"
-                })
+                .child(rust_i18n::t!("template_editor.valid").to_string())
         } else {
             let mut list = div()
                 .flex()
@@ -419,158 +393,148 @@ impl Render for ReviewTemplateEditorView {
             list
         };
 
-        let left_pane =
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(tpl_chips)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("review-tpl-new")
-                                        .icon(Icon::new(AssetIconName::Plus))
-                                        .label(if is_zh { "新建" } else { "New" })
-                                        .xsmall()
-                                        .ghost()
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.create_new_template(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("review-tpl-duplicate")
-                                        .icon(Icon::new(AssetIconName::Copy))
-                                        .label(if is_zh { "复制" } else { "Duplicate" })
-                                        .xsmall()
-                                        .ghost()
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.duplicate_active_template(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("review-tpl-delete")
-                                        .icon(Icon::new(AssetIconName::Trash))
-                                        .xsmall()
-                                        .ghost()
-                                        .disabled(!can_delete)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.delete_active_template(window, cx);
-                                        })),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(if is_zh { "名称" } else { "Name" }),
-                        )
-                        .child(div().flex_1().child(Input::new(&self.name_input))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child({
-                                    let b = Button::new("review-tpl-tab-report")
-                                        .label(if is_zh {
-                                            "报告模板"
-                                        } else {
-                                            "Report Template"
-                                        })
-                                        .xsmall();
-                                    let b = if self.active_tab == TemplateEditorTab::Report {
-                                        b.secondary()
-                                    } else {
-                                        b.ghost()
-                                    };
-                                    b.on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_tab = TemplateEditorTab::Report;
-                                        cx.notify();
-                                    }))
-                                })
-                                .child({
-                                    let b = Button::new("review-tpl-tab-comment")
-                                        .label(if is_zh {
-                                            "单条批注模板"
-                                        } else {
-                                            "Comment Template"
-                                        })
-                                        .xsmall();
-                                    let b = if self.active_tab == TemplateEditorTab::Comment {
-                                        b.secondary()
-                                    } else {
-                                        b.ghost()
-                                    };
-                                    b.on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_tab = TemplateEditorTab::Comment;
-                                        cx.notify();
-                                    }))
-                                }),
-                        )
-                        .child(
-                            Button::new("review-tpl-reset")
-                                .label(if is_zh { "恢复默认" } else { "Reset" })
-                                .xsmall()
-                                .ghost()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.reset_active_tab_to_default(window, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_xs().text_color(colors.muted_foreground).child(
-                            if is_zh {
-                                "点击插入变量："
-                            } else {
-                                "Click to insert variable:"
-                            },
-                        ))
-                        .child(var_pills),
-                )
-                .child(
-                    div().w_full().h(px(270.0)).child(match self.active_tab {
-                        TemplateEditorTab::Report => Textarea::new(&self.report_input)
-                            .h_full()
-                            .into_any_element(),
-                        TemplateEditorTab::Comment => Textarea::new(&self.comment_input)
-                            .h_full()
-                            .into_any_element(),
-                    }),
-                )
-                .child(validation_bar);
+        let left_pane = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(tpl_chips)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("review-tpl-new")
+                                    .icon(Icon::new(AssetIconName::Plus))
+                                    .label(rust_i18n::t!("template_editor.new").to_string())
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.create_new_template(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("review-tpl-duplicate")
+                                    .icon(Icon::new(AssetIconName::Copy))
+                                    .label(rust_i18n::t!("template_editor.duplicate").to_string())
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.duplicate_active_template(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("review-tpl-delete")
+                                    .icon(Icon::new(AssetIconName::Trash))
+                                    .xsmall()
+                                    .ghost()
+                                    .disabled(!can_delete)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.delete_active_template(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(rust_i18n::t!("template_editor.name_label").to_string()),
+                    )
+                    .child(div().flex_1().child(Input::new(&self.name_input))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child({
+                                let b = Button::new("review-tpl-tab-report")
+                                    .label(rust_i18n::t!("template_editor.tab_report").to_string())
+                                    .xsmall();
+                                let b = if self.active_tab == TemplateEditorTab::Report {
+                                    b.secondary()
+                                } else {
+                                    b.ghost()
+                                };
+                                b.on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_tab = TemplateEditorTab::Report;
+                                    cx.notify();
+                                }))
+                            })
+                            .child({
+                                let b = Button::new("review-tpl-tab-comment")
+                                    .label(rust_i18n::t!("template_editor.tab_comment").to_string())
+                                    .xsmall();
+                                let b = if self.active_tab == TemplateEditorTab::Comment {
+                                    b.secondary()
+                                } else {
+                                    b.ghost()
+                                };
+                                b.on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_tab = TemplateEditorTab::Comment;
+                                    cx.notify();
+                                }))
+                            }),
+                    )
+                    .child(
+                        Button::new("review-tpl-reset")
+                            .label(rust_i18n::t!("template_editor.reset").to_string())
+                            .xsmall()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.reset_active_tab_to_default(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(rust_i18n::t!("template_editor.insert_var_hint").to_string()),
+                    )
+                    .child(var_pills),
+            )
+            .child(
+                div().w_full().h(rems(16.875)).child(match self.active_tab {
+                    TemplateEditorTab::Report => Textarea::new(&self.report_input)
+                        .h_full()
+                        .into_any_element(),
+                    TemplateEditorTab::Comment => Textarea::new(&self.comment_input)
+                        .h_full()
+                        .into_any_element(),
+                }),
+            )
+            .child(validation_bar);
 
         let right_pane = div()
             .flex_1()
@@ -589,11 +553,7 @@ impl Render for ReviewTemplateEditorView {
                             .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(colors.foreground)
-                            .child(if is_zh {
-                                "实时预览（含单段与多段合并批注样例）"
-                            } else {
-                                "Live Preview (single & multi-snippet samples)"
-                            }),
+                            .child(rust_i18n::t!("template_editor.live_preview").to_string()),
                     )
                     .child(
                         div()
@@ -603,7 +563,10 @@ impl Render for ReviewTemplateEditorView {
                             .gap_1()
                             .child({
                                 let b = Button::new("review-tpl-preview-rendered")
-                                    .label(if is_zh { "渲染预览" } else { "Rendered" })
+                                    .label(
+                                        rust_i18n::t!("template_editor.preview_rendered")
+                                            .to_string(),
+                                    )
                                     .xsmall();
                                 let b = if self.preview_mode == TemplatePreviewMode::Rendered {
                                     b.secondary()
@@ -617,11 +580,7 @@ impl Render for ReviewTemplateEditorView {
                             })
                             .child({
                                 let b = Button::new("review-tpl-preview-raw")
-                                    .label(if is_zh {
-                                        "Markdown 源码"
-                                    } else {
-                                        "Raw Markdown"
-                                    })
+                                    .label(rust_i18n::t!("template_editor.preview_raw").to_string())
                                     .xsmall();
                                 let b = if self.preview_mode == TemplatePreviewMode::Raw {
                                     b.secondary()
@@ -638,7 +597,7 @@ impl Render for ReviewTemplateEditorView {
             .child(
                 div()
                     .w_full()
-                    .h(px(430.0))
+                    .h(rems(26.875))
                     .overflow_y_scrollbar()
                     .p_3()
                     .rounded_md()
@@ -681,7 +640,6 @@ pub fn open_review_template_editor(
 ) {
     let locale_str = rust_i18n::locale().to_string();
     let locale = MarkdownLocale::from_locale(&locale_str);
-    let is_zh = matches!(locale, MarkdownLocale::ZhCn);
 
     let templates = parse_named_templates(settings.get(SETTING_EXPORT_CUSTOM_TEMPLATES).as_ref());
     let active_id = settings
@@ -721,12 +679,7 @@ pub fn open_review_template_editor(
     let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
     let dialog_id_for_cancel = dialog_id.clone();
     let dialog_id_for_save = dialog_id.clone();
-    let title = if is_zh {
-        "批注导出 Markdown 模板编辑器"
-    } else {
-        "Review Export Markdown Template Editor"
-    }
-    .to_owned();
+    let title = rust_i18n::t!("template_editor.dialog_title").to_string();
 
     let opened_id = window.open_dialog(cx, move |dialog, _window, _cx| {
         let editor_for_body = editor_view.clone();
@@ -749,7 +702,7 @@ pub fn open_review_template_editor(
                     .gap_2()
                     .child(
                         Button::new("review-tpl-cancel")
-                            .label(if is_zh { "取消" } else { "Cancel" })
+                            .label(rust_i18n::t!("template_editor.cancel").to_string())
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 if let Some(id) = dialog_id_cancel.get() {
@@ -762,11 +715,7 @@ pub fn open_review_template_editor(
                     .child(
                         Button::new("review-tpl-save")
                             .icon(Icon::new(AssetIconName::Check))
-                            .label(if is_zh {
-                                "保存并应用"
-                            } else {
-                                "Save & Apply"
-                            })
+                            .label(rust_i18n::t!("template_editor.save").to_string())
                             .primary()
                             .on_click(move |_, window, cx| {
                                 let (templates, active_id, report_tpl, comment_tpl) =

@@ -127,7 +127,7 @@ pub async fn load_comparison_changes_diff(
             read.load_commit_pair_file_diffs(context.clone(), pair, changes.to_vec())
                 .await
         }
-        Comparison::Worktree { oid } => {
+        Comparison::WorkingTree { oid } => {
             read.load_commit_worktree_file_diffs(context.clone(), oid, changes.to_vec())
                 .await
         }

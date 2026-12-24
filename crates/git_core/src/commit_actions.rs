@@ -32,7 +32,7 @@ pub fn load_commit_patch(
         CommitPatchKind::ParentDiff => {
             let mut v = vec!["show", "--format=", "--binary"];
             if cli.is_restricted() {
-                v.extend(["--no-ext-diff", "--no-textconv"]);
+                v.extend(["--no-ext-diff", "--no-textconv", "--no-show-signature"]);
             }
             v.push(&oid);
             v

@@ -41,6 +41,12 @@ impl std::fmt::Display for AuditViolation {
 }
 
 fn plugin_family(pkg_name: &str) -> Option<&str> {
+    match pkg_name {
+        "githunk-pet" => return Some("pet"),
+        "githunk-activity" => return Some("activity"),
+        "githunk-terminal" => return Some("terminal"),
+        _ => {}
+    }
     let rest = pkg_name.strip_prefix("githunk-plugin-")?;
     if rest == "core" || rest == "api" {
         return None;
@@ -50,6 +56,34 @@ fn plugin_family(pkg_name: &str) -> Option<&str> {
     }
     Some(rest.split('-').next().unwrap_or(rest))
 }
+
+const HEADLESS_CRATES: &[&str] = &[
+    "githunk-util",
+    "githunk-logger",
+    "githunk-executor",
+    "githunk-external-apps",
+    "githunk-updater",
+    "githunk-terminal-pty",
+    "githunk-core",
+    "githunk-backend",
+    "githunk-local-backend",
+    "githunk-demo-backend",
+    "githunk-platform",
+    "githunk-plugin-core",
+    "githunk-plugin-forge-api",
+    "githunk-plugin-forge-github",
+    "githunk-plugin-forge-gitlab",
+    "githunk-plugin-forge-vfs",
+    "githunk-plugin-remote-api",
+    "githunk-plugin-remote-proto",
+    "githunk-plugin-remote-client",
+    "githunk-plugin-review-api",
+    "githunk-plugin-review-ledger",
+    "githunk-plugin-review-remote",
+    "githunk-git-core",
+    "githunk-xtask",
+    "githunk-server",
+];
 
 fn is_native_only_target(target: Option<&str>) -> bool {
     let Some(t) = target else {
@@ -281,6 +315,26 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                         .to_owned(),
                 });
             }
+
+            // Rule 16: workspace crates must use gpui-kit, never direct gpui.
+            if dep_name == "gpui" {
+                violations.push(AuditViolation {
+                    rule: "R16-no-direct-gpui",
+                    package: pkg.name.clone(),
+                    dependency: dep.name.clone(),
+                    detail: "use gpui-kit instead of depending directly on gpui".to_owned(),
+                });
+            }
+
+            // Rule 17: all headless crates must stay free of gpui-kit.
+            if dep_name == "gpui-kit" && HEADLESS_CRATES.contains(&name) {
+                violations.push(AuditViolation {
+                    rule: "R17-headless-no-gpui-kit",
+                    package: pkg.name.clone(),
+                    dependency: dep.name.clone(),
+                    detail: "headless crate must remain decoupled from gpui-kit".to_owned(),
+                });
+            }
         }
     }
 
@@ -362,7 +416,7 @@ pub(crate) fn run_dep_audit(root: &Path, args: &[String]) -> Result<(), String> 
     let violations = audit_workspace_packages(&packages);
     if violations.is_empty() {
         eprintln!(
-            "[dep-audit] All 15 architecture boundary rules passed across {} workspace crates.",
+            "[dep-audit] All 17 architecture boundary rules passed across {} workspace crates.",
             packages.len()
         );
         return Ok(());

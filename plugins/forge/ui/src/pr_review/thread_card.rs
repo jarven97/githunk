@@ -21,9 +21,10 @@ use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, MouseButton, SharedString, WeakEntity, Window, div, px,
 };
 
+use rust_i18n::t;
+
 use super::state::{ActiveInlineComposer, PrReviewWorkspaceView};
 use super::{PendingInlineComment, pr_side_to_diff_side};
-use crate::tr;
 
 enum SlotPayload {
     Thread(PrReviewThread),
@@ -47,15 +48,16 @@ pub(super) fn build_pr_review_overlay(
     for thread in &view.threads {
         order_seq += 1;
         let anchor_id = format!("pr-thread:{}", thread.id);
-        let anchor = if thread.is_outdated || thread.line.is_none() {
+        let anchor = if thread.is_outdated {
             DiffInlineSlotAnchor::file_top(anchor_id.clone(), thread.path.clone())
                 .with_order(order_seq)
-        } else {
-            let pos = PrReviewWorkspaceView::thread_anchor_position(thread)
-                .expect("checked thread.line.is_some()");
+        } else if let Some(pos) = PrReviewWorkspaceView::thread_anchor_position(thread) {
             *marker_counts.entry(pos.clone()).or_insert(0) += 1;
             marker_positions.push(pos.clone());
             DiffInlineSlotAnchor::line(anchor_id.clone(), pos).with_order(order_seq)
+        } else {
+            DiffInlineSlotAnchor::file_top(anchor_id.clone(), thread.path.clone())
+                .with_order(order_seq)
         };
         anchors.push(anchor);
         payloads.insert(anchor_id, SlotPayload::Thread(thread.clone()));
@@ -293,7 +295,7 @@ fn render_thread_card(
                             .size_3()
                             .text_color(colors.success),
                     )
-                    .child(tr("已解决讨论", "Resolved thread"))
+                    .child(t!("forge.pr_review.resolved_thread").to_string())
                     .when(!range_text.is_empty(), |r| r.child(range_text))
                     .child(format!("({})", thread.comments.len())),
             )
@@ -306,7 +308,7 @@ fn render_thread_card(
                         Button::new(ElementId::Name(format!("pr-res-show:{tid}").into()))
                             .ghost()
                             .xsmall()
-                            .label(tr("展开", "Show"))
+                            .label(t!("forge.common.show").to_string())
                             .on_click(move |_, _, cx| {
                                 let _ = weak_show.update(cx, |v, cx| {
                                     v.toggle_resolved_expanded(tid_show.clone(), cx);
@@ -318,7 +320,7 @@ fn render_thread_card(
                             .ghost()
                             .xsmall()
                             .disabled(busy || !authenticated)
-                            .label(tr("重新打开", "Unresolve"))
+                            .label(t!("forge.pr_review.unresolve").to_string())
                             .on_click(move |_, _, cx| {
                                 let _ = weak_unres.update(cx, |v, cx| {
                                     v.toggle_thread_resolved(tid_unres.clone(), cx);
@@ -379,7 +381,7 @@ fn render_thread_card(
                             Tag::new()
                                 .small()
                                 .text_color(colors.warning)
-                                .child(tr("已过时 (Outdated)", "Outdated")),
+                                .child(t!("forge.pr_review.outdated").to_string()),
                         )
                     })
                     .when(thread.is_outdated && !thread.diff_hunk.is_empty(), |row| {
@@ -388,9 +390,9 @@ fn render_thread_card(
                                 .ghost()
                                 .xsmall()
                                 .label(if outdated_hunk_open {
-                                    tr("隐藏上下文", "Hide hunk")
+                                    t!("forge.pr_review.hide_hunk").to_string()
                                 } else {
-                                    tr("查看原上下文", "Show hunk")
+                                    t!("forge.pr_review.show_hunk").to_string()
                                 })
                                 .on_click(move |_, _, cx| {
                                     let _ = weak_hunk.update(cx, |v, cx| {
@@ -406,9 +408,9 @@ fn render_thread_card(
                     .xsmall()
                     .disabled(busy || !can_resolve)
                     .label(if thread.is_resolved {
-                        tr("重新打开", "Unresolve")
+                        t!("forge.pr_review.unresolve").to_string()
                     } else {
-                        tr("标记已解决", "Resolve")
+                        t!("forge.pr_review.resolve").to_string()
                     })
                     .on_click(move |_, _, cx| {
                         let _ = weak_res.update(cx, |v, cx| {
@@ -455,13 +457,8 @@ fn render_thread_card(
                         let _ = weak_apply.update(cx, |v, cx| {
                             match res {
                                 Ok(()) => {
-                                    v.status = Some(
-                                        tr(
-                                            "已将建议修改应用到工作区",
-                                            "Suggestion applied to working tree",
-                                        )
-                                        .to_owned(),
-                                    );
+                                    v.status =
+                                        Some(t!("forge.pr_review.suggestion_applied").to_string());
                                     v.error = None;
                                 }
                                 Err(err) => {
@@ -530,8 +527,8 @@ fn render_thread_card(
         let weak_send = weak.clone();
         let weak_cancel = weak;
         let labels = CommentComposerLabels {
-            submit: tr("发送回复", "Reply").into(),
-            cancel: tr("取消", "Cancel").into(),
+            submit: t!("forge.common.reply").to_string().into(),
+            cancel: t!("forge.common.cancel").to_string().into(),
             ..Default::default()
         };
         let composer_el = render_comment_composer(
@@ -572,7 +569,7 @@ fn render_thread_card(
                     .ghost()
                     .xsmall()
                     .icon(Icon::new(AssetIconName::MessageSquare).size_3())
-                    .label(tr("回复", "Reply"))
+                    .label(t!("forge.common.reply").to_string())
                     .on_click(move |_, window, cx| {
                         let _ = weak_open.update(cx, |v, cx| {
                             v.open_reply_box(tid_open.clone(), window, cx);
@@ -655,7 +652,7 @@ fn render_pending_card(
                                     Tag::new()
                                         .small()
                                         .text_color(colors.warning)
-                                        .child(tr("待提交", "Pending")),
+                                        .child(t!("forge.pr_review.pending_tag").to_string()),
                                 )
                                 .child(
                                     div()
@@ -672,7 +669,7 @@ fn render_pending_card(
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(AssetIconName::Trash).size_3())
-                            .label(tr("移除", "Remove"))
+                            .label(t!("forge.common.remove").to_string())
                             .on_click(move |_, _, cx| {
                                 let _ = weak.update(cx, |v, cx| {
                                     v.remove_pending_comment(&pid, cx);
@@ -705,8 +702,8 @@ fn render_composer_card(
     let weak_add = weak;
     let suggestion_source = (!original_lines.is_empty()).then(|| original_lines.join("\n"));
     let labels = CommentComposerLabels {
-        submit: tr("加入本次评审", "Add to review").into(),
-        cancel: tr("取消", "Cancel").into(),
+        submit: t!("forge.pr_review.add_to_review").to_string().into(),
+        cancel: t!("forge.common.cancel").to_string().into(),
         ..Default::default()
     };
     let composer_el = render_comment_composer(

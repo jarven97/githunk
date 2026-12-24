@@ -543,23 +543,23 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         window.draw(cx).clear(cx);
     });
 
-    // Inline switcher pills for both accounts AND 404 quick-switch button for `@work` (idx 1) must exist.
+    // Inline switcher pills for both accounts AND 404 quick-switch button for `@work` must exist.
+    let personal_switch_id =
+        gpui_kit::SharedString::from(format!("forge-sidebar-issue-switch-account-{personal_id}"));
+    let work_switch_id =
+        gpui_kit::SharedString::from(format!("forge-sidebar-issue-switch-account-{work_id}"));
+    let work_quick_switch_id =
+        gpui_kit::SharedString::from(format!("forge-sidebar-issue-quick-switch-{work_id}"));
     assert!(
-        cx.update(|window, _| window
-            .try_find("forge-sidebar-issue-switch-account-0")
-            .is_some()),
+        cx.update(|window, _| window.try_find(personal_switch_id.clone()).is_some()),
         "inline switcher pill for @personal must render"
     );
     assert!(
-        cx.update(|window, _| window
-            .try_find("forge-sidebar-issue-switch-account-1")
-            .is_some()),
+        cx.update(|window, _| window.try_find(work_switch_id.clone()).is_some()),
         "inline switcher pill for @work must render"
     );
     assert!(
-        cx.update(|window, _| window
-            .try_find("forge-sidebar-issue-quick-switch-1")
-            .is_some()),
+        cx.update(|window, _| window.try_find(work_quick_switch_id.clone()).is_some()),
         "404 quick-switch button for @work must render"
     );
     assert!(
@@ -571,7 +571,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
 
     // Click the 404 quick-switch button -> switches to `@work`, persists Tier-1 binding, and loads #99.
     let quick_switch_bounds = cx
-        .update(|window, _| window.try_find("forge-sidebar-issue-quick-switch-1"))
+        .update(|window, _| window.try_find(work_quick_switch_id.clone()))
         .expect("quick-switch button bounds");
     cx.simulate_click(
         quick_switch_bounds.bounds().center(),

@@ -131,8 +131,15 @@ fn repo_display_name(context: &RepoContext) -> String {
 fn read_local_branches(work_dir: &Path) -> Result<Vec<String>, ActivityError> {
     let repo = crate::open_repo_uncached(work_dir)?;
     let mut branches = Vec::new();
-    for reference in repo.references()?.all()? {
-        let reference = reference?;
+    for reference in repo.references()?.prefixed("refs/heads/")? {
+        let reference = match reference {
+            Ok(reference) => reference,
+            Err(err) => {
+                return Err(ActivityError::InvalidRef(format!(
+                    "failed to read local branch ref: {err}"
+                )));
+            }
+        };
         let Some(name) = reference.name().as_bstr().to_str().ok() else {
             continue;
         };

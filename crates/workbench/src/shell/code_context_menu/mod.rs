@@ -179,8 +179,8 @@ impl AppShell {
         let target_kind = tab.read(cx).active_diff_target()?;
         let path_buf = target_kind.path().to_path_buf();
         let path = path_buf.display().to_string();
-        let is_worktree = matches!(target_kind, ActiveDiff::Worktree { .. });
-        let change = is_worktree
+        let is_working_tree = matches!(target_kind, ActiveDiff::WorkingTree { .. });
+        let change = is_working_tree
             .then(|| tab.read(cx).selected_change().cloned())
             .flatten();
         let change_is_staged = change.as_ref().is_some_and(|c| c.is_staged());
@@ -253,7 +253,7 @@ impl AppShell {
         };
 
         let mut partial_actions = Vec::new();
-        if is_worktree
+        if is_working_tree
             && change.is_some()
             && !change_is_conflict
             && !busy
@@ -357,7 +357,7 @@ impl AppShell {
             line_ref,
             can_history: caps.supports_file_history,
             can_blame: !change_is_conflict && caps.supports_blame,
-            can_open_default: (is_worktree && can_open_external) || worktree_file_exists,
+            can_open_default: (is_working_tree && can_open_external) || worktree_file_exists,
             partial_actions,
             plugin_items,
         })

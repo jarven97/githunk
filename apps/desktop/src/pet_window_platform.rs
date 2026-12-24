@@ -497,31 +497,40 @@ mod imp {
 
                 if let Some((local_origin, pet_size)) = self.frame
                     && IsIconic(self.main_hwnd) == 0
+                    && self.main_scale.is_finite()
+                    && local_origin.0.is_finite()
+                    && local_origin.1.is_finite()
+                    && pet_size.0.is_finite()
+                    && pet_size.1.is_finite()
                 {
                     let scale = self.main_scale.max(1.0);
                     let mut pt = PointI32 {
-                        x: (local_origin.0 * scale).round() as i32,
-                        y: (local_origin.1 * scale).round() as i32,
+                        x: (local_origin.0 * scale).round().clamp(-32_768.0, 32_768.0) as i32,
+                        y: (local_origin.1 * scale).round().clamp(-32_768.0, 32_768.0) as i32,
                     };
-                    let w = (pet_size.0 * scale).round().max(1.0) as i32;
-                    let h = (pet_size.1 * scale).round().max(1.0) as i32;
+                    let w = (pet_size.0 * scale).round().clamp(1.0, 16_384.0) as i32;
+                    let h = (pet_size.1 * scale).round().clamp(1.0, 16_384.0) as i32;
+                    SetLastError(0);
                     if let Err(err) =
                         check_win32_bool(ClientToScreen(self.main_hwnd, &mut pt), GetLastError())
                     {
                         log::warn!("Win32 ClientToScreen failed for pet window: err={err}");
-                    } else if let Err(err) = check_win32_bool(
-                        SetWindowPos(
-                            self.pet_hwnd,
-                            0,
-                            pt.x,
-                            pt.y,
-                            w,
-                            h,
-                            SWP_NOACTIVATE | SWP_NOZORDER,
-                        ),
-                        GetLastError(),
-                    ) {
-                        log::warn!("Win32 SetWindowPos failed for pet window: err={err}");
+                    } else {
+                        SetLastError(0);
+                        if let Err(err) = check_win32_bool(
+                            SetWindowPos(
+                                self.pet_hwnd,
+                                0,
+                                pt.x,
+                                pt.y,
+                                w,
+                                h,
+                                SWP_NOACTIVATE | SWP_NOZORDER,
+                            ),
+                            GetLastError(),
+                        ) {
+                            log::warn!("Win32 SetWindowPos failed for pet window: err={err}");
+                        }
                     }
                 }
 

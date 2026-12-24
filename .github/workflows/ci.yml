@@ -48,6 +48,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test
         run: cargo test --locked --workspace
+      - name: Architecture dependency audit
+        if: matrix.os == 'macos-latest'
+        run: cargo run --locked -p githunk-xtask -- dep-audit
+      - name: Plugin feature matrix
+        if: matrix.os == 'macos-latest'
+        run: cargo run --locked -p githunk-xtask -- plugin-matrix
       - name: Check --no-default-features (desktop)
         run: cargo check --locked --no-default-features -p githunk
       - name: Clippy
@@ -73,10 +79,12 @@ jobs:
       - name: Check wasm32-compatible crates
         run: >
           cargo check --locked --target wasm32-unknown-unknown
+          -p githunk-util
           -p githunk-core
           -p githunk-plugin-core
           -p githunk-plugin-review-ledger
           -p githunk-plugin-review-api
+          -p githunk-plugin-review-remote
           -p githunk-plugin-review-ui
           -p githunk-plugin-forge-api
           -p githunk-plugin-forge-github
@@ -84,7 +92,14 @@ jobs:
           -p githunk-plugin-forge-vfs
           -p githunk-plugin-forge-ui
           -p githunk-backend
-          -p gpui-diff
+          -p githunk-demo-backend
+          -p githunk-diff
+          -p githunk-command-palette
+          -p githunk-commit-graph
+          -p githunk-comment-ui
+          -p githunk-shell-services
+          -p githunk-plugin-log-panel
+          -p githunk-terminal
           -p githunk-file-tree
           -p githunk-pet
           -p githunk-activity
@@ -100,10 +115,12 @@ jobs:
       - name: Clippy wasm32-compatible crates
         run: >
           cargo clippy --no-deps --locked --target wasm32-unknown-unknown
+          -p githunk-util
           -p githunk-core
           -p githunk-plugin-core
           -p githunk-plugin-review-ledger
           -p githunk-plugin-review-api
+          -p githunk-plugin-review-remote
           -p githunk-plugin-review-ui
           -p githunk-plugin-forge-api
           -p githunk-plugin-forge-github
@@ -111,7 +128,14 @@ jobs:
           -p githunk-plugin-forge-vfs
           -p githunk-plugin-forge-ui
           -p githunk-backend
-          -p gpui-diff
+          -p githunk-demo-backend
+          -p githunk-diff
+          -p githunk-command-palette
+          -p githunk-commit-graph
+          -p githunk-comment-ui
+          -p githunk-shell-services
+          -p githunk-plugin-log-panel
+          -p githunk-terminal
           -p githunk-file-tree
           -p githunk-pet
           -p githunk-activity

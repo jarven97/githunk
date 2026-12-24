@@ -98,11 +98,6 @@ activity.commits_count: "%{count} 次提交"
 activity.streak_days: "%{days} 天"
 activity.repos_count: "%{count} 个仓库"
 common.remove: 移除
-settings.activity.title: 活跃度
-settings.activity.defaults_title: 默认统计
-settings.activity.defaults_description: 配置默认分支范围、周起始日与大提交阈值。
-settings.activity.large_commit_threshold: 大提交阈值
-settings.activity.threshold_lines: "> %{count} 行"
 settings.activity.aliases_title: 作者邮箱别名
 settings.activity.aliases_description: 合并同一作者的多个邮箱；包含本人邮箱的分组自动计入「我」。
 settings.activity.aliases_empty: 暂无别名分组。

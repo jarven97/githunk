@@ -22,14 +22,6 @@ use rust_i18n::t;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
-pub(crate) fn is_zh_locale() -> bool {
-    rust_i18n::locale().to_ascii_lowercase().starts_with("zh")
-}
-
-pub(crate) fn tr(zh: &'static str, en: &'static str) -> &'static str {
-    if is_zh_locale() { zh } else { en }
-}
-
 #[cfg(test)]
 pub(crate) struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 

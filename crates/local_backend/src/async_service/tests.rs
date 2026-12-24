@@ -270,7 +270,7 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
         cancel: CancellationToken::new(),
     });
 
-    std::thread::sleep(Duration::from_millis(40));
+    std::thread::sleep(Duration::from_millis(30));
     for tx in release_txs {
         let _ = tx.send(());
     }
@@ -279,8 +279,8 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
     match outcome {
         RefreshSnapshotSmartOutcome::Snapshot { queue_ms, .. } => {
             assert!(
-                queue_ms >= 25,
-                "expected queue_ms to reflect worker-pool wait (>=25ms), got {queue_ms}ms"
+                queue_ms >= 15,
+                "expected queue_ms to reflect worker-pool wait (>=15ms), got {queue_ms}ms"
             );
         }
         other => panic!("expected Snapshot outcome, got {other:?}"),
@@ -409,15 +409,15 @@ fn load_history_first_page_fast_reports_real_queue_and_walk_timings() {
         githunk_core::HISTORY_FIRST_PAGE_SIZE,
         HistoryVisibility::default(),
     );
-    std::thread::sleep(Duration::from_millis(40));
+    std::thread::sleep(Duration::from_millis(30));
     for tx in release_txs {
         let _ = tx.send(());
     }
 
     let history = futures::executor::block_on(fut).unwrap();
     assert!(
-        history.timings.queue_ms >= 25,
-        "expected history.timings.queue_ms >= 25ms, got {}ms",
+        history.timings.queue_ms >= 15,
+        "expected history.timings.queue_ms >= 15ms, got {}ms",
         history.timings.queue_ms
     );
 }

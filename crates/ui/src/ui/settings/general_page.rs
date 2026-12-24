@@ -87,7 +87,7 @@ fn build_general_page(
                                             .unwrap_or(colors.primary);
                                     let id = format!("settings-theme-{}", preference.as_str());
                                     Button::new(id)
-                                        .when(selected, |button| button.primary())
+                                        .when(selected, |button| button.secondary().selected(true))
                                         .when(!selected, |button| button.ghost())
                                         .selected(selected)
                                         .toggled(selected)
@@ -645,6 +645,9 @@ fn build_general_page(
         general_page = general_page.group(group);
     }
     if let Some(group) = cli_group {
+        general_page = general_page.group(group);
+    }
+    if let Some(group) = super::plugin_sections::build_standalone_modules_group(props, callbacks) {
         general_page = general_page.group(group);
     }
     super::plugin_sections::append_plugin_groups(

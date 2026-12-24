@@ -180,8 +180,6 @@ pub(super) fn build_tab_groups(
                 .text_color(pill_fg)
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .focus_visible(|s| s.border_color(colors.ring))
                 .child(pill_label.clone())
                 .on_scroll(move |event, window, cx| {
                     let Some(delta) =

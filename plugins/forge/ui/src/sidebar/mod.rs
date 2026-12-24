@@ -28,11 +28,12 @@ use gpui_kit::component::list::ListState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollStrategy, Subscription, Window};
 
+use rust_i18n::t;
+
 use crate::accounts::{
     load_forge_config, repo_binding_key, restore_account_token_from_host, save_forge_config,
     sync_custom_hosts_from_config,
 };
-use crate::{is_zh_locale, tr};
 
 const PAGE_SIZE: u32 = 30;
 const MAX_SIDEBAR_CACHE_ENTRIES: usize = 32;
@@ -329,21 +330,22 @@ impl ForgeSidebarPanelView {
             },
         );
         let title_placeholder = match mode {
-            ForgeSidebarMode::PullRequests => tr("PR / MR 标题", "PR / MR title"),
-            ForgeSidebarMode::Issues => tr("Issue 标题", "Issue title"),
+            ForgeSidebarMode::PullRequests => t!("forge.sidebar.pr_title_placeholder").to_string(),
+            ForgeSidebarMode::Issues => t!("forge.sidebar.issue_title_placeholder").to_string(),
         };
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder(title_placeholder));
-        let source_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("源分支", "Source branch")));
+        let source_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("forge.common.source_branch").to_string())
+        });
         let target_input = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(tr("目标分支", "Target branch"));
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("forge.common.target_branch").to_string());
             input.set_value("main", window, cx);
             input
         });
         let body_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(tr("描述...", "Description..."))
+                .placeholder(t!("forge.common.description_placeholder").to_string())
                 .soft_wrap(true)
         });
         let initial_rev = auth_revision.get();
@@ -566,11 +568,8 @@ impl ForgeSidebarPanelView {
         let next_rev = self.auth_revision.get().wrapping_add(1);
         self.auth_revision.set(next_rev);
         self.last_auth_revision = next_rev;
-        self.status = Some(if is_zh_locale() {
-            format!("已切换到账号 @{login} 并绑定当前仓库")
-        } else {
-            format!("Switched to @{login} and bound to this repository")
-        });
+        self.status =
+            Some(t!("forge.sidebar.switched_account", login = login.as_str()).to_string());
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
@@ -587,9 +586,11 @@ impl ForgeSidebarPanelView {
             return;
         };
         if let Some(worktree) = self.active_repo.as_ref().map(|r| r.worktree_path.clone()) {
-            self.selected_remote_by_worktree
-                .borrow_mut()
-                .insert(worktree, chosen.remote_name.clone());
+            let mut map = self.selected_remote_by_worktree.borrow_mut();
+            if map.len() >= 64 && !map.contains_key(&worktree) {
+                map.clear();
+            }
+            map.insert(worktree, chosen.remote_name.clone());
         }
         let next_key = Some(Self::remote_key_for(&chosen));
         if next_key == self.repo_key {

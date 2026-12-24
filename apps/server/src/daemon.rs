@@ -123,6 +123,7 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
     );
 
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+    let frame_mem_budget = Arc::new(Semaphore::new(crate::web::FRAME_MEM_BUDGET_UNITS));
     let rate_limiter = AuthRateLimiter::default();
 
     loop {
@@ -147,9 +148,12 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
                 };
                 let state = state.clone();
                 let sem = in_flight.clone();
+                let mem_budget = frame_mem_budget.clone();
                 let limiter = rate_limiter.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = handle_connection(stream, state, sem, limiter, peer_uid).await {
+                    if let Err(err) =
+                        handle_connection(stream, state, sem, mem_budget, limiter, peer_uid).await
+                    {
                         log::warn!("UDS client session ended with error: {err}");
                     }
                 });
@@ -176,6 +180,7 @@ async fn handle_connection(
     stream: tokio::net::UnixStream,
     state: ServerState,
     in_flight: Arc<Semaphore>,
+    frame_mem_budget: Arc<Semaphore>,
     rate_limiter: AuthRateLimiter,
     peer_uid: u32,
 ) -> Result<()> {
@@ -251,6 +256,24 @@ async fn handle_connection(
             let Ok(global_permit) = in_flight.clone().acquire_owned().await else {
                 break 'read;
             };
+            let is_compressed = (flags
+                & (githunk_plugin_remote_proto::FLAG_ZSTD
+                    | githunk_plugin_remote_proto::FLAG_DEFLATE))
+                != 0;
+            let reserve_units = if is_compressed {
+                max_len
+            } else {
+                payload.len()
+            }
+            .div_ceil(crate::web::FRAME_MEM_UNIT_BYTES)
+            .clamp(1, crate::web::FRAME_MEM_BUDGET_UNITS) as u32;
+            let Ok(mem_permit) = frame_mem_budget
+                .clone()
+                .acquire_many_owned(reserve_units)
+                .await
+            else {
+                break 'read;
+            };
             if !session.is_authenticated() {
                 if !rate_limiter.check_allowed(&peer_key) {
                     log::warn!("closing UDS connection: peer rate-limited during auth");
@@ -271,6 +294,7 @@ async fn handle_connection(
                 };
                 let encoded =
                     dispatch_blocking_encoded(state.clone(), session.clone(), request, true).await;
+                drop(mem_permit);
                 drop(global_permit);
                 drop(conn_permit);
                 if let Ok(bytes) = encoded {
@@ -288,6 +312,7 @@ async fn handle_connection(
             let tx = tx.clone();
             tokio::spawn(async move {
                 let _conn_permit = conn_permit;
+                let _mem_permit = mem_permit;
                 let encoded = tokio::task::spawn_blocking(move || {
                     let request: RequestEnvelope =
                         githunk_plugin_remote_proto::decode_payload_with_limit(

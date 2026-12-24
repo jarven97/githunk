@@ -10,7 +10,7 @@ use gpui_kit::{Context, Window};
 
 use super::{
     BranchReviewContext, BranchReviewMode, ReviewController, build_review_record_async, new_draft,
-    now_ts, parse_oid_hex, resolve_default_base,
+    now_ts, resolve_default_base,
 };
 
 impl ReviewController {
@@ -32,7 +32,7 @@ impl ReviewController {
         match &record.target {
             ReviewTarget::Commit { oid } => {
                 self.branch_context = None;
-                if let Some(parsed) = parse_oid_hex(oid) {
+                if let Some(parsed) = githunk_core::parse_oid(oid) {
                     host.open_commit_target(parsed, cx);
                 }
             }
@@ -41,9 +41,10 @@ impl ReviewController {
                 target_oid,
                 branch_name,
             } => {
-                if let (Some(base), Some(target)) =
-                    (parse_oid_hex(base_oid), parse_oid_hex(target_oid))
-                {
+                if let (Some(base), Some(target)) = (
+                    githunk_core::parse_oid(base_oid),
+                    githunk_core::parse_oid(target_oid),
+                ) {
                     is_range = true;
                     self.branch_context = branch_name.as_ref().map(|branch| BranchReviewContext {
                         common_dir: common_dir.clone(),
@@ -58,7 +59,7 @@ impl ReviewController {
             }
             ReviewTarget::PullRequest { head_oid, .. } => {
                 self.branch_context = None;
-                if let Some(parsed) = parse_oid_hex(head_oid) {
+                if let Some(parsed) = githunk_core::parse_oid(head_oid) {
                     host.open_commit_target(parsed, cx);
                 }
             }
@@ -371,7 +372,7 @@ impl ReviewController {
                 .flatten();
             let mut notice: Option<String> = None;
             let from_bookmark = if let Some(bookmark) = bookmark.as_ref()
-                && let Some(last) = parse_oid_hex(&bookmark.last_reviewed_oid)
+                && let Some(last) = githunk_core::parse_oid(&bookmark.last_reviewed_oid)
             {
                 match bundle
                     .read

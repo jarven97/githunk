@@ -26,10 +26,6 @@ export:
   include_resolved_desc: 导出完整审查报告时包含已标记为解决的批注。
   include_code_excerpts: 包含代码片段
   include_code_excerpts_desc: 在每条审查批注下方附带对应的代码上下文片段。
-  custom_report_template: 自定义报告模板
-  custom_report_template_desc: "预设为「自定义」时生效。可用变量：{{repo}}、{{target}}、{{verdict}}、{{comment_count}}、{{unresolved_count}}、{{resolved_count}}、{{reviewer}}、{{authors}}、{{time}}、{{coverage}}、{{summary}}、{{comments}}，支持 {{#if var}}...{{/if}}。"
-  custom_comment_template: 自定义批注模板
-  custom_comment_template_desc: "用于自定义模式下的每条批注与单条复制。可用变量：{{index}}、{{repo}}、{{target}}、{{file}}、{{location}}、{{lines}}、{{side}}、{{resolved}}、{{body}}、{{body_quoted}}、{{excerpt}}、{{code_block}}。"
 
 command:
   category: 代码审查
@@ -155,4 +151,27 @@ runtime:
   multi_export_selected_summary: "已选 %{selected} / %{total}"
   multi_export_item_counts: "%{total} 条批注 · %{unresolved} 未解决"
   multi_export_preview_name: 多仓库审阅报告
+
+template_editor:
+  default_name: 默认自定义模板
+  name_placeholder: "模板名称…"
+  report_placeholder: "输入 Markdown 报告模板…"
+  comment_placeholder: "输入单条批注 Markdown 模板…"
+  custom_name: "自定义模板 %{index}"
+  copy_name: "%{name} (副本)"
+  untitled: 未命名
+  valid: 模板语法校验通过
+  new: 新建
+  duplicate: 复制
+  name_label: 名称
+  tab_report: 报告模板
+  tab_comment: 单条批注模板
+  reset: 恢复默认
+  insert_var_hint: "点击插入变量："
+  live_preview: "实时预览（含单段与多段合并批注样例）"
+  preview_rendered: 渲染预览
+  preview_raw: Markdown 源码
+  dialog_title: 批注导出 Markdown 模板编辑器
+  cancel: 取消
+  save: 保存并应用
 

@@ -19,7 +19,7 @@ pub use refs::{
 };
 use refs::{
     branch_name, compute_snapshot_refs_fingerprint, git_remote_and_tag_refs_stamp,
-    load_local_refs_gix, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes,
+    load_local_refs_gix, remotes, sidebar_fingerprint, sidebar_refs, stashes,
 };
 use worktrees::{submodules_with_init, worktrees_with_options};
 
@@ -665,7 +665,7 @@ pub fn git_stamps(context: &RepoContext) -> (Option<u64>, Option<u64>) {
 fn read_oid_head(git_dir: &std::path::Path, file: &str) -> Option<[u8; 20]> {
     let content = std::fs::read_to_string(git_dir.join(file)).ok()?;
     let first_line = content.lines().find(|line| !line.trim().is_empty())?;
-    parse_oid_hex(first_line.trim())
+    githunk_core::parse_oid(first_line.trim())
 }
 
 fn read_merge_head(git_dir: &std::path::Path) -> Option<[u8; 20]> {

@@ -1,13 +1,11 @@
 comment:
   write: Write
   preview: Preview
-  placeholder: Leave a comment (Markdown supported)…
   empty_preview: Nothing to preview
   suggested_change: Suggested change
   copy_suggestion: Copy
   copied_suggestion: Copied
   apply_suggestion: Apply suggestion
-  insert_suggestion: Insert suggestion
   submit: Comment
   cancel: Cancel
   toolbar:

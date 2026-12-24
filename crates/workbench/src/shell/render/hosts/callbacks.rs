@@ -16,6 +16,7 @@ impl AppShell {
         Vec<githunk_plugin_api::DiffDecoration>,
         Vec<AnyElement>,
         bool,
+        String,
     ) {
         let (diff_mode, selected_text, selected_side_hint, fp) = {
             let state = diff_state.read(cx);
@@ -46,7 +47,8 @@ impl AppShell {
                 &diff_files,
             );
         }
-        self.build_code_search_overlays(diff_mode, colors, cx)
+        let (spans, decos, overlays, open) = self.build_code_search_overlays(diff_mode, colors, cx);
+        (spans, decos, overlays, open, selected_text)
     }
 
     pub fn build_code_search_overlays(

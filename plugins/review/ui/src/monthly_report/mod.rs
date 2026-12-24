@@ -27,15 +27,6 @@ use types::{
 };
 use view::MonthlyReportView;
 
-pub(super) fn oid_hex(oid: &[u8; 20]) -> String {
-    let mut hex = String::with_capacity(40);
-    for b in oid {
-        use std::fmt::Write as _;
-        let _ = write!(hex, "{b:02x}");
-    }
-    hex
-}
-
 pub(super) fn format_commits_count(count: u64) -> String {
     rust_i18n::t!("report.commits_count", count = count).into_owned()
 }

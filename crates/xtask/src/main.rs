@@ -33,14 +33,10 @@ fn print_usage() {
   cargo xtask dep-audit       Verify workspace crate dependency boundaries against architecture rules
 
 Plugin options (cargo desktop & cargo desktop-bundle):
-  --plugins <list>           Comma-separated plugins: remote,github,gitlab, all, or none (default: all)
-  --no-plugins               Disable all optional plugins (remote, github, gitlab)
-  --with-remote              Enable the remote (SSH/HTTPS) plugin
-  --no-remote                Disable the remote (SSH/HTTPS) plugin
-  --with-github              Enable the GitHub forge plugin
-  --no-github                Disable the GitHub forge plugin
-  --with-gitlab              Enable the GitLab forge plugin
-  --no-gitlab                Disable the GitLab forge plugin
+  --plugins <list>           Comma-separated plugins: pet,activity,terminal,log-panel,git-cli,remote,github,gitlab,review, all, or none (default: all)
+  --no-plugins               Disable all desktop plugins
+  --with-<plugin>            Enable a desktop plugin (e.g. --with-remote, --with-github, --with-pet)
+  --no-<plugin>              Disable a desktop plugin (e.g. --no-gitlab, --no-pet)
 
 Options (cargo desktop):
   --release                  Build and run Desktop in release mode
@@ -87,9 +83,15 @@ Options (cargo ssh-dev):
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DesktopPluginSelection {
+    pet: bool,
+    activity: bool,
+    terminal: bool,
+    log_panel: bool,
+    git_cli: bool,
     remote: bool,
     github: bool,
     gitlab: bool,
+    review: bool,
 }
 
 impl Default for DesktopPluginSelection {
@@ -101,18 +103,66 @@ impl Default for DesktopPluginSelection {
 impl DesktopPluginSelection {
     const fn all() -> Self {
         Self {
+            pet: true,
+            activity: true,
+            terminal: true,
+            log_panel: true,
+            git_cli: true,
             remote: true,
             github: true,
             gitlab: true,
+            review: true,
         }
     }
 
     const fn none() -> Self {
         Self {
+            pet: false,
+            activity: false,
+            terminal: false,
+            log_panel: false,
+            git_cli: false,
             remote: false,
             github: false,
             gitlab: false,
+            review: false,
         }
+    }
+
+    fn set_by_name(&mut self, name: &str, enabled: bool) -> bool {
+        match name.to_ascii_lowercase().as_str() {
+            "pet" => self.pet = enabled,
+            "activity" => self.activity = enabled,
+            "terminal" => self.terminal = enabled,
+            "log-panel" | "log_panel" => self.log_panel = enabled,
+            "git-cli" | "git_cli" => self.git_cli = enabled,
+            "remote" => self.remote = enabled,
+            "github" => self.github = enabled,
+            "gitlab" => self.gitlab = enabled,
+            "review" => self.review = enabled,
+            _ => return false,
+        }
+        true
+    }
+
+    fn enabled_entries(&self) -> Vec<(&'static str, &'static str)> {
+        let mut out = Vec::new();
+        for (enabled, name, feature) in [
+            (self.pet, "pet", "plugin-pet"),
+            (self.activity, "activity", "plugin-activity"),
+            (self.terminal, "terminal", "plugin-terminal"),
+            (self.log_panel, "log-panel", "plugin-log-panel"),
+            (self.git_cli, "git-cli", "plugin-git-cli"),
+            (self.remote, "remote", "plugin-remote"),
+            (self.github, "github", "plugin-github"),
+            (self.gitlab, "gitlab", "plugin-gitlab"),
+            (self.review, "review", "plugin-review"),
+        ] {
+            if enabled {
+                out.push((name, feature));
+            }
+        }
+        out
     }
 
     fn parse_list(spec: &str) -> Result<Self, String> {
@@ -130,15 +180,14 @@ impl DesktopPluginSelection {
                 continue;
             }
             match token.to_ascii_lowercase().as_str() {
-                "remote" => selection.remote = true,
-                "github" => selection.github = true,
-                "gitlab" => selection.gitlab = true,
                 "all" => selection = Self::all(),
                 "none" => selection = Self::none(),
                 other => {
-                    return Err(format!(
-                        "unknown desktop plugin '{other}' (expected one of: remote, github, gitlab, all, none)"
-                    ));
+                    if !selection.set_by_name(other, true) {
+                        return Err(format!(
+                            "unknown desktop plugin '{other}' (expected one of: pet, activity, terminal, log-panel, git-cli, remote, github, gitlab, review, all, none)"
+                        ));
+                    }
                 }
             }
         }
@@ -146,20 +195,15 @@ impl DesktopPluginSelection {
     }
 
     fn cargo_feature_args(&self) -> Vec<String> {
-        if self.remote && self.github && self.gitlab {
+        if *self == Self::all() {
             return Vec::new();
         }
         let mut args = vec!["--no-default-features".to_owned()];
-        let mut features = Vec::new();
-        if self.remote {
-            features.push("plugin-remote");
-        }
-        if self.github {
-            features.push("plugin-github");
-        }
-        if self.gitlab {
-            features.push("plugin-gitlab");
-        }
+        let features: Vec<&'static str> = self
+            .enabled_entries()
+            .into_iter()
+            .map(|(_, feat)| feat)
+            .collect();
         if !features.is_empty() {
             args.push("--features".to_owned());
             args.push(features.join(","));
@@ -168,16 +212,11 @@ impl DesktopPluginSelection {
     }
 
     fn summary(&self) -> String {
-        let mut enabled = Vec::new();
-        if self.remote {
-            enabled.push("remote");
-        }
-        if self.github {
-            enabled.push("github");
-        }
-        if self.gitlab {
-            enabled.push("gitlab");
-        }
+        let enabled: Vec<&'static str> = self
+            .enabled_entries()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
         if enabled.is_empty() {
             "none".to_owned()
         } else {
@@ -196,45 +235,29 @@ fn try_parse_plugin_flag(
         *selection = DesktopPluginSelection::parse_list(value)?;
         return Ok(true);
     }
-    match arg {
-        "--plugins" => {
-            *index += 1;
-            let value = args
-                .get(*index)
-                .ok_or_else(|| "missing value for --plugins".to_owned())?;
-            *selection = DesktopPluginSelection::parse_list(value)?;
-            Ok(true)
-        }
-        "--no-plugins" => {
-            *selection = DesktopPluginSelection::none();
-            Ok(true)
-        }
-        "--with-remote" => {
-            selection.remote = true;
-            Ok(true)
-        }
-        "--no-remote" => {
-            selection.remote = false;
-            Ok(true)
-        }
-        "--with-github" => {
-            selection.github = true;
-            Ok(true)
-        }
-        "--no-github" => {
-            selection.github = false;
-            Ok(true)
-        }
-        "--with-gitlab" => {
-            selection.gitlab = true;
-            Ok(true)
-        }
-        "--no-gitlab" => {
-            selection.gitlab = false;
-            Ok(true)
-        }
-        _ => Ok(false),
+    if arg == "--plugins" {
+        *index += 1;
+        let value = args
+            .get(*index)
+            .ok_or_else(|| "missing value for --plugins".to_owned())?;
+        *selection = DesktopPluginSelection::parse_list(value)?;
+        return Ok(true);
     }
+    if arg == "--no-plugins" {
+        *selection = DesktopPluginSelection::none();
+        return Ok(true);
+    }
+    if let Some(name) = arg.strip_prefix("--with-")
+        && selection.set_by_name(name, true)
+    {
+        return Ok(true);
+    }
+    if let Some(name) = arg.strip_prefix("--no-")
+        && selection.set_by_name(name, false)
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[derive(Debug, PartialEq, Eq)]

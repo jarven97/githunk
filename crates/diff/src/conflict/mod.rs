@@ -4,6 +4,8 @@ mod selection;
 pub(crate) use selection::{ConflictSelectionPane, ConflictSelectionState};
 mod rows;
 pub use rows::*;
+mod side_pane;
+use side_pane::render_side_pane;
 mod workspace;
 pub use workspace::*;
 mod inline_result;

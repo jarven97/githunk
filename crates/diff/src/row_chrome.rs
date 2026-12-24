@@ -39,7 +39,7 @@ pub type TextHoverCallback = Rc<dyn Fn(Option<&DiffTextPosition>, &mut Window, &
 pub type SplitRatioChangeCallback = Rc<dyn Fn(f32, bool, &mut Window, &mut App)>;
 pub type GutterAddCommentCallback = Rc<dyn Fn(DiffLineRange, &mut Window, &mut App)>;
 
-pub(crate) type LineKey = (String, DiffSide, usize);
+pub(crate) type LineKey = (usize, DiffSide, usize);
 pub(crate) type SearchByLineMap = HashMap<LineKey, Vec<(Range<usize>, Option<Hsla>, bool)>>;
 
 #[derive(Clone)]

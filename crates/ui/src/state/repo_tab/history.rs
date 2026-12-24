@@ -283,7 +283,7 @@ impl RepoTab {
                 !oid_within_window(pair.base) || !oid_within_window(pair.target)
             })
             || review
-                .comparison_worktree_oid
+                .comparison_working_tree_oid
                 .is_some_and(|oid| !oid_within_window(oid))
         {
             return false;
@@ -295,10 +295,10 @@ impl RepoTab {
                 ..
             }) => oid_within_window(pair.base) && oid_within_window(pair.target),
             Some(ActiveDiff::Comparison {
-                comparison: Comparison::Worktree { oid },
+                comparison: Comparison::WorkingTree { oid },
                 ..
             }) => oid_within_window(*oid),
-            Some(ActiveDiff::Worktree { .. }) | None => true,
+            Some(ActiveDiff::WorkingTree { .. }) | None => true,
         }
     }
 
@@ -746,7 +746,7 @@ impl RepoTab {
             push_needed(pair.base);
             push_needed(pair.target);
         }
-        if let Some(oid) = review.comparison_worktree_oid {
+        if let Some(oid) = review.comparison_working_tree_oid {
             push_needed(oid);
         }
         match &review.active_diff {
@@ -759,7 +759,7 @@ impl RepoTab {
                 push_needed(pair.target);
             }
             Some(ActiveDiff::Comparison {
-                comparison: Comparison::Worktree { oid },
+                comparison: Comparison::WorkingTree { oid },
                 ..
             }) => push_needed(*oid),
             _ => {}
@@ -831,13 +831,13 @@ impl RepoTab {
             _ => review.comparison_for_selection(),
         };
         if review.comparison_pair.is_some() {
-            review.comparison_worktree_oid = None;
+            review.comparison_working_tree_oid = None;
         }
         if review
-            .comparison_worktree_oid
+            .comparison_working_tree_oid
             .is_some_and(|oid| !oid_exists(&oid))
         {
-            review.comparison_worktree_oid = None;
+            review.comparison_working_tree_oid = None;
             review.comparison_selected_path = None;
         }
         if let Some(ActiveDiff::Comparison { comparison, path }) = &review.active_diff {
@@ -849,16 +849,16 @@ impl RepoTab {
                         path: path.clone(),
                     })
                 }
-                Comparison::Worktree { oid } => review
-                    .comparison_worktree_oid
+                Comparison::WorkingTree { oid } => review
+                    .comparison_working_tree_oid
                     .filter(|current| current == oid)
                     .map(|oid| ActiveDiff::Comparison {
-                        comparison: Comparison::Worktree { oid },
+                        comparison: Comparison::WorkingTree { oid },
                         path: path.clone(),
                     }),
             };
         }
-        if !(review.comparison_pair.is_some() || review.comparison_worktree_oid.is_some()) {
+        if !(review.comparison_pair.is_some() || review.comparison_working_tree_oid.is_some()) {
             review.comparison_selected_path = None;
         }
         review.commit_authors = match precomputed_authors {
@@ -879,7 +879,7 @@ impl RepoTab {
                 if !oid_exists(&pair.base) || !oid_exists(&pair.target)
         ) || matches!(
             review.active_diff,
-            Some(ActiveDiff::Comparison { comparison: Comparison::Worktree { oid }, .. })
+            Some(ActiveDiff::Comparison { comparison: Comparison::WorkingTree { oid }, .. })
                 if !oid_exists(&oid)
         );
         if matches!(

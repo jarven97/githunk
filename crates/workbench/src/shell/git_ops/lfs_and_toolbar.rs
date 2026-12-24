@@ -219,35 +219,35 @@ impl AppShell {
                 let body = div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap_2p5()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_sm()
                             .text_color(colors.muted_foreground)
                             .child(description.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_xs()
                             .text_color(colors.muted_foreground)
                             .child(install_hint.clone()),
                     )
                     .child(
                         div()
-                            .px(px(10.))
-                            .py(px(8.))
-                            .rounded(px(6.))
+                            .px_2p5()
+                            .py_2()
+                            .rounded_md()
                             .bg(colors.secondary)
                             .border_1()
                             .border_color(colors.border)
                             .font_family(mono_font)
-                            .text_size(px(12.))
+                            .text_xs()
                             .text_color(colors.foreground)
                             .child(install_cmd.clone()),
                     );
 
                 dialog
-                    .width(px(460.))
+                    .width(gpui_kit::px(460.0))
                     .title(title.clone())
                     .child(body)
                     .footer(footer)
