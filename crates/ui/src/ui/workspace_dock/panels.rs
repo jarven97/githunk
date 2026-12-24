@@ -309,11 +309,20 @@ impl Element for SidebarResizeTracker {
                 return;
             }
             let rem_size = window.rem_size();
-            let min_width = rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
             let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
             {
                 let mut state = drag.borrow_mut();
-                let live = (event.position.x - state.origin_x).clamp(min_width, max_width);
+                let min_width = if state.popover_mode {
+                    rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size)
+                } else {
+                    rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size)
+                };
+                let raw = if state.nav_on_right {
+                    state.origin_right_x - event.position.x
+                } else {
+                    event.position.x - state.origin_x
+                };
+                let live = raw.clamp(min_width, max_width);
                 state.live_width = Some(live);
             }
             on_notify(cx);

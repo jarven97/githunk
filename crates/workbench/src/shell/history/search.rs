@@ -278,7 +278,7 @@ impl AppShell {
         }
         let sidebar_visible = self
             .active_tab()
-            .is_some_and(|tab| !tab.read(cx).is_sidebar_collapsed());
+            .is_some_and(|tab| !tab.read(cx).is_sidebar_collapsed() || self.nav_popover.open);
         if !sidebar_visible {
             return false;
         }
@@ -302,6 +302,8 @@ impl AppShell {
             let was_collapsed = tab.read(cx).is_sidebar_collapsed();
             let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
             if was_collapsed || was_plugin_view {
+                self.cancel_nav_popover_hover_tasks();
+                self.nav_popover.open = false;
                 self.settings_form.settings.dock.left_collapsed = false;
                 self.save_settings();
                 tab.update(cx, |tab, cx| {
@@ -313,6 +315,10 @@ impl AppShell {
                     .set_sidebar_width(false, width, window, cx);
                 self.sidebar_view.update(cx, |_, cx| cx.notify());
             }
+        }
+        if self.active_sidebar_panel == settings::SidebarPanel::Tabs {
+            self.active_sidebar_panel = settings::SidebarPanel::Local;
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         let input = if self.active_sidebar_panel == settings::SidebarPanel::FileTree {
             self.search_inputs.repo_files_search_input.clone()
@@ -340,6 +346,8 @@ impl AppShell {
             || was_collapsed
             || was_plugin_view
         {
+            self.cancel_nav_popover_hover_tasks();
+            self.nav_popover.open = false;
             self.active_sidebar_panel = settings::SidebarPanel::Local;
             self.sidebar_panel_overrides
                 .insert((tab_id, worktree), settings::SidebarPanel::Local);

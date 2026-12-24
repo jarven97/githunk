@@ -633,3 +633,107 @@ pub(crate) fn render_floating_gutter_overlay(
             .into_any_element(),
     )
 }
+
+/// Intercepts child `window.request_autoscroll(...)` requests inside `gpui::list`
+/// rows and defers scrolling to the next tick via `ListState::scroll_by`.
+///
+/// Works around GPUI 0.3.0's `Window::transact` not rolling back `window.a11y`
+/// when `List::prepaint_items` retries prepaint on an autoscroll `Err(ListOffset)`,
+/// which otherwise panics with `Duplicate a11y node id` in debug builds and
+/// drops a11y nodes in release builds.
+pub(crate) struct ListRowAutoscrollGuard {
+    child: AnyElement,
+    list_state: gpui_kit::ListState,
+    state: gpui_kit::WeakEntity<NativeDiffState>,
+}
+
+impl ListRowAutoscrollGuard {
+    pub(crate) fn new(
+        child: AnyElement,
+        list_state: gpui_kit::ListState,
+        state: gpui_kit::WeakEntity<NativeDiffState>,
+    ) -> Self {
+        Self {
+            child,
+            list_state,
+            state,
+        }
+    }
+}
+
+impl gpui_kit::Element for ListRowAutoscrollGuard {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui_kit::GlobalElementId>,
+        _inspector_id: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui_kit::GlobalElementId>,
+        _inspector_id: Option<&gpui_kit::InspectorElementId>,
+        _bounds: gpui_kit::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.child.prepaint(window, cx);
+        let Some(autoscroll_bounds) = window.take_autoscroll() else {
+            return;
+        };
+        let viewport = window.content_mask().bounds;
+        if viewport.size.height <= px(0.0) {
+            return;
+        }
+        let delta = if autoscroll_bounds.top() < viewport.top()
+            && autoscroll_bounds.bottom() > viewport.bottom()
+        {
+            px(0.0)
+        } else if autoscroll_bounds.top() < viewport.top() {
+            autoscroll_bounds.top() - viewport.top()
+        } else if autoscroll_bounds.bottom() > viewport.bottom() {
+            autoscroll_bounds.bottom() - viewport.bottom()
+        } else {
+            px(0.0)
+        };
+        if delta.abs() > px(0.5) {
+            let list_state = self.list_state.clone();
+            let state = self.state.clone();
+            cx.defer(move |cx| {
+                let before = list_state.logical_scroll_top();
+                list_state.scroll_by(delta);
+                if list_state.logical_scroll_top() != before {
+                    let _ = state.update(cx, |_, cx| cx.notify());
+                }
+            });
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui_kit::GlobalElementId>,
+        _inspector_id: Option<&gpui_kit::InspectorElementId>,
+        _bounds: gpui_kit::Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}

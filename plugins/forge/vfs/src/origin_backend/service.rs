@@ -156,6 +156,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
             Ok(LocalRefsSnapshot {
                 branches: names,
                 branch_tips: tips,
+                branch_tip_times: Vec::new(),
                 branch_upstreams: upstreams,
             })
         })
@@ -216,6 +217,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
             Ok(RemoteAndTagRefsSnapshot {
                 remote_branches,
                 remote_branch_tips,
+                remote_branch_tip_times: Vec::new(),
                 tags: tag_names,
                 tag_tips,
             })

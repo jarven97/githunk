@@ -242,7 +242,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
         );
         assert!(cx.debug_bounds("test-plugin-sidebar-issues").is_some());
 
-        // Clicking a built-in panel clears active_plugin_sidebar_view and keeps sidebar open.
+        // Clicking a built-in panel clears active_plugin_sidebar_view and keeps the popover open.
         cx.update(|window, cx| window.click(local_btn_id.clone(), cx));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -250,12 +250,10 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
             with_app(cx, |cx| app.read(cx).active_plugin_sidebar_view.clone()),
             None
         );
-        assert!(!with_app(cx, |cx| app
-            .read(cx)
-            .active_tab()
-            .unwrap()
-            .read(cx)
-            .is_sidebar_collapsed()));
+        assert!(with_app(cx, |cx| {
+            let app = app.read(cx);
+            app.nav_popover.open && app.active_tab().unwrap().read(cx).is_sidebar_collapsed()
+        }));
 
         // 3. Drag `plugin-sidebar:test.sidebar.prs` vertically above `activity-bar-local`
         //    and verify the reordered list persists to `settings.dock.activity_bar_order`.

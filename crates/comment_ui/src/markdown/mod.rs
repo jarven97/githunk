@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, FontWeight, HighlightStyle, SharedString,
@@ -84,7 +84,6 @@ fn render_comment_markdown_depth(
 ) -> AnyElement {
     if depth > 4 {
         return div()
-            .text_sm()
             .text_color(props.colors.foreground)
             .whitespace_normal()
             .child(props.body.to_owned())
@@ -93,7 +92,6 @@ fn render_comment_markdown_depth(
     let blocks = parse_comment_markdown(props.body);
     if blocks.is_empty() {
         return div()
-            .text_xs()
             .italic()
             .text_color(props.colors.muted_foreground)
             .child(props.labels.empty_preview.clone())
@@ -106,7 +104,6 @@ fn render_comment_markdown_depth(
             CommentBlock::Markdown(text) => div()
                 .w_full()
                 .min_w_0()
-                .text_sm()
                 .child(
                     TextView::markdown(
                         ElementId::Name(format!("{}:md:{ix}", props.id_prefix).into()),
@@ -168,10 +165,9 @@ fn render_comment_markdown_depth(
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(accent)
-                                    .child(Icon::new(kind.icon()).size_3p5().text_color(accent))
+                                    .child(Icon::new(kind.icon()).text_color(accent))
                                     .child(kind.label(props.labels).clone()),
                             )
                             .child(inner),
@@ -211,7 +207,6 @@ fn render_comment_markdown_depth(
                             .cursor_pointer()
                             .bg(props.colors.muted.opacity(0.45))
                             .hover(|s| s.bg(props.colors.muted.opacity(0.75)))
-                            .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(props.colors.foreground)
                             .on_click(move |_, _, cx| {
@@ -226,7 +221,6 @@ fn render_comment_markdown_depth(
                                 } else {
                                     AssetIconName::ChevronRight
                                 })
-                                .size_3()
                                 .text_color(props.colors.muted_foreground),
                             )
                             .child(summary),
@@ -297,15 +291,11 @@ fn render_suggestion_card(
     let mut header_actions = div().flex().items_center().gap_1().child(
         Button::new(ElementId::Name(format!("{id}:copy").into()))
             .ghost()
-            .xsmall()
-            .icon(
-                Icon::new(if is_copied {
-                    AssetIconName::Check
-                } else {
-                    AssetIconName::Copy
-                })
-                .size_3(),
-            )
+            .icon(Icon::new(if is_copied {
+                AssetIconName::Check
+            } else {
+                AssetIconName::Copy
+            }))
             .label(if is_copied {
                 labels.copied_suggestion.clone()
             } else {
@@ -328,7 +318,6 @@ fn render_suggestion_card(
         header_actions = header_actions.child(
             Button::new(ElementId::Name(format!("{id}:apply").into()))
                 .primary()
-                .xsmall()
                 .disabled(apply_disabled)
                 .label(labels.apply_suggestion.clone())
                 .on_click(move |_, window, cx| {
@@ -368,10 +357,9 @@ fn render_suggestion_card(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
-                        .child(Icon::new(AssetIconName::FileDiff).size_3())
+                        .child(Icon::new(AssetIconName::FileDiff))
                         .child(labels.suggested_change.clone()),
                 )
                 .child(header_actions),
@@ -426,7 +414,6 @@ fn render_suggestion_card(
                 .py_px()
                 .bg(bg)
                 .font_family(mono_font.clone())
-                .text_xs()
                 .text_color(text_color)
                 .whitespace_normal()
                 .child(content),

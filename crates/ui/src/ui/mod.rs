@@ -8,6 +8,7 @@ pub mod external_apps;
 pub mod file_preview;
 pub mod file_tree;
 pub mod hub;
+pub mod layout_popover;
 pub mod pane_stack;
 pub mod rebase_dialog;
 pub mod remote_dialog;
@@ -97,6 +98,9 @@ pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
     HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, PluginActionItem,
     render as render_hub,
+};
+pub use layout_popover::{
+    LayoutControlCallbacks, LayoutControlProps, render_layout_popover_button,
 };
 pub use pane_stack::{
     AccordionPane, AccordionPaneStackState, collapsible_section_header, render_accordion_pane_stack,

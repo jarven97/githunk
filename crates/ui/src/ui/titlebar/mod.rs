@@ -1,6 +1,13 @@
+mod menus;
 mod sticky;
 use sticky::*;
+pub use sticky::{effective_titlebar_leading_inset, macos_traffic_light_position};
 mod tabs;
+pub mod vertical;
+pub use vertical::{
+    VerticalTabBarCallbacks, VerticalTabBarPresentation, VerticalTabContextMenuOpenCallback,
+    render_vertical_tab_bar,
+};
 #[cfg(test)]
 mod tests;
 
@@ -92,10 +99,12 @@ pub struct TitleBarProps {
     pub pending_scroll_target: Option<AppTabId>,
     pub show_tab_mode_toggle: bool,
     pub tab_mode_grouped: bool,
+    pub layout_control: Option<AnyElement>,
     pub titlebar_leading_inset: Option<Pixels>,
     pub window_chrome: WindowChromeOptions,
 }
 
+#[derive(Clone)]
 pub struct TitleBarCallbacks {
     pub on_open_hub: TitleBarActionCallback,
     pub on_open_command_palette: TitleBarActionCallback,
@@ -308,6 +317,7 @@ pub fn render(
     let on_open_settings = Rc::clone(&callbacks.on_open_settings);
     let on_toggle_tab_mode = callbacks.on_toggle_tab_mode.clone();
     let tab_mode_grouped = props.tab_mode_grouped;
+    let layout_control = props.layout_control;
 
     let titlebar_actions = div()
         .flex()
@@ -370,6 +380,11 @@ pub fn render(
                     on_open_command_palette(window, cx);
                 }),
         )
+        .when_some(layout_control, |actions, control| {
+            actions
+                .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+                .child(control)
+        })
         .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
         .child(
             Button::new("titlebar-settings")
@@ -414,6 +429,105 @@ pub fn render(
                 )
                 .child(tab_bar)
                 .child(titlebar_actions),
+        )
+        .into_any_element()
+}
+
+pub struct UnifiedHeaderProps {
+    pub title: String,
+    pub leading_controls: Vec<AnyElement>,
+    pub trailing_actions: Vec<AnyElement>,
+    pub titlebar_leading_inset: Option<Pixels>,
+    pub window_chrome: WindowChromeOptions,
+}
+
+pub fn render_unified_non_repo_header(
+    props: UnifiedHeaderProps,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let stop_control_mouse_down = props.window_chrome.stop_titlebar_control_mouse_down;
+    let leading_inset = effective_titlebar_leading_inset(
+        props.titlebar_leading_inset,
+        props.window_chrome,
+        cfg!(target_os = "macos"),
+        window.is_fullscreen(),
+    );
+    let mut right_actions = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .pl_2()
+        .when(stop_control_mouse_down, |actions| {
+            actions.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
+        .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
+        .when(cfg!(target_os = "windows"), |actions| {
+            actions.pr(rems(10.5).to_pixels(window.rem_size()))
+        });
+    for (ix, action) in props.trailing_actions.into_iter().enumerate() {
+        if ix > 0 {
+            right_actions =
+                right_actions.child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border));
+        }
+        right_actions = right_actions.child(action);
+    }
+
+    div()
+        .debug_selector(|| "app-titlebar".into())
+        .w_full()
+        .h_10()
+        .flex_shrink_0()
+        .when_some(props.window_chrome.window_corner_radius, |el, radius| {
+            el.rounded_t(radius)
+        })
+        .child(
+            TitleBar::new()
+                .h_10()
+                .when_some(props.window_chrome.window_corner_radius, |bar, radius| {
+                    bar.rounded_t(radius)
+                })
+                .when(leading_inset == Some(px(0.0)), |bar| {
+                    bar.rounded_tl(px(0.0))
+                })
+                .when_some(leading_inset, |bar, inset| bar.pl(inset))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .when(!props.leading_controls.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_shrink_0()
+                                    .when(stop_control_mouse_down, |el| {
+                                        el.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                    })
+                                    .children(props.leading_controls),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(colors.foreground)
+                                .child(props.title),
+                        ),
+                )
+                .child(right_actions),
         )
         .into_any_element()
 }

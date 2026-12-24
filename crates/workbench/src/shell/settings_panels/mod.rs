@@ -1,5 +1,6 @@
 mod layout_and_logs;
 mod terminal;
+mod workspace_layout;
 pub use terminal::is_conflict_error_message;
 
 use super::*;

@@ -259,6 +259,185 @@ fn native_diff_gutter_drag_range_and_cancel_and_zero_column_layout(
     );
 }
 
+#[gpui_kit::test]
+fn native_diff_focused_inline_textarea_autoscroll_with_a11y_active_does_not_duplicate_nodes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::Focusable as _;
+    use gpui_kit::component::button::Button;
+    use gpui_kit::component::input::{Textarea, TextareaState};
+    use gpui_kit::px;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let mut patch = String::from(
+        "diff --git a/src/long.rs b/src/long.rs\n\
+--- a/src/long.rs\n\
++++ b/src/long.rs\n\
+@@ -1,40 +1,40 @@\n",
+    );
+    for i in 1..=40 {
+        if i == 10 {
+            patch.push_str("-let x = 10;\n+let x = 100;\n");
+        } else {
+            patch.push_str(&format!(" let line_{i} = {i};\n"));
+        }
+    }
+
+    let state_slot = Rc::new(std::cell::RefCell::new(None));
+    let textarea_slot = Rc::new(std::cell::RefCell::new(None));
+    let state_ref = Rc::clone(&state_slot);
+    let textarea_ref = Rc::clone(&textarea_slot);
+    let marker_lines = Rc::new(std::cell::RefCell::new(vec![1usize, 2usize]));
+    let active_inline_line = Rc::new(std::cell::RefCell::new(None::<usize>));
+
+    let markers_for_view = Rc::clone(&marker_lines);
+    let active_line_for_view = Rc::clone(&active_inline_line);
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+        let textarea = cx.new(|cx| TextareaState::new(window, cx));
+        *state_ref.borrow_mut() = Some(state.clone());
+        *textarea_ref.borrow_mut() = Some(textarea.clone());
+
+        struct A11yAutoscrollHost {
+            state: gpui_kit::Entity<NativeDiffState>,
+            textarea: gpui_kit::Entity<TextareaState>,
+            marker_lines: Rc<std::cell::RefCell<Vec<usize>>>,
+            active_inline_line: Rc<std::cell::RefCell<Option<usize>>>,
+        }
+
+        impl gpui_kit::Render for A11yAutoscrollHost {
+            fn render(
+                &mut self,
+                _: &mut gpui_kit::Window,
+                _: &mut gpui_kit::Context<Self>,
+            ) -> impl gpui_kit::IntoElement {
+                let markers: Vec<DiffLinePosition> = self
+                    .marker_lines
+                    .borrow()
+                    .iter()
+                    .map(|&line| DiffLinePosition::new("src/long.rs", DiffSide::Modified, line))
+                    .collect();
+                let mut overlay = DiffOverlayLayer::new_markers(
+                    markers,
+                    Vec::new(),
+                    Rc::new(|pos, _, _| {
+                        Some(
+                            Button::new(gpui_kit::ElementId::Name(
+                                format!("gutter-ann-{}", pos.line()).into(),
+                            ))
+                            .label("C")
+                            .into_any_element(),
+                        )
+                    }),
+                );
+                if let Some(inline_line) = *self.active_inline_line.borrow() {
+                    let anchor = DiffInlineSlotAnchor::line(
+                        format!("inline-composer:{inline_line}"),
+                        DiffLinePosition::new("src/long.rs", DiffSide::Modified, inline_line),
+                    );
+                    let textarea = self.textarea.clone();
+                    overlay =
+                        overlay.with_inline_widgets(
+                            vec![anchor],
+                            Rc::new(move |_, _, _| {
+                                Some(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().h(px(72.0)).flex().items_center().child(
+                                            Button::new("inline-composer-close").label("Close"),
+                                        ))
+                                        .child(Textarea::new(&textarea).h(px(120.0)).w_full())
+                                        .into_any_element(),
+                                )
+                            }),
+                        );
+                }
+
+                div().w(px(640.0)).h(px(260.0)).child(
+                    NativeDiff::new(&self.state)
+                        .overlay(Some(overlay))
+                        .show_add_comment_gutter(true),
+                )
+            }
+        }
+
+        let view = cx.new(|_| A11yAutoscrollHost {
+            state,
+            textarea,
+            marker_lines: markers_for_view,
+            active_inline_line: active_line_for_view,
+        });
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.is_a11y_active(), "expected a11y to be active");
+    });
+
+    *active_inline_line.borrow_mut() = Some(9);
+    let textarea = textarea_slot.borrow().clone().expect("textarea");
+    let state = state_slot.borrow().clone().expect("state");
+    cx.update(|window, cx| {
+        textarea.read(cx).focus_handle(cx).focus(window, cx);
+        state.update(cx, |_, cx| cx.notify());
+        root.update(cx, |_, cx| cx.notify());
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.debug_a11y_tree_json().is_some());
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let top = state.read(cx).list_state().logical_scroll_top();
+        assert!(
+            top.item_ix > 0 || top.offset_in_item > px(0.0),
+            "expected deferred autoscroll to reveal focused inline textarea, got {top:?}"
+        );
+        assert!(window.debug_a11y_tree_json().is_some());
+    });
+
+    // Save annotation on line 9, then open another inline composer near the new bottom edge.
+    *active_inline_line.borrow_mut() = None;
+    marker_lines.borrow_mut().push(9);
+    cx.update(|window, cx| {
+        window.blur(cx);
+        state.update(cx, |_, cx| cx.notify());
+        root.update(cx, |_, cx| cx.notify());
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+
+    let next_inline_line = cx.update(|_, cx| {
+        let top = state.read(cx).list_state().logical_scroll_top();
+        top.item_ix + 9
+    });
+    *active_inline_line.borrow_mut() = Some(next_inline_line);
+    cx.update(|window, cx| {
+        textarea.read(cx).focus_handle(cx).focus(window, cx);
+        state.update(cx, |_, cx| cx.notify());
+        root.update(cx, |_, cx| cx.notify());
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.debug_a11y_tree_json().is_some());
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.debug_a11y_tree_json().is_some());
+    });
+}
+
 struct TestHost {
     state: gpui_kit::Entity<NativeDiffState>,
     overlay: DiffOverlayLayer,

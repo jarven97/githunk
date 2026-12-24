@@ -1,5 +1,79 @@
 use super::*;
 
+fn render_nav_sidebar_toggle(
+    on_left_edge: bool,
+    collapsed: bool,
+    cx: &Context<AppShell>,
+) -> AnyElement {
+    let label = if collapsed {
+        t!("sidebar.expand").to_string()
+    } else {
+        t!("sidebar.collapse").to_string()
+    };
+    let icon = match (on_left_edge, collapsed) {
+        (true, true) => AssetIconName::PanelLeftOpen,
+        (true, false) => AssetIconName::PanelLeftClose,
+        (false, true) => AssetIconName::PanelRightOpen,
+        (false, false) => AssetIconName::PanelRightClose,
+    };
+    div()
+        .debug_selector(|| "status-bar-sidebar-toggle".into())
+        .child(
+            Button::new("status-bar-sidebar-toggle")
+                .icon(Icon::new(icon).size_3p5())
+                .small()
+                .when(collapsed, |button| button.ghost())
+                .when(!collapsed, |button| button.secondary())
+                .selected(!collapsed)
+                .toggled(!collapsed)
+                .tooltip(label.clone())
+                .accessibility_label(label)
+                .on_click(cx.listener(|app, _, window, cx| {
+                    let collapsed = app
+                        .active_tab()
+                        .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                    app.set_sidebar_collapsed(!collapsed, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+fn render_inspector_toggle(
+    on_left_edge: bool,
+    collapsed: bool,
+    cx: &Context<AppShell>,
+) -> AnyElement {
+    let label = if collapsed {
+        t!("inspector.expand").to_string()
+    } else {
+        t!("inspector.collapse").to_string()
+    };
+    let icon = match (on_left_edge, collapsed) {
+        (true, true) => AssetIconName::PanelLeftOpen,
+        (true, false) => AssetIconName::PanelLeftClose,
+        (false, true) => AssetIconName::PanelRightOpen,
+        (false, false) => AssetIconName::PanelRightClose,
+    };
+    div()
+        .debug_selector(|| "status-bar-inspector-toggle".into())
+        .child(
+            Button::new("status-bar-inspector-toggle")
+                .icon(Icon::new(icon).size_3p5())
+                .small()
+                .when(collapsed, |button| button.ghost())
+                .when(!collapsed, |button| button.secondary())
+                .selected(!collapsed)
+                .toggled(!collapsed)
+                .tooltip(label.clone())
+                .accessibility_label(label)
+                .on_click(cx.listener(|app, _, window, cx| {
+                    let collapsed = app.inspector_collapsed;
+                    app.set_inspector_collapsed(!collapsed, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
 impl AppShell {
     #[inline(never)]
     pub(crate) fn render_status_bar(
@@ -11,6 +85,16 @@ impl AppShell {
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let is_activity_tab = active == Some(ACTIVITY_PLUGIN_TAB);
+        let swapped = self
+            .settings_form
+            .settings
+            .dock
+            .sidebar_placement
+            .is_swapped();
+        let nav_collapsed = self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+        let inspector_collapsed = self.inspector_collapsed;
         let status_widget_views =
             self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget, cx);
         let status_widgets: Vec<AnyElement> = status_widget_views
@@ -43,39 +127,11 @@ impl AppShell {
                     .gap_2()
                     .min_w_0()
                     .when(has_repository_tab, |left| {
-                        let collapsed = self
-                            .active_tab()
-                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                        let label = if collapsed {
-                            t!("sidebar.expand").to_string()
+                        left.child(if swapped {
+                            render_inspector_toggle(true, inspector_collapsed, cx)
                         } else {
-                            t!("sidebar.collapse").to_string()
-                        };
-                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
-                            .child(
-                                Button::new("status-bar-sidebar-toggle")
-                                    .icon(
-                                        Icon::new(if collapsed {
-                                            AssetIconName::PanelLeftOpen
-                                        } else {
-                                            AssetIconName::PanelLeftClose
-                                        })
-                                        .size_3p5(),
-                                    )
-                                    .small()
-                                    .when(collapsed, |button| button.ghost())
-                                    .when(!collapsed, |button| button.secondary())
-                                    .selected(!collapsed)
-                                    .toggled(!collapsed)
-                                    .tooltip(label.clone())
-                                    .accessibility_label(label)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        let collapsed = app
-                                            .active_tab()
-                                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                                        app.set_sidebar_collapsed(!collapsed, window, cx);
-                                    })),
-                            )
+                            render_nav_sidebar_toggle(true, nav_collapsed, cx)
+                        })
                     })
                     .when(is_activity_tab, |left| {
                         let collapsed = self
@@ -205,38 +261,11 @@ impl AppShell {
                             )
                     })
                     .when(has_repository_tab, |right| {
-                        right.child(
-                            div()
-                                .debug_selector(|| "status-bar-inspector-toggle".into())
-                                .child({
-                                    let collapsed = self.inspector_collapsed;
-                                    let label = if collapsed {
-                                        t!("inspector.expand").to_string()
-                                    } else {
-                                        t!("inspector.collapse").to_string()
-                                    };
-                                    Button::new("status-bar-inspector-toggle")
-                                        .icon(
-                                            Icon::new(if collapsed {
-                                                AssetIconName::PanelRightOpen
-                                            } else {
-                                                AssetIconName::PanelRightClose
-                                            })
-                                            .size_3p5(),
-                                        )
-                                        .small()
-                                        .when(collapsed, |button| button.ghost())
-                                        .when(!collapsed, |button| button.secondary())
-                                        .selected(!collapsed)
-                                        .toggled(!collapsed)
-                                        .tooltip(label.clone())
-                                        .accessibility_label(label)
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            let collapsed = app.inspector_collapsed;
-                                            app.set_inspector_collapsed(!collapsed, window, cx);
-                                        }))
-                                }),
-                        )
+                        right.child(if swapped {
+                            render_nav_sidebar_toggle(false, nav_collapsed, cx)
+                        } else {
+                            render_inspector_toggle(false, inspector_collapsed, cx)
+                        })
                     }),
             )
             .into_any_element()

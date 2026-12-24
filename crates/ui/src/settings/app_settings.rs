@@ -127,6 +127,42 @@ pub enum TabBarDisplayMode {
     Flat,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchViewMode {
+    #[default]
+    Tree,
+    List,
+}
+
+impl BranchViewMode {
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Tree => Self::List,
+            Self::List => Self::Tree,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchSortOrder {
+    #[default]
+    NameAsc,
+    NameDesc,
+    RecentFirst,
+    OldestFirst,
+}
+
+impl BranchSortOrder {
+    pub const ALL: [Self; 4] = [
+        Self::NameAsc,
+        Self::NameDesc,
+        Self::RecentFirst,
+        Self::OldestFirst,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindowBounds {
     pub x: f32,
@@ -216,6 +252,10 @@ pub struct AppSettings {
     pub auto_refresh_interval_secs: Option<u32>,
     #[serde(default)]
     pub tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default)]
+    pub branch_view_mode: BranchViewMode,
+    #[serde(default)]
+    pub branch_sort_order: BranchSortOrder,
     #[serde(
         default = "default_ui_zoom",
         skip_serializing_if = "is_default_ui_zoom"
@@ -289,6 +329,10 @@ pub(super) struct AppSettingsWire {
     auto_refresh_interval_secs: Option<u32>,
     #[serde(default)]
     tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default)]
+    branch_view_mode: BranchViewMode,
+    #[serde(default)]
+    branch_sort_order: BranchSortOrder,
     #[serde(default = "default_ui_zoom")]
     ui_zoom: f32,
     #[serde(default = "default_code_diff_font_size")]
@@ -358,6 +402,8 @@ impl<'de> Deserialize<'de> for AppSettings {
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
             auto_refresh_interval_secs: wire.auto_refresh_interval_secs.filter(|&secs| secs > 0),
             tab_bar_display_mode: wire.tab_bar_display_mode,
+            branch_view_mode: wire.branch_view_mode,
+            branch_sort_order: wire.branch_sort_order,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
             code_diff_font_size: sanitize_code_diff_font_size(wire.code_diff_font_size),
             window_bounds: wire.window_bounds.and_then(SavedWindowBounds::sanitized),
@@ -399,6 +445,8 @@ impl Default for AppSettings {
             log_retention_days: None,
             auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
             tab_bar_display_mode: TabBarDisplayMode::default(),
+            branch_view_mode: BranchViewMode::default(),
+            branch_sort_order: BranchSortOrder::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
             code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
             window_bounds: None,

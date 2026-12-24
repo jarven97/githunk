@@ -635,11 +635,249 @@ fn build_general_page(
                 )
         });
 
+    let layout_group = {
+        let layout = props.layout;
+        let on_tab_top = callbacks.layout.on_set_tab_bar_placement.clone();
+        let on_tab_standalone = callbacks.layout.on_set_tab_bar_placement.clone();
+        let on_tab_embedded = callbacks.layout.on_set_tab_bar_placement.clone();
+        let on_side_left = callbacks.layout.on_set_standalone_tab_bar_side.clone();
+        let on_side_right = callbacks.layout.on_set_standalone_tab_bar_side.clone();
+        let on_nav_left = callbacks.layout.on_set_sidebar_placement.clone();
+        let on_nav_right = callbacks.layout.on_set_sidebar_placement.clone();
+        let on_hover_open = callbacks.layout.on_set_nav_sidebar_hover_open.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.layout.title").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_top = on_tab_top.clone();
+                    let on_standalone = on_tab_standalone.clone();
+                    let on_embedded = on_tab_embedded.clone();
+                    setting_row(
+                        "settings-layout-tab-bar-row",
+                        crate::t!("layout.tab_bar_placement").to_string(),
+                        None,
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("settings-tab-bar-top")
+                                    .small()
+                                    .label(crate::t!("layout.tab_bar_top").to_string())
+                                    .when(layout.tab_bar_placement == TabBarPlacement::Top, |b| {
+                                        b.secondary().selected(true)
+                                    })
+                                    .when(layout.tab_bar_placement != TabBarPlacement::Top, |b| {
+                                        b.ghost()
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        on_top(TabBarPlacement::Top, window, cx)
+                                    }),
+                            )
+                            .child(
+                                Button::new("settings-tab-bar-standalone")
+                                    .small()
+                                    .label(crate::t!("layout.tab_bar_standalone").to_string())
+                                    .when(
+                                        layout.tab_bar_placement
+                                            == TabBarPlacement::SidebarStandalone,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.tab_bar_placement
+                                            != TabBarPlacement::SidebarStandalone,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        on_standalone(
+                                            TabBarPlacement::SidebarStandalone,
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Button::new("settings-tab-bar-embedded")
+                                    .small()
+                                    .label(crate::t!("layout.tab_bar_embedded").to_string())
+                                    .when(
+                                        layout.tab_bar_placement
+                                            == TabBarPlacement::SidebarEmbedded,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.tab_bar_placement
+                                            != TabBarPlacement::SidebarEmbedded,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        on_embedded(TabBarPlacement::SidebarEmbedded, window, cx)
+                                    }),
+                            ),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("settings.layout.title").to_string(),
+                    crate::t!("layout.tab_bar_placement").to_string(),
+                    "tabs".to_owned(),
+                    "vertical".to_owned(),
+                    "sidebar".to_owned(),
+                    "embedded".to_owned(),
+                    "标签栏".to_owned(),
+                    "垂直标签".to_owned(),
+                    "嵌入".to_owned(),
+                    "布局".to_owned(),
+                ]),
+            )
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_left = on_side_left.clone();
+                    let on_right = on_side_right.clone();
+                    let is_standalone = layout.tab_bar_placement.is_standalone();
+                    setting_row(
+                        "settings-layout-standalone-side-row",
+                        crate::t!("layout.standalone_side").to_string(),
+                        None,
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("settings-standalone-side-left")
+                                    .small()
+                                    .disabled(!is_standalone)
+                                    .label(crate::t!("layout.side_left").to_string())
+                                    .when(
+                                        layout.standalone_tab_bar_side
+                                            == crate::settings::StandaloneTabBarSide::Left,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.standalone_tab_bar_side
+                                            != crate::settings::StandaloneTabBarSide::Left,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        on_left(crate::settings::StandaloneTabBarSide::Left, cx)
+                                    }),
+                            )
+                            .child(
+                                Button::new("settings-standalone-side-right")
+                                    .small()
+                                    .disabled(!is_standalone)
+                                    .label(crate::t!("layout.side_right").to_string())
+                                    .when(
+                                        layout.standalone_tab_bar_side
+                                            == crate::settings::StandaloneTabBarSide::Right,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.standalone_tab_bar_side
+                                            != crate::settings::StandaloneTabBarSide::Right,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        on_right(crate::settings::StandaloneTabBarSide::Right, cx)
+                                    }),
+                            ),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("layout.standalone_side").to_string(),
+                    "left".to_owned(),
+                    "right".to_owned(),
+                    "standalone".to_owned(),
+                    "左侧".to_owned(),
+                    "右侧".to_owned(),
+                    "独立侧栏".to_owned(),
+                ]),
+            )
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_left = on_nav_left.clone();
+                    let on_right = on_nav_right.clone();
+                    setting_row(
+                        "settings-layout-sidebar-placement-row",
+                        crate::t!("layout.sidebar_placement").to_string(),
+                        None,
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("settings-sidebar-nav-left")
+                                    .small()
+                                    .label(crate::t!("layout.sidebar_nav_left").to_string())
+                                    .when(
+                                        layout.sidebar_placement == SidebarPlacement::NavLeft,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.sidebar_placement != SidebarPlacement::NavLeft,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        on_left(SidebarPlacement::NavLeft, window, cx)
+                                    }),
+                            )
+                            .child(
+                                Button::new("settings-sidebar-nav-right")
+                                    .small()
+                                    .label(crate::t!("layout.sidebar_nav_right").to_string())
+                                    .when(
+                                        layout.sidebar_placement == SidebarPlacement::NavRight,
+                                        |b| b.secondary().selected(true),
+                                    )
+                                    .when(
+                                        layout.sidebar_placement != SidebarPlacement::NavRight,
+                                        |b| b.ghost(),
+                                    )
+                                    .on_click(move |_, window, cx| {
+                                        on_right(SidebarPlacement::NavRight, window, cx)
+                                    }),
+                            ),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("layout.sidebar_placement").to_string(),
+                    "swap".to_owned(),
+                    "left".to_owned(),
+                    "right".to_owned(),
+                    "inspector".to_owned(),
+                    "交换".to_owned(),
+                    "侧边栏".to_owned(),
+                ]),
+            )
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_hover = on_hover_open.clone();
+                    setting_row(
+                        "settings-layout-hover-open-row",
+                        crate::t!("layout.hover_open").to_string(),
+                        Some(crate::t!("layout.hover_open_hint").to_string()),
+                        Switch::new("settings-layout-hover-open")
+                            .checked(layout.nav_sidebar_hover_open)
+                            .on_click(move |checked, _, cx| on_hover(*checked, cx)),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("layout.hover_open").to_string(),
+                    "hover".to_owned(),
+                    "peek".to_owned(),
+                    "悬停".to_owned(),
+                    "自动弹出".to_owned(),
+                ]),
+            )
+    };
+
     let mut general_page = SettingPage::new(crate::t!("settings.general").to_string())
         .icon(Icon::new(AssetIconName::Settings))
         .default_open(true)
         .resettable(false)
         .group(appearance_group)
+        .group(layout_group)
         .group(language_group);
     if let Some(group) = startup_group {
         general_page = general_page.group(group);

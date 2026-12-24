@@ -137,39 +137,16 @@ pub(super) fn render_sidebar<V: Render>(
         compact: false,
     };
     let header = if is_branches_panel {
-        div()
-            .id(header_id(data.key.tab_id, group))
-            .debug_selector(|| "sidebar-header-branches".into())
-            .h_9()
-            .flex_shrink_0()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .border_b_1()
-            .border_color(colors.sidebar_border)
-            .child(
-                Icon::new(AssetIconName::GitBranch)
-                    .size_3p5()
-                    .flex_none()
-                    .text_color(colors.muted_foreground),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.foreground)
-                    .child(crate::t!("sidebar.branches").to_string()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(colors.muted_foreground)
-                    .child(match_count.to_string()),
-            )
-            .into_any_element()
+        render_branches_panel_header(
+            header_id(data.key.tab_id, group),
+            data.key.tab_id,
+            match_count,
+            data.key.branch_view_mode,
+            data.key.branch_sort_order,
+            &host,
+            data.on_close_popover.clone(),
+            colors,
+        )
     } else {
         render_panel_header(
             SidebarPanelHeaderCtx {
@@ -179,6 +156,7 @@ pub(super) fn render_sidebar<V: Render>(
                 actions: actions.clone(),
                 owner: view_entity.clone(),
                 context_menu_entry: data.context_menu_entry.clone(),
+                on_close_popover: data.on_close_popover.clone(),
             },
             window,
             cx,
@@ -367,6 +345,7 @@ pub(super) fn render_sidebar<V: Render>(
                 "sidebar-branches-pane-stack",
                 data.branches_pane_stack,
                 panes,
+                window,
                 cx,
             ))
             .into_any_element()
@@ -381,7 +360,6 @@ pub(super) fn render_sidebar<V: Render>(
             .into_any_element()
     };
     div()
-        .debug_selector(|| "workspace-sidebar".into())
         .key_context("Sidebar")
         .size_full()
         .min_h_0()
@@ -389,8 +367,9 @@ pub(super) fn render_sidebar<V: Render>(
         .flex()
         .flex_col()
         .bg(colors.sidebar)
-        .border_r_1()
-        .border_color(colors.border)
+        .when(data.on_close_popover.is_none(), |el| {
+            el.border_r_1().border_color(colors.border)
+        })
         .child(header)
         .child({
             let has_error = search_error.is_some();

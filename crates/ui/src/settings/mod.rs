@@ -357,6 +357,7 @@ pub enum SidebarPanel {
     Worktrees,
     Submodules,
     FileTree,
+    Tabs,
 }
 
 impl SidebarPanel {
@@ -377,7 +378,7 @@ impl SidebarPanel {
             Self::Tags => Some(SidebarGroup::Tags),
             Self::Worktrees => Some(SidebarGroup::Worktrees),
             Self::Submodules => Some(SidebarGroup::Submodules),
-            Self::FileTree => None,
+            Self::FileTree | Self::Tabs => None,
         }
     }
 
@@ -389,6 +390,67 @@ impl SidebarPanel {
             Self::Worktrees => "activity-bar-worktrees",
             Self::Submodules => "activity-bar-submodules",
             Self::FileTree => "activity-bar-file-tree",
+            Self::Tabs => "activity-bar-tabs",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabBarPlacement {
+    #[default]
+    Top,
+    SidebarStandalone,
+    SidebarEmbedded,
+}
+
+impl TabBarPlacement {
+    pub const ALL: [Self; 3] = [Self::Top, Self::SidebarStandalone, Self::SidebarEmbedded];
+
+    pub const fn is_vertical(self) -> bool {
+        !matches!(self, Self::Top)
+    }
+
+    pub const fn is_standalone(self) -> bool {
+        matches!(self, Self::SidebarStandalone)
+    }
+
+    pub const fn is_embedded(self) -> bool {
+        matches!(self, Self::SidebarEmbedded)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandaloneTabBarSide {
+    #[default]
+    Left,
+    Right,
+}
+
+impl StandaloneTabBarSide {
+    pub const fn is_right(self) -> bool {
+        matches!(self, Self::Right)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarPlacement {
+    #[default]
+    NavLeft,
+    NavRight,
+}
+
+impl SidebarPlacement {
+    pub const fn is_swapped(self) -> bool {
+        matches!(self, Self::NavRight)
+    }
+
+    pub const fn flipped(self) -> Self {
+        match self {
+            Self::NavLeft => Self::NavRight,
+            Self::NavRight => Self::NavLeft,
         }
     }
 }
@@ -419,6 +481,16 @@ pub struct DockSettings {
     pub file_tree_expanded_items: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity_bar_order: Vec<String>,
+    #[serde(default)]
+    pub tab_bar_placement: TabBarPlacement,
+    #[serde(default)]
+    pub standalone_tab_bar_side: StandaloneTabBarSide,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_tab_bar_width: Option<f32>,
+    #[serde(default)]
+    pub sidebar_placement: SidebarPlacement,
+    #[serde(default)]
+    pub nav_sidebar_hover_open: bool,
 }
 
 impl DockSettings {
@@ -427,6 +499,7 @@ impl DockSettings {
         self.right_width = sanitize_positive_f32(self.right_width);
         self.bottom_height = sanitize_positive_f32(self.bottom_height);
         self.commit_box_height = sanitize_positive_f32(self.commit_box_height);
+        self.vertical_tab_bar_width = sanitize_positive_f32(self.vertical_tab_bar_width);
         let mut deduped = Vec::with_capacity(self.activity_bar_order.len());
         for id in self.activity_bar_order {
             let trimmed = id.trim();
@@ -573,5 +646,40 @@ impl PullAction {
                 crate::t!("commit.pull_complete").to_string()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod layout_settings_tests {
+    use super::*;
+
+    #[test]
+    fn dock_settings_defaults_missing_layout_fields_and_roundtrips() {
+        let legacy: DockSettings =
+            serde_json::from_str(r#"{"left_width":280.0,"right_collapsed":true}"#)
+                .expect("legacy json should deserialize");
+        assert_eq!(legacy.tab_bar_placement, TabBarPlacement::Top);
+        assert_eq!(legacy.standalone_tab_bar_side, StandaloneTabBarSide::Left);
+        assert_eq!(legacy.sidebar_placement, SidebarPlacement::NavLeft);
+        assert!(!legacy.nav_sidebar_hover_open);
+        assert_eq!(legacy.vertical_tab_bar_width, None);
+
+        let custom = DockSettings {
+            tab_bar_placement: TabBarPlacement::SidebarEmbedded,
+            standalone_tab_bar_side: StandaloneTabBarSide::Right,
+            vertical_tab_bar_width: Some(220.0),
+            sidebar_placement: SidebarPlacement::NavRight,
+            nav_sidebar_hover_open: true,
+            ..DockSettings::default()
+        };
+        let json = serde_json::to_string(&custom).expect("serialize custom dock settings");
+        let parsed: DockSettings = serde_json::from_str(&json).expect("deserialize roundtrip");
+        assert_eq!(parsed, custom);
+        let sanitized = DockSettings {
+            vertical_tab_bar_width: Some(-10.0),
+            ..custom
+        }
+        .sanitized();
+        assert_eq!(sanitized.vertical_tab_bar_width, None);
     }
 }

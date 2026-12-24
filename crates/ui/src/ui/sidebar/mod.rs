@@ -17,7 +17,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{
@@ -32,6 +32,7 @@ use gpui_kit::{
     deferred, div, point, px, relative, rems,
 };
 
+use crate::settings::{BranchSortOrder, BranchViewMode};
 use crate::state::repo_tab::{RepoTab, SidebarFolderId, SidebarGroup};
 use crate::ui::sidebar_branches;
 
@@ -88,7 +89,7 @@ use menu::*;
 use model::*;
 pub use model::{
     RemoteBranchDoubleClickPlan, SidebarGitAction, SidebarHost, SidebarStashAction,
-    SidebarSyncProps, SidebarTarget, resolve_remote_branch_checkout,
+    SidebarSyncProps, SidebarTarget, SidebarWindowFn, resolve_remote_branch_checkout,
     resolve_remote_branch_double_click,
 };
 use render::*;
@@ -104,6 +105,7 @@ pub struct SidebarView {
     branches_pane_stack: Entity<crate::ui::AccordionPaneStackState>,
     local_branches_collapsed: bool,
     remote_branches_collapsed: bool,
+    on_close_popover: Option<SidebarWindowFn>,
 }
 
 impl SidebarView {
@@ -122,11 +124,16 @@ impl SidebarView {
             branches_pane_stack,
             local_branches_collapsed: false,
             remote_branches_collapsed: false,
+            on_close_popover: None,
         }
     }
 
     pub fn selected_entry(&self) -> Option<&ElementId> {
         self.cache.selected_id.as_ref()
+    }
+
+    pub fn has_open_context_menu(&self) -> bool {
+        self.context_menu_entry.is_some()
     }
 
     pub fn dismiss_context_menu(&mut self, cx: &mut Context<Self>) -> bool {
@@ -165,27 +172,46 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
     let tab = props.tab;
     let active_group = props.active_group;
     let separator = props.grouping_separator;
+    let branch_view_mode = props.branch_view_mode;
+    let branch_sort_order = props.branch_sort_order;
+    let popover_visible = props.popover_visible;
     let search_input = props.search_input;
     let matches_current = {
         let current_view = view.read(cx);
         let key_matches = match (current_view.key.as_ref(), tab.as_ref()) {
-            (Some(current), Some(tab)) => {
-                current.matches(tab.read(cx), active_group, separator, cx)
-            }
+            (Some(current), Some(tab)) => current.matches(
+                tab.read(cx),
+                active_group,
+                separator,
+                branch_view_mode,
+                branch_sort_order,
+                popover_visible,
+                cx,
+            ),
             (None, None) => true,
             _ => false,
         };
         key_matches
             && current_view.search_input.as_ref() == Some(&search_input)
             && current_view.host.is_some()
+            && current_view.on_close_popover.is_some() == props.on_close_popover.is_some()
     };
     if matches_current {
         return false;
     }
-    let key = tab
-        .as_ref()
-        .map(|tab| SidebarKey::new(tab.read(cx), active_group, separator, cx));
+    let key = tab.as_ref().map(|tab| {
+        SidebarKey::new(
+            tab.read(cx),
+            active_group,
+            separator,
+            branch_view_mode,
+            branch_sort_order,
+            popover_visible,
+            cx,
+        )
+    });
     let host = props.host;
+    let on_close_popover = props.on_close_popover;
     view.update(cx, |view, cx| {
         if view.host.is_none() {
             view.host = Some(host);
@@ -194,6 +220,8 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
         if search_input_changed {
             view.search_input = Some(search_input);
         }
+        let popover_changed = view.on_close_popover.is_some() != on_close_popover.is_some();
+        view.on_close_popover = on_close_popover;
         if view.key != key {
             let previous_key = view.key.clone();
             if previous_key.as_ref().is_some_and(|previous| {
@@ -219,7 +247,7 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
                 view.sync_cache_visibility(cx);
             }
             cx.notify();
-        } else if search_input_changed {
+        } else if search_input_changed || popover_changed {
             cx.notify();
         }
     });
@@ -246,6 +274,7 @@ impl Render for SidebarView {
             branches_pane_stack: self.branches_pane_stack.clone(),
             local_branches_collapsed: self.local_branches_collapsed,
             remote_branches_collapsed: self.remote_branches_collapsed,
+            on_close_popover: self.on_close_popover.clone(),
         };
         render_sidebar(cx.entity(), tab, host, data, window, cx)
     }

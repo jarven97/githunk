@@ -199,6 +199,13 @@ commit_detail.copy_message: Copy commit message
 sidebar.tags: Tags
 sidebar.stashes: Stashes
 sidebar.branches: Branches
+sidebar.branch_view_tree: Switch to tree view
+sidebar.branch_view_list: Switch to list view
+sidebar.branch_sort: Sort branches
+sidebar.branch_sort_name_asc: "Name (A → Z)"
+sidebar.branch_sort_name_desc: "Name (Z → A)"
+sidebar.branch_sort_recent_first: Most recently updated
+sidebar.branch_sort_oldest_first: Oldest updated
 sidebar.remote: Remote
 sidebar.local: Local
 sidebar.worktrees: Worktrees
@@ -1025,3 +1032,29 @@ files.create_patch: Create patch from file changes
 sidebar.repo_files_title: Files
 sidebar.repo_files_empty: No files in repository
 diff.all_files_count: "All changed files (%{count})"
+layout.customize: Customize layout
+layout.tab_bar_placement: Tab bar position
+layout.standalone_side: Sidebar tab side
+layout.side_left: Left
+layout.side_right: Right
+layout.tab_bar_top: Top
+layout.tab_bar_standalone: Sidebar
+layout.tab_bar_embedded: Embedded
+layout.sidebar_placement: Sidebar position
+layout.sidebar_nav_left: Nav left
+layout.sidebar_nav_right: Inspector left
+layout.hover_open: Open on hover
+layout.hover_open_hint: Hover the activity bar to peek when sidebar is collapsed
+layout.reset: Reset layout
+layout.tabs_section: Tabs
+layout.close_hub: Close Hub
+layout.close_settings: Close Settings
+layout.close_popover: Close floating sidebar
+settings.layout.title: Workspace Layout
+command_palette.action.tab_bar_top: "Layout: Top Tab Bar"
+command_palette.action.tab_bar_standalone: "Layout: Vertical Tab Bar (Standalone)"
+command_palette.action.standalone_side_left: "Layout: Standalone Tab Bar on Left"
+command_palette.action.standalone_side_right: "Layout: Standalone Tab Bar on Right"
+command_palette.action.tab_bar_embedded: "Layout: Vertical Tab Bar (Embedded)"
+command_palette.action.swap_sidebars: "Layout: Swap Left & Right Sidebars"
+command_palette.action.toggle_nav_sidebar_hover_open: "Layout: Toggle Hover to Open Popover Sidebar"

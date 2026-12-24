@@ -33,7 +33,11 @@ impl AppShell {
         runtime.render_inspector_pane_parts(window, cx)
     }
 
-    pub(crate) fn render_working_tree_inspector(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_working_tree_inspector(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
@@ -199,6 +203,7 @@ impl AppShell {
                         "working-tree-pane-stack",
                         self.file_tree_diff.wt_pane_stack.clone(),
                         panes,
+                        window,
                         cx,
                     )),
             )

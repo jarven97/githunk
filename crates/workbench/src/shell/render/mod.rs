@@ -245,10 +245,25 @@ impl Render for AppShell {
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
         let sidebar_host = self.sidebar_host.clone();
+        let sidebar_close_popover = self.is_nav_popover_active(cx).then(|| {
+            let app = cx.weak_entity();
+            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.dismiss_nav_popover_sidebar(window, cx);
+                })
+                .ok();
+            }) as ui::sidebar::SidebarWindowFn
+        });
+        let active_tab = self.active_tab();
+        let popover_visible = self.is_nav_popover_active(cx)
+            || (active_tab
+                .as_ref()
+                .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed())
+                && self.workspace_dock.is_popover_rendered());
         ui::sidebar::sync(
             &self.sidebar_view,
             ui::sidebar::SidebarSyncProps {
-                tab: self.active_tab(),
+                tab: active_tab,
                 active_group: self
                     .active_sidebar_panel
                     .sidebar_group()
@@ -258,8 +273,12 @@ impl Render for AppShell {
                     .settings
                     .branch_grouping_separator
                     .cache_key(),
+                branch_view_mode: self.settings_form.settings.branch_view_mode,
+                branch_sort_order: self.settings_form.settings.branch_sort_order,
+                popover_visible,
                 search_input: self.search_inputs.sidebar_search_input.clone(),
                 host: sidebar_host,
+                on_close_popover: sidebar_close_popover,
             },
             cx,
         );
@@ -284,8 +303,51 @@ impl Render for AppShell {
         }
 
         self.workspace_dock.set_dock_active(has_repository_tab, cx);
-        let titlebar = self.render_titlebar(active, window, cx);
-        let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
+        let tab_bar_placement = self.settings_form.settings.dock.tab_bar_placement;
+        let vertical_width = self
+            .settings_form
+            .settings
+            .dock
+            .vertical_tab_bar_width
+            .map(px)
+            .unwrap_or_else(|| {
+                rems(githunk_ui::VERTICAL_TAB_BAR_DEFAULT_WIDTH).to_pixels(window.rem_size())
+            });
+        let standalone_on_right = self
+            .settings_form
+            .settings
+            .dock
+            .standalone_tab_bar_side
+            .is_right();
+        let non_repo_title = match active {
+            Some(ACTIVITY_PLUGIN_TAB) => t!("activity.tab").to_string(),
+            Some(AppTabId::Plugin(view_id)) => view_id.to_owned(),
+            Some(AppTabId::Settings) => t!("settings.title").to_string(),
+            _ => t!("hub.tab").to_string(),
+        };
+        let header_element = if tab_bar_placement.is_vertical() {
+            if has_repository_tab {
+                self.render_command_toolbar(window, cx)
+            } else {
+                githunk_ui::ui::titlebar::render_unified_non_repo_header(
+                    githunk_ui::ui::titlebar::UnifiedHeaderProps {
+                        title: non_repo_title,
+                        leading_controls: Vec::new(),
+                        trailing_actions: self.render_header_global_actions(active, cx),
+                        titlebar_leading_inset: self
+                            .platform_callbacks
+                            .resolved_titlebar_leading_inset(),
+                        window_chrome: self.platform_callbacks.window_chrome,
+                    },
+                    window,
+                    cx,
+                )
+            }
+        } else {
+            self.render_titlebar(active, window, cx)
+        };
+        let command_toolbar = (!tab_bar_placement.is_vertical() && has_repository_tab)
+            .then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
                 Some(ACTIVITY_PLUGIN_TAB) => self.render_activity_page(window, cx),
@@ -330,15 +392,49 @@ impl Render for AppShell {
                     .bg(colors.background)
                     .child(panel)
             });
-            div()
+            let page_stack = div()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .overflow_hidden()
                 .flex()
                 .flex_col()
                 .child(div().flex_1().min_h_0().overflow_hidden().child(page))
                 .when_some(bottom_console, |this, panel| this.child(panel))
-                .into_any_element()
+                .into_any_element();
+            if tab_bar_placement.is_embedded() {
+                let nav_on_right = self
+                    .settings_form
+                    .settings
+                    .dock
+                    .sidebar_placement
+                    .is_swapped();
+                let vtabs = self.render_vertical_tabs(
+                    active,
+                    githunk_ui::ui::titlebar::VerticalTabBarPresentation::Docked {
+                        width: vertical_width,
+                        on_right: nav_on_right,
+                    },
+                    window,
+                    cx,
+                );
+                let row = div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_stretch();
+                let row = if nav_on_right {
+                    row.child(page_stack).child(vtabs)
+                } else {
+                    row.child(vtabs).child(page_stack)
+                };
+                row.into_any_element()
+            } else {
+                page_stack
+            }
         } else {
             div()
                 .flex_1()
@@ -350,12 +446,32 @@ impl Render for AppShell {
                 .child(self.render_repository_workspace(window, cx))
                 .into_any_element()
         };
+        let vertical_standalone_bar = tab_bar_placement.is_standalone().then(|| {
+            self.render_vertical_tabs(
+                active,
+                githunk_ui::ui::titlebar::VerticalTabBarPresentation::StandaloneRail {
+                    expanded_width: vertical_width,
+                    expanded: self.vertical_tab_hover.expanded,
+                    motion_epoch: self.vertical_tab_hover.motion_epoch,
+                    on_right: standalone_on_right,
+                },
+                window,
+                cx,
+            )
+        });
         let status_bar = self.render_status_bar(active, has_repository_tab, window, cx);
 
         let embedded_palette = (self.command_palette_open
             && self.command_palette_dialog_id.is_none())
         .then(|| self.command_palette_view.clone())
         .flatten();
+        let palette_motion = githunk_motion::sample_floating_panel(
+            "embedded-command-palette",
+            embedded_palette.is_some(),
+            githunk_motion::SlideEdge::FromTop,
+            window,
+            cx,
+        );
 
         div()
             .relative()
@@ -439,6 +555,12 @@ impl Render for AppShell {
                     .sidebar_view
                     .update(cx, |view, cx| view.dismiss_context_menu(cx));
                 if dismissed {
+                    return;
+                }
+                if app.dismiss_nav_popover_sidebar(window, cx) {
+                    return;
+                }
+                if app.dismiss_vertical_tab_hover(cx) {
                     return;
                 }
                 if app.plugins.dismiss_plugin_overlay(cx) {
@@ -583,9 +705,45 @@ impl Render for AppShell {
             .on_action(cx.listener(|app, _: &PrevWorkspaceGroup, _, cx| {
                 app.switch_workspace_group(-1, cx);
             }))
-            .child(titlebar)
-            .when_some(command_toolbar, |this, bar| this.child(bar))
-            .child(main_body)
+            .map(|this| {
+                if let Some(vtabs) = vertical_standalone_bar {
+                    let rail_slot = div()
+                        .id("vertical-tab-bar-slot")
+                        .flex_none()
+                        .w(rems(githunk_ui::VERTICAL_TAB_BAR_RAIL_WIDTH))
+                        .h_full();
+                    let row = div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_stretch()
+                        .overflow_hidden();
+                    let body = if standalone_on_right {
+                        row.child(main_body).child(rail_slot)
+                    } else {
+                        row.child(rail_slot).child(main_body)
+                    }
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .when(!standalone_on_right, |el| el.left_0())
+                            .when(standalone_on_right, |el| el.right_0())
+                            .child(vtabs),
+                    );
+                    this.child(header_element)
+                        .when_some(command_toolbar, |col, bar| col.child(bar))
+                        .child(body)
+                } else {
+                    this.child(header_element)
+                        .when_some(command_toolbar, |col, bar| col.child(bar))
+                        .child(main_body)
+                }
+            })
             .child(status_bar)
             .when_some(embedded_palette, |this, palette_view| {
                 this.child(
@@ -599,7 +757,7 @@ impl Render for AppShell {
                         .pt_9()
                         .px_4()
                         .pb_4()
-                        .bg(gpui_kit::black().opacity(0.35))
+                        .bg(gpui_kit::black().opacity(0.35 * palette_motion.opacity))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|app, _, window, cx| {
@@ -614,6 +772,8 @@ impl Render for AppShell {
                         .child(
                             div()
                                 .id("embedded-command-palette-surface")
+                                .mt(palette_motion.offset_y)
+                                .opacity(palette_motion.opacity)
                                 .w_full()
                                 .max_w(rems(40.0))
                                 .max_h_full()

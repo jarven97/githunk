@@ -5,7 +5,24 @@ use gpui_kit::{AnyElement, App, Bounds, Pixels, Window, px, rems};
 
 use crate::host::WindowChromeOptions;
 
-pub(super) fn effective_titlebar_leading_inset(
+pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
+pub const TITLEBAR_HEIGHT_REMS: f32 = 2.5;
+const MACOS_TRAFFIC_LIGHT_BUTTON_HEIGHT: f32 = 14.0;
+const TITLEBAR_BORDER_HEIGHT: f32 = 1.0;
+
+/// Returns the macOS window control origin that vertically centers the 14pt
+/// traffic lights inside the `h_10()` titlebar (excluding its 1px bottom border)
+/// at the active UI zoom scale.
+pub fn macos_traffic_light_position(ui_zoom: f32) -> gpui_kit::Point<Pixels> {
+    let scale = crate::settings::sanitize_ui_zoom(ui_zoom);
+    let titlebar_height = f32::from(crate::types::BASE_REM_SIZE) * scale * TITLEBAR_HEIGHT_REMS;
+    let visual_height = titlebar_height - TITLEBAR_BORDER_HEIGHT;
+    let raw_y = ((visual_height - MACOS_TRAFFIC_LIGHT_BUTTON_HEIGHT) * 0.5).max(6.0);
+    let snapped_y = (raw_y * 2.0).round() * 0.5;
+    gpui_kit::point(px(MACOS_TRAFFIC_LIGHT_X), px(snapped_y))
+}
+
+pub fn effective_titlebar_leading_inset(
     leading_inset: Option<Pixels>,
     window_chrome: WindowChromeOptions,
     is_macos: bool,

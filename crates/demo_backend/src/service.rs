@@ -153,6 +153,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
             LocalRefsSnapshot {
                 branches: split.branches,
                 branch_tips: split.branch_tips,
+                branch_tip_times: Vec::new(),
                 branch_upstreams: split.branch_upstreams,
             }
         });
@@ -168,6 +169,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
             RemoteAndTagRefsSnapshot {
                 remote_branches: split.remote_branches,
                 remote_branch_tips: split.remote_branch_tips,
+                remote_branch_tip_times: Vec::new(),
                 tags: split.tags,
                 tag_tips: split.tag_tips,
             }

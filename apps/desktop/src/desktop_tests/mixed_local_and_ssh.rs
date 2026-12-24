@@ -67,6 +67,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
                 remote_branches: Vec::new(),
                 tags: Vec::new(),
                 branch_tips: vec![(Arc::from("ssh-main"), head_oid)],
+                branch_tip_times: Vec::new(),
                 tag_tips: Vec::new(),
                 branch_upstreams: Vec::new(),
                 remotes: Vec::new(),
@@ -118,6 +119,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
                     let refs = LocalRefsSnapshot {
                         branches: vec![Arc::from("ssh-main")],
                         branch_tips: vec![(Arc::from("ssh-main"), head_bytes)],
+                        branch_tip_times: Vec::new(),
                         branch_upstreams: Vec::new(),
                     };
                     RpcResponse::Bytes(encode_payload(&refs).expect("encode local refs"))

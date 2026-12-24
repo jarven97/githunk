@@ -388,6 +388,7 @@ impl AppShell {
                 files_body_override: Some(files_body),
             },
             callbacks,
+            window,
             cx,
         )
         .into_any_element()

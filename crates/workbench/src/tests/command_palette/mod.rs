@@ -103,6 +103,10 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             },
         ],
         inspector_collapsed: false,
+        tab_bar_placement: githunk_ui::TabBarPlacement::Top,
+        standalone_tab_bar_side: githunk_ui::StandaloneTabBarSide::Left,
+        sidebar_placement: githunk_ui::SidebarPlacement::NavLeft,
+        nav_sidebar_hover_open: false,
         diff_mode: DiffMode::Split,
         recent_repositories: vec![CommandPaletteRecentRepository {
             origin: githunk_core::RepoOrigin::Local,

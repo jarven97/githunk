@@ -224,3 +224,33 @@ fn titlebar_leading_inset_respects_collapse_fullscreen_option() {
         Some(px(76.0))
     );
 }
+
+#[test]
+fn macos_traffic_light_position_centers_in_h10_titlebar_across_zoom_levels() {
+    use gpui_kit::point;
+
+    assert_eq!(
+        super::macos_traffic_light_position(1.0),
+        point(px(12.0), px(12.5))
+    );
+    assert_eq!(
+        super::macos_traffic_light_position(0.75),
+        point(px(12.0), px(7.5))
+    );
+    assert_eq!(
+        super::macos_traffic_light_position(0.9),
+        point(px(12.0), px(10.5))
+    );
+    assert_eq!(
+        super::macos_traffic_light_position(1.25),
+        point(px(12.0), px(17.5))
+    );
+    assert_eq!(
+        super::macos_traffic_light_position(2.0),
+        point(px(12.0), px(32.5))
+    );
+    assert_eq!(
+        super::macos_traffic_light_position(f32::NAN),
+        point(px(12.0), px(12.5))
+    );
+}

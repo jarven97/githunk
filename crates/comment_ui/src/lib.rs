@@ -12,6 +12,7 @@ pub mod markdown;
 
 pub use composer::{
     CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps, ComposerActionCallback,
+    DEFAULT_COMPOSER_MAX_ROWS, DEFAULT_COMPOSER_MIN_ROWS, MAX_MANUAL_COMPOSER_ROWS,
     MarkdownFormatAction, apply_markdown_format, render_comment_composer,
 };
 pub use markdown::{

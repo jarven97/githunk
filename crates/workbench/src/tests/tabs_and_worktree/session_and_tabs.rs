@@ -284,6 +284,7 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
         remotes: Vec::new(),
         remote_url: None,
         branch_tips: vec![("main".into(), [0u8; 20])],
+        branch_tip_times: Vec::new(),
         branch_upstreams: Vec::new(),
         tag_tips: Vec::new(),
         merge_head: None,

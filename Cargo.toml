@@ -32,6 +32,7 @@ githunk-file-tree = { path = "crates/file_tree" }
 githunk-git-core = { path = "crates/git_core" }
 githunk-local-backend = { path = "crates/local_backend" }
 githunk-logger = { path = "crates/logger" }
+githunk-motion = { path = "crates/motion" }
 githunk-pet = { path = "plugins/pet" }
 githunk-platform = { path = "crates/platform" }
 githunk-plugin-api = { path = "crates/plugin_api" }

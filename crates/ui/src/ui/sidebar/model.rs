@@ -8,10 +8,13 @@ pub(super) struct SidebarKey {
     pub(super) active_group: SidebarGroup,
     pub(super) collapsed_groups: [bool; 6],
     pub(super) sidebar_collapsed: bool,
+    pub(super) popover_visible: bool,
     pub(super) rem_size: Pixels,
     pub(super) theme: ThemeMode,
     pub(super) locale: String,
     pub(super) grouping_separator: String,
+    pub(super) branch_view_mode: BranchViewMode,
+    pub(super) branch_sort_order: BranchSortOrder,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
     pub(super) search_options: githunk_core::SearchOptions,
@@ -23,10 +26,14 @@ impl SidebarKey {
         &self.search_queries[group.index()]
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         tab: &RepoTab,
         active_group: SidebarGroup,
         separator: &str,
+        branch_view_mode: BranchViewMode,
+        branch_sort_order: BranchSortOrder,
+        popover_visible: bool,
         cx: &App,
     ) -> Self {
         Self {
@@ -36,10 +43,13 @@ impl SidebarKey {
             active_group,
             collapsed_groups: GROUPS.map(|group| tab.is_sidebar_group_collapsed(group)),
             sidebar_collapsed: tab.is_sidebar_collapsed(),
+            popover_visible,
             rem_size: cx.theme().font_size,
             theme: cx.theme().mode,
             locale: crate::i18n::current(),
             grouping_separator: separator.to_owned(),
+            branch_view_mode,
+            branch_sort_order,
             collapsed_folders: tab.collapsed_sidebar_folders().clone(),
             search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
             search_options: tab.sidebar_search_options(),
@@ -47,11 +57,15 @@ impl SidebarKey {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn matches(
         &self,
         tab: &RepoTab,
         active_group: SidebarGroup,
         separator: &str,
+        branch_view_mode: BranchViewMode,
+        branch_sort_order: BranchSortOrder,
+        popover_visible: bool,
         cx: &App,
     ) -> bool {
         self.tab_id == tab.id
@@ -60,9 +74,12 @@ impl SidebarKey {
             && self.active_group == active_group
             && self.collapsed_groups == GROUPS.map(|group| tab.is_sidebar_group_collapsed(group))
             && self.sidebar_collapsed == tab.is_sidebar_collapsed()
+            && self.popover_visible == popover_visible
             && self.rem_size == cx.theme().font_size
             && self.theme == cx.theme().mode
             && self.grouping_separator == separator
+            && self.branch_view_mode == branch_view_mode
+            && self.branch_sort_order == branch_sort_order
             && self.collapsed_folders == *tab.collapsed_sidebar_folders()
             && GROUPS
                 .iter()
@@ -97,6 +114,7 @@ pub(super) struct SidebarRenderData<'a> {
     pub(super) branches_pane_stack: Entity<crate::ui::AccordionPaneStackState>,
     pub(super) local_branches_collapsed: bool,
     pub(super) remote_branches_collapsed: bool,
+    pub(super) on_close_popover: Option<SidebarWindowFn>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,6 +522,8 @@ pub type SidebarEditRemoteFn =
 pub type SidebarRemoveRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub type SidebarFetchRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub type SidebarVisibilityFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
+pub type SidebarBranchViewModeFn = Rc<dyn Fn(BranchViewMode, &mut App)>;
+pub type SidebarBranchSortOrderFn = Rc<dyn Fn(BranchSortOrder, &mut App)>;
 
 #[derive(Clone)]
 pub struct SidebarHost {
@@ -524,6 +544,8 @@ pub struct SidebarHost {
     pub on_fetch_remote: SidebarFetchRemoteFn,
     pub on_toggle_hide: SidebarVisibilityFn,
     pub on_toggle_solo: SidebarVisibilityFn,
+    pub on_set_branch_view_mode: SidebarBranchViewModeFn,
+    pub on_set_branch_sort_order: SidebarBranchSortOrderFn,
     pub commit_menu_host: crate::ui::CommitMenuHost,
 }
 
@@ -531,8 +553,12 @@ pub struct SidebarSyncProps<'a> {
     pub tab: Option<Entity<RepoTab>>,
     pub active_group: SidebarGroup,
     pub grouping_separator: &'a str,
+    pub branch_view_mode: BranchViewMode,
+    pub branch_sort_order: BranchSortOrder,
+    pub popover_visible: bool,
     pub search_input: Entity<InputState>,
     pub host: SidebarHost,
+    pub on_close_popover: Option<SidebarWindowFn>,
 }
 
 pub(super) type SelectSidebarEntry = Rc<dyn Fn(ElementId, &mut App)>;

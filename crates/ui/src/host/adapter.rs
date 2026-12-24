@@ -198,6 +198,14 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |tab, target, cx| h.toggle_solo(tab, target, cx)
             }),
+            on_set_branch_view_mode: Rc::new({
+                let h = Rc::clone(h);
+                move |mode, cx| h.set_branch_view_mode(mode, cx)
+            }),
+            on_set_branch_sort_order: Rc::new({
+                let h = Rc::clone(h);
+                move |order, cx| h.set_branch_sort_order(order, cx)
+            }),
             commit_menu_host: self.commit_menu_host(),
         }
     }

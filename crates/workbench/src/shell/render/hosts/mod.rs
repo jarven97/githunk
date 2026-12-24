@@ -275,6 +275,32 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
+    fn set_branch_view_mode(&self, mode: githunk_ui::BranchViewMode, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| {
+                if app.settings_form.settings.branch_view_mode == mode {
+                    return;
+                }
+                app.settings_form.settings.branch_view_mode = mode;
+                app.save_settings();
+                cx.notify();
+            })
+            .ok();
+    }
+
+    fn set_branch_sort_order(&self, order: githunk_ui::BranchSortOrder, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| {
+                if app.settings_form.settings.branch_sort_order == order {
+                    return;
+                }
+                app.settings_form.settings.branch_sort_order = order;
+                app.save_settings();
+                cx.notify();
+            })
+            .ok();
+    }
+
     fn run_sidebar_git_action(
         &self,
         tab: Entity<RepoTab>,

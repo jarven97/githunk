@@ -305,7 +305,14 @@ impl ReviewController {
             host.set_code_cursor(pop.anchor.path(), pop.anchor.side(), pop.anchor.line(), cx);
         }
         if let Some(input) = self.comment_input.clone() {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
+            input.update(cx, |input, cx| {
+                input.set_auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    cx,
+                );
+                input.set_value("", window, cx);
+            });
             input.read(cx).focus_handle(cx).focus(window, cx);
         }
         self.notify_all(cx);
@@ -368,6 +375,15 @@ impl ReviewController {
         }
         self.pending_set_comment_input = Some(existing.body);
         self.pending_clear_comment_input = false;
+        if let Some(input) = self.comment_input.clone() {
+            input.update(cx, |input, cx| {
+                input.set_auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    cx,
+                );
+            });
+        }
         self.sync_pending_popover(window, cx);
         self.notify_all(cx);
     }
@@ -380,6 +396,15 @@ impl ReviewController {
         self.pending_set_comment_input = None;
         if let Some(host) = self.diff_host.as_ref() {
             host.clear_diff_selection(cx);
+        }
+        if let Some(input) = self.comment_input.clone() {
+            input.update(cx, |input, cx| {
+                input.set_auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    cx,
+                );
+            });
         }
         self.notify_all(cx);
     }
@@ -459,7 +484,14 @@ impl ReviewController {
             host.clear_diff_selection(cx);
         }
         if let Some(input) = self.comment_input.clone() {
-            input.update(cx, |input, cx| input.set_value("", window, cx));
+            input.update(cx, |input, cx| {
+                input.set_auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    cx,
+                );
+                input.set_value("", window, cx);
+            });
         }
         self.notify_all(cx);
     }

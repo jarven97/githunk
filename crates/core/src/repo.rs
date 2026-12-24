@@ -64,6 +64,8 @@ impl SnapshotRefreshTimings {
 pub struct LocalRefsSnapshot {
     pub branches: Vec<Arc<str>>,
     pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    #[serde(default)]
+    pub branch_tip_times: Vec<(Arc<str>, i64)>,
     pub branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
 }
 
@@ -71,6 +73,8 @@ pub struct LocalRefsSnapshot {
 pub struct RemoteAndTagRefsSnapshot {
     pub remote_branches: Vec<Arc<str>>,
     pub remote_branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    #[serde(default)]
+    pub remote_branch_tip_times: Vec<(Arc<str>, i64)>,
     pub tags: Vec<Arc<str>>,
     pub tag_tips: Vec<(Arc<str>, [u8; 20])>,
 }
@@ -151,6 +155,10 @@ pub struct RepoSnapshot {
     /// The commit each local (`main`) and remote (`origin/main`) branch points
     /// at, so a branch can be operated on through the commit it references.
     pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    /// Commit Unix timestamp (seconds) for local and remote branch tips, used
+    /// for recency-based sorting in the sidebar.
+    #[serde(default)]
+    pub branch_tip_times: Vec<(Arc<str>, i64)>,
     /// The commit each tag resolves to, with annotated tags peeled, so the
     /// sidebar can select the commit behind a tag without asking git again.
     pub tag_tips: Vec<(Arc<str>, [u8; 20])>,
@@ -251,6 +259,7 @@ pub fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
     snapshot.branches.hash(&mut hasher);
     snapshot.remote_branches.hash(&mut hasher);
     snapshot.tags.hash(&mut hasher);
+    snapshot.branch_tip_times.hash(&mut hasher);
     snapshot.branch_upstreams.hash(&mut hasher);
     snapshot.remotes.hash(&mut hasher);
     snapshot.stashes.hash(&mut hasher);
@@ -282,12 +291,23 @@ pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
     merged_tips.sort_unstable();
     merged_tips.dedup();
 
+    let mut merged_tip_times: Vec<(Arc<str>, i64)> = snapshot
+        .branch_tip_times
+        .iter()
+        .filter(|(name, _)| remote_set.contains(name.as_ref()))
+        .cloned()
+        .collect();
+    merged_tip_times.extend(local.branch_tip_times);
+    merged_tip_times.sort_unstable();
+    merged_tip_times.dedup_by(|a, b| a.0 == b.0);
+
     let mut branches = local.branches;
     if !branches.iter().any(|b| b.as_ref() == snapshot.branch) {
         branches.insert(0, Arc::from(snapshot.branch.as_str()));
     }
     snapshot.branches = branches;
     snapshot.branch_tips = merged_tips;
+    snapshot.branch_tip_times = merged_tip_times;
     snapshot.branch_upstreams = local.branch_upstreams;
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
@@ -311,8 +331,19 @@ pub fn apply_remote_and_tag_refs(
     merged_tips.sort_unstable();
     merged_tips.dedup();
 
+    let mut merged_tip_times: Vec<(Arc<str>, i64)> = snapshot
+        .branch_tip_times
+        .iter()
+        .filter(|(name, _)| local_set.contains(name.as_ref()))
+        .cloned()
+        .collect();
+    merged_tip_times.extend(remote_tags.remote_branch_tip_times);
+    merged_tip_times.sort_unstable();
+    merged_tip_times.dedup_by(|a, b| a.0 == b.0);
+
     snapshot.remote_branches = remote_tags.remote_branches;
     snapshot.branch_tips = merged_tips;
+    snapshot.branch_tip_times = merged_tip_times;
     snapshot.tags = remote_tags.tags;
     snapshot.tag_tips = remote_tags.tag_tips;
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);

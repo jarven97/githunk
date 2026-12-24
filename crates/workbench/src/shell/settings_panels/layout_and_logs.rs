@@ -65,6 +65,8 @@ impl AppShell {
                 }
             }
             self.sync_activity_view_preferences(cx);
+            self.workspace_dock
+                .set_sidebar_placement(parsed.dock.sidebar_placement, window, cx);
         }
 
         if let Some(json) = keymap_json
@@ -200,6 +202,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_nav_popover_hover_tasks();
+        self.nav_popover.open = false;
         if let Some(tab) = self
             .active_tab()
             .filter(|tab| tab.read(cx).is_sidebar_collapsed() != collapsed)
@@ -303,6 +307,8 @@ impl AppShell {
         self.bottom_panel.non_repo_log_panel_open = false;
         self.bottom_panel.non_repo_log_panel_minimized = false;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab.clone();
+        self.workspace_dock
+            .set_sidebar_placement(defaults.dock.sidebar_placement, window, cx);
         self.workspace_dock.set_sidebar_width(
             defaults.dock.left_collapsed,
             self.sidebar_expanded_width,
@@ -430,6 +436,26 @@ impl AppShell {
             return;
         };
         let rem_size = window.rem_size();
+        if self.is_nav_popover_active(cx) {
+            let clamped = width.clamp(
+                rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size),
+                rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
+            );
+            self.sidebar_expanded_width = clamped;
+            let width_f32 = f32::from(clamped);
+            if self
+                .settings_form
+                .settings
+                .dock
+                .left_width
+                .is_none_or(|prev| (prev - width_f32).abs() >= 0.5)
+            {
+                self.settings_form.settings.dock.left_width = Some(width_f32);
+                self.save_settings();
+            }
+            cx.notify();
+            return;
+        }
         let collapsed = width < rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         if !collapsed {
             self.sidebar_expanded_width = width.clamp(

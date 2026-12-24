@@ -69,8 +69,10 @@ pub struct PrReviewWorkspaceView {
     _diff_scroll_sub: Subscription,
 
     pub(super) active_composer: Option<ActiveInlineComposer>,
+    pub(super) _active_composer_obs: Option<Subscription>,
     pub(super) active_reply_thread: Option<String>,
     pub(super) reply_inputs: HashMap<String, Entity<TextareaState>>,
+    pub(super) _reply_input_obs: HashMap<String, Subscription>,
     pub(super) expanded_resolved_threads: HashSet<String>,
     pub(super) expanded_outdated_hunks: HashSet<String>,
     pub(super) file_tree_open: bool,
@@ -220,8 +222,10 @@ impl PrReviewWorkspaceView {
             _file_tree_sub,
             _diff_scroll_sub,
             active_composer: None,
+            _active_composer_obs: None,
             active_reply_thread: None,
             reply_inputs: HashMap::new(),
+            _reply_input_obs: HashMap::new(),
             expanded_resolved_threads: HashSet::new(),
             expanded_outdated_hunks: HashSet::new(),
             file_tree_open: true,
@@ -446,9 +450,14 @@ impl PrReviewWorkspaceView {
     ) {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
+                .auto_grow(
+                    githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                    githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                )
                 .placeholder(t!("forge.pr_review.inline_placeholder").to_string())
                 .soft_wrap(true)
         });
+        self._active_composer_obs = Some(cx.observe(&input, |_, _, cx| cx.notify()));
         self.active_composer = Some(ActiveInlineComposer { range, input });
         self.status = None;
         cx.notify();
@@ -456,6 +465,7 @@ impl PrReviewWorkspaceView {
 
     pub fn cancel_inline_comment(&mut self, cx: &mut Context<Self>) {
         self.active_composer = None;
+        self._active_composer_obs = None;
         cx.notify();
     }
 
@@ -507,6 +517,7 @@ impl PrReviewWorkspaceView {
             self.active_composer = Some(composer);
             return false;
         }
+        self._active_composer_obs = None;
         let range = composer.range;
         let end_side = diff_side_to_pr_side(range.end_side());
         let start_side_diff = range.start_side();
@@ -733,15 +744,20 @@ impl PrReviewWorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reply_inputs
-            .entry(thread_id.clone())
-            .or_insert_with(|| {
-                cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .placeholder(t!("forge.pr_review.reply_placeholder").to_string())
-                        .soft_wrap(true)
-                })
+        if !self.reply_inputs.contains_key(&thread_id) {
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(
+                        githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                        githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    )
+                    .placeholder(t!("forge.pr_review.reply_placeholder").to_string())
+                    .soft_wrap(true)
             });
+            let obs = cx.observe(&input, |_, _, cx| cx.notify());
+            self.reply_inputs.insert(thread_id.clone(), input);
+            self._reply_input_obs.insert(thread_id.clone(), obs);
+        }
         self.active_reply_thread = Some(thread_id);
         cx.notify();
     }
@@ -752,6 +768,7 @@ impl PrReviewWorkspaceView {
             && input.read(cx).value().trim().is_empty()
         {
             self.reply_inputs.remove(&thread_id);
+            self._reply_input_obs.remove(&thread_id);
         }
         cx.notify();
     }

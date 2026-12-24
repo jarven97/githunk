@@ -177,6 +177,10 @@ pub trait WorkspaceHost: 'static {
         });
     }
 
+    fn set_branch_view_mode(&self, _mode: crate::settings::BranchViewMode, _cx: &mut App) {}
+
+    fn set_branch_sort_order(&self, _order: crate::settings::BranchSortOrder, _cx: &mut App) {}
+
     // --- Commit Context Menu ---
 
     fn commit_action_is_current(

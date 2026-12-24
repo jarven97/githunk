@@ -1,13 +1,17 @@
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::base::Disableable as _;
+use gpui_kit::base::{Disableable as _, ElementExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ElementId, Entity, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent,
+    SharedString, Window, canvas, div, px, rems,
+};
 
 use githunk_util::clamp_char_boundary;
 
@@ -81,6 +85,24 @@ pub struct CommentComposerCallbacks {
     pub on_cancel: Option<ComposerActionCallback>,
 }
 
+pub const DEFAULT_COMPOSER_MIN_ROWS: usize = 3;
+pub const DEFAULT_COMPOSER_MAX_ROWS: usize = 12;
+pub const MAX_MANUAL_COMPOSER_ROWS: usize = 24;
+
+#[derive(Default)]
+struct ComposerResizeState {
+    manual_rows: Option<usize>,
+    drag: Option<ComposerResizeDrag>,
+    measured_height_px: Rc<Cell<f32>>,
+}
+
+#[derive(Clone, Copy)]
+struct ComposerResizeDrag {
+    start_y: f32,
+    start_rows: usize,
+    line_height: f32,
+}
+
 pub struct CommentComposerProps<'a> {
     pub id_prefix: &'a str,
     pub input: &'a Entity<TextareaState>,
@@ -90,7 +112,8 @@ pub struct CommentComposerProps<'a> {
     pub colors: ThemeColor,
     pub labels: &'a CommentComposerLabels,
     pub submit_disabled: bool,
-    pub min_height_px: f32,
+    pub min_rows: usize,
+    pub max_rows: usize,
     pub input_debug_selector: Option<&'a str>,
     pub submit_debug_selector: Option<&'a str>,
     pub cancel_debug_selector: Option<&'a str>,
@@ -254,7 +277,17 @@ pub fn render_comment_composer(
         cx,
         |_, _| false,
     );
+    let resize_state = window.use_keyed_state(
+        ElementId::Name(format!("{}:resize-state", props.id_prefix).into()),
+        cx,
+        |_, _| ComposerResizeState::default(),
+    );
     let is_preview = *preview_state.read(cx);
+    let is_dragging = resize_state.read(cx).drag.is_some();
+    let measured_height_px = Rc::clone(&resize_state.read(cx).measured_height_px);
+    let min_rows = props.min_rows.max(1);
+    let max_rows = props.max_rows.max(min_rows);
+    let max_manual_rows = MAX_MANUAL_COMPOSER_ROWS.max(max_rows);
     let colors = props.colors;
 
     let set_write = preview_state.clone();
@@ -262,6 +295,7 @@ pub fn render_comment_composer(
 
     let tab_bar = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()
@@ -317,8 +351,13 @@ pub fn render_comment_composer(
     let body = if is_preview {
         let value = props.input.read(cx).value().to_string();
         div()
+            .id(ElementId::Name(
+                format!("{}:preview-scroll", props.id_prefix).into(),
+            ))
             .w_full()
-            .min_h(px(props.min_height_px))
+            .min_h(rems(4.5))
+            .max_h(rems(20.0))
+            .overflow_y_scroll()
             .p_2p5()
             .bg(colors.background)
             .child(render_comment_markdown(
@@ -337,23 +376,131 @@ pub fn render_comment_composer(
             ))
             .into_any_element()
     } else {
-        let mut wrap = div()
-            .w_full()
-            .min_h(px(props.min_height_px))
-            .p_1p5()
-            .bg(colors.background);
+        let measured_for_prepaint = Rc::clone(&measured_height_px);
+        let mut wrap =
+            div()
+                .w_full()
+                .p_1p5()
+                .bg(colors.background)
+                .on_prepaint(move |bounds, _, _| {
+                    measured_for_prepaint.set(f32::from(bounds.size.height));
+                });
         if let Some(sel) = props.input_debug_selector {
             let sel = sel.to_owned();
             wrap = wrap.debug_selector(move || sel.clone());
         }
-        wrap.child(
-            Textarea::new(props.input)
-                .h(px(props.min_height_px))
-                .w_full()
-                .appearance(true),
-        )
-        .into_any_element()
+        wrap.child(Textarea::new(props.input).w_full().appearance(true))
+            .into_any_element()
     };
+
+    let resize_handle = (!is_preview).then(|| {
+        let resize_group: SharedString = format!("{}:resize-grip", props.id_prefix).into();
+        let resize_state_down = resize_state.clone();
+        let input_down = props.input.clone();
+        let measured_down = Rc::clone(&measured_height_px);
+        div()
+            .id(ElementId::Name(
+                format!("{}:resize", props.id_prefix).into(),
+            ))
+            .group(resize_group.clone())
+            .w_full()
+            .h(px(6.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_row_resize()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
+                if event.click_count >= 2 {
+                    resize_state_down.update(cx, |st, cx| {
+                        st.manual_rows = None;
+                        st.drag = None;
+                        cx.notify();
+                    });
+                    input_down.update(cx, |s, cx| s.set_auto_grow(min_rows, max_rows, cx));
+                    return;
+                }
+                let line_height = f32::from(window.line_height()).max(16.0);
+                let start_y = f32::from(event.position.y);
+                resize_state_down.update(cx, |st, cx| {
+                    let start_rows = st.manual_rows.unwrap_or_else(|| {
+                        ((measured_down.get() - 16.0).max(line_height) / line_height)
+                            .round()
+                            .clamp(min_rows as f32, max_manual_rows as f32)
+                            as usize
+                    });
+                    st.drag = Some(ComposerResizeDrag {
+                        start_y,
+                        start_rows,
+                        line_height,
+                    });
+                    cx.notify();
+                });
+            })
+            .child(
+                div()
+                    .w_8()
+                    .h(px(2.0))
+                    .rounded_full()
+                    .bg(if is_dragging {
+                        colors.primary
+                    } else {
+                        colors.border
+                    })
+                    .group_hover(resize_group, |s| s.bg(colors.muted_foreground)),
+            )
+    });
+
+    let drag_listener = is_dragging.then(|| {
+        let resize_state_move = resize_state.clone();
+        let resize_state_up = resize_state.clone();
+        let input_move = props.input.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let resize_state_move = resize_state_move.clone();
+                let input_move = input_move.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        resize_state_move.update(cx, |st, cx| {
+                            if st.drag.take().is_some() {
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    let Some(drag) = resize_state_move.read(cx).drag else {
+                        return;
+                    };
+                    let delta_rows = ((f32::from(event.position.y) - drag.start_y)
+                        / drag.line_height)
+                        .round() as isize;
+                    let next_rows = (drag.start_rows as isize + delta_rows)
+                        .clamp(min_rows as isize, max_manual_rows as isize)
+                        as usize;
+                    if resize_state_move.read(cx).manual_rows != Some(next_rows) {
+                        resize_state_move.update(cx, |st, cx| {
+                            st.manual_rows = Some(next_rows);
+                            cx.notify();
+                        });
+                        input_move.update(cx, |s, cx| s.set_auto_grow(next_rows, next_rows, cx));
+                    }
+                });
+                let resize_state_up = resize_state_up.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, _, _, cx| {
+                    if event.button == MouseButton::Left {
+                        resize_state_up.update(cx, |st, cx| {
+                            if st.drag.take().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    });
 
     let mut actions = div()
         .flex()
@@ -371,7 +518,6 @@ pub fn render_comment_composer(
             format!("{}:cancel", props.id_prefix).into(),
         ))
         .ghost()
-        .xsmall()
         .label(props.labels.cancel.clone())
         .on_click(move |_, window, cx| cancel_cb(window, cx));
         if let Some(sel) = props.cancel_debug_selector {
@@ -385,7 +531,6 @@ pub fn render_comment_composer(
             format!("{}:submit", props.id_prefix).into(),
         ))
         .primary()
-        .xsmall()
         .disabled(props.submit_disabled)
         .label(props.labels.submit.clone())
         .on_click(move |_, window, cx| submit_cb(window, cx));
@@ -454,7 +599,9 @@ pub fn render_comment_composer(
         })
         .child(tab_bar)
         .child(body)
+        .children(resize_handle)
         .child(actions)
+        .children(drag_listener)
         .into_any_element()
 }
 
@@ -467,9 +614,8 @@ fn render_mode_tab(
 ) -> AnyElement {
     div()
         .id(ElementId::Name(id.into()))
-        .px_2p5()
-        .py_1()
-        .text_xs()
+        .px_3()
+        .py_1p5()
         .font_weight(if active {
             FontWeight::SEMIBOLD
         } else {
@@ -556,19 +702,14 @@ fn render_format_toolbar(
         ),
     ];
 
-    let mut bar = div().flex().items_center().gap_0p5().pb_1();
+    let mut bar = div().flex().flex_wrap().items_center().gap_0p5().pb_1();
     for (icon, tooltip, action, suffix) in items {
         let input_clone = input.clone();
         bar = bar.child(
             Button::new(ElementId::Name(format!("{id_prefix}:fmt:{suffix}").into()))
                 .ghost()
-                .xsmall()
                 .tooltip(tooltip.clone())
-                .icon(
-                    Icon::new(icon)
-                        .size_3p5()
-                        .text_color(colors.muted_foreground),
-                )
+                .icon(Icon::new(icon).text_color(colors.muted_foreground))
                 .on_click(move |_, window, cx| {
                     apply_action_to_textarea(&input_clone, action, None, window, cx);
                 }),
@@ -580,13 +721,8 @@ fn render_format_toolbar(
         bar = bar.child(
             Button::new(ElementId::Name(format!("{id_prefix}:fmt:sug").into()))
                 .ghost()
-                .xsmall()
                 .tooltip(labels.suggestion.clone())
-                .icon(
-                    Icon::new(AssetIconName::FileDiff)
-                        .size_3p5()
-                        .text_color(colors.primary),
-                )
+                .icon(Icon::new(AssetIconName::FileDiff).text_color(colors.primary))
                 .on_click(move |_, window, cx| {
                     apply_action_to_textarea(
                         &input_clone,

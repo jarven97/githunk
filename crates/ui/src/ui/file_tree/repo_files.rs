@@ -26,6 +26,7 @@ pub type RepoFilesPathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub type RepoFilesOpenWithMenuCallback =
     Rc<dyn Fn(PopupMenu, PathBuf, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu>;
 pub type RepoFilesSearchOptionsCallback = Rc<dyn Fn(SearchOptions, &mut App)>;
+pub type RepoFilesWindowCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct RepoFilesProps<'a> {
     pub files: &'a [PathBuf],
@@ -48,6 +49,7 @@ pub struct RepoFilesCallbacks {
     pub on_select_file: RepoFilesPathCallback,
     pub on_append_open_with: RepoFilesOpenWithMenuCallback,
     pub on_copy_path: RepoFilesPathCallback,
+    pub on_close_popover: Option<RepoFilesWindowCallback>,
 }
 
 /// Resolves the VS Code-style effective Git status for a changed file.
@@ -155,6 +157,7 @@ pub fn render_repo_files(
     let on_select_file = callbacks.on_select_file;
     let on_append_open_with = callbacks.on_append_open_with;
     let on_copy_path = callbacks.on_copy_path;
+    let on_close_popover = callbacks.on_close_popover;
     let tree_state = props.tree;
 
     div()
@@ -164,8 +167,9 @@ pub fn render_repo_files(
         .min_w_0()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
-        .border_r_1()
-        .border_color(colors.border)
+        .when(on_close_popover.is_none(), |el| {
+            el.border_r_1().border_color(colors.border)
+        })
         .flex()
         .flex_col()
         .child(
@@ -225,7 +229,10 @@ pub fn render_repo_files(
                         .tooltip(crate::t!("common.refresh").to_string())
                         .accessibility_label(crate::t!("common.refresh").to_string())
                         .on_click(move |_, _, cx| on_refresh(cx)),
-                ),
+                )
+                .when_some(on_close_popover, |row, cb| {
+                    row.child(crate::ui::workspace_dock::popover_close_button(cb))
+                }),
         )
         .child({
             let options = props.search_options;

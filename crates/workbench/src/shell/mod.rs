@@ -648,6 +648,8 @@ pub struct AppShell {
     pub active_plugin_sidebar_view: Option<String>,
     pub activity_bar_drag_indicator: Option<(String, ui::ActivityBarDropEdge)>,
     pub sidebar_panel_overrides: HashMap<(u64, PathBuf), settings::SidebarPanel>,
+    pub nav_popover: NavPopoverState,
+    pub vertical_tab_hover: VerticalTabHoverState,
     pub focus_handle: FocusHandle,
     pub _focus_lost_subscription: Subscription,
     pub _appearance_subscription: Subscription,
@@ -669,6 +671,30 @@ pub struct AppShell {
     pub git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub git_slots: GitTaskSlots,
     pub sync_registry: sync_registry::RepoSyncRegistry,
+}
+
+#[derive(Default)]
+pub struct NavPopoverState {
+    pub open: bool,
+    pub pointer_in_activity_bar: bool,
+    pub pointer_in_sidebar: bool,
+    pub hovered_item: Option<ui::ActivityBarTarget>,
+    pub open_gen: u64,
+    pub pending_open_task: Option<Task<()>>,
+    pub close_gen: u64,
+    pub pending_close_task: Option<Task<()>>,
+}
+
+#[derive(Default)]
+pub struct VerticalTabHoverState {
+    pub pointer_inside: bool,
+    pub expanded: bool,
+    pub last_collapsed_at: Option<Instant>,
+    pub motion_epoch: u64,
+    pub active_context_menu_token: Option<u64>,
+    pub next_context_menu_token: u64,
+    pub delay_gen: u64,
+    pub pending_delay_task: Option<Task<()>>,
 }
 
 pub struct CommitDetailDecorationsCache {

@@ -2821,6 +2821,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-motion"
+version = "0.0.1-beta.1"
+dependencies = [
+ "gpui-kit",
+]
+
+[[package]]
 name = "githunk-pet"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -3146,6 +3153,7 @@ dependencies = [
  "githunk-core",
  "githunk-diff",
  "githunk-file-tree",
+ "githunk-motion",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-util",
@@ -3225,6 +3233,7 @@ dependencies = [
  "githunk-git-core",
  "githunk-local-backend",
  "githunk-logger",
+ "githunk-motion",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-shell-services",

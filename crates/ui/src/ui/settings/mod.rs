@@ -8,7 +8,8 @@ mod tests;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::settings::{LanguagePreference, ThemePreference};
+use crate::settings::{LanguagePreference, SidebarPlacement, TabBarPlacement, ThemePreference};
+use crate::ui::layout_popover::{LayoutControlCallbacks, LayoutControlProps};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::setting::SettingsState;
@@ -74,6 +75,7 @@ pub struct SettingsProps<'a> {
     pub current_theme: ThemePreference,
     pub code_diff_font_size: f32,
     pub highlight_commit_chain: bool,
+    pub layout: LayoutControlProps,
     pub startup: Option<StartupSettingsProps<'a>>,
     pub current_language: LanguagePreference,
     pub branch_grouping_rules: Option<Vec<BranchGroupingRuleRowProps>>,
@@ -132,6 +134,7 @@ pub struct SettingsCallbacks {
     pub on_set_theme: SetThemeCallback,
     pub on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
     pub on_set_highlight_commit_chain: SetBoolCallback,
+    pub layout: LayoutControlCallbacks,
     pub startup: Option<StartupSettingsCallbacks>,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,

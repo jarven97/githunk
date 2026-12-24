@@ -15,6 +15,7 @@ githunk-plugin-api.workspace = true
 githunk-util.workspace = true
 githunk-commit-graph.workspace = true
 githunk-diff.workspace = true
+githunk-motion.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 log.workspace = true

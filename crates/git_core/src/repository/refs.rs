@@ -11,14 +11,24 @@ use crate::remote::RemoteInfo;
 
 pub use githunk_core::repo::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot};
 
+/// Cap eager in-process commit timestamp lookups so 100k-ref monorepos never
+/// stall snapshot startup.
+const MAX_EAGER_BRANCH_TIP_TIME_LOOKUPS: usize = 2_000;
+
 #[derive(Default)]
 pub(super) struct SidebarRefs {
     pub(super) branches: Vec<Arc<str>>,
     pub(super) remote_branches: Vec<Arc<str>>,
     pub(super) tags: Vec<Arc<str>>,
     pub(super) branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    pub(super) branch_tip_times: Vec<(Arc<str>, i64)>,
     pub(super) tag_tips: Vec<(Arc<str>, [u8; 20])>,
     pub(super) branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
+}
+
+pub(super) fn commit_time_seconds(repo: &gix::Repository, oid: [u8; 20]) -> Option<i64> {
+    let commit = repo.find_commit(gix::ObjectId::from(oid)).ok()?;
+    commit.time().ok().map(|t| t.seconds)
 }
 
 /// Loads local branch refs (`refs/heads/*`) in-process via `gix`, falling back
@@ -73,7 +83,7 @@ pub(super) fn load_local_refs_cli(
     let mut pending = Vec::new();
     let args = [
         "for-each-ref",
-        "--format=%(refname)%09%(objectname)%09%(upstream:short)",
+        "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(committerdate:unix)",
         "refs/heads",
     ];
     cli.stream_stdout(&context.work_dir, &args, |chunk| {
@@ -88,13 +98,15 @@ pub(super) fn load_local_refs_cli(
     snapshot.branches.dedup();
     snapshot.branch_tips.sort_unstable();
     snapshot.branch_tips.dedup();
+    snapshot.branch_tip_times.sort_unstable();
+    snapshot.branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     snapshot.branch_upstreams.sort_unstable();
     snapshot.branch_upstreams.dedup();
     Ok(snapshot)
 }
 
 fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
-    let mut parts = line.splitn(3, '\t');
+    let mut parts = line.splitn(4, '\t');
     let Some(refname) = parts.next() else {
         return;
     };
@@ -116,6 +128,11 @@ fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
             out.branch_upstreams
                 .push((Arc::clone(&name_arc), Arc::from(trimmed)));
         }
+    }
+    if let Some(time_str) = parts.next()
+        && let Ok(seconds) = time_str.trim().parse::<i64>()
+    {
+        out.branch_tip_times.push((Arc::clone(&name_arc), seconds));
     }
     out.branches.push(name_arc);
 }
@@ -143,7 +160,7 @@ pub(super) fn load_remote_and_tag_refs_cli(
     let mut pending = Vec::new();
     let args = [
         "for-each-ref",
-        "--format=%(refname)%09%(objectname)%09%(*objectname)",
+        "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(committerdate:unix)",
         "refs/remotes",
         "refs/tags",
     ];
@@ -159,6 +176,8 @@ pub(super) fn load_remote_and_tag_refs_cli(
     snapshot.remote_branches.dedup();
     snapshot.remote_branch_tips.sort_unstable();
     snapshot.remote_branch_tips.dedup();
+    snapshot.remote_branch_tip_times.sort_unstable();
+    snapshot.remote_branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     snapshot.tags.sort_unstable();
     snapshot.tags.dedup();
     snapshot.tag_tips.sort_unstable();
@@ -167,18 +186,23 @@ pub(super) fn load_remote_and_tag_refs_cli(
 }
 
 fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) {
-    let mut parts = line.splitn(3, '\t');
+    let mut parts = line.splitn(4, '\t');
     let Some(refname) = parts.next() else {
         return;
     };
     let object_hex = parts.next().unwrap_or_default();
     let peeled_hex = parts.next().unwrap_or_default();
+    let time_str = parts.next().unwrap_or_default();
 
     if let Some(name) = refname.strip_prefix("refs/remotes/") {
         if !name.is_empty() && !name.ends_with("/HEAD") {
             let name_arc: Arc<str> = Arc::from(name);
             if let Some(oid) = githunk_core::parse_oid(object_hex) {
                 out.remote_branch_tips.push((Arc::clone(&name_arc), oid));
+            }
+            if let Ok(seconds) = time_str.trim().parse::<i64>() {
+                out.remote_branch_tip_times
+                    .push((Arc::clone(&name_arc), seconds));
             }
             out.remote_branches.push(name_arc);
         }
@@ -218,6 +242,7 @@ pub(super) fn branch_name(repo: &gix::Repository) -> Result<String, SnapshotErro
 
 pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, SnapshotError> {
     let mut refs = SidebarRefs::default();
+    let mut time_lookups = 0usize;
     for reference in repo.references()?.all()? {
         let reference = reference?;
         let Some(name) = reference.name().as_bstr().to_str().ok() else {
@@ -235,14 +260,28 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
                 refs.branch_upstreams
                     .push((Arc::clone(&name), Arc::from(short_tracking)));
             }
-            refs.branch_tips
-                .extend(reference_tip(&reference).map(|oid| (Arc::clone(&name), oid)));
+            if let Some(oid) = reference_tip(&reference) {
+                if time_lookups < MAX_EAGER_BRANCH_TIP_TIME_LOOKUPS {
+                    time_lookups += 1;
+                    if let Some(seconds) = commit_time_seconds(repo, oid) {
+                        refs.branch_tip_times.push((Arc::clone(&name), seconds));
+                    }
+                }
+                refs.branch_tips.push((Arc::clone(&name), oid));
+            }
             refs.branches.push(name);
         } else if let Some(name) = name.strip_prefix("refs/remotes/") {
             if !name.ends_with("/HEAD") {
                 let name: Arc<str> = Arc::from(name);
-                refs.branch_tips
-                    .extend(reference_tip(&reference).map(|oid| (Arc::clone(&name), oid)));
+                if let Some(oid) = reference_tip(&reference) {
+                    if time_lookups < MAX_EAGER_BRANCH_TIP_TIME_LOOKUPS {
+                        time_lookups += 1;
+                        if let Some(seconds) = commit_time_seconds(repo, oid) {
+                            refs.branch_tip_times.push((Arc::clone(&name), seconds));
+                        }
+                    }
+                    refs.branch_tips.push((Arc::clone(&name), oid));
+                }
                 refs.remote_branches.push(name);
             }
         } else if let Some(name) = name.strip_prefix("refs/tags/") {
@@ -274,6 +313,8 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
     }
     refs.branch_tips.sort_unstable();
     refs.branch_tips.dedup();
+    refs.branch_tip_times.sort_unstable();
+    refs.branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     refs.tag_tips.sort_unstable();
     refs.tag_tips.dedup();
     refs.branch_upstreams.sort_unstable();
@@ -462,6 +503,7 @@ pub(super) fn load_local_refs_gix(
     repo: &gix::Repository,
 ) -> Result<LocalRefsSnapshot, SnapshotError> {
     let mut snapshot = LocalRefsSnapshot::default();
+    let mut time_lookups = 0usize;
     for reference in repo.references()?.prefixed("refs/heads/")? {
         let reference = reference?;
         let Some(name) = reference.name().as_bstr().to_str().ok() else {
@@ -486,6 +528,12 @@ pub(super) fn load_local_refs_gix(
                 .push((Arc::clone(&name), Arc::from(short_tracking)));
         }
         if let Some(oid) = reference_tip(&reference) {
+            if time_lookups < MAX_EAGER_BRANCH_TIP_TIME_LOOKUPS {
+                time_lookups += 1;
+                if let Some(seconds) = commit_time_seconds(repo, oid) {
+                    snapshot.branch_tip_times.push((Arc::clone(&name), seconds));
+                }
+            }
             snapshot.branch_tips.push((Arc::clone(&name), oid));
         }
         snapshot.branches.push(name);
@@ -494,6 +542,8 @@ pub(super) fn load_local_refs_gix(
     snapshot.branches.dedup();
     snapshot.branch_tips.sort_unstable();
     snapshot.branch_tips.dedup();
+    snapshot.branch_tip_times.sort_unstable();
+    snapshot.branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     snapshot.branch_upstreams.sort_unstable();
     snapshot.branch_upstreams.dedup();
     Ok(snapshot)
@@ -503,6 +553,7 @@ pub(super) fn load_remote_and_tag_refs_gix(
     repo: &gix::Repository,
 ) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
     let mut snapshot = RemoteAndTagRefsSnapshot::default();
+    let mut time_lookups = 0usize;
     let refs = repo.references()?;
     for reference in refs.prefixed("refs/remotes/")? {
         let reference = reference?;
@@ -517,6 +568,14 @@ pub(super) fn load_remote_and_tag_refs_gix(
         }
         let name: Arc<str> = Arc::from(name);
         if let Some(oid) = reference_tip(&reference) {
+            if time_lookups < MAX_EAGER_BRANCH_TIP_TIME_LOOKUPS {
+                time_lookups += 1;
+                if let Some(seconds) = commit_time_seconds(repo, oid) {
+                    snapshot
+                        .remote_branch_tip_times
+                        .push((Arc::clone(&name), seconds));
+                }
+            }
             snapshot.remote_branch_tips.push((Arc::clone(&name), oid));
         }
         snapshot.remote_branches.push(name);
@@ -551,6 +610,8 @@ pub(super) fn load_remote_and_tag_refs_gix(
     snapshot.remote_branches.dedup();
     snapshot.remote_branch_tips.sort_unstable();
     snapshot.remote_branch_tips.dedup();
+    snapshot.remote_branch_tip_times.sort_unstable();
+    snapshot.remote_branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     snapshot.tags.sort_unstable();
     snapshot.tags.dedup();
     snapshot.tag_tips.sort_unstable();
@@ -702,5 +763,98 @@ mod tests {
         assert_eq!(snapshot.branches.len(), 1);
         assert_eq!(snapshot.branches[0].as_ref(), "功能-αβγ");
         assert!(!snapshot.branches[0].contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn parses_cli_branch_tip_timestamps_for_local_and_remote_refs() {
+        let mut local = LocalRefsSnapshot::default();
+        parse_local_ref_line(
+            "refs/heads/feature/x\t0123456789abcdef0123456789abcdef01234567\torigin/feature/x\t1700000123",
+            &mut local,
+        );
+        assert_eq!(local.branch_tip_times.len(), 1);
+        assert_eq!(local.branch_tip_times[0].0.as_ref(), "feature/x");
+        assert_eq!(local.branch_tip_times[0].1, 1700000123);
+
+        let mut remote = RemoteAndTagRefsSnapshot::default();
+        parse_remote_or_tag_ref_line(
+            "refs/remotes/origin/main\t0123456789abcdef0123456789abcdef01234567\t\t1700000456",
+            &mut remote,
+        );
+        assert_eq!(remote.remote_branch_tip_times.len(), 1);
+        assert_eq!(remote.remote_branch_tip_times[0].0.as_ref(), "origin/main");
+        assert_eq!(remote.remote_branch_tip_times[0].1, 1700000456);
+    }
+
+    #[test]
+    fn collects_branch_tip_times_in_process_via_gix() {
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-tip-times-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cli = GitCli::default();
+        let run = |args: &[&str], env: &[(&str, &str)]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.current_dir(&dir).args(args);
+            for (k, v) in env {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().expect("git command");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-b", "main"], &[]);
+        run(&["config", "user.name", "Tester"], &[]);
+        run(&["config", "user.email", "tester@example.com"], &[]);
+        std::fs::write(dir.join("a.txt"), "one").unwrap();
+        run(&["add", "."], &[]);
+        run(
+            &["commit", "-m", "initial"],
+            &[
+                ("GIT_AUTHOR_DATE", "1700000100 +0000"),
+                ("GIT_COMMITTER_DATE", "1700000100 +0000"),
+            ],
+        );
+        run(&["checkout", "-b", "newer"], &[]);
+        std::fs::write(dir.join("a.txt"), "two").unwrap();
+        run(&["add", "."], &[]);
+        run(
+            &["commit", "-m", "newer"],
+            &[
+                ("GIT_AUTHOR_DATE", "1700000900 +0000"),
+                ("GIT_COMMITTER_DATE", "1700000900 +0000"),
+            ],
+        );
+
+        use crate::context::RepoContextExt;
+        let context = RepoContext::open(&dir).unwrap();
+        let local = load_local_refs(&context, &cli).unwrap();
+        let map: std::collections::HashMap<&str, i64> = local
+            .branch_tip_times
+            .iter()
+            .map(|(k, v)| (k.as_ref(), *v))
+            .collect();
+        assert_eq!(map.get("main").copied(), Some(1700000100));
+        assert_eq!(map.get("newer").copied(), Some(1700000900));
+
+        let repo = crate::open_repo_cached(&context.work_dir).unwrap();
+        let all = sidebar_refs(&repo).unwrap();
+        let all_map: std::collections::HashMap<&str, i64> = all
+            .branch_tip_times
+            .iter()
+            .map(|(k, v)| (k.as_ref(), *v))
+            .collect();
+        assert_eq!(all_map.get("main").copied(), Some(1700000100));
+        assert_eq!(all_map.get("newer").copied(), Some(1700000900));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

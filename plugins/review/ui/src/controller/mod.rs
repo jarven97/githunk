@@ -555,6 +555,10 @@ impl ReviewController {
         if self.comment_input.is_none() {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .auto_grow(
+                        githunk_comment_ui::DEFAULT_COMPOSER_MIN_ROWS,
+                        githunk_comment_ui::DEFAULT_COMPOSER_MAX_ROWS,
+                    )
                     .placeholder(rust_i18n::t!("runtime.comment_placeholder").into_owned())
                     .soft_wrap(true)
             });

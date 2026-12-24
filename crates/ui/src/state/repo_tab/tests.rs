@@ -20,6 +20,7 @@ fn sample_snapshot(path: &Path) -> RepoSnapshot {
         remote_branches: vec![Arc::from("origin/main")],
         tags: Vec::new(),
         branch_tips: vec![(Arc::from("main"), [1; 20])],
+        branch_tip_times: Vec::new(),
         tag_tips: Vec::new(),
         branch_upstreams: vec![(Arc::from("main"), Arc::from("origin/main"))],
         remotes: Vec::new(),

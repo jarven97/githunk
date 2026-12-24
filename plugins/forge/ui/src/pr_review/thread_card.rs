@@ -4,7 +4,8 @@ use std::rc::Rc;
 use githunk_comment_ui::{
     CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
     CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps,
-    SuggestionActionCallback, render_comment_composer, render_comment_markdown,
+    DEFAULT_COMPOSER_MAX_ROWS, DEFAULT_COMPOSER_MIN_ROWS, SuggestionActionCallback,
+    render_comment_composer, render_comment_markdown,
 };
 use githunk_diff::{DiffInlineSlotAnchor, DiffLinePosition};
 use githunk_plugin_api::{
@@ -15,7 +16,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{ActiveTheme as _, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, MouseButton, SharedString, WeakEntity, Window, div, px,
@@ -288,13 +289,8 @@ fn render_thread_card(
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(
-                        Icon::new(AssetIconName::Check)
-                            .size_3()
-                            .text_color(colors.success),
-                    )
+                    .child(Icon::new(AssetIconName::Check).text_color(colors.success))
                     .child(t!("forge.pr_review.resolved_thread").to_string())
                     .when(!range_text.is_empty(), |r| r.child(range_text))
                     .child(format!("({})", thread.comments.len())),
@@ -307,7 +303,6 @@ fn render_thread_card(
                     .child(
                         Button::new(ElementId::Name(format!("pr-res-show:{tid}").into()))
                             .ghost()
-                            .xsmall()
                             .label(t!("forge.common.show").to_string())
                             .on_click(move |_, _, cx| {
                                 let _ = weak_show.update(cx, |v, cx| {
@@ -318,7 +313,6 @@ fn render_thread_card(
                     .child(
                         Button::new(ElementId::Name(format!("pr-res-reopen:{tid}").into()))
                             .ghost()
-                            .xsmall()
                             .disabled(busy || !authenticated)
                             .label(t!("forge.pr_review.unresolve").to_string())
                             .on_click(move |_, _, cx| {
@@ -371,7 +365,6 @@ fn render_thread_card(
                     .min_w_0()
                     .child(
                         div()
-                            .text_xs()
                             .font_family(mono_font.clone())
                             .text_color(colors.muted_foreground)
                             .child(range_text),
@@ -379,7 +372,6 @@ fn render_thread_card(
                     .when(thread.is_outdated, |row| {
                         row.child(
                             Tag::new()
-                                .small()
                                 .text_color(colors.warning)
                                 .child(t!("forge.pr_review.outdated").to_string()),
                         )
@@ -388,7 +380,6 @@ fn render_thread_card(
                         row.child(
                             Button::new(ElementId::Name(format!("pr-hunk-toggle:{tid}").into()))
                                 .ghost()
-                                .xsmall()
                                 .label(if outdated_hunk_open {
                                     t!("forge.pr_review.hide_hunk").to_string()
                                 } else {
@@ -405,7 +396,6 @@ fn render_thread_card(
             .child(
                 Button::new(ElementId::Name(format!("pr-resolve:{tid}").into()))
                     .secondary()
-                    .xsmall()
                     .disabled(busy || !can_resolve)
                     .label(if thread.is_resolved {
                         t!("forge.pr_review.unresolve").to_string()
@@ -429,7 +419,6 @@ fn render_thread_card(
                 .border_color(colors.border)
                 .bg(colors.muted.opacity(0.45))
                 .font_family(mono_font.clone())
-                .text_xs()
                 .text_color(colors.muted_foreground)
                 .whitespace_normal()
                 .child(thread.diff_hunk.clone()),
@@ -506,14 +495,12 @@ fn render_thread_card(
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(colors.foreground)
                                 .child(comment.author.login.clone()),
                         )
                         .child(
                             div()
-                                .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .child(comment.created_at.chars().take(10).collect::<String>()),
                         ),
@@ -541,7 +528,8 @@ fn render_thread_card(
                 colors,
                 labels: &labels,
                 submit_disabled: busy || !can_reply,
-                min_height_px: 72.0,
+                min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+                max_rows: DEFAULT_COMPOSER_MAX_ROWS,
                 input_debug_selector: None,
                 submit_debug_selector: None,
                 cancel_debug_selector: None,
@@ -567,8 +555,7 @@ fn render_thread_card(
             div().flex().justify_start().child(
                 Button::new(ElementId::Name(format!("pr-reply-open:{tid}").into()))
                     .ghost()
-                    .xsmall()
-                    .icon(Icon::new(AssetIconName::MessageSquare).size_3())
+                    .icon(Icon::new(AssetIconName::MessageSquare))
                     .label(t!("forge.common.reply").to_string())
                     .on_click(move |_, window, cx| {
                         let _ = weak_open.update(cx, |v, cx| {
@@ -650,13 +637,11 @@ fn render_pending_card(
                                 .gap_1p5()
                                 .child(
                                     Tag::new()
-                                        .small()
                                         .text_color(colors.warning)
                                         .child(t!("forge.pr_review.pending_tag").to_string()),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
                                         .font_family(mono_font.clone())
                                         .text_color(colors.muted_foreground)
                                         .child(pending.display_range_label()),
@@ -667,8 +652,7 @@ fn render_pending_card(
                                 format!("pr-pending-rm:{}", pending.id).into(),
                             ))
                             .ghost()
-                            .xsmall()
-                            .icon(Icon::new(AssetIconName::Trash).size_3())
+                            .icon(Icon::new(AssetIconName::Trash))
                             .label(t!("forge.common.remove").to_string())
                             .on_click(move |_, _, cx| {
                                 let _ = weak.update(cx, |v, cx| {
@@ -716,7 +700,8 @@ fn render_composer_card(
             colors,
             labels: &labels,
             submit_disabled: false,
-            min_height_px: 88.0,
+            min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+            max_rows: DEFAULT_COMPOSER_MAX_ROWS,
             input_debug_selector: None,
             submit_debug_selector: Some("pr-composer-add"),
             cancel_debug_selector: Some("pr-composer-cancel"),
@@ -757,7 +742,6 @@ fn render_composer_card(
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
                         .child(format!("{} · {range_lbl}", composer.range.path())),

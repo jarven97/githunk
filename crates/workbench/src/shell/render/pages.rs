@@ -356,13 +356,15 @@ impl AppShell {
         let sidebar_collapsed = active_tab
             .as_ref()
             .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-        let sidebar_view = self.sidebar_view.clone();
+        let nav_popover_open = self.is_nav_popover_active(cx);
         let dock = self.workspace_dock.clone();
+        let popover_animating = sidebar_collapsed && dock.is_popover_rendered();
+        let sidebar_visible = !sidebar_collapsed || nav_popover_open || popover_animating;
+        let sidebar_view = self.sidebar_view.clone();
         let app_weak = cx.weak_entity();
         let rail_host = self.sidebar_host.clone();
         let active_panel = self.active_sidebar_panel;
-        let show_repo_files =
-            !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;
+        let show_repo_files = sidebar_visible && active_panel == settings::SidebarPanel::FileTree;
         let repo_files = if show_repo_files {
             active_tab
                 .as_ref()
@@ -393,7 +395,7 @@ impl AppShell {
         self.sanitize_active_plugin_sidebar_view(cx);
         let activity_items = self.build_activity_bar_items(cx);
         let activity_drag_indicator = self.activity_bar_drag_indicator.clone();
-        let active_plugin_sidebar = if !sidebar_collapsed {
+        let active_plugin_sidebar = if sidebar_visible {
             self.active_plugin_sidebar_view
                 .as_deref()
                 .and_then(|view_id| {
@@ -407,11 +409,33 @@ impl AppShell {
         } else {
             None
         };
+        let active_app_tab = self.active_app_tab().map(|tab| tab.id);
+        let embedded_tabs_panel = (sidebar_visible
+            && active_plugin_sidebar.is_none()
+            && self
+                .settings_form
+                .settings
+                .dock
+                .tab_bar_placement
+                .is_embedded()
+            && active_panel == settings::SidebarPanel::Tabs)
+            .then(|| {
+                self.render_vertical_tabs(
+                    active_app_tab,
+                    githunk_ui::ui::titlebar::VerticalTabBarPresentation::EmbeddedPanel,
+                    window,
+                    cx,
+                )
+            });
+        let dock_settings_snapshot = self.settings_form.settings.dock.clone();
         dock.render(
             ui::WorkspaceDockRenderProps {
                 sidebar_collapsed,
                 sidebar_expanded_width: self.sidebar_expanded_width,
                 sidebar_panel: active_panel,
+                sidebar_placement: dock_settings_snapshot.sidebar_placement,
+                nav_popover_open,
+                embedded_tabs_panel,
                 activity_items,
                 activity_drag_indicator,
                 active_plugin_sidebar,
@@ -442,6 +466,33 @@ impl AppShell {
                         .ok();
                     }
                 }),
+                on_dismiss_popover_sidebar: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.dismiss_nav_popover_sidebar(window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_activity_bar_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |hovered, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.handle_activity_bar_hover(hovered, window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_activity_item_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |target, hovered, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.handle_activity_item_hover(target, hovered, window, cx);
+                        })
+                        .ok();
+                    }
+                }),
                 on_activity_drag_hover: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |indicator, cx| {
@@ -465,16 +516,16 @@ impl AppShell {
                 }),
                 on_sidebar_hover: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |hovered, cx| {
-                        app.update(cx, |app, _| {
-                            app.search_inputs.pointer_in_left_sidebar = hovered;
+                    move |hovered, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.handle_sidebar_surface_hover(hovered, window, cx);
                         })
                         .ok();
                     }
                 }),
             },
             move |window, cx| {
-                if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
+                if sidebar_visible && active_panel == settings::SidebarPanel::FileTree {
                     ui::render_repo_files(
                         ui::RepoFilesProps {
                             files: &repo_files,
@@ -550,6 +601,16 @@ impl AppShell {
                                     app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
                                         .ok();
                                 }
+                            }),
+                            on_close_popover: nav_popover_open.then(|| {
+                                let app = repo_app.clone();
+                                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                                    app.update(cx, |app, cx| {
+                                        app.dismiss_nav_popover_sidebar(window, cx);
+                                    })
+                                    .ok();
+                                })
+                                    as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                             }),
                         },
                         cx,

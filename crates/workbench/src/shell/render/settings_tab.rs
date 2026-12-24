@@ -127,6 +127,7 @@ impl AppShell {
                 current_theme: self.settings_form.settings.theme,
                 code_diff_font_size: self.code_diff_font_size(),
                 highlight_commit_chain: self.settings_form.settings.highlight_commit_chain,
+                layout: self.layout_control_props(),
                 startup: (caps.can_autostart || caps.can_use_global_hotkey).then_some(
                     ui::StartupSettingsProps {
                         launch_at_login: self.settings_form.settings.launch_at_login,
@@ -181,6 +182,7 @@ impl AppShell {
                             .ok();
                     }
                 }),
+                layout: self.layout_control_callbacks(cx),
                 startup: Some(ui::StartupSettingsCallbacks {
                     on_set_launch_at_login: std::rc::Rc::new({
                         let app = app_entity.clone();

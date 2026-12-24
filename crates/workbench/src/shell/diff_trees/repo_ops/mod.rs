@@ -21,11 +21,50 @@ impl AppShell {
             )
         };
         let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
-        let next_collapsed = if was_collapsed || was_plugin_view {
+        if was_collapsed {
+            // Collapsed navigation sidebar automatically opens as a floating popover
+            // without altering the docked collapsed state or squeezing the center view.
+            self.cancel_nav_popover_hover_tasks();
+            let same_panel = !was_plugin_view && self.active_sidebar_panel == panel;
+            let next_open = !(self.nav_popover.open && same_panel);
+            self.active_sidebar_panel = panel;
+            self.sidebar_panel_overrides
+                .insert((tab_id, worktree), panel);
+            self.nav_popover.open = next_open;
+            if next_open && panel == settings::SidebarPanel::FileTree {
+                if !tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
+                    self.load_repo_files(tab, cx);
+                } else {
+                    self.sync_repo_file_tree(cx);
+                }
+            } else {
+                if next_open
+                    && panel == settings::SidebarPanel::Worktrees
+                    && tab
+                        .read(cx)
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.worktrees.len() > 1)
+                {
+                    self.refresh_tab_scoped(
+                        tab,
+                        githunk_core::WatchScope::WORKTREES_META,
+                        true,
+                        cx,
+                    );
+                }
+                self.sidebar_view.update(cx, |_, cx| cx.notify());
+            }
+            cx.notify();
+            return;
+        }
+        let next_collapsed = if was_plugin_view {
             false
         } else {
             self.active_sidebar_panel == panel
         };
+        self.cancel_nav_popover_hover_tasks();
+        self.nav_popover.open = false;
         self.active_sidebar_panel = panel;
         self.sidebar_panel_overrides
             .insert((tab_id, worktree), panel);
@@ -109,6 +148,13 @@ impl AppShell {
         }
         self.notify_plugin_view_opened(view_id, cx);
         self.active_plugin_sidebar_view = Some(view_id.to_owned());
+        if tab.read(cx).is_sidebar_collapsed() {
+            self.cancel_nav_popover_hover_tasks();
+            self.nav_popover.open = true;
+            cx.notify();
+            return;
+        }
+        self.nav_popover.open = false;
         self.settings_form.settings.dock.left_collapsed = false;
         self.save_settings();
         tab.update(cx, |tab, cx| {
@@ -135,7 +181,18 @@ impl AppShell {
         }
         let was_collapsed = tab.read(cx).is_sidebar_collapsed();
         let same_view = self.active_plugin_sidebar_view.as_deref() == Some(view_id);
-        let next_collapsed = if was_collapsed { false } else { same_view };
+        if was_collapsed {
+            self.cancel_nav_popover_hover_tasks();
+            let next_open = !(self.nav_popover.open && same_view);
+            self.notify_plugin_view_opened(view_id, cx);
+            self.active_plugin_sidebar_view = Some(view_id.to_owned());
+            self.nav_popover.open = next_open;
+            cx.notify();
+            return;
+        }
+        let next_collapsed = same_view;
+        self.cancel_nav_popover_hover_tasks();
+        self.nav_popover.open = false;
         self.notify_plugin_view_opened(view_id, cx);
         self.active_plugin_sidebar_view = Some(view_id.to_owned());
         self.settings_form.settings.dock.left_collapsed = next_collapsed;
@@ -184,6 +241,28 @@ impl AppShell {
 
         let mut by_id: HashMap<String, ui::ActivityBarItem> = HashMap::new();
         let mut available_ids: Vec<String> = Vec::new();
+        if self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_embedded()
+        {
+            let panel = settings::SidebarPanel::Tabs;
+            let id = panel.activity_bar_id().to_owned();
+            let active = active_visible_plugin_view.is_none() && self.active_sidebar_panel == panel;
+            available_ids.push(id.clone());
+            by_id.insert(
+                id.clone(),
+                ui::ActivityBarItem {
+                    id,
+                    icon: ui::builtin_activity_bar_icon(panel),
+                    tooltip: t!("layout.tabs_section").to_string(),
+                    target: ui::ActivityBarTarget::Builtin(panel),
+                    active,
+                },
+            );
+        }
         for (panel, tooltip) in builtin_tooltips {
             let id = panel.activity_bar_id().to_owned();
             let active = active_visible_plugin_view.is_none() && self.active_sidebar_panel == panel;
@@ -218,10 +297,25 @@ impl AppShell {
             );
         }
 
-        let ordered_ids = settings::merge_activity_bar_order(
-            &self.settings_form.settings.dock.activity_bar_order,
-            &available_ids,
-        );
+        let saved_order = &self.settings_form.settings.dock.activity_bar_order;
+        let ordered_ids = if self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_embedded()
+            && !saved_order.iter().any(|id| id == "activity-bar-tabs")
+        {
+            let mut ids = vec!["activity-bar-tabs".to_owned()];
+            ids.extend(
+                settings::merge_activity_bar_order(saved_order, &available_ids)
+                    .into_iter()
+                    .filter(|id| id != "activity-bar-tabs"),
+            );
+            ids
+        } else {
+            settings::merge_activity_bar_order(saved_order, &available_ids)
+        };
         ordered_ids
             .into_iter()
             .filter_map(|id| by_id.remove(&id))
@@ -521,6 +615,10 @@ impl AppShell {
         else {
             return;
         };
+        if self.nav_popover.open {
+            self.cancel_nav_popover_hover_tasks();
+            self.nav_popover.open = false;
+        }
         cx.notify();
         let slot = self.git_slots.file_preview.clone();
         let slot_gen = slot.next();

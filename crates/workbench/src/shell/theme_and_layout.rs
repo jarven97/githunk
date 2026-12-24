@@ -37,6 +37,10 @@ pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
     });
     let target_rem = BASE_REM_SIZE * scale;
     window.set_rem_size(target_rem);
+    #[cfg(target_os = "macos")]
+    window.set_traffic_light_position(githunk_ui::ui::titlebar::macos_traffic_light_position(
+        scale,
+    ));
     let current_id = window.window_handle().window_id();
     for handle in cx.windows() {
         if handle.window_id() != current_id {
@@ -308,6 +312,10 @@ impl AppShell {
         });
         let _activation_subscription = cx.observe_window_activation(window, |app, window, cx| {
             let focused = window.is_window_active();
+            if !focused {
+                app.cancel_nav_popover_hover_tasks();
+                app.dismiss_vertical_tab_hover(cx);
+            }
             app.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::AppFocusChanged { focused },
                 cx,
@@ -340,6 +348,7 @@ impl AppShell {
                 bottom_height: initial_bottom_height,
                 bottom_open: false,
                 bottom_minimized: false,
+                sidebar_placement: dock_settings.sidebar_placement,
             },
             ui::WorkspaceDockCallbacks {
                 render_center: std::rc::Rc::new({
@@ -472,6 +481,8 @@ impl AppShell {
             active_plugin_sidebar_view: None,
             activity_bar_drag_indicator: None,
             sidebar_panel_overrides: HashMap::new(),
+            nav_popover: NavPopoverState::default(),
+            vertical_tab_hover: VerticalTabHoverState::default(),
             focus_handle,
             _focus_lost_subscription,
             _appearance_subscription,

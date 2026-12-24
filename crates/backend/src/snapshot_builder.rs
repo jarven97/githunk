@@ -168,6 +168,7 @@ pub fn build_remote_snapshot(
         remote_branches,
         tags,
         branch_tips,
+        branch_tip_times: Vec::new(),
         tag_tips,
         branch_upstreams,
         remotes,

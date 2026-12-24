@@ -5,3 +5,4 @@ use navigation_and_tree_helpers::*;
 mod panels_and_menus;
 
 mod branch_comparison;
+mod branches_view_and_sort;

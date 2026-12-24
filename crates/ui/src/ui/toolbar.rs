@@ -2,18 +2,19 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::combobox::{Combobox, ComboboxState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
-use gpui_kit::component::toolbar::Toolbar;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, TitleBar, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, SharedString, Window, div,
-    px, rems,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, Role,
+    SharedString, Window, div, px, rems,
 };
 
+use crate::host::WindowChromeOptions;
 use crate::settings::PullAction;
 use crate::t;
 
@@ -133,6 +134,13 @@ pub struct ToolbarOpenInProps {
     pub build_menu: ToolbarMenuBuilder,
 }
 
+pub struct UnifiedToolbarHeaderProps {
+    pub titlebar_leading_inset: Option<gpui_kit::Pixels>,
+    pub window_chrome: WindowChromeOptions,
+    pub leading_controls: Vec<AnyElement>,
+    pub trailing_global_actions: Vec<AnyElement>,
+}
+
 pub struct ToolbarProps {
     pub has_active_tab: bool,
     pub busy: bool,
@@ -163,6 +171,7 @@ pub struct ToolbarProps {
     pub extra_center_actions: Vec<AnyElement>,
     pub plugin_actions: Vec<AnyElement>,
     pub open_in: Option<ToolbarOpenInProps>,
+    pub unified_header: Option<UnifiedToolbarHeaderProps>,
 }
 
 pub struct ToolbarCallbacks {
@@ -658,19 +667,52 @@ pub fn render(
         );
     }
 
+    let unified_header = props.unified_header;
+    let stop_control_mouse_down = unified_header
+        .as_ref()
+        .is_some_and(|h| h.window_chrome.stop_titlebar_control_mouse_down);
+
     let left_slot = div()
         .flex_1()
         .min_w_0()
         .flex()
         .items_center()
         .justify_start()
-        .overflow_hidden()
+        .gap_1p5()
+        .overflow_hidden();
+
+    let (leading_controls, trailing_global_actions, unified_chrome) = match unified_header {
+        Some(h) => (
+            h.leading_controls,
+            h.trailing_global_actions,
+            Some((h.titlebar_leading_inset, h.window_chrome)),
+        ),
+        None => (Vec::new(), Vec::new(), None),
+    };
+
+    let left_slot = left_slot
+        .when(!leading_controls.is_empty(), |slot| {
+            slot.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .when(stop_control_mouse_down, |el| {
+                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    })
+                    .children(leading_controls),
+            )
+        })
         .when_some(props.breadcrumb, |slot, breadcrumb| {
             slot.child(
                 div()
                     .max_w(rems(30.).to_pixels(window.rem_size()))
                     .min_w_0()
                     .overflow_hidden()
+                    .when(stop_control_mouse_down, |el| {
+                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    })
                     .child(render_breadcrumb(
                         breadcrumb,
                         callbacks.breadcrumb,
@@ -680,6 +722,20 @@ pub fn render(
             )
         });
 
+    if !trailing_global_actions.is_empty() {
+        right_group = right_group.child(pill_divider());
+        for (ix, action) in trailing_global_actions.into_iter().enumerate() {
+            if ix > 0 {
+                right_group = right_group.child(pill_divider());
+            }
+            right_group = right_group.child(action);
+        }
+    }
+
+    let right_group = right_group.when(stop_control_mouse_down, |el| {
+        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    });
+
     let right_slot = div()
         .flex_1()
         .min_w_0()
@@ -688,16 +744,65 @@ pub fn render(
         .justify_end()
         .child(right_group);
 
-    let toolbar = Toolbar::new("app-toolbar")
+    let center_slot = div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .when(stop_control_mouse_down, |slot| {
+            slot.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
+        .child(center_pills.debug_selector(|| "toolbar-center-pills".into()));
+
+    // Use `h_flex` + `Role::Toolbar` in both modes: `gpui_base::Toolbar` calls
+    // `window.prevent_default()` on every mouse-down, which blocks `TitleBar`
+    // window dragging when the command bar is merged into the title bar.
+    let toolbar_row = h_flex()
+        .id("app-toolbar")
+        .role(Role::Toolbar)
+        .test_support()
         .size_full()
         .min_h_0()
         .h_full()
-        .p_0()
         .px_3()
+        .when(
+            unified_chrome.is_some() && cfg!(target_os = "windows"),
+            |bar| bar.pr(rems(10.5).to_pixels(window.rem_size())),
+        )
         .gap_2()
-        .content(left_slot)
-        .content(center_pills.debug_selector(|| "toolbar-center-pills".into()))
-        .content(right_slot);
+        .items_center()
+        .child(left_slot)
+        .child(center_slot)
+        .child(right_slot);
+
+    if let Some((leading_inset, window_chrome)) = unified_chrome {
+        let effective_leading = super::titlebar::effective_titlebar_leading_inset(
+            leading_inset,
+            window_chrome,
+            cfg!(target_os = "macos"),
+            window.is_fullscreen(),
+        );
+        return div()
+            .debug_selector(|| "app-command-toolbar".into())
+            .w_full()
+            .h_10()
+            .flex_shrink_0()
+            .when_some(window_chrome.window_corner_radius, |el, radius| {
+                el.rounded_t(radius)
+            })
+            .child(
+                TitleBar::new()
+                    .h_10()
+                    .when_some(window_chrome.window_corner_radius, |bar, radius| {
+                        bar.rounded_t(radius)
+                    })
+                    .when(effective_leading == Some(px(0.0)), |bar| {
+                        bar.rounded_tl(px(0.0))
+                    })
+                    .when_some(effective_leading, |bar, inset| bar.pl(inset))
+                    .child(toolbar_row),
+            )
+            .into_any_element();
+    }
 
     div()
         .debug_selector(|| "app-command-toolbar".into())
@@ -706,6 +811,6 @@ pub fn render(
         .bg(colors.sidebar)
         .border_b_1()
         .border_color(colors.border)
-        .child(toolbar)
+        .child(toolbar_row)
         .into_any_element()
 }

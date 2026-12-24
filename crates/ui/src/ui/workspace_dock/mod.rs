@@ -1,3 +1,4 @@
+mod activity_bar;
 mod panels;
 mod renderers;
 
@@ -10,8 +11,8 @@ use std::{
 use gpui_kit::{
     AnyElement, App, AppContext as _, Axis, Context, Div, Element, Empty, Entity, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, InspectorElementId, InteractiveElement as _,
-    IntoElement, LayoutId, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render,
-    Stateful, StatefulInteractiveElement as _, Style, Styled as _, Subscription, Window,
+    IntoElement, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
+    Render, Stateful, StatefulInteractiveElement as _, Style, Styled as _, Subscription, Window,
     base::{ElementExt as _, HandleEdge, PANEL_MIN_SIZE, ResizeHandleContext},
     component::{
         ActiveTheme as _,
@@ -26,6 +27,7 @@ use gpui_kit::{
     div, px, rems,
 };
 
+use crate::settings::SidebarPlacement;
 use crate::ui;
 
 pub const INSPECTOR_DEFAULT_WIDTH: f32 = 19.;
@@ -42,6 +44,7 @@ pub struct WorkspaceDockInitialLayout {
     pub bottom_height: Pixels,
     pub bottom_open: bool,
     pub bottom_minimized: bool,
+    pub sidebar_placement: SidebarPlacement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +60,7 @@ pub type DockBottomToggleCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type DockLayoutChangedCallback = Rc<dyn Fn(DockLayoutSnapshot, &mut App)>;
 pub type DockNotifyCallback = Rc<dyn Fn(&mut App)>;
 pub type DockSidebarWidthCallback = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
+pub type DockWindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct WorkspaceDockCallbacks {
     pub render_center: DockPanelRenderFn,
@@ -114,12 +118,17 @@ impl Render for DraggedActivityBarLabel {
 pub type DockActivityBarSelectCallback = Rc<dyn Fn(ActivityBarTarget, &mut Window, &mut App)>;
 pub type DockActivityBarHoverCallback = Rc<dyn Fn(Option<(String, ActivityBarDropEdge)>, &mut App)>;
 pub type DockActivityBarReorderCallback = Rc<dyn Fn(String, String, ActivityBarDropEdge, &mut App)>;
-pub type DockSidebarHoverCallback = Rc<dyn Fn(bool, &mut App)>;
+pub type DockSidebarHoverCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub type DockActivityBarItemHoverCallback =
+    Rc<dyn Fn(ActivityBarTarget, bool, &mut Window, &mut App)>;
 
 pub struct WorkspaceDockRenderProps {
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub sidebar_panel: crate::settings::SidebarPanel,
+    pub sidebar_placement: SidebarPlacement,
+    pub nav_popover_open: bool,
+    pub embedded_tabs_panel: Option<AnyElement>,
     pub activity_items: Vec<ActivityBarItem>,
     pub activity_drag_indicator: Option<(String, ActivityBarDropEdge)>,
     pub active_plugin_sidebar: Option<AnyElement>,
@@ -129,36 +138,75 @@ pub struct WorkspaceDockRenderProps {
     pub on_notify: DockNotifyCallback,
     pub on_commit_sidebar_width: DockSidebarWidthCallback,
     pub on_select_activity_item: DockActivityBarSelectCallback,
+    pub on_dismiss_popover_sidebar: DockWindowActionCallback,
+    pub on_activity_bar_hover: DockSidebarHoverCallback,
+    pub on_activity_item_hover: DockActivityBarItemHoverCallback,
     pub on_activity_drag_hover: DockActivityBarHoverCallback,
     pub on_reorder_activity_items: DockActivityBarReorderCallback,
     pub on_sidebar_hover: DockSidebarHoverCallback,
 }
 
+use activity_bar::render_activity_bar;
 use panels::*;
 use renderers::*;
 
-fn clamp_dock_sizes(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
+fn inspector_placement_for(sidebar_placement: SidebarPlacement) -> DockPlacement {
+    if sidebar_placement.is_swapped() {
+        DockPlacement::Left
+    } else {
+        DockPlacement::Right
+    }
+}
+
+fn clamp_dock_sizes(
+    area: &Entity<DockArea>,
+    inspector_placement: DockPlacement,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let rem_size = window.rem_size();
-    let right_min = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
-    let right_max = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
+    let min_w = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
+    let max_w = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
 
     area.update(cx, |area, cx| {
-        if let Some(size) = area.dock_size(DockPlacement::Right) {
-            let clamped = size.clamp(right_min, right_max);
+        if let Some(size) = area.dock_size(inspector_placement) {
+            let clamped = size.clamp(min_w, max_w);
             if (size - clamped).abs() >= px(0.5) {
-                area.set_dock_size(DockPlacement::Right, clamped, window, cx);
+                area.set_dock_size(inspector_placement, clamped, window, cx);
             }
         }
     });
 }
 
-fn read_layout_snapshot(area: &DockArea) -> DockLayoutSnapshot {
+fn read_layout_snapshot(area: &DockArea, inspector_placement: DockPlacement) -> DockLayoutSnapshot {
     DockLayoutSnapshot {
-        right_width: area.dock_size(DockPlacement::Right),
-        right_collapsed: !area.is_dock_open(DockPlacement::Right),
+        right_width: area.dock_size(inspector_placement),
+        right_collapsed: !area.is_dock_open(inspector_placement),
         bottom_height: area.dock_size(DockPlacement::Bottom),
         bottom_open: area.is_dock_open(DockPlacement::Bottom),
     }
+}
+
+pub(crate) fn popover_close_button(on_close: DockWindowActionCallback) -> impl IntoElement {
+    use gpui_kit::assets::IconName as AssetIconName;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::{FocusableExt as _, Icon, Sizable as _};
+
+    let label = crate::t!("layout.close_popover").to_string();
+    Button::new("nav-sidebar-popover-close")
+        .debug_selector(|| "nav-sidebar-popover-close".into())
+        .ghost()
+        .small()
+        .p_0()
+        .focus_ring(false)
+        .flex_none()
+        .icon(Icon::new(AssetIconName::X).size_3p5())
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_close(window, cx);
+        })
 }
 
 #[derive(Clone)]
@@ -172,7 +220,10 @@ pub struct WorkspaceDock {
     dock_active: Rc<Cell<bool>>,
     bottom_open: Rc<Cell<bool>>,
     inspector_visible: Rc<Cell<bool>>,
+    inspector_placement: Rc<Cell<DockPlacement>>,
+    swapping_placement: Rc<Cell<bool>>,
     log_panel_visible: Rc<Cell<bool>>,
+    popover_exiting: Rc<Cell<bool>>,
     rem_size: Rc<Cell<Pixels>>,
     _subscriptions: Rc<Vec<Subscription>>,
 }
@@ -191,6 +242,9 @@ impl WorkspaceDock {
         let dock_active = Rc::new(Cell::new(true));
         let bottom_open = Rc::new(Cell::new(initial.bottom_open));
         let inspector_visible = Rc::new(Cell::new(!initial.right_collapsed));
+        let initial_inspector_placement = inspector_placement_for(initial.sidebar_placement);
+        let inspector_placement = Rc::new(Cell::new(initial_inspector_placement));
+        let swapping_placement = Rc::new(Cell::new(false));
         let log_panel_visible =
             Rc::new(Cell::new(initial.bottom_open && !initial.bottom_minimized));
         let rem_size = Rc::new(Cell::new(window.rem_size()));
@@ -261,15 +315,15 @@ impl WorkspaceDock {
             );
 
             area.set_dock(
-                DockPlacement::Right,
+                initial_inspector_placement,
                 DockLayout::tabs().panel_view(inspector_panel_handle, cx),
                 window,
                 cx,
             );
-            area.set_dock_size(DockPlacement::Right, clamped_right, window, cx);
-            area.set_dock_collapsible(DockPlacement::Right, true, window, cx);
-            if area.is_dock_open(DockPlacement::Right) == initial.right_collapsed {
-                area.toggle_dock(DockPlacement::Right, window, cx);
+            area.set_dock_size(initial_inspector_placement, clamped_right, window, cx);
+            area.set_dock_collapsible(initial_inspector_placement, true, window, cx);
+            if area.is_dock_open(initial_inspector_placement) == initial.right_collapsed {
+                area.toggle_dock(initial_inspector_placement, window, cx);
             }
 
             area.set_dock(
@@ -291,45 +345,53 @@ impl WorkspaceDock {
         let log_visible_toggle = log_panel_visible.clone();
         let inspector_toggle_entity = inspector_panel.downgrade();
         let log_toggle_entity = log_panel.downgrade();
+        let toggle_placement = inspector_placement.clone();
+        let toggle_swapping = swapping_placement.clone();
         let toggle_sub = cx.subscribe_in(
             &area,
             window,
             move |_, _, event: &DockToggleEvent, _, cx| {
+                if toggle_swapping.get() {
+                    return;
+                }
                 let is_open = event.is_open();
-                match event.placement() {
-                    DockPlacement::Bottom => {
-                        let was_visible = log_visible_toggle.replace(is_open);
-                        if !was_visible && is_open {
-                            let _ = log_toggle_entity.update(cx, |_, cx| cx.notify());
-                        }
-                        let on_bottom_toggled = on_bottom_toggled.clone();
-                        cx.defer(move |cx| {
-                            on_bottom_toggled(is_open, cx);
-                        });
+                let placement = event.placement();
+                if placement == DockPlacement::Bottom {
+                    let was_visible = log_visible_toggle.replace(is_open);
+                    if !was_visible && is_open {
+                        let _ = log_toggle_entity.update(cx, |_, cx| cx.notify());
                     }
-                    DockPlacement::Right => {
-                        let was_visible = inspector_visible_toggle.replace(is_open);
-                        if !was_visible && is_open {
-                            let _ = inspector_toggle_entity.update(cx, |_, cx| cx.notify());
-                        }
+                    let on_bottom_toggled = on_bottom_toggled.clone();
+                    cx.defer(move |cx| {
+                        on_bottom_toggled(is_open, cx);
+                    });
+                } else if placement == toggle_placement.get() {
+                    let was_visible = inspector_visible_toggle.replace(is_open);
+                    if !was_visible && is_open {
+                        let _ = inspector_toggle_entity.update(cx, |_, cx| cx.notify());
                     }
-                    _ => {}
                 }
             },
         );
         let on_layout_changed = callbacks.on_layout_changed;
+        let layout_placement = inspector_placement.clone();
+        let layout_swapping = swapping_placement.clone();
         let layout_sub =
             cx.subscribe_in(&area, window, move |_, area, event: &DockEvent, _, cx| {
+                if layout_swapping.get() {
+                    return;
+                }
                 if matches!(event, DockEvent::LayoutChanged) {
-                    let snapshot = read_layout_snapshot(area.read(cx));
+                    let snapshot = read_layout_snapshot(area.read(cx), layout_placement.get());
                     let on_layout_changed = on_layout_changed.clone();
                     cx.defer(move |cx| {
                         on_layout_changed(snapshot, cx);
                     });
                 }
             });
-        let clamp_sub = cx.observe_in(&area, window, |_, area, window, cx| {
-            clamp_dock_sizes(&area, window, cx);
+        let clamp_placement = inspector_placement.clone();
+        let clamp_sub = cx.observe_in(&area, window, move |_, area, window, cx| {
+            clamp_dock_sizes(&area, clamp_placement.get(), window, cx);
         });
 
         Self {
@@ -342,10 +404,17 @@ impl WorkspaceDock {
             dock_active,
             bottom_open,
             inspector_visible,
+            inspector_placement,
+            swapping_placement,
             log_panel_visible,
+            popover_exiting: Rc::new(Cell::new(false)),
             rem_size,
             _subscriptions: Rc::new(vec![toggle_sub, layout_sub, clamp_sub]),
         }
+    }
+
+    pub fn is_popover_rendered(&self) -> bool {
+        self.popover_exiting.get()
     }
 
     pub fn set_dock_active(&self, active: bool, cx: &mut App) {
@@ -361,8 +430,62 @@ impl WorkspaceDock {
         }
     }
 
+    pub fn inspector_placement(&self) -> DockPlacement {
+        self.inspector_placement.get()
+    }
+
+    pub fn set_sidebar_placement(
+        &self,
+        placement: SidebarPlacement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let next = inspector_placement_for(placement);
+        let old = self.inspector_placement.get();
+        if next == old {
+            return;
+        }
+        self.swapping_placement.set(true);
+        let inspector_handle = panel_handle(self.inspector_panel.clone());
+        let rem_size = window.rem_size();
+        let default_width = rems(INSPECTOR_DEFAULT_WIDTH).to_pixels(rem_size);
+        let min_w = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
+        let max_w = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
+        self.inspector_placement.set(next);
+        self.area.update(cx, |area, cx| {
+            let saved_width = area
+                .dock_size(old)
+                .unwrap_or(default_width)
+                .clamp(min_w, max_w);
+            let was_open = area.is_dock_open(old);
+            // Install at the destination before removing the source dock so the
+            // retained inspector panel entity is moved rather than torn down.
+            area.set_dock(
+                next,
+                DockLayout::tabs().panel_view(inspector_handle, cx),
+                window,
+                cx,
+            );
+            area.remove_dock(old, window, cx);
+            area.set_dock_size(next, saved_width, window, cx);
+            area.set_dock_collapsible(next, true, window, cx);
+            if area.is_dock_open(next) != was_open {
+                area.toggle_dock(next, window, cx);
+            }
+        });
+        self.swapping_placement.set(false);
+        clamp_dock_sizes(&self.area, next, window, cx);
+        self.inspector_panel.update(cx, |_, cx| cx.notify());
+        self.center_panel.update(cx, |_, cx| cx.notify());
+    }
+
     pub fn dock_size(&self, placement: DockPlacement, cx: &App) -> Option<Pixels> {
-        self.area.read(cx).dock_size(placement)
+        let effective = if placement == DockPlacement::Right {
+            self.inspector_placement.get()
+        } else {
+            placement
+        };
+        self.area.read(cx).dock_size(effective)
     }
 
     pub fn set_bottom_height_for_test(&self, height: Pixels, window: &mut Window, cx: &mut App) {
@@ -391,9 +514,10 @@ impl WorkspaceDock {
     pub fn set_inspector_collapsed(&self, collapsed: bool, window: &mut Window, cx: &mut App) {
         let visible = !collapsed;
         let was_visible = self.inspector_visible.replace(visible);
+        let placement = self.inspector_placement.get();
         self.area.update(cx, |area, cx| {
-            if area.is_dock_open(DockPlacement::Right) == collapsed {
-                area.toggle_dock(DockPlacement::Right, window, cx);
+            if area.is_dock_open(placement) == collapsed {
+                area.toggle_dock(placement, window, cx);
             }
         });
         if !was_visible && visible {
@@ -415,16 +539,17 @@ impl WorkspaceDock {
         if !ratio.is_finite() || ratio <= 0.0 || (ratio - 1.0).abs() < 0.001 {
             return;
         }
+        let inspector = self.inspector_placement.get();
         self.area.update(cx, |area, cx| {
-            if let Some(right) = area.dock_size(DockPlacement::Right) {
-                area.set_dock_size(DockPlacement::Right, right * ratio, window, cx);
+            if let Some(size) = area.dock_size(inspector) {
+                area.set_dock_size(inspector, size * ratio, window, cx);
             }
             if let Some(bottom) = area.dock_size(DockPlacement::Bottom) {
                 let next = (bottom * ratio).max(PANEL_MIN_SIZE);
                 area.set_dock_size(DockPlacement::Bottom, next, window, cx);
             }
         });
-        clamp_dock_sizes(&self.area, window, cx);
+        clamp_dock_sizes(&self.area, inspector, window, cx);
     }
 
     pub fn render(
@@ -434,110 +559,323 @@ impl WorkspaceDock {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        use gpui_kit::component::{Icon, h_flex};
+        use gpui_kit::prelude::FluentBuilder as _;
+
         let rem_size = window.rem_size();
         self.rem_size.set(rem_size);
+        let nav_on_right = props.sidebar_placement.is_swapped();
+        let popover_open = props.sidebar_collapsed && props.nav_popover_open;
         let rail_min = rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
         let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
         let threshold = rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         let (drag_active, live_width) = {
-            let drag = self.drag.borrow();
+            let mut drag = self.drag.borrow_mut();
+            drag.nav_on_right = nav_on_right;
+            drag.popover_mode = popover_open;
             (drag.active, drag.live_width)
         };
-        let sidebar_rail = if drag_active {
+        let sidebar_rail = if drag_active && !popover_open {
             live_width.is_some_and(|width| width < threshold)
         } else {
             props.sidebar_collapsed
         };
+        let panel_visible = !sidebar_rail || popover_open;
+        self.set_sidebar_placement(props.sidebar_placement, window, cx);
         self.set_bottom_state(props.log_panel_open, props.log_panel_minimized, window, cx);
         self.set_inspector_collapsed(props.inspector_collapsed, window, cx);
 
         let sidebar_width = if drag_active {
             live_width
-                .unwrap_or(if sidebar_rail {
+                .unwrap_or(if sidebar_rail && !popover_open {
                     rail_min
                 } else {
                     props.sidebar_expanded_width
                 })
-                .clamp(rail_min, max_width)
-        } else if sidebar_rail {
+                .clamp(if popover_open { threshold } else { rail_min }, max_width)
+        } else if sidebar_rail && !popover_open {
             rail_min
         } else {
             props.sidebar_expanded_width.clamp(threshold, max_width)
         };
+        let handle_edge = if nav_on_right {
+            HandleEdge::Leading
+        } else {
+            HandleEdge::Trailing
+        };
         let drag_prepaint = self.drag.clone();
         let drag_handle = self.drag.clone();
+        let colors = cx.theme().colors;
+        let has_plugin_sidebar = props.active_plugin_sidebar.is_some();
+        let active_plugin_header = has_plugin_sidebar.then(|| {
+            props
+                .activity_items
+                .iter()
+                .find(|item| item.active)
+                .map(|item| (item.icon, item.tooltip.clone()))
+        });
         let activity_bar = render_activity_bar(
             props.activity_items,
-            sidebar_rail,
+            panel_visible,
+            nav_on_right,
             props.activity_drag_indicator,
             props.on_select_activity_item,
+            props.on_activity_bar_hover,
+            props.on_activity_item_hover,
             props.on_activity_drag_hover,
             props.on_reorder_activity_items,
             cx,
         );
-        let sidebar_slot = if sidebar_rail {
-            div()
-                .id("workspace-sidebar-rail-slot")
-                .relative()
-                .flex_none()
-                .h_full()
-                .w_0()
-                .on_prepaint(move |bounds, _, _| {
-                    drag_prepaint.borrow_mut().origin_x = bounds.left();
-                })
-                .debug_selector(|| "workspace-sidebar".into())
-                .child(sidebar_resize_handle(
-                    "workspace-sidebar-rail-handle",
-                    drag_handle,
-                ))
-        } else {
-            let panel_content: AnyElement = if let Some(plugin_sidebar) =
-                props.active_plugin_sidebar
-            {
+
+        let build_panel_content = |window: &mut Window, cx: &mut App| -> AnyElement {
+            if let Some(plugin_sidebar) = props.active_plugin_sidebar {
                 plugin_sidebar
+            } else if let Some(tabs_panel) = props.embedded_tabs_panel {
+                tabs_panel
             } else {
                 match props.sidebar_panel {
                     crate::settings::SidebarPanel::FileTree => render_collapsed_sidebar(window, cx),
                     _ => self.sidebar_view.clone().into_any_element(),
                 }
-            };
-            let on_sidebar_hover = props.on_sidebar_hover;
-            div()
-                .id("workspace-sidebar-slot")
-                .relative()
-                .flex_none()
-                .h_full()
-                .w(sidebar_width)
-                .overflow_hidden()
-                .on_hover(move |hovered, _, cx| {
-                    on_sidebar_hover(*hovered, cx);
-                })
-                .on_prepaint(move |bounds, _, _| {
-                    drag_prepaint.borrow_mut().origin_x = bounds.left();
-                })
-                .child(panel_content)
-                .child(sidebar_resize_handle("resize-handle-left", drag_handle))
+            }
         };
 
-        div()
+        let popover_motion = githunk_motion::sample_floating_panel(
+            "workspace-nav-popover",
+            popover_open,
+            if nav_on_right {
+                githunk_motion::SlideEdge::FromRight
+            } else {
+                githunk_motion::SlideEdge::FromLeft
+            },
+            window,
+            cx,
+        );
+        self.popover_exiting
+            .set(!popover_open && sidebar_rail && popover_motion.should_render());
+        let base_popover_inset = rems(3.0).to_pixels(rem_size);
+
+        let build_popover_card = |is_open: bool,
+                                  card_width: Pixels,
+                                  panel_content: AnyElement,
+                                  drag_prepaint: Rc<RefCell<SidebarDragState>>,
+                                  drag_handle: Rc<RefCell<SidebarDragState>>|
+         -> AnyElement {
+            let on_sidebar_hover = props.on_sidebar_hover.clone();
+            let on_close_btn = props.on_dismiss_popover_sidebar.clone();
+            let plugin_header = active_plugin_header.map(|header_meta| {
+                let (plugin_icon, plugin_title) = header_meta
+                    .map(|(icon, title)| (Some(icon), title))
+                    .unwrap_or((None, String::new()));
+                h_flex()
+                    .h_9()
+                    .flex_none()
+                    .px_3()
+                    .items_center()
+                    .gap_1p5()
+                    .bg(colors.sidebar)
+                    .border_b_1()
+                    .border_color(colors.sidebar_border)
+                    .when_some(plugin_icon, |row, icon| {
+                        row.child(
+                            Icon::new(icon)
+                                .size_3p5()
+                                .flex_none()
+                                .text_color(colors.muted_foreground),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(colors.foreground)
+                            .child(plugin_title),
+                    )
+                    .child(popover_close_button(on_close_btn))
+            });
+            let mut card = div()
+                .id("workspace-sidebar-popover-card")
+                .debug_selector(move || {
+                    if is_open {
+                        "workspace-sidebar".into()
+                    } else {
+                        "workspace-sidebar-popover-exiting".into()
+                    }
+                })
+                .absolute()
+                .top_2()
+                .bottom_2()
+                .when(!nav_on_right, |el| {
+                    el.left(base_popover_inset + popover_motion.offset_x)
+                })
+                .when(nav_on_right, |el| {
+                    el.right(base_popover_inset - popover_motion.offset_x)
+                })
+                .w(card_width)
+                .opacity(popover_motion.opacity)
+                .rounded_lg()
+                .overflow_hidden()
+                .bg(colors.sidebar)
+                .text_color(colors.sidebar_foreground)
+                .border_1()
+                .border_color(colors.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .when_some(plugin_header, |el, header| el.child(header))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(panel_content),
+                );
+            if is_open {
+                card = card
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_hover(move |hovered, window, cx| {
+                        on_sidebar_hover(*hovered, window, cx);
+                    })
+                    .on_prepaint(move |bounds, _, _| {
+                        let mut state = drag_prepaint.borrow_mut();
+                        state.origin_x = bounds.left();
+                        state.origin_right_x = bounds.right();
+                    })
+                    .child(sidebar_resize_handle(
+                        "resize-handle-left",
+                        handle_edge,
+                        drag_handle,
+                    ));
+            }
+            card.into_any_element()
+        };
+
+        let (docked_sidebar_slot, popover_overlay): (Option<AnyElement>, Option<AnyElement>) =
+            if popover_open {
+                let on_dismiss = props.on_dismiss_popover_sidebar.clone();
+                let backdrop = div()
+                    .id("workspace-sidebar-popover-backdrop")
+                    .debug_selector(|| "workspace-sidebar-popover-backdrop".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .when(!nav_on_right, |el| el.left(rems(2.5)).right_0())
+                    .when(nav_on_right, |el| el.left_0().right(rems(2.5)))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        on_dismiss(window, cx);
+                    });
+                let panel_content = build_panel_content(window, cx);
+                let card = build_popover_card(
+                    true,
+                    sidebar_width,
+                    panel_content,
+                    drag_prepaint,
+                    drag_handle,
+                );
+                let overlay = div()
+                    .absolute()
+                    .inset_0()
+                    .child(backdrop)
+                    .child(card)
+                    .into_any_element();
+                (None, Some(overlay))
+            } else if sidebar_rail {
+                let exiting_overlay = popover_motion.should_render().then(|| {
+                    let panel_content = build_panel_content(window, cx);
+                    build_popover_card(
+                        false,
+                        props.sidebar_expanded_width.clamp(threshold, max_width),
+                        panel_content,
+                        drag_prepaint.clone(),
+                        drag_handle.clone(),
+                    )
+                });
+                let rail_slot = div()
+                    .id("workspace-sidebar-rail-slot")
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .w_0()
+                    .on_prepaint(move |bounds, _, _| {
+                        let mut state = drag_prepaint.borrow_mut();
+                        state.origin_x = bounds.left();
+                        state.origin_right_x = bounds.right();
+                    })
+                    .debug_selector(|| "workspace-sidebar".into())
+                    .child(sidebar_resize_handle(
+                        "workspace-sidebar-rail-handle",
+                        handle_edge,
+                        drag_handle,
+                    ))
+                    .into_any_element();
+                (Some(rail_slot), exiting_overlay)
+            } else {
+                let panel_content = build_panel_content(window, cx);
+                let on_sidebar_hover = props.on_sidebar_hover;
+                let slot = div()
+                    .id("workspace-sidebar-slot")
+                    .debug_selector(|| "workspace-sidebar".into())
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .w(sidebar_width)
+                    .overflow_hidden()
+                    .on_hover(move |hovered, window, cx| {
+                        on_sidebar_hover(*hovered, window, cx);
+                    })
+                    .on_prepaint(move |bounds, _, _| {
+                        let mut state = drag_prepaint.borrow_mut();
+                        state.origin_x = bounds.left();
+                        state.origin_right_x = bounds.right();
+                    })
+                    .child(panel_content)
+                    .child(sidebar_resize_handle(
+                        "resize-handle-left",
+                        handle_edge,
+                        drag_handle,
+                    ))
+                    .into_any_element();
+                (Some(slot), None)
+            };
+
+        let dock_area = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .child(self.area.clone());
+
+        let mut shell = div()
             .id("workspace-dock-shell")
+            .relative()
             .flex()
             .flex_1()
             .size_full()
             .min_h_0()
             .min_w_0()
-            .bg(cx.theme().colors.sidebar)
-            .overflow_hidden()
-            .child(activity_bar)
-            .child(sidebar_slot)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .h_full()
-                    .child(self.area.clone()),
-            )
+            .bg(colors.sidebar)
+            .overflow_hidden();
+
+        if nav_on_right {
+            shell = shell
+                .child(dock_area)
+                .when_some(docked_sidebar_slot, |el, slot| el.child(slot))
+                .child(activity_bar);
+        } else {
+            shell = shell
+                .child(activity_bar)
+                .when_some(docked_sidebar_slot, |el, slot| el.child(slot))
+                .child(dock_area);
+        }
+
+        shell
+            .when_some(popover_overlay, |el, overlay| el.child(overlay))
             .child(SidebarResizeTracker {
                 on_notify: props.on_notify,
                 on_commit_sidebar_width: props.on_commit_sidebar_width,
@@ -559,157 +897,6 @@ pub fn builtin_activity_bar_icon(
         SidebarPanel::Worktrees => AssetIconName::FolderGit2,
         SidebarPanel::Submodules => AssetIconName::Boxes,
         SidebarPanel::FileTree => AssetIconName::FolderTree,
+        SidebarPanel::Tabs => AssetIconName::PanelsTopLeft,
     }
-}
-
-fn render_activity_bar(
-    items: Vec<ActivityBarItem>,
-    collapsed: bool,
-    drag_indicator: Option<(String, ActivityBarDropEdge)>,
-    on_select: DockActivityBarSelectCallback,
-    on_drag_hover: DockActivityBarHoverCallback,
-    on_reorder: DockActivityBarReorderCallback,
-    cx: &App,
-) -> AnyElement {
-    use gpui_kit::component::Icon;
-    use gpui_kit::component::button::{Button, ButtonVariants as _};
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{DragMoveEvent, ElementId, SharedString};
-
-    let colors = cx.theme().colors;
-    let mut bar = div()
-        .id("workspace-activity-bar")
-        .debug_selector(|| "workspace-activity-bar".into())
-        .flex_none()
-        .w(rems(2.5))
-        .h_full()
-        .bg(colors.sidebar)
-        .border_r_1()
-        .border_color(colors.sidebar_border)
-        .flex()
-        .flex_col()
-        .items_center()
-        .py_1()
-        .gap_1();
-
-    for item in items {
-        let item_id = item.id.clone();
-        let item_id_for_selector = item.id.clone();
-        let item_id_for_drag = item.id.clone();
-        let item_id_for_move = item.id.clone();
-        let item_id_for_drop = item.id.clone();
-        let drag_label = item.tooltip.clone();
-        let target = item.target;
-        let is_active = !collapsed && item.active;
-        let on_select = on_select.clone();
-        let on_drag_hover_move = on_drag_hover.clone();
-        let on_reorder_drop = on_reorder.clone();
-        let indicator_edge = drag_indicator
-            .as_ref()
-            .filter(|(id, _)| id == &item_id)
-            .map(|(_, edge)| *edge);
-        let current_indicator = drag_indicator.clone();
-        let drop_edge_for_drop = indicator_edge.unwrap_or(ActivityBarDropEdge::Before);
-        let slot_id = ElementId::Name(SharedString::from(format!("activity-slot:{item_id}")));
-        let btn_id = ElementId::Name(SharedString::from(item_id));
-
-        bar = bar.child(
-            div()
-                .id(slot_id)
-                .relative()
-                .w_full()
-                .h_9()
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_drag(
-                    DraggedActivityBarItem {
-                        id: item_id_for_drag,
-                        label: drag_label.clone(),
-                    },
-                    move |drag, _, _, cx| cx.new(|_| DraggedActivityBarLabel(drag.label.clone())),
-                )
-                .on_drag_move::<DraggedActivityBarItem>(
-                    move |event: &DragMoveEvent<DraggedActivityBarItem>, _, cx| {
-                        let pos = event.event.position;
-                        let hit = pos.x >= event.bounds.left() - px(4.0)
-                            && pos.x <= event.bounds.right() + px(4.0)
-                            && pos.y >= event.bounds.top() - px(2.0)
-                            && pos.y <= event.bounds.bottom() + px(2.0);
-                        if !hit {
-                            if current_indicator
-                                .as_ref()
-                                .is_some_and(|(id, _)| id == &item_id_for_move)
-                            {
-                                on_drag_hover_move(None, cx);
-                            }
-                            return;
-                        }
-                        let dragged_id = &event.drag(cx).id;
-                        let next = if dragged_id == &item_id_for_move {
-                            None
-                        } else {
-                            let edge = if pos.y < event.bounds.center().y {
-                                ActivityBarDropEdge::Before
-                            } else {
-                                ActivityBarDropEdge::After
-                            };
-                            Some((item_id_for_move.clone(), edge))
-                        };
-                        if current_indicator != next {
-                            on_drag_hover_move(next, cx);
-                        }
-                    },
-                )
-                .on_drop::<DraggedActivityBarItem>(move |dragged, _, cx| {
-                    on_reorder_drop(
-                        dragged.id.clone(),
-                        item_id_for_drop.clone(),
-                        drop_edge_for_drop,
-                        cx,
-                    );
-                })
-                .when(is_active, |slot| {
-                    slot.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_1p5()
-                            .bottom_1p5()
-                            .w(px(2.0))
-                            .bg(colors.primary),
-                    )
-                })
-                .when_some(indicator_edge, |slot, edge| {
-                    let bar = div()
-                        .absolute()
-                        .left_1()
-                        .right_1()
-                        .h(px(2.0))
-                        .rounded_full()
-                        .bg(colors.primary);
-                    let bar = match edge {
-                        ActivityBarDropEdge::Before => bar.top_0(),
-                        ActivityBarDropEdge::After => bar.bottom_0(),
-                    };
-                    slot.child(bar)
-                })
-                .child(
-                    Button::new(btn_id)
-                        .debug_selector(move || item_id_for_selector.clone())
-                        .icon(Icon::new(item.icon).size_4())
-                        .ghost()
-                        .tooltip(item.tooltip.clone())
-                        .accessibility_label(item.tooltip)
-                        .text_color(if is_active {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        })
-                        .on_click(move |_, window, cx| on_select(target.clone(), window, cx)),
-                ),
-        );
-    }
-
-    bar.into_any_element()
 }

@@ -460,6 +460,7 @@ impl ForgeVirtualBackendService {
             remote_branches,
             tags: tag_names,
             branch_tips,
+            branch_tip_times: Vec::new(),
             tag_tips,
             branch_upstreams,
             remotes,

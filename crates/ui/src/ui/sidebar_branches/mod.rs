@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use lru::LruCache;
 use regex::Regex;
 
-use crate::settings::{BranchGroupingRule, GROUPING_CACHE_PREFIX};
+use crate::settings::{BranchGroupingRule, BranchSortOrder, BranchViewMode, GROUPING_CACHE_PREFIX};
 use crate::state::repo_tab::{SidebarFolderId, SidebarGroup};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,39 @@ pub(super) struct BranchRow {
 struct BranchNode {
     branch: Option<String>,
     children: BTreeMap<String, BranchNode>,
+    max_time: Option<i64>,
+    min_time: Option<i64>,
+}
+
+fn cmp_natural_name(a: &str, b: &str) -> Ordering {
+    githunk_util::compare_naturally(a, b).then_with(|| a.cmp(b))
+}
+
+fn cmp_branch_items(
+    a_name: &str,
+    a_time: Option<i64>,
+    b_name: &str,
+    b_time: Option<i64>,
+    sort_order: BranchSortOrder,
+) -> Ordering {
+    match sort_order {
+        BranchSortOrder::NameAsc => cmp_natural_name(a_name, b_name),
+        BranchSortOrder::NameDesc => cmp_natural_name(b_name, a_name),
+        BranchSortOrder::RecentFirst => match (a_time, b_time) {
+            (Some(a), Some(b)) => b.cmp(&a),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| cmp_natural_name(a_name, b_name)),
+        BranchSortOrder::OldestFirst => match (a_time, b_time) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+        .then_with(|| cmp_natural_name(a_name, b_name)),
+    }
 }
 
 #[derive(Default)]
@@ -111,7 +145,32 @@ impl BranchNode {
         child.insert(segments, branch);
     }
 
-    fn rows(&self, group: SidebarGroup, path: &mut Vec<String>, rows: &mut Vec<BranchRow>) {
+    fn compute_times(&mut self, tip_times: &HashMap<&str, i64>) {
+        let mut max_time = self
+            .branch
+            .as_deref()
+            .and_then(|name| tip_times.get(name).copied());
+        let mut min_time = max_time;
+        for child in self.children.values_mut() {
+            child.compute_times(tip_times);
+            if let Some(child_max) = child.max_time {
+                max_time = Some(max_time.map_or(child_max, |cur| cur.max(child_max)));
+            }
+            if let Some(child_min) = child.min_time {
+                min_time = Some(min_time.map_or(child_min, |cur| cur.min(child_min)));
+            }
+        }
+        self.max_time = max_time;
+        self.min_time = min_time;
+    }
+
+    fn rows(
+        &self,
+        group: SidebarGroup,
+        sort_order: BranchSortOrder,
+        path: &mut Vec<String>,
+        rows: &mut Vec<BranchRow>,
+    ) {
         if let Some(branch) = &self.branch {
             rows.push(BranchRow {
                 identity: branch.clone(),
@@ -123,11 +182,31 @@ impl BranchNode {
                 remote_host: None,
             });
         }
-        self.child_rows(group, path, rows);
+        self.child_rows(group, sort_order, path, rows);
     }
 
-    fn child_rows(&self, group: SidebarGroup, path: &mut Vec<String>, rows: &mut Vec<BranchRow>) {
-        for (name, child) in &self.children {
+    fn child_rows(
+        &self,
+        group: SidebarGroup,
+        sort_order: BranchSortOrder,
+        path: &mut Vec<String>,
+        rows: &mut Vec<BranchRow>,
+    ) {
+        let is_remote_host_level = group == SidebarGroup::Remote && path.is_empty();
+        let mut ordered: Vec<(&String, &BranchNode)> = self.children.iter().collect();
+        if is_remote_host_level {
+            ordered.sort_by(|(a, _), (b, _)| cmp_natural_name(a, b));
+        } else {
+            ordered.sort_by(|(a_name, a_node), (b_name, b_node)| {
+                let (a_time, b_time) = match sort_order {
+                    BranchSortOrder::RecentFirst => (a_node.max_time, b_node.max_time),
+                    BranchSortOrder::OldestFirst => (a_node.min_time, b_node.min_time),
+                    BranchSortOrder::NameAsc | BranchSortOrder::NameDesc => (None, None),
+                };
+                cmp_branch_items(a_name, a_time, b_name, b_time, sort_order)
+            });
+        }
+        for (name, child) in ordered {
             path.push(name.clone());
             let is_remote_host = group == SidebarGroup::Remote && path.len() == 1;
             if is_remote_host {
@@ -146,7 +225,7 @@ impl BranchNode {
                     remote_host: Some(name.clone()),
                 });
                 if !child.children.is_empty() {
-                    child.child_rows(group, path, rows);
+                    child.child_rows(group, sort_order, path, rows);
                 }
                 path.pop();
                 continue;
@@ -175,7 +254,7 @@ impl BranchNode {
                     active: false,
                     remote_host: None,
                 });
-                child.child_rows(group, path, rows);
+                child.child_rows(group, sort_order, path, rows);
             }
             path.pop();
         }
@@ -221,7 +300,40 @@ pub(super) fn local_rows<S: AsRef<str>>(
     branches: &[S],
     separator: &str,
     active: &str,
+    view_mode: BranchViewMode,
+    sort_order: BranchSortOrder,
+    tip_times: &HashMap<&str, i64>,
 ) -> Vec<BranchRow> {
+    if view_mode == BranchViewMode::List {
+        let mut seen = HashSet::new();
+        let mut names: Vec<&str> = branches
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|branch| !branch.is_empty() && seen.insert(*branch))
+            .collect();
+        names.sort_by(|a, b| {
+            cmp_branch_items(
+                a,
+                tip_times.get(a).copied(),
+                b,
+                tip_times.get(b).copied(),
+                sort_order,
+            )
+        });
+        return names
+            .into_iter()
+            .map(|branch| BranchRow {
+                identity: branch.to_owned(),
+                label: branch.to_owned(),
+                accessibility_label: branch.to_owned(),
+                depth: 0,
+                folder: None,
+                active: branch == active,
+                remote_host: None,
+            })
+            .collect();
+    }
+
     let grouping = compiled_grouping_rules(separator);
     let mut root = BranchNode::default();
     let mut scratch = Vec::new();
@@ -232,8 +344,14 @@ pub(super) fn local_rows<S: AsRef<str>>(
         }
         insert_grouped_branch(&grouping, &mut root, None, branch, branch, &mut scratch);
     }
+    if !matches!(
+        sort_order,
+        BranchSortOrder::NameAsc | BranchSortOrder::NameDesc
+    ) {
+        root.compute_times(tip_times);
+    }
     let mut rows = Vec::new();
-    root.rows(SidebarGroup::Local, &mut Vec::new(), &mut rows);
+    root.rows(SidebarGroup::Local, sort_order, &mut Vec::new(), &mut rows);
     for row in &mut rows {
         row.active = row.folder.is_none() && row.identity == active;
     }
@@ -244,7 +362,70 @@ pub(super) fn remote_rows<S: AsRef<str>>(
     branches: &[S],
     remotes: &[String],
     separator: &str,
+    view_mode: BranchViewMode,
+    sort_order: BranchSortOrder,
+    tip_times: &HashMap<&str, i64>,
 ) -> Vec<BranchRow> {
+    if view_mode == BranchViewMode::List {
+        let mut by_remote: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for remote in remotes {
+            if !remote.is_empty() {
+                by_remote.entry(remote.as_str()).or_default();
+            }
+        }
+        for branch in branches {
+            let branch = branch.as_ref();
+            let Some((remote, name)) = branch.split_once('/') else {
+                continue;
+            };
+            if remote.is_empty() || name.is_empty() || !seen.insert(branch) {
+                continue;
+            }
+            by_remote.entry(remote).or_default().push((branch, name));
+        }
+        let mut hosts: Vec<(&str, Vec<(&str, &str)>)> = by_remote.into_iter().collect();
+        hosts.sort_by(|(a, _), (b, _)| cmp_natural_name(a, b));
+        let mut rows = Vec::new();
+        for (host, mut items) in hosts {
+            let folder = (!items.is_empty())
+                .then(|| SidebarFolderId::new(SidebarGroup::Remote, vec![host.to_owned()]));
+            rows.push(BranchRow {
+                identity: folder
+                    .as_ref()
+                    .map(SidebarFolderId::identity)
+                    .unwrap_or_else(|| format!("remote-host:{host}")),
+                label: host.to_owned(),
+                accessibility_label: host.to_owned(),
+                depth: 0,
+                folder,
+                active: false,
+                remote_host: Some(host.to_owned()),
+            });
+            items.sort_by(|(a_full, a_short), (b_full, b_short)| {
+                cmp_branch_items(
+                    a_short,
+                    tip_times.get(a_full).copied(),
+                    b_short,
+                    tip_times.get(b_full).copied(),
+                    sort_order,
+                )
+            });
+            for (full, short) in items {
+                rows.push(BranchRow {
+                    identity: full.to_owned(),
+                    label: short.to_owned(),
+                    accessibility_label: full.to_owned(),
+                    depth: 1,
+                    folder: None,
+                    active: false,
+                    remote_host: None,
+                });
+            }
+        }
+        return rows;
+    }
+
     let grouping = compiled_grouping_rules(separator);
     let mut root = BranchNode::default();
     for remote in remotes {
@@ -270,8 +451,14 @@ pub(super) fn remote_rows<S: AsRef<str>>(
             &mut scratch,
         );
     }
+    if !matches!(
+        sort_order,
+        BranchSortOrder::NameAsc | BranchSortOrder::NameDesc
+    ) {
+        root.compute_times(tip_times);
+    }
     let mut rows = Vec::new();
-    root.rows(SidebarGroup::Remote, &mut Vec::new(), &mut rows);
+    root.rows(SidebarGroup::Remote, sort_order, &mut Vec::new(), &mut rows);
     rows
 }
 

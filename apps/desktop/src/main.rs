@@ -256,7 +256,14 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
     };
     #[cfg(target_os = "macos")]
     if let Some(titlebar) = &mut options.titlebar {
-        titlebar.traffic_light_position = Some(point(px(12.0), px(13.0)));
+        let initial_zoom = startup
+            .as_ref()
+            .map(|cfg| cfg.settings.ui_zoom)
+            .or_else(|| cx.try_global::<CurrentUiZoom>().map(|z| z.0))
+            .unwrap_or(settings::UI_ZOOM_DEFAULT);
+        titlebar.traffic_light_position = Some(
+            githunk_ui::ui::titlebar::macos_traffic_light_position(initial_zoom),
+        );
     }
     let mut startup = startup;
     let app_view = std::rc::Rc::new(std::cell::RefCell::new(None));

@@ -62,10 +62,14 @@ pub fn load_snapshot_head_only(
     let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
     let mut branches: Vec<Arc<str>> = Vec::new();
     let mut branch_tips: Vec<(Arc<str>, [u8; 20])> = Vec::new();
+    let mut branch_tip_times: Vec<(Arc<str>, i64)> = Vec::new();
     if branch != "HEAD" {
         let branch_arc: Arc<str> = Arc::from(branch.as_str());
         branches.push(Arc::clone(&branch_arc));
         if let Some(oid) = head {
+            if let Some(seconds) = refs::commit_time_seconds(&repo, oid) {
+                branch_tip_times.push((Arc::clone(&branch_arc), seconds));
+            }
             branch_tips.push((branch_arc, oid));
         }
     }
@@ -82,6 +86,7 @@ pub fn load_snapshot_head_only(
         remote_branches: Vec::new(),
         tags: Vec::new(),
         branch_tips,
+        branch_tip_times,
         tag_tips: Vec::new(),
         branch_upstreams: Vec::new(),
         remotes,
@@ -557,6 +562,7 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         remote_branches: sidebar_refs.remote_branches,
         tags: sidebar_refs.tags,
         branch_tips: sidebar_refs.branch_tips,
+        branch_tip_times: sidebar_refs.branch_tip_times,
         tag_tips: sidebar_refs.tag_tips,
         branch_upstreams: sidebar_refs.branch_upstreams,
         remotes,
@@ -605,6 +611,15 @@ fn snapshot_local_refs_preserving_remote_and_tags(
     branch_tips.extend(local.branch_tips);
     branch_tips.sort_unstable();
     branch_tips.dedup();
+    let mut branch_tip_times: Vec<(Arc<str>, i64)> = previous
+        .branch_tip_times
+        .iter()
+        .filter(|(name, _)| remote_set.contains(name.as_ref()))
+        .cloned()
+        .collect();
+    branch_tip_times.extend(local.branch_tip_times);
+    branch_tip_times.sort_unstable();
+    branch_tip_times.dedup_by(|a, b| a.0 == b.0);
     let remotes = remotes(&repo);
     let remote_url = crate::remote::remote_url_from_remotes(&remotes);
     let merge_head = read_merge_head(&context.git_dir);
@@ -625,6 +640,7 @@ fn snapshot_local_refs_preserving_remote_and_tags(
         remote_branches: previous.remote_branches.clone(),
         tags: previous.tags.clone(),
         branch_tips,
+        branch_tip_times,
         tag_tips: previous.tag_tips.clone(),
         branch_upstreams: local.branch_upstreams,
         remotes,

@@ -370,6 +370,10 @@ impl AppShell {
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
+            tab_bar_placement: self.settings_form.settings.dock.tab_bar_placement,
+            standalone_tab_bar_side: self.settings_form.settings.dock.standalone_tab_bar_side,
+            sidebar_placement: self.settings_form.settings.dock.sidebar_placement,
+            nav_sidebar_hover_open: self.settings_form.settings.dock.nav_sidebar_hover_open,
             diff_mode: self.file_tree_diff.diff_mode,
             recent_repositories,
             recent_workspace_groups,
@@ -619,6 +623,33 @@ impl AppShell {
             }
             CommandPaletteAction::ToggleTabBarDisplayMode => {
                 self.toggle_tab_bar_display_mode(cx);
+            }
+            CommandPaletteAction::SetTabBarPlacement(placement) => {
+                self.set_tab_bar_placement(placement, window, cx);
+            }
+            CommandPaletteAction::SetStandaloneTabBarSide(side) => {
+                if !self
+                    .settings_form
+                    .settings
+                    .dock
+                    .tab_bar_placement
+                    .is_standalone()
+                {
+                    self.set_tab_bar_placement(
+                        githunk_ui::settings::TabBarPlacement::SidebarStandalone,
+                        window,
+                        cx,
+                    );
+                }
+                self.set_standalone_tab_bar_side(side, cx);
+            }
+            CommandPaletteAction::SwapSidebars => {
+                let next = self.settings_form.settings.dock.sidebar_placement.flipped();
+                self.set_sidebar_placement(next, window, cx);
+            }
+            CommandPaletteAction::ToggleNavSidebarHoverOpen => {
+                let next = !self.settings_form.settings.dock.nav_sidebar_hover_open;
+                self.set_nav_sidebar_hover_open(next, cx);
             }
             CommandPaletteAction::ResetCommitGraphColumns => {
                 self.reset_commit_graph_columns(cx);

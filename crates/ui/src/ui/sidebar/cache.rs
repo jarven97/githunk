@@ -221,6 +221,8 @@ pub(super) struct SidebarCache {
     pub(super) sidebar_fingerprint: Option<u64>,
     pub(super) group_fingerprints: [Option<u64>; 6],
     pub(super) grouping_separator: String,
+    pub(super) branch_view_mode: BranchViewMode,
+    pub(super) branch_sort_order: BranchSortOrder,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
     pub(super) search_options: githunk_core::SearchOptions,
@@ -236,7 +238,7 @@ pub(super) fn needed_groups_for(
     rail_group: Option<SidebarGroup>,
 ) -> [bool; 6] {
     let mut needed = [false; 6];
-    if key.sidebar_collapsed {
+    if key.sidebar_collapsed && !key.popover_visible {
         if let Some(group) = rail_group {
             needed[group.index()] = true;
         }
@@ -296,11 +298,33 @@ fn compute_group_fingerprint(tab: &RepoTab, key: &SidebarKey, group: SidebarGrou
             snapshot.branches.hash(&mut h);
             snapshot.branch_upstreams.hash(&mut h);
             key.grouping_separator.hash(&mut h);
+            key.branch_view_mode.hash(&mut h);
+            key.branch_sort_order.hash(&mut h);
+            if matches!(
+                key.branch_sort_order,
+                BranchSortOrder::RecentFirst | BranchSortOrder::OldestFirst
+            ) {
+                snapshot.branch_tip_times.hash(&mut h);
+                if snapshot.branch_tip_times.is_empty() {
+                    tab.history().map(|hist| hist.commits.len()).hash(&mut h);
+                }
+            }
         }
         SidebarGroup::Remote => {
             snapshot.remotes.hash(&mut h);
             snapshot.remote_branches.hash(&mut h);
             key.grouping_separator.hash(&mut h);
+            key.branch_view_mode.hash(&mut h);
+            key.branch_sort_order.hash(&mut h);
+            if matches!(
+                key.branch_sort_order,
+                BranchSortOrder::RecentFirst | BranchSortOrder::OldestFirst
+            ) {
+                snapshot.branch_tip_times.hash(&mut h);
+                if snapshot.branch_tip_times.is_empty() {
+                    tab.history().map(|hist| hist.commits.len()).hash(&mut h);
+                }
+            }
         }
         SidebarGroup::Stashes => {
             snapshot.stashes.hash(&mut h);
@@ -340,6 +364,8 @@ impl SidebarCache {
             sidebar_fingerprint: None,
             group_fingerprints: [None; 6],
             grouping_separator: String::new(),
+            branch_view_mode: BranchViewMode::default(),
+            branch_sort_order: BranchSortOrder::default(),
             collapsed_folders: HashSet::new(),
             search_queries: std::array::from_fn(|_| String::new()),
             search_options: githunk_core::SearchOptions::default(),
@@ -357,6 +383,8 @@ impl SidebarCache {
         let force_all = self.worktree != key.worktree;
         let data_may_have_changed = force_all
             || self.grouping_separator != key.grouping_separator
+            || self.branch_view_mode != key.branch_view_mode
+            || self.branch_sort_order != key.branch_sort_order
             || self.revision != key.revision
             || self.sidebar_fingerprint != sidebar_fingerprint;
 
@@ -419,6 +447,8 @@ impl SidebarCache {
             self.worktree = key.worktree.clone();
             self.sidebar_fingerprint = sidebar_fingerprint;
             self.grouping_separator = key.grouping_separator.clone();
+            self.branch_view_mode = key.branch_view_mode;
+            self.branch_sort_order = key.branch_sort_order;
         }
 
         let folders_changed = self.collapsed_folders != key.collapsed_folders;
@@ -675,6 +705,92 @@ pub(super) fn worktree_entries_for(tab: &RepoTab, key: &SidebarKey) -> Vec<Sideb
         .collect()
 }
 
+fn parse_iso_to_unix_seconds(value: &str) -> Option<i64> {
+    let b = value.trim().as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let digits = |start: usize, len: usize| -> Option<i64> {
+        let slice = b.get(start..start + len)?;
+        if !slice.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        std::str::from_utf8(slice).ok()?.parse::<i64>().ok()
+    };
+    let year = digits(0, 4)?;
+    let month = digits(5, 2)?;
+    let day = digits(8, 2)?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Howard Hinnant's civil-to-days formula (proleptic Gregorian calendar).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    let (hour, min, sec, offset_secs) =
+        if b.len() >= 19 && matches!(b[10], b'T' | b't' | b' ') && b[13] == b':' && b[16] == b':' {
+            let h = digits(11, 2)?;
+            let m = digits(14, 2)?;
+            let s = digits(17, 2)?;
+            let rest = value.trim().get(19..).unwrap_or("").trim().as_bytes();
+            let offset = if rest.is_empty() || matches!(rest.first(), Some(b'Z' | b'z')) {
+                0
+            } else if matches!(rest.first(), Some(b'+' | b'-')) {
+                let sign = if rest[0] == b'-' { -1 } else { 1 };
+                let oh = std::str::from_utf8(rest.get(1..3)?)
+                    .ok()?
+                    .parse::<i64>()
+                    .ok()?;
+                let om_start = if rest.get(3) == Some(&b':') { 4 } else { 3 };
+                let om = rest
+                    .get(om_start..om_start + 2)
+                    .and_then(|s| std::str::from_utf8(s).ok())
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
+                sign * (oh * 3600 + om * 60)
+            } else {
+                0
+            };
+            (h, m, s, offset)
+        } else {
+            (0, 0, 0, 0)
+        };
+    Some(days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs)
+}
+
+fn branch_tip_times_map<'a>(
+    tab: &'a RepoTab,
+    snapshot: &'a githunk_core::RepoSnapshot,
+    sort_order: BranchSortOrder,
+) -> std::collections::HashMap<&'a str, i64> {
+    let mut map = std::collections::HashMap::new();
+    if !matches!(
+        sort_order,
+        BranchSortOrder::RecentFirst | BranchSortOrder::OldestFirst
+    ) {
+        return map;
+    }
+    for (name, seconds) in &snapshot.branch_tip_times {
+        map.insert(name.as_ref(), *seconds);
+    }
+    // Fall back to loaded commit history for remote/demo/forge backends that do
+    // not populate `branch_tip_times` directly.
+    for (name, oid) in &snapshot.branch_tips {
+        if !map.contains_key(name.as_ref())
+            && let Some(commit) = tab.commit_by_oid(*oid)
+            && let Some(seconds) = parse_iso_to_unix_seconds(commit.authored_at.as_str())
+        {
+            map.insert(name.as_ref(), seconds);
+        }
+    }
+    map
+}
+
 pub(super) fn build_single_group_cache(
     tab: &RepoTab,
     key: &SidebarKey,
@@ -685,16 +801,23 @@ pub(super) fn build_single_group_cache(
     };
     let work_dir = &snapshot.context.work_dir;
     match group {
-        SidebarGroup::Local => GroupCache::from_entries(branch_entries(
-            key.tab_id,
-            SidebarGroup::Local,
-            sidebar_branches::local_rows(
-                &snapshot.branches,
-                &key.grouping_separator,
-                &snapshot.branch,
-            ),
-        )),
+        SidebarGroup::Local => {
+            let tip_times = branch_tip_times_map(tab, snapshot, key.branch_sort_order);
+            GroupCache::from_entries(branch_entries(
+                key.tab_id,
+                SidebarGroup::Local,
+                sidebar_branches::local_rows(
+                    &snapshot.branches,
+                    &key.grouping_separator,
+                    &snapshot.branch,
+                    key.branch_view_mode,
+                    key.branch_sort_order,
+                    &tip_times,
+                ),
+            ))
+        }
         SidebarGroup::Remote => {
+            let tip_times = branch_tip_times_map(tab, snapshot, key.branch_sort_order);
             let remote_names: Vec<String> = snapshot
                 .remotes
                 .iter()
@@ -707,6 +830,9 @@ pub(super) fn build_single_group_cache(
                     &snapshot.remote_branches,
                     &remote_names,
                     &key.grouping_separator,
+                    key.branch_view_mode,
+                    key.branch_sort_order,
+                    &tip_times,
                 ),
             ))
         }

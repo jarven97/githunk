@@ -109,7 +109,8 @@ pub(super) fn commits_section_header(
 pub fn render(
     mut props: CommitDetailProps,
     callbacks: CommitDetailCallbacks,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
     let tab = &props.tab;
     let target = tab.read(cx).comparison_target();
@@ -166,7 +167,13 @@ pub fn render(
                     max_height: None,
                 });
             }
-            render_accordion_pane_stack("commit-detail-pane-stack", props.pane_stack, panes, cx)
+            render_accordion_pane_stack(
+                "commit-detail-pane-stack",
+                props.pane_stack,
+                panes,
+                window,
+                cx,
+            )
         }
         None => empty_state(colors),
     };

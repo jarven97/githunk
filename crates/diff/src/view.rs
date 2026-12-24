@@ -29,8 +29,8 @@ use super::line_render::{
 };
 use super::overview::render_overview_strip;
 use super::row_chrome::{
-    NativeDiffRowContext, SearchByLineMap, render_collapsed_context, render_file_header,
-    render_hunk_header, render_inline_widget_row, render_notice_row,
+    ListRowAutoscrollGuard, NativeDiffRowContext, SearchByLineMap, render_collapsed_context,
+    render_file_header, render_hunk_header, render_inline_widget_row, render_notice_row,
 };
 use super::state::NativeDiffState;
 
@@ -403,6 +403,8 @@ impl RenderOnce for NativeDiff {
         let row_ctx_for_list = Rc::clone(&row_ctx);
         let projected_for_list = projected.clone();
         let files_for_list = files_rc;
+        let list_state_for_guard = list_state.clone();
+        let state_for_guard = self.state.downgrade();
         let list_el = list(list_state.clone(), move |ix, window, cx| {
             let Some(row) = projected_for_list.rows.get(ix) else {
                 return div().into_any_element();
@@ -411,7 +413,7 @@ impl RenderOnce for NativeDiff {
                 return div().into_any_element();
             };
             let seq_ix = projected_for_list.seq_indices.get(ix).copied().unwrap_or(0);
-            match &row.kind {
+            let row_el = match &row.kind {
                 DisplayRowKind::FileHeader {
                     path,
                     old_path,
@@ -505,7 +507,13 @@ impl RenderOnce for NativeDiff {
                     .w_full()
                     .h(rems(16.0))
                     .into_any_element(),
-            }
+            };
+            ListRowAutoscrollGuard::new(
+                row_el,
+                list_state_for_guard.clone(),
+                state_for_guard.clone(),
+            )
+            .into_any_element()
         })
         .size_full();
 

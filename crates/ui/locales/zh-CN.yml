@@ -199,6 +199,13 @@ commit_detail.copy_message: 复制提交信息
 sidebar.tags: 标签
 sidebar.stashes: 储藏
 sidebar.branches: 分支
+sidebar.branch_view_tree: 切换到树形视图
+sidebar.branch_view_list: 切换到列表视图
+sidebar.branch_sort: 排序分支
+sidebar.branch_sort_name_asc: "按名称（A → Z）"
+sidebar.branch_sort_name_desc: "按名称（Z → A）"
+sidebar.branch_sort_recent_first: 最近更新优先
+sidebar.branch_sort_oldest_first: 最早更新优先
 sidebar.remote: 远程
 sidebar.local: 本地
 sidebar.worktrees: 工作树
@@ -1025,3 +1032,29 @@ files.create_patch: 从文件改动创建补丁
 sidebar.repo_files_title: 文件树
 sidebar.repo_files_empty: 仓库中暂无文件
 diff.all_files_count: "全部变更文件 (%{count})"
+layout.customize: 自定义布局
+layout.tab_bar_placement: 标签栏位置
+layout.standalone_side: 独立侧栏位置
+layout.side_left: 左侧
+layout.side_right: 右侧
+layout.tab_bar_top: 顶部
+layout.tab_bar_standalone: 独立侧栏
+layout.tab_bar_embedded: 嵌入侧栏
+layout.sidebar_placement: 侧边栏位置
+layout.sidebar_nav_left: 导航在左
+layout.sidebar_nav_right: 检视在左
+layout.hover_open: 悬停自动弹出
+layout.hover_open_hint: 侧栏折叠时鼠标移至活动栏自动展开浮层
+layout.reset: 重置默认布局
+layout.tabs_section: 标签页
+layout.close_hub: 关闭工作台
+layout.close_settings: 关闭设置
+layout.close_popover: 关闭浮层侧边栏
+settings.layout.title: 工作区布局
+command_palette.action.tab_bar_top: "布局：顶部标签栏"
+command_palette.action.tab_bar_standalone: "布局：垂直标签栏（独立列）"
+command_palette.action.standalone_side_left: "布局：独立标签栏放在左侧"
+command_palette.action.standalone_side_right: "布局：独立标签栏放在右侧"
+command_palette.action.tab_bar_embedded: "布局：垂直标签栏（嵌入侧栏）"
+command_palette.action.swap_sidebars: "布局：交换左右侧边栏"
+command_palette.action.toggle_nav_sidebar_hover_open: "布局：切换浮层悬停自动弹出"

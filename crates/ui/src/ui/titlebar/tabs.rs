@@ -6,16 +6,19 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, DragMoveEvent, FontWeight, MouseButton,
-    Pixels, SharedString, Window, div, px, rems,
+    AnyElement, App, Bounds, ClickEvent, DragMoveEvent, FontWeight, MouseButton, Pixels,
+    SharedString, Window, div, px, rems,
 };
 
+use super::menus::{
+    TabMenuActions, TabMenuItemMeta, populate_tab_item_menu, populate_workspace_group_menu,
+};
 use crate::t;
-use crate::types::{AppTabId, DragInsertSide, WorkspaceColor, WorkspaceColorExt as _};
+use crate::types::{AppTabId, DragInsertSide, WorkspaceColorExt as _};
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn build_tab_groups(
@@ -155,12 +158,7 @@ pub(super) fn build_tab_groups(
 
             let on_toggle_ws = callbacks.on_toggle_workspace_collapsed.clone();
             let on_set_ws_collapsed = callbacks.on_set_workspace_collapsed.clone();
-            let on_edit_ws = callbacks.on_edit_workspace.clone();
-            let on_set_ws_color = callbacks.on_set_workspace_color.clone();
-            let on_export_ws = callbacks.on_export_workspace_reviews.clone();
-            let on_toggle_ws_menu = callbacks.on_toggle_workspace_collapsed.clone();
-            let on_close_ws_tabs = callbacks.on_close_workspace_tabs.clone();
-            let on_delete_ws = callbacks.on_delete_workspace.clone();
+            let ws_menu_callbacks = callbacks.clone();
 
             let pill = div()
                 .id(SharedString::from(format!("tabbar-ws-group:{ws_id}")))
@@ -241,78 +239,14 @@ pub(super) fn build_tab_groups(
                         cb(toggle_id.clone(), window, cx);
                     }
                 })
-                .context_menu(move |mut menu, _window, _cx| {
-                    if let Some(cb) = on_edit_ws.clone() {
-                        let id_edit = menu_ws_id.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(t!("workspace.edit").to_string())
-                                .icon(AssetIconName::Settings)
-                                .on_click(move |_, window, cx| {
-                                    cb(id_edit.clone(), window, cx);
-                                }),
-                        );
-                    }
-                    if let Some(cb_color) = on_set_ws_color.clone() {
-                        menu = menu.separator();
-                        for color in WorkspaceColor::ALL {
-                            let cb = Rc::clone(&cb_color);
-                            let id_color = menu_ws_id.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(color.label())
-                                    .checked(color == ws_color)
-                                    .on_click(move |_, _, cx| {
-                                        cb(id_color.clone(), color, cx);
-                                    }),
-                            );
-                        }
-                    }
-                    menu = menu.separator();
-                    if let Some(cb) = on_export_ws.clone() {
-                        let id_export = menu_ws_id.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(t!("workspace.export_reviews").to_string())
-                                .icon(AssetIconName::Download)
-                                .on_click(move |_, window, cx| {
-                                    cb(id_export.clone(), window, cx);
-                                }),
-                        );
-                    }
-                    if let Some(cb) = on_toggle_ws_menu.clone() {
-                        let id_toggle = menu_ws_id.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(
-                                if collapsed {
-                                    t!("workspace.expand_group")
-                                } else {
-                                    t!("workspace.collapse_group")
-                                }
-                                .to_string(),
-                            )
-                            .on_click(move |_, window, cx| {
-                                cb(id_toggle.clone(), window, cx);
-                            }),
-                        );
-                    }
-                    if let Some(cb) = on_close_ws_tabs.clone() {
-                        let id_close = menu_ws_id.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(t!("workspace.close_group_tabs").to_string())
-                                .on_click(move |_, window, cx| {
-                                    cb(id_close.clone(), window, cx);
-                                }),
-                        );
-                    }
-                    if let Some(cb) = on_delete_ws.clone() {
-                        let id_delete = menu_ws_id.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(t!("workspace.delete").to_string()).on_click(
-                                move |_, window, cx| {
-                                    cb(id_delete.clone(), window, cx);
-                                },
-                            ),
-                        );
-                    }
-                    menu
+                .context_menu(move |menu, _window, _cx| {
+                    populate_workspace_group_menu(
+                        menu,
+                        menu_ws_id.clone(),
+                        ws_color,
+                        collapsed,
+                        &ws_menu_callbacks,
+                    )
                 })
                 .occlude(true);
 
@@ -415,15 +349,19 @@ pub(super) fn build_tab_groups(
             let on_activate = Rc::clone(&callbacks.on_activate_tab);
             let on_close = Rc::clone(&callbacks.on_close_tab);
 
-            let menu_lookup_index = Rc::clone(&callbacks.app_tab_index);
-            let menu_close = Rc::clone(&callbacks.on_close_tab);
-            let menu_others = Rc::clone(&callbacks.on_close_other_tabs);
-            let menu_right = Rc::clone(&callbacks.on_close_tabs_to_right);
-            let menu_left = Rc::clone(&callbacks.on_close_tabs_to_left);
-            let menu_all = Rc::clone(&callbacks.on_close_all_tabs);
-            let menu_rename = callbacks.on_rename_repo.clone();
-            let menu_open_with = callbacks.on_append_open_with_menu.clone();
-            let menu_assign_ws = callbacks.on_assign_repo_workspace.clone();
+            let menu_actions = TabMenuActions::from_callbacks(callbacks);
+            let menu_meta = TabMenuItemMeta {
+                id,
+                index,
+                total_tabs,
+                only_hub_tab,
+                path: menu_path,
+                display_path: menu_display_path,
+                can_open_external,
+                is_url_path,
+                current_workspace_id: current_repo_ws_id,
+                workspaces: menu_ws_list,
+            };
 
             let tab_el = div()
                 .id((container_kind, key))
@@ -502,128 +440,8 @@ pub(super) fn build_tab_groups(
                     };
                     tab.child(bar)
                 })
-                .context_menu(move |mut menu, window, cx| {
-                    let lookup = Rc::clone(&menu_lookup_index);
-                    let cb_close = Rc::clone(&menu_close);
-                    let cb_others = Rc::clone(&menu_others);
-                    let cb_right = Rc::clone(&menu_right);
-                    let cb_left = Rc::clone(&menu_left);
-                    let cb_all = Rc::clone(&menu_all);
-
-                    if !only_hub_tab {
-                        menu =
-                            menu.item(PopupMenuItem::new(t!("tabs.close").to_string()).on_click(
-                                move |_, window, cx| {
-                                    if let Some(i) = lookup(id, cx) {
-                                        cb_close(i, window, cx);
-                                    }
-                                },
-                            ));
-                    }
-                    menu = menu
-                        .item(
-                            PopupMenuItem::new(t!("tabs.close_others").to_string())
-                                .disabled(total_tabs <= 1)
-                                .on_click(move |_, window, cx| {
-                                    cb_others(id, window, cx);
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(t!("tabs.close_to_right").to_string())
-                                .disabled(index + 1 >= total_tabs)
-                                .on_click(move |_, window, cx| {
-                                    cb_right(id, window, cx);
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(t!("tabs.close_to_left").to_string())
-                                .disabled(index == 0)
-                                .on_click(move |_, window, cx| {
-                                    cb_left(id, window, cx);
-                                }),
-                        );
-                    if !only_hub_tab {
-                        menu = menu.item(
-                            PopupMenuItem::new(t!("tabs.close_all").to_string()).on_click(
-                                move |_, window, cx| {
-                                    cb_all(window, cx);
-                                },
-                            ),
-                        );
-                    }
-                    if let Some(repo_path) = menu_path.clone() {
-                        menu = menu.separator();
-                        if let Some(cb_rename) = menu_rename.clone() {
-                            let rename_path = repo_path.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(t!("hub.rename_repo").to_string())
-                                    .icon(AssetIconName::Pencil)
-                                    .on_click(move |_, window, cx| {
-                                        cb_rename(rename_path.clone(), window, cx);
-                                    }),
-                            );
-                        }
-                        let copy_value = menu_display_path
-                            .clone()
-                            .unwrap_or_else(|| repo_path.display().to_string());
-                        let copy_label = if is_url_path {
-                            t!("hub.copy_repo_url")
-                        } else {
-                            t!("hub.copy_repo_path")
-                        };
-                        menu = menu.item(
-                            PopupMenuItem::new(copy_label.to_string())
-                                .icon(AssetIconName::Copy)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copy_value.clone(),
-                                    ));
-                                }),
-                        );
-                        if can_open_external && let Some(cb_open_with) = &menu_open_with {
-                            menu = cb_open_with(menu, repo_path.clone(), window, cx);
-                        }
-                        if !menu_ws_list.is_empty()
-                            && let Some(cb_assign) = menu_assign_ws.clone()
-                        {
-                            menu = menu.separator();
-                            for (ws_id, ws_name) in menu_ws_list.iter() {
-                                let cb = Rc::clone(&cb_assign);
-                                let assign_path = repo_path.clone();
-                                let target_ws_id = ws_id.clone();
-                                let is_member =
-                                    current_repo_ws_id.as_deref() == Some(ws_id.as_str());
-                                menu = menu.item(
-                                    PopupMenuItem::new(format!(
-                                        "{}: {}",
-                                        t!("workspace.move_to"),
-                                        ws_name
-                                    ))
-                                    .checked(is_member)
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            cb(assign_path.clone(), Some(target_ws_id.clone()), cx);
-                                        },
-                                    ),
-                                );
-                            }
-                            if current_repo_ws_id.is_some() {
-                                let cb = Rc::clone(&cb_assign);
-                                let unassign_path = repo_path;
-                                menu = menu.item(
-                                    PopupMenuItem::new(
-                                        t!("workspace.remove_from_group").to_string(),
-                                    )
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            cb(unassign_path.clone(), None, cx);
-                                        },
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    menu
+                .context_menu(move |menu, window, cx| {
+                    populate_tab_item_menu(menu, menu_meta.clone(), &menu_actions, window, cx)
                 })
                 .occlude(true)
                 .child({

@@ -171,7 +171,7 @@ pub(super) fn run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_
     });
 }
 
-pub(super) fn paginated_history_repo() -> (TestRepo, [u8; 20]) {
+pub(in crate::tests) fn paginated_history_repo() -> (TestRepo, [u8; 20]) {
     let mut repo = test_repo();
     let cli = GitCli::default();
     // Use strictly increasing commit timestamps so `rev_walk` by commit time

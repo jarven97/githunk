@@ -7,6 +7,125 @@ pub(crate) struct SidebarPanelHeaderCtx {
     pub(crate) actions: SidebarActions,
     pub(crate) owner: Entity<SidebarView>,
     pub(crate) context_menu_entry: Option<ElementId>,
+    pub(crate) on_close_popover: Option<SidebarWindowFn>,
+}
+
+fn branch_sort_order_label(order: BranchSortOrder) -> String {
+    match order {
+        BranchSortOrder::NameAsc => crate::t!("sidebar.branch_sort_name_asc").to_string(),
+        BranchSortOrder::NameDesc => crate::t!("sidebar.branch_sort_name_desc").to_string(),
+        BranchSortOrder::RecentFirst => crate::t!("sidebar.branch_sort_recent_first").to_string(),
+        BranchSortOrder::OldestFirst => crate::t!("sidebar.branch_sort_oldest_first").to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_branches_panel_header(
+    id: ElementId,
+    tab_id: u64,
+    count: usize,
+    view_mode: BranchViewMode,
+    sort_order: BranchSortOrder,
+    host: &SidebarHost,
+    on_close_popover: Option<SidebarWindowFn>,
+    colors: ThemeColor,
+) -> gpui_kit::AnyElement {
+    let (view_icon, view_tooltip) = match view_mode {
+        BranchViewMode::Tree => (
+            AssetIconName::FolderTree,
+            crate::t!("sidebar.branch_view_list").to_string(),
+        ),
+        BranchViewMode::List => (
+            AssetIconName::List,
+            crate::t!("sidebar.branch_view_tree").to_string(),
+        ),
+    };
+    let on_set_view_mode = host.on_set_branch_view_mode.clone();
+    let view_toggle = Button::new(("sidebar-branches-view-toggle", tab_id))
+        .debug_selector(|| "sidebar-branches-view-toggle".into())
+        .icon(Icon::new(view_icon))
+        .small()
+        .ghost()
+        .p_0()
+        .focus_ring(false)
+        .flex_none()
+        .accessibility_label(view_tooltip.clone())
+        .tooltip(view_tooltip)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_set_view_mode(view_mode.toggled(), cx);
+        });
+
+    let sort_icon = match sort_order {
+        BranchSortOrder::NameDesc | BranchSortOrder::RecentFirst => {
+            gpui_kit::component::IconName::SortDescending
+        }
+        BranchSortOrder::NameAsc | BranchSortOrder::OldestFirst => {
+            gpui_kit::component::IconName::SortAscending
+        }
+    };
+    let sort_tooltip = crate::t!("sidebar.branch_sort").to_string();
+    let on_set_sort_order = host.on_set_branch_sort_order.clone();
+    let sort_menu_button = Button::new(("sidebar-branches-sort-menu", tab_id))
+        .debug_selector(|| "sidebar-branches-sort-menu".into())
+        .icon(Icon::new(sort_icon))
+        .small()
+        .ghost()
+        .p_0()
+        .focus_ring(false)
+        .flex_none()
+        .accessibility_label(sort_tooltip.clone())
+        .tooltip(sort_tooltip)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            for option in BranchSortOrder::ALL {
+                let on_select = on_set_sort_order.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(branch_sort_order_label(option))
+                        .checked(option == sort_order)
+                        .on_click(move |_, _, cx| on_select(option, cx)),
+                );
+            }
+            menu
+        });
+
+    div()
+        .id(id)
+        .debug_selector(|| "sidebar-header-branches".into())
+        .h_9()
+        .flex_shrink_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .border_b_1()
+        .border_color(colors.sidebar_border)
+        .child(
+            Icon::new(AssetIconName::GitBranch)
+                .size_3p5()
+                .flex_none()
+                .text_color(colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.foreground)
+                .child(crate::t!("sidebar.branches").to_string()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(colors.muted_foreground)
+                .child(count.to_string()),
+        )
+        .child(view_toggle)
+        .child(sort_menu_button)
+        .when_some(on_close_popover, |el, cb| {
+            el.child(crate::ui::workspace_dock::popover_close_button(cb))
+        })
+        .into_any_element()
 }
 
 pub(crate) fn render_panel_header<V: Render>(
@@ -21,6 +140,7 @@ pub(crate) fn render_panel_header<V: Render>(
         actions,
         owner,
         context_menu_entry,
+        on_close_popover,
     } = ctx;
     let colors = cx.theme().colors;
     let tab = actions.tab.clone();
@@ -138,7 +258,10 @@ pub(crate) fn render_panel_header<V: Render>(
                 .text_color(colors.muted_foreground)
                 .child(count.to_string()),
         )
-        .when_some(add_button, |this, button| this.child(button));
+        .when_some(add_button, |this, button| this.child(button))
+        .when_some(on_close_popover, |this, cb| {
+            this.child(crate::ui::workspace_dock::popover_close_button(cb))
+        });
 
     if group != SidebarGroup::Remote {
         return header.into_any_element();

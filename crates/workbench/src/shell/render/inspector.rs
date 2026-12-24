@@ -281,7 +281,9 @@ impl AppShell {
             {
                 self.render_active_commit_detail(window, cx)
             }
-            Some(ActiveDiff::WorkingTree { .. }) | None => self.render_working_tree_inspector(cx),
+            Some(ActiveDiff::WorkingTree { .. }) | None => {
+                self.render_working_tree_inspector(window, cx)
+            }
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
                 self.render_active_commit_detail(window, cx)
             }

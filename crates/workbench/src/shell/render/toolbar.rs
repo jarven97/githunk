@@ -760,6 +760,7 @@ impl AppShell {
             extra_center_actions: Vec::new(),
             plugin_actions,
             open_in,
+            unified_header: self.build_unified_toolbar_header(cx),
         };
 
         let callbacks = ToolbarCallbacks {
@@ -888,5 +889,22 @@ impl AppShell {
         };
 
         render_shared_toolbar(props, callbacks, window, cx)
+    }
+
+    fn build_unified_toolbar_header(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<githunk_ui::ui::toolbar::UnifiedToolbarHeaderProps> {
+        let dock = &self.settings_form.settings.dock;
+        if !dock.tab_bar_placement.is_vertical() {
+            return None;
+        }
+        let active = self.active_app_tab().map(|tab| tab.id);
+        Some(githunk_ui::ui::toolbar::UnifiedToolbarHeaderProps {
+            titlebar_leading_inset: self.platform_callbacks.resolved_titlebar_leading_inset(),
+            window_chrome: self.platform_callbacks.window_chrome,
+            leading_controls: Vec::new(),
+            trailing_global_actions: self.render_header_global_actions(active, cx),
+        })
     }
 }

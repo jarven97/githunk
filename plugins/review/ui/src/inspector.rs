@@ -5,7 +5,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, div, relative, rems};
 
@@ -69,7 +69,6 @@ pub fn render_review_bar_pane_parts(
                     } else {
                         AssetIconName::ChevronDown
                     })
-                    .size_3p5()
                     .flex_none()
                     .text_color(colors.muted_foreground),
                 )
@@ -88,21 +87,16 @@ pub fn render_review_bar_pane_parts(
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_xs()
                 .text_color(colors.muted_foreground)
                 .when(total_comments > 0, |row| {
                     row.child(
                         Button::new("review-toggle-annotations")
-                            .xsmall()
                             .ghost()
-                            .icon(
-                                Icon::new(if visible {
-                                    AssetIconName::Eye
-                                } else {
-                                    AssetIconName::EyeOff
-                                })
-                                .size_3p5(),
-                            )
+                            .icon(Icon::new(if visible {
+                                AssetIconName::Eye
+                            } else {
+                                AssetIconName::EyeOff
+                            }))
                             .tooltip(if visible {
                                 rust_i18n::t!("inspector.hide_annotations").into_owned()
                             } else {
@@ -139,13 +133,13 @@ pub fn render_review_bar_pane_parts(
     let tab_bar = div()
         .flex_shrink_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()
         .child(
             TabBar::new("review-bar-tabs")
                 .segmented()
-                .small()
                 .selected_index(usize::from(show_finish))
                 .on_click(move |index, _, cx| on_tab(*index == 1, cx))
                 .child(Tab::new().label(comments_tab_label))
@@ -154,7 +148,6 @@ pub fn render_review_bar_pane_parts(
         .when_some(props.context_label.clone(), |row, label| {
             row.child(
                 div()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .truncate()
                     .child(label),
@@ -222,7 +215,6 @@ fn render_comments_tab(
             .children(filters.into_iter().map(|(filter, id, label)| {
                 let on_filter = callbacks.on_set_filter.clone();
                 Button::new(id)
-                    .xsmall()
                     .ghost()
                     .selected(props.comment_filter == filter)
                     .label(label)
@@ -243,7 +235,6 @@ fn render_comments_tab(
     let list_body: AnyElement = if filtered.is_empty() {
         div()
             .py_3()
-            .text_xs()
             .text_color(colors.muted_foreground)
             .child(rust_i18n::t!("inspector.comments_empty").into_owned())
             .into_any_element()
@@ -308,6 +299,7 @@ fn render_comments_tab(
                             .gap_1()
                             .child(
                                 div()
+                                    .flex_1()
                                     .flex()
                                     .items_center()
                                     .gap_1()
@@ -317,7 +309,6 @@ fn render_comments_tab(
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
                                             .text_color(colors.muted_foreground)
                                             .truncate()
                                             .child(location),
@@ -337,9 +328,8 @@ fn render_comments_tab(
                                             let id = comment.id.clone();
                                             move || format!("review-nav-copy-{id}")
                                         })
-                                        .xsmall()
                                         .ghost()
-                                        .icon(Icon::new(AssetIconName::Copy).size_3())
+                                        .icon(Icon::new(AssetIconName::Copy))
                                         .tooltip(
                                             rust_i18n::t!("inspector.comment_copy").into_owned(),
                                         )
@@ -354,9 +344,8 @@ fn render_comments_tab(
                                         Button::new(ElementId::Name(
                                             format!("review-nav-resolve:{}", comment.id).into(),
                                         ))
-                                        .xsmall()
                                         .ghost()
-                                        .icon(Icon::new(AssetIconName::Check).size_3())
+                                        .icon(Icon::new(AssetIconName::Check))
                                         .tooltip(resolve_tip)
                                         .on_click(
                                             move |_, _, cx| {
@@ -369,9 +358,8 @@ fn render_comments_tab(
                                         Button::new(ElementId::Name(
                                             format!("review-nav-edit:{}", comment.id).into(),
                                         ))
-                                        .xsmall()
                                         .ghost()
-                                        .icon(Icon::new(AssetIconName::Pencil).size_3())
+                                        .icon(Icon::new(AssetIconName::Pencil))
                                         .tooltip(
                                             rust_i18n::t!("inspector.comment_edit").into_owned(),
                                         )
@@ -386,9 +374,8 @@ fn render_comments_tab(
                                         Button::new(ElementId::Name(
                                             format!("review-nav-del:{}", comment.id).into(),
                                         ))
-                                        .xsmall()
                                         .ghost()
-                                        .icon(Icon::new(AssetIconName::Trash).size_3())
+                                        .icon(Icon::new(AssetIconName::Trash))
                                         .tooltip(
                                             rust_i18n::t!("inspector.comment_delete").into_owned(),
                                         )
@@ -403,7 +390,6 @@ fn render_comments_tab(
                     )
                     .child(
                         div()
-                            .text_xs()
                             .text_color(if comment.resolved {
                                 colors.muted_foreground
                             } else {
@@ -451,7 +437,6 @@ fn render_finish_tab(
                 let selected = props.verdict == verdict;
                 let callback = callbacks.on_set_verdict.clone();
                 Button::new(format!("review-verdict-{verdict:?}"))
-                    .compact()
                     .w_full()
                     .label(verdict_label(verdict))
                     .selected(selected)
@@ -467,7 +452,6 @@ fn render_finish_tab(
             .items_center()
             .flex_wrap()
             .gap_2()
-            .text_xs()
             .text_color(colors.muted_foreground)
             .when(unresolved_comments > 0, |row| {
                 row.child(stat_chip(
@@ -500,7 +484,6 @@ fn render_finish_tab(
     let bookmark = props.can_advance_bookmark.then(|| {
         let callback = callbacks.on_toggle_bookmark.clone();
         Button::new("review-bookmark-toggle")
-            .compact()
             .label(
                 props
                     .bookmark_label
@@ -526,8 +509,7 @@ fn render_finish_tab(
         .child(div().flex_1())
         .child(
             Button::new("review-preview-md")
-                .compact()
-                .icon(Icon::new(AssetIconName::Eye).size_3())
+                .icon(Icon::new(AssetIconName::Eye))
                 .tooltip(rust_i18n::t!("inspector.preview_markdown").into_owned())
                 .accessibility_label(rust_i18n::t!("inspector.preview_markdown").into_owned())
                 .ghost()
@@ -536,8 +518,7 @@ fn render_finish_tab(
         )
         .child(
             Button::new("review-copy")
-                .compact()
-                .icon(Icon::new(AssetIconName::Copy).size_3())
+                .icon(Icon::new(AssetIconName::Copy))
                 .tooltip(rust_i18n::t!("inspector.copy_markdown").into_owned())
                 .accessibility_label(rust_i18n::t!("inspector.copy_markdown").into_owned())
                 .ghost()
@@ -546,8 +527,7 @@ fn render_finish_tab(
         )
         .child(
             Button::new("review-export-md")
-                .compact()
-                .icon(Icon::new(AssetIconName::Download).size_3())
+                .icon(Icon::new(AssetIconName::Download))
                 .tooltip(rust_i18n::t!("inspector.export_markdown").into_owned())
                 .accessibility_label(rust_i18n::t!("inspector.export_markdown").into_owned())
                 .ghost()
@@ -556,8 +536,7 @@ fn render_finish_tab(
         )
         .child(
             Button::new("review-export-multi-repo")
-                .compact()
-                .icon(Icon::new(AssetIconName::Layers).size_3())
+                .icon(Icon::new(AssetIconName::Layers))
                 .tooltip(rust_i18n::t!("inspector.multi_export_tooltip").into_owned())
                 .accessibility_label(rust_i18n::t!("inspector.multi_export_tooltip").into_owned())
                 .ghost()
@@ -565,7 +544,6 @@ fn render_finish_tab(
         )
         .child(
             Button::new("review-save")
-                .compact()
                 .label(rust_i18n::t!("inspector.save").into_owned())
                 .primary()
                 .on_click(move |_, window, cx| on_save(window, cx)),

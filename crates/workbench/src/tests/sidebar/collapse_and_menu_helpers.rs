@@ -92,7 +92,7 @@ pub(super) fn run_activity_bar_switches_panels_and_collapses_on_reclick(
         assert!(app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
     });
 
-    // Clicking the FileTree icon expands and switches to the file tree panel.
+    // Clicking the FileTree icon while collapsed auto-opens it as a floating popover.
     cx.update(|window, cx| window.click("activity-bar-file-tree", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -100,14 +100,16 @@ pub(super) fn run_activity_bar_switches_panels_and_collapses_on_reclick(
         window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("repo-file-tree-panel").is_some());
-    assert_eq!(width(cx, "repo-file-tree-panel"), sidebar_before);
+    assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
+    assert!((width(cx, "repo-file-tree-panel") - (sidebar_before - 2.0)).abs() < 1.0);
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
             app.active_sidebar_panel,
             crate::settings::SidebarPanel::FileTree
         );
-        assert!(!app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
+        assert!(app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
+        assert!(app.nav_popover.open);
     });
 
     // Clicking Tags switches to the Tags panel.
@@ -119,7 +121,7 @@ pub(super) fn run_activity_bar_switches_panels_and_collapses_on_reclick(
     });
     assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
     assert!(cx.debug_bounds("sidebar-header-tags").is_some());
-    assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
+    assert!((width(cx, "workspace-sidebar") - sidebar_before).abs() < 1.0);
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(

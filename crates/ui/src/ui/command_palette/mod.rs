@@ -88,6 +88,10 @@ pub enum CommandPaletteAction {
     DiffUnstageHunk,
     DiffDiscardHunk,
     ToggleTabBarDisplayMode,
+    SetTabBarPlacement(crate::settings::TabBarPlacement),
+    SetStandaloneTabBarSide(crate::settings::StandaloneTabBarSide),
+    SwapSidebars,
+    ToggleNavSidebarHoverOpen,
     ResetCommitGraphColumns,
     OpenSettings,
     OpenSettingsSection(SettingsSection),
@@ -161,6 +165,19 @@ impl CommandPaletteAction {
             Self::DiffUnstageHunk => "diff.unstage_hunk".into(),
             Self::DiffDiscardHunk => "diff.discard_hunk".into(),
             Self::ToggleTabBarDisplayMode => "view.toggle_tab_bar_mode".into(),
+            Self::SetTabBarPlacement(placement) => match placement {
+                crate::settings::TabBarPlacement::Top => "view.tab_bar_top".into(),
+                crate::settings::TabBarPlacement::SidebarStandalone => {
+                    "view.tab_bar_standalone".into()
+                }
+                crate::settings::TabBarPlacement::SidebarEmbedded => "view.tab_bar_embedded".into(),
+            },
+            Self::SetStandaloneTabBarSide(side) => match side {
+                crate::settings::StandaloneTabBarSide::Left => "view.standalone_side_left".into(),
+                crate::settings::StandaloneTabBarSide::Right => "view.standalone_side_right".into(),
+            },
+            Self::SwapSidebars => "view.swap_sidebars".into(),
+            Self::ToggleNavSidebarHoverOpen => "view.toggle_nav_sidebar_hover_open".into(),
             Self::ResetCommitGraphColumns => "view.reset_graph_columns".into(),
             Self::OpenSettings => "settings.open".into(),
             Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
@@ -268,6 +285,10 @@ pub struct CommandPaletteSnapshot {
     pub default_pull: PullAction,
     pub external_apps: Vec<CommandPaletteExternalApp>,
     pub inspector_collapsed: bool,
+    pub tab_bar_placement: crate::settings::TabBarPlacement,
+    pub standalone_tab_bar_side: crate::settings::StandaloneTabBarSide,
+    pub sidebar_placement: crate::settings::SidebarPlacement,
+    pub nav_sidebar_hover_open: bool,
     pub diff_mode: DiffMode,
     pub recent_repositories: Vec<CommandPaletteRecentRepository>,
     pub recent_workspace_groups: Vec<(String, Vec<CommandPaletteRecentRepository>)>,

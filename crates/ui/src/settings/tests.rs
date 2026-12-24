@@ -99,6 +99,25 @@ fn legacy_top_level_activity_migrates_into_plugins_namespace_and_omits_top_level
 }
 
 #[test]
+fn branch_view_mode_and_sort_order_default_and_round_trip() {
+    let legacy: super::AppSettings =
+        serde_json::from_str(r#"{"version": 1}"#).expect("legacy settings deserialize");
+    assert_eq!(legacy.branch_view_mode, super::BranchViewMode::Tree);
+    assert_eq!(legacy.branch_sort_order, super::BranchSortOrder::NameAsc);
+
+    let mut updated = legacy;
+    updated.branch_view_mode = super::BranchViewMode::List;
+    updated.branch_sort_order = super::BranchSortOrder::RecentFirst;
+    let json = serde_json::to_string(&updated).expect("serialize settings");
+    let reloaded: super::AppSettings = serde_json::from_str(&json).expect("reload settings");
+    assert_eq!(reloaded.branch_view_mode, super::BranchViewMode::List);
+    assert_eq!(
+        reloaded.branch_sort_order,
+        super::BranchSortOrder::RecentFirst
+    );
+}
+
+#[test]
 fn existing_plugins_activity_takes_precedence_over_legacy_top_level_activity() {
     let json = r#"{
         "version": 1,

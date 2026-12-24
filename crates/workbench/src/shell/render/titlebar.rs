@@ -48,13 +48,11 @@ impl AppShell {
             .into_any_element()
     }
 
-    #[inline(never)]
-    pub fn render_titlebar_body(
+    pub(crate) fn build_titlebar_props_and_callbacks(
         &mut self,
         active: Option<AppTabId>,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (TitleBarProps, TitleBarCallbacks) {
         let repo_tab_count = self
             .tab_state
             .tabs
@@ -86,12 +84,21 @@ impl AppShell {
         };
 
         let default_origin = self.default_origin();
+        let vertical_tabs = self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_vertical();
         let scrollable_tabs: Vec<(TitleBarTabItem, Option<String>)> = self
             .tab_state
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, tab)| !matches!(tab.id, AppTabId::Hub | AppTabId::Plugin(_)))
+            .filter(|(_, tab)| {
+                !matches!(tab.id, AppTabId::Hub | AppTabId::Plugin(_))
+                    && !(vertical_tabs && tab.id == AppTabId::Settings)
+            })
             .map(|(index, tab)| {
                 if let Some(repository) = &tab.repository {
                     let repo = repository.read(cx);
@@ -241,6 +248,7 @@ impl AppShell {
             show_tab_mode_toggle: self.tab_state.workspaces.should_group(),
             tab_mode_grouped: self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups,
+            layout_control: Some(self.render_header_layout_control(cx)),
             titlebar_leading_inset: self.platform_callbacks.resolved_titlebar_leading_inset(),
             window_chrome: self.platform_callbacks.window_chrome,
         };
@@ -470,6 +478,212 @@ impl AppShell {
             }),
         };
 
+        (props, callbacks)
+    }
+
+    pub(crate) fn render_header_layout_control(&self, cx: &Context<Self>) -> AnyElement {
+        githunk_ui::ui::render_layout_popover_button(
+            "titlebar-layout-popover",
+            self.layout_control_props(),
+            self.layout_control_callbacks(cx),
+            cx,
+        )
+    }
+
+    pub(crate) fn render_header_global_actions(
+        &self,
+        active: Option<AppTabId>,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let app_search = cx.weak_entity();
+        let mut actions = vec![
+            Button::new("titlebar-command-palette")
+                .icon(Icon::new(AssetIconName::Search))
+                .ghost()
+                .p_0()
+                .tooltip(t!("command_palette.tooltip").to_string())
+                .accessibility_label(t!("command_palette.title").to_string())
+                .on_click(move |_, window, cx| {
+                    app_search
+                        .update(cx, |app, cx| app.open_command_palette(window, cx))
+                        .ok();
+                })
+                .into_any_element(),
+            self.render_header_layout_control(cx),
+        ];
+        if !self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_standalone()
+        {
+            let app_settings = cx.weak_entity();
+            let settings_selected = active == Some(AppTabId::Settings);
+            let tooltip = if settings_selected {
+                t!("layout.close_settings").to_string()
+            } else {
+                t!("settings.title").to_string()
+            };
+            actions.push(
+                Button::new("titlebar-settings")
+                    .ghost()
+                    .size_8()
+                    .p_0()
+                    .when(settings_selected, |btn| btn.secondary().selected(true))
+                    .icon(Icon::new(AssetIconName::Settings))
+                    .tooltip(tooltip.clone())
+                    .accessibility_label(tooltip)
+                    .on_click(move |_, _, cx| {
+                        app_settings
+                            .update(cx, |app, cx| app.toggle_settings(cx))
+                            .ok();
+                    })
+                    .into_any_element(),
+            );
+        }
+        actions
+    }
+
+    #[inline(never)]
+    pub fn render_titlebar_body(
+        &mut self,
+        active: Option<AppTabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (props, callbacks) = self.build_titlebar_props_and_callbacks(active, cx);
         render_shared_titlebar(props, callbacks, window, cx)
+    }
+
+    #[inline(never)]
+    pub(crate) fn render_vertical_tabs(
+        &mut self,
+        active: Option<AppTabId>,
+        presentation: githunk_ui::ui::titlebar::VerticalTabBarPresentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (props, mut callbacks) = self.build_titlebar_props_and_callbacks(active, cx);
+        let app = cx.weak_entity();
+        let is_embedded = matches!(
+            presentation,
+            githunk_ui::ui::titlebar::VerticalTabBarPresentation::EmbeddedPanel
+        );
+        callbacks.on_open_hub = Rc::new({
+            let app = app.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| {
+                    app.toggle_hub(cx);
+                    if is_embedded {
+                        app.dismiss_nav_popover_sidebar(window, cx);
+                    }
+                })
+                .ok();
+            }
+        });
+        callbacks.on_open_settings = Rc::new({
+            let app = app.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| {
+                    app.toggle_settings(cx);
+                    if is_embedded {
+                        app.dismiss_nav_popover_sidebar(window, cx);
+                    }
+                })
+                .ok();
+            }
+        });
+        if is_embedded {
+            let orig_activate = Rc::clone(&callbacks.on_activate_tab);
+            let app_activate = app.clone();
+            callbacks.on_activate_tab = Rc::new(move |index, window, cx| {
+                orig_activate(index, window, cx);
+                app_activate
+                    .update(cx, |app, cx| {
+                        app.dismiss_nav_popover_sidebar(window, cx);
+                    })
+                    .ok();
+            });
+        }
+        let on_close_popover = (is_embedded && self.is_nav_popover_active(cx)).then(|| {
+            let app = app.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.dismiss_nav_popover_sidebar(window, cx);
+                })
+                .ok();
+            }) as githunk_ui::ui::titlebar::TitleBarActionCallback
+        });
+        let is_standalone = matches!(
+            presentation,
+            githunk_ui::ui::titlebar::VerticalTabBarPresentation::StandaloneRail { .. }
+        );
+        let on_hover = is_standalone.then(|| {
+            let app = app.clone();
+            Rc::new(move |hovered, window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.handle_vertical_tab_hover(hovered, window, cx);
+                })
+                .ok();
+            }) as Rc<dyn Fn(bool, &mut Window, &mut App)>
+        });
+        let on_context_menu_open = is_standalone.then(|| {
+            let app = app.clone();
+            Rc::new(
+                move |window: &mut Window,
+                      cx: &mut App|
+                      -> githunk_ui::ui::titlebar::TitleBarActionCallback {
+                    let token = app
+                        .update(cx, |app, cx| {
+                            let token = app.allocate_vertical_tab_menu_token();
+                            app.handle_vertical_tab_context_menu(true, token, window, cx);
+                            token
+                        })
+                        .ok();
+                    let app_dismiss = app.clone();
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
+                        if let Some(token) = token {
+                            app_dismiss
+                                .update(cx, |app, cx| {
+                                    app.handle_vertical_tab_context_menu(false, token, window, cx);
+                                })
+                                .ok();
+                        }
+                    })
+                },
+            ) as githunk_ui::ui::titlebar::VerticalTabContextMenuOpenCallback
+        });
+        let vcallbacks = githunk_ui::ui::titlebar::VerticalTabBarCallbacks {
+            titlebar: callbacks,
+            on_commit_width: Rc::new({
+                let app = app.clone();
+                move |width, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.commit_vertical_tab_bar_width(width, window, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_notify: Rc::new({
+                let app = app.clone();
+                move |cx| {
+                    app.update(cx, |_, cx| cx.notify()).ok();
+                }
+            }),
+            on_open_repo_picker: Some(Rc::new(move |window, cx| {
+                app.update(cx, |app, cx| app.open_picker(window, cx)).ok();
+            })),
+            on_close_popover,
+            on_hover,
+            on_context_menu_open,
+        };
+        githunk_ui::ui::titlebar::render_vertical_tab_bar(
+            props,
+            vcallbacks,
+            presentation,
+            window,
+            cx,
+        )
     }
 }

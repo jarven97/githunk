@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use githunk_comment_ui::{
     CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
-    CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps, render_comment_composer,
+    CommentMarkdownCallbacks, CommentMarkdownLabels, CommentMarkdownProps,
+    DEFAULT_COMPOSER_MAX_ROWS, DEFAULT_COMPOSER_MIN_ROWS, render_comment_composer,
     render_comment_markdown,
 };
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
@@ -12,7 +13,7 @@ use crate::{
     ActiveDiffPopover, ReviewAnnotationData, ReviewOverlayContext, ReviewPopoverComposerData,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, MouseButton, Pixels, Window, div, px, relative, rems};
 
@@ -231,7 +232,6 @@ pub(super) fn render_review_view_popover_body(
                         .gap_1p5()
                         .child(
                             div()
-                                .text_xs()
                                 .font_family(mono_font.clone())
                                 .text_color(colors.muted_foreground)
                                 .child(range_label),
@@ -243,7 +243,6 @@ pub(super) fn render_review_view_popover_body(
                                     .py_px()
                                     .rounded_xs()
                                     .bg(colors.muted)
-                                    .text_xs()
                                     .text_color(colors.muted_foreground)
                                     .child(rust_i18n::t!("inspector.filter_resolved").into_owned()),
                             )
@@ -257,9 +256,8 @@ pub(super) fn render_review_view_popover_body(
                                 let id = item.id.clone();
                                 move || format!("review-popover-copy-{id}")
                             })
-                            .xsmall()
                             .ghost()
-                            .icon(Icon::new(AssetIconName::Copy).size_3())
+                            .icon(Icon::new(AssetIconName::Copy))
                             .tooltip(rust_i18n::t!("inspector.comment_copy").into_owned())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
@@ -274,11 +272,10 @@ pub(super) fn render_review_view_popover_body(
                                 let id = item.id.clone();
                                 move || format!("review-popover-resolve-{id}")
                             })
-                            .xsmall()
                             .when(item.resolved, |b| b.secondary())
                             .when(!item.resolved, |b| b.ghost())
                             .selected(item.resolved)
-                            .icon(Icon::new(AssetIconName::Check).size_3())
+                            .icon(Icon::new(AssetIconName::Check))
                             .tooltip(resolve_tip)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
@@ -293,9 +290,8 @@ pub(super) fn render_review_view_popover_body(
                                 let id = item.id.clone();
                                 move || format!("review-popover-edit-{id}")
                             })
-                            .xsmall()
                             .ghost()
-                            .icon(Icon::new(AssetIconName::Pencil).size_3())
+                            .icon(Icon::new(AssetIconName::Pencil))
                             .tooltip(rust_i18n::t!("inspector.comment_edit").into_owned())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
@@ -310,9 +306,8 @@ pub(super) fn render_review_view_popover_body(
                                 let id = item.id.clone();
                                 move || format!("review-popover-delete-{id}")
                             })
-                            .xsmall()
                             .ghost()
-                            .icon(Icon::new(AssetIconName::Trash).size_3())
+                            .icon(Icon::new(AssetIconName::Trash))
                             .tooltip(rust_i18n::t!("inspector.comment_delete").into_owned())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
@@ -345,7 +340,6 @@ pub(super) fn render_review_view_popover_body(
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
                         .hoverable_tooltip(move |window, cx| {
@@ -363,9 +357,8 @@ pub(super) fn render_review_view_popover_body(
                         .child(
                             Button::new("review-popover-add-here")
                                 .debug_selector(|| "review-popover-add-here".into())
-                                .xsmall()
                                 .secondary()
-                                .icon(Icon::new(AssetIconName::Plus).size_3())
+                                .icon(Icon::new(AssetIconName::Plus))
                                 .label(rust_i18n::t!("popover.comment_add").into_owned())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
@@ -374,9 +367,8 @@ pub(super) fn render_review_view_popover_body(
                         )
                         .child(
                             Button::new("review-popover-close")
-                                .xsmall()
                                 .ghost()
-                                .icon(Icon::new(AssetIconName::Close).size_3())
+                                .icon(Icon::new(AssetIconName::Close))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
                                     on_toggle_popover(pos_for_close.clone(), false, window, cx);
@@ -445,7 +437,8 @@ pub(super) fn render_review_compose_popover_body(
             colors,
             labels: &labels,
             submit_disabled: false,
-            min_height_px: 88.0,
+            min_rows: DEFAULT_COMPOSER_MIN_ROWS,
+            max_rows: DEFAULT_COMPOSER_MAX_ROWS,
             input_debug_selector: Some("review-popover-input"),
             submit_debug_selector: Some("review-popover-save"),
             cancel_debug_selector: Some("review-popover-cancel"),
@@ -478,7 +471,6 @@ pub(super) fn render_review_compose_popover_body(
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
                         .hoverable_tooltip(move |window, cx| {
@@ -508,9 +500,8 @@ pub(super) fn render_review_compose_popover_body(
                                     let id = id.clone();
                                     move || format!("review-popover-copy-{id}")
                                 })
-                                .xsmall()
                                 .ghost()
-                                .icon(Icon::new(AssetIconName::Copy).size_3())
+                                .icon(Icon::new(AssetIconName::Copy))
                                 .tooltip(rust_i18n::t!("inspector.comment_copy").into_owned())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
@@ -525,11 +516,10 @@ pub(super) fn render_review_compose_popover_body(
                                     let id = id.clone();
                                     move || format!("review-popover-resolve-{id}")
                                 })
-                                .xsmall()
                                 .when(is_resolved, |b| b.secondary())
                                 .when(!is_resolved, |b| b.ghost())
                                 .selected(is_resolved)
-                                .icon(Icon::new(AssetIconName::Check).size_3())
+                                .icon(Icon::new(AssetIconName::Check))
                                 .tooltip(resolve_tip)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
@@ -544,9 +534,8 @@ pub(super) fn render_review_compose_popover_body(
                                     let id = id.clone();
                                     move || format!("review-popover-delete-{id}")
                                 })
-                                .xsmall()
                                 .ghost()
-                                .icon(Icon::new(AssetIconName::Trash).size_3())
+                                .icon(Icon::new(AssetIconName::Trash))
                                 .tooltip(rust_i18n::t!("inspector.comment_delete").into_owned())
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(move |_, window, cx| {
@@ -556,9 +545,8 @@ pub(super) fn render_review_compose_popover_body(
                         })
                         .child(
                             Button::new("review-popover-compose-close")
-                                .xsmall()
                                 .ghost()
-                                .icon(Icon::new(AssetIconName::Close).size_3())
+                                .icon(Icon::new(AssetIconName::Close))
                                 .on_click(move |_, window, cx| on_cancel_top(window, cx)),
                         ),
                 ),
@@ -587,7 +575,6 @@ pub(super) fn render_review_compose_popover_body(
                                 Button::new(ElementId::Name(
                                     format!("review-popover-switch:{}", item.id).into(),
                                 ))
-                                .xsmall()
                                 .when(active, |b| b.secondary())
                                 .when(!active, |b| b.ghost())
                                 .selected(active)
@@ -608,9 +595,8 @@ pub(super) fn render_review_compose_popover_body(
                     .child(
                         Button::new("review-popover-add-here")
                             .debug_selector(|| "review-popover-add-here".into())
-                            .xsmall()
                             .ghost()
-                            .icon(Icon::new(AssetIconName::Plus).size_3())
+                            .icon(Icon::new(AssetIconName::Plus))
                             .label(rust_i18n::t!("popover.comment_add").into_owned())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -7,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    SharedString, div, px,
+    SharedString, Window, div, px,
 };
 
 pub const PANE_HEADER_HEIGHT: f32 = 36.0;
@@ -109,6 +110,7 @@ struct PaneDragState {
 pub struct AccordionPaneStackState {
     pub heights: HashMap<&'static str, f32>,
     pub container_height: f32,
+    prev_anim_container_height: Cell<f32>,
     drag: Option<PaneDragState>,
 }
 
@@ -197,15 +199,24 @@ pub fn render_accordion_pane_stack(
     id: &'static str,
     state: gpui_kit::Entity<AccordionPaneStackState>,
     panes: Vec<AccordionPane>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let zoom = crate::app::current_ui_zoom(cx);
     let header_height = PANE_HEADER_HEIGHT * zoom;
     let pane_count = panes.len();
     let expanded_count = panes.iter().filter(|p| p.expanded).count();
+    let (container_height, is_dragging, prev_anim_container_height, active_drag_lower) = {
+        let st = state.read(cx);
+        (
+            st.container_height,
+            st.drag.is_some(),
+            st.prev_anim_container_height.get(),
+            st.drag.as_ref().map(|d| d.lower_id),
+        )
+    };
     let computed_heights = state.read(cx).compute_expanded_heights(&panes, zoom);
-    let active_drag_lower = state.read(cx).drag.as_ref().map(|d| d.lower_id);
     let min_heights: HashMap<&'static str, f32> =
         panes.iter().map(|p| (p.id, p.min_height * zoom)).collect();
     let max_heights: HashMap<&'static str, f32> = panes
@@ -227,12 +238,71 @@ pub fn render_accordion_pane_stack(
             .find(|p| p.expanded)
             .is_some_and(|p| p.max_height.is_some());
 
+    let container_measured = container_height > 0.0;
+    let container_resized = (container_height - prev_anim_container_height).abs() >= 1.0;
+    if container_measured {
+        state
+            .read(cx)
+            .prev_anim_container_height
+            .set(container_height);
+    }
+    let immediate = is_dragging || !container_measured || container_resized;
+
+    let target_heights: Vec<f32> = panes
+        .iter()
+        .map(|p| {
+            if !p.expanded {
+                return header_height;
+            }
+            let min_h = p.min_height * zoom;
+            let max_h = p.max_height.map(|h| h * zoom);
+            if expanded_count == 1 {
+                if let Some(max_h) = max_h {
+                    max_h
+                } else {
+                    (container_height - pane_count.saturating_sub(1) as f32 * header_height)
+                        .max(min_h)
+                }
+            } else {
+                computed_heights
+                    .get(p.id)
+                    .copied()
+                    .unwrap_or_else(|| max_h.unwrap_or(min_h))
+            }
+        })
+        .collect();
+
+    let anim_heights: Vec<f32> = panes
+        .iter()
+        .zip(&target_heights)
+        .map(|(pane, &target_h)| {
+            if container_measured {
+                githunk_motion::sample_pane_height(
+                    SharedString::from(format!("{id}-h-{}", pane.id)),
+                    target_h,
+                    immediate,
+                    window,
+                    cx,
+                )
+                .max(header_height)
+            } else {
+                target_h
+            }
+        })
+        .collect();
+
+    let any_animating = container_measured
+        && target_heights
+            .iter()
+            .zip(&anim_heights)
+            .any(|(target, anim)| (target - anim).abs() > 0.5);
+
     // Find the previous expanded pane for each expanded pane so we can place a
     // resize handle along the top seam of every expanded pane after the first.
     let mut prev_expanded_id: Option<&'static str> = None;
 
     let mut children: Vec<AnyElement> = Vec::with_capacity(pane_count + 1);
-    for (pane_ix, pane) in panes.into_iter().enumerate() {
+    for (pane_ix, (pane, anim_h)) in panes.into_iter().zip(anim_heights).enumerate() {
         let pane_id = pane.id;
         let pane_min_h = pane.min_height * zoom;
         let pane_max_h = pane.max_height.map(|h| h * zoom);
@@ -305,7 +375,10 @@ pub fn render_accordion_pane_stack(
             None
         };
 
-        if !is_expanded {
+        let body_height = (anim_h - header_height).max(0.0);
+        let show_body = is_expanded || (container_measured && body_height > 0.5);
+
+        if !show_body {
             children.push(
                 div()
                     .id(ElementId::Name(format!("{id}-pane-{pane_id}").into()))
@@ -326,11 +399,16 @@ pub fn render_accordion_pane_stack(
             );
         } else {
             let body = pane.body.unwrap_or_else(|| div().into_any_element());
+            let body_opacity = if any_animating {
+                (body_height / 36.0).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             let mut container = div()
                 .id(ElementId::Name(format!("{id}-pane-{pane_id}").into()))
                 .relative()
                 .w_full()
-                .min_h(px(pane_min_h))
+                .when(!any_animating, |d| d.min_h(px(pane_min_h)))
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -353,11 +431,14 @@ pub fn render_accordion_pane_stack(
                         .flex()
                         .flex_col()
                         .overflow_hidden()
+                        .opacity(body_opacity)
                         .child(body),
                 )
                 .children(sash);
 
-            if expanded_count == 1 {
+            if any_animating {
+                container = container.h(px(anim_h)).flex_shrink_0();
+            } else if expanded_count == 1 {
                 if let Some(max_h) = pane_max_h {
                     container = container.h(px(max_h)).flex_shrink_0();
                 } else {
@@ -382,7 +463,6 @@ pub fn render_accordion_pane_stack(
     let state_move = state.clone();
     let state_up = state.clone();
     let state_up_out = state.clone();
-    let is_dragging = state.read(cx).drag.is_some();
 
     div()
         .id(id)

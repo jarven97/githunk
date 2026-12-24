@@ -19,6 +19,86 @@ impl AppShell {
         self.open_tool_tab(AppTabId::Settings, cx);
     }
 
+    pub fn toggle_hub(&mut self, cx: &mut Context<Self>) {
+        if self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_vertical()
+            && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Hub)
+        {
+            self.leave_tool_page(AppTabId::Hub, cx);
+            return;
+        }
+        self.open_hub(cx);
+    }
+
+    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        if self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_vertical()
+            && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Settings)
+        {
+            self.leave_tool_page(AppTabId::Settings, cx);
+            return;
+        }
+        self.open_settings(cx);
+    }
+
+    fn leave_tool_page(&mut self, id: AppTabId, cx: &mut Context<Self>) {
+        let Some(index) = self.app_tab_index(id) else {
+            return;
+        };
+        if id == AppTabId::Hub && self.tab_state.tabs.len() <= 1 {
+            return;
+        }
+        self.close_tab(index, cx);
+    }
+
+    pub(crate) fn prune_inactive_vertical_tool_tabs(&mut self, _cx: &mut Context<Self>) {
+        if !self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_vertical()
+        {
+            return;
+        }
+        let Some(active_id) = self.active_app_tab().map(|tab| tab.id) else {
+            return;
+        };
+        let mut removed_settings = false;
+        let should_remove = |id: AppTabId| match active_id {
+            AppTabId::Repository(_) => matches!(id, AppTabId::Hub | AppTabId::Settings),
+            AppTabId::Hub => id == AppTabId::Settings,
+            _ => false,
+        };
+        let before = self.tab_state.tabs.len();
+        self.tab_state.tabs.retain(|tab| {
+            let remove = should_remove(tab.id);
+            if remove && tab.id == AppTabId::Settings {
+                removed_settings = true;
+            }
+            !remove
+        });
+        if self.tab_state.tabs.len() == before {
+            return;
+        }
+        if removed_settings {
+            self.reset_settings_view_state();
+        }
+        self.tab_state.tool_return_tabs.retain(|key, return_tab| {
+            self.tab_state.tabs.iter().any(|tab| tab.id == *key)
+                && self.tab_state.tabs.iter().any(|tab| tab.id == *return_tab)
+        });
+        self.tab_state.active_tab = self.app_tab_index(active_id);
+    }
+
     pub fn open_tool_tab(&mut self, id: AppTabId, cx: &mut Context<Self>) {
         if let Some(index) = self.app_tab_index(id) {
             if let Some(active) = self.active_app_tab().map(|tab| tab.id) {
@@ -654,6 +734,7 @@ impl AppShell {
                 self.load_history(tab, cx);
             }
         }
+        self.prune_inactive_vertical_tool_tabs(cx);
         self.sync_recent_repositories(cx);
         self.sync_remote_connection_badge(cx);
         self.sync_terminal_visibility(cx);

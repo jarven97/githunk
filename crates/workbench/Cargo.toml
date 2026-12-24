@@ -15,6 +15,7 @@ githunk-executor.workspace = true
 githunk-file-tree.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
+githunk-motion.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
 githunk-shell-services.workspace = true

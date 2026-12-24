@@ -4,6 +4,9 @@ use super::*;
 pub(super) struct SidebarDragState {
     pub(super) active: bool,
     pub(super) origin_x: Pixels,
+    pub(super) origin_right_x: Pixels,
+    pub(super) nav_on_right: bool,
+    pub(super) popover_mode: bool,
     pub(super) live_width: Option<Pixels>,
 }
 
@@ -18,15 +21,17 @@ impl Render for SidebarResizeDrag {
 
 pub(super) fn sidebar_resize_handle(
     id: &'static str,
+    edge: HandleEdge,
     drag: Rc<RefCell<SidebarDragState>>,
 ) -> impl IntoElement {
-    resize_handle(id, Axis::Horizontal)
-        .inside(HandleEdge::Trailing)
-        .on_drag(SidebarResizeDrag, move |value, _, _, cx| {
+    resize_handle(id, Axis::Horizontal).inside(edge).on_drag(
+        SidebarResizeDrag,
+        move |value, _, _, cx| {
             cx.stop_propagation();
             drag.borrow_mut().active = true;
             cx.new(|_| value.clone())
-        })
+        },
+    )
 }
 
 pub(super) struct WorkspaceTabGroupRenderer {
