@@ -200,13 +200,16 @@ pub fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<M
         return coalesce_unchanged_rows(rows);
     }
 
-    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    let stride = m + 1;
+    let mut dp = vec![0u32; (n + 1) * stride];
     for i in (0..n).rev() {
+        let row = i * stride;
+        let next_row = (i + 1) * stride;
         for j in (0..m).rev() {
-            dp[i][j] = if before_blocks[i] == after_blocks[j] {
-                dp[i + 1][j + 1] + 1
+            dp[row + j] = if before_blocks[i] == after_blocks[j] {
+                dp[next_row + j + 1] + 1
             } else {
-                dp[i + 1][j].max(dp[i][j + 1])
+                dp[next_row + j].max(dp[row + j + 1])
             };
         }
     }
@@ -242,7 +245,7 @@ pub fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<M
             )));
             i += 1;
             j += 1;
-        } else if i < n && (j == m || dp[i + 1][j] >= dp[i][j + 1]) {
+        } else if i < n && (j == m || dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
             pending_removed.push(before_blocks[i].clone());
             i += 1;
         } else {

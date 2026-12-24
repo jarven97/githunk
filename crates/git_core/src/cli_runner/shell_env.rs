@@ -1,7 +1,6 @@
 pub use crate::error::CliError;
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
@@ -11,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 pub(super) const LOGIN_SHELL_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_LOGIN_SHELL_STDOUT_BYTES: usize = 1024 * 1024;
 
 #[cfg(unix)]
 pub(super) const LAUNCHD_SYSTEM_PATH_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -156,17 +156,13 @@ pub(super) fn capture_login_shell_environment_with_timeout(
             program: shell.display().to_string(),
             source,
         })?;
-        let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
-        let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+        let stdout_pipe = child.stdout.take().expect("stdout is piped");
+        let stderr_pipe = child.stderr.take().expect("stderr is piped");
         let stdout_reader = scope.spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stdout_pipe.read_to_end(&mut buf);
-            buf
+            super::exec::read_to_end_capped(stdout_pipe, MAX_LOGIN_SHELL_STDOUT_BYTES)
         });
         let stderr_reader = scope.spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stderr_pipe.read_to_end(&mut buf);
-            buf
+            super::exec::read_to_end_capped(stderr_pipe, super::exec::MAX_CAPTURED_PIPE_BYTES)
         });
         let deadline = Instant::now() + timeout;
         let started = Instant::now();

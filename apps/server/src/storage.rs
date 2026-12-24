@@ -296,18 +296,30 @@ pub fn repo_line_stats_cache_path(cache_dir: &Path, common_dir: &Path) -> PathBu
     cache_dir.join(format!("{}.bin", repo_cache_key_prefix(common_dir)))
 }
 
+const MAX_LINE_STATS_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Loads Desktop-compatible `GHACT001` line stats cache for a repository.
 pub fn load_line_stats_cache(
     cache_dir: &Path,
     common_dir: &Path,
 ) -> HashMap<[u8; 20], CommitLineStats> {
     let path = repo_line_stats_cache_path(cache_dir, common_dir);
-    let mut file = match File::open(&path) {
+    let file = match File::open(&path) {
         Ok(file) => file,
         Err(_) => return HashMap::new(),
     };
+    if let Ok(meta) = file.metadata()
+        && meta.len() > MAX_LINE_STATS_CACHE_BYTES
+    {
+        return HashMap::new();
+    }
     let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
+    if file
+        .take(MAX_LINE_STATS_CACHE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_LINE_STATS_CACHE_BYTES
+    {
         return HashMap::new();
     }
     githunk_core::decode_line_stats_cache(&bytes).unwrap_or_default()

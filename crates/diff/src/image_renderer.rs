@@ -17,6 +17,46 @@ use crate::renderer::{
 #[cfg(not(target_family = "wasm"))]
 const MAX_LOCAL_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
+#[cfg(not(target_family = "wasm"))]
+fn read_local_image_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path).ok()?;
+    if let Ok(meta) = file.metadata()
+        && (!meta.is_file() || meta.len() > MAX_LOCAL_IMAGE_BYTES)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_LOCAL_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_LOCAL_IMAGE_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn supports_image_resource(side: &DiffSideResource) -> bool {
+    if DiffImageFormat::from_path(&side.path).is_none() {
+        return false;
+    }
+    match &side.source {
+        DiffBlobSource::Bytes(_) => true,
+        #[cfg(not(target_family = "wasm"))]
+        DiffBlobSource::LocalFile(path) => {
+            if side.size_bytes > MAX_LOCAL_IMAGE_BYTES {
+                return false;
+            }
+            std::fs::metadata(path)
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_LOCAL_IMAGE_BYTES)
+        }
+        #[cfg(target_family = "wasm")]
+        DiffBlobSource::LocalFile(_) => false,
+        DiffBlobSource::Lazy(_) => false,
+    }
+}
+
 impl ImageDiffSide {
     /// Builds an [`ImageDiffSide`] directly from a [`DiffSideResource`] without
     /// copying in-memory bytes.
@@ -29,7 +69,7 @@ impl ImageDiffSide {
                 if side.size_bytes > MAX_LOCAL_IMAGE_BYTES {
                     return None;
                 }
-                Arc::new(std::fs::read(path).ok()?)
+                Arc::new(read_local_image_bytes(path)?)
             }
             #[cfg(target_family = "wasm")]
             DiffBlobSource::LocalFile(_) => return None,
@@ -204,16 +244,8 @@ impl DiffRenderer for ImageDiffRenderer {
         if DiffImageFormat::from_path(&input.path).is_none() {
             return false;
         }
-        input
-            .before
-            .as_ref()
-            .and_then(ImageDiffSide::from_resource)
-            .is_some()
-            || input
-                .after
-                .as_ref()
-                .and_then(ImageDiffSide::from_resource)
-                .is_some()
+        input.before.as_ref().is_some_and(supports_image_resource)
+            || input.after.as_ref().is_some_and(supports_image_resource)
     }
 
     fn create_diff_view(

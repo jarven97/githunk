@@ -281,13 +281,13 @@ impl AppShell {
             .tab_state
             .workspaces
             .hub_display_order_repository_paths();
-        let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
+        let active_set: HashSet<&Path> = all_paths.iter().map(PathBuf::as_path).collect();
         self.tab_state
             .hub_repo_statuses
-            .retain(|path, _| active_set.contains(path));
+            .retain(|path, _| active_set.contains(path.as_path()));
         self.tab_state
             .hub_batch_pull_states
-            .retain(|path, _| active_set.contains(path));
+            .retain(|path, _| active_set.contains(path.as_path()));
 
         if all_paths.is_empty() {
             return;
@@ -343,13 +343,13 @@ impl AppShell {
             .tab_state
             .workspaces
             .hub_display_order_repository_paths();
-        let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
+        let active_set: HashSet<&Path> = all_paths.iter().map(PathBuf::as_path).collect();
         self.tab_state
             .hub_repo_statuses
-            .retain(|path, _| active_set.contains(path));
+            .retain(|path, _| active_set.contains(path.as_path()));
         self.tab_state
             .hub_batch_pull_states
-            .retain(|path, _| active_set.contains(path));
+            .retain(|path, _| active_set.contains(path.as_path()));
 
         let target_paths = if force {
             all_paths

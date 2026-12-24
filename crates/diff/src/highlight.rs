@@ -22,7 +22,7 @@ struct CachedFileHighlighter {
     highlighter: Arc<SyntaxHighlighter>,
     hl_theme_ptr: usize,
     content_hash: u64,
-    line_ranges: Vec<Range<usize>>,
+    line_ranges: Arc<Vec<Range<usize>>>,
 }
 
 type LineHighlightSpans = Vec<(Range<usize>, HighlightStyle)>;
@@ -166,23 +166,24 @@ pub(crate) fn prepare_diff_highlighters(
                     existing.hl_theme_ptr = hl_theme_ptr;
                     return (
                         Arc::clone(&existing.highlighter),
-                        existing.line_ranges.clone(),
+                        Arc::clone(&existing.line_ranges),
                     );
                 }
                 let (hl, ranges) = build_highlighter(&lang, &texts);
+                let ranges = Arc::new(ranges);
                 cache.put(
                     cache_key,
                     CachedFileHighlighter {
                         highlighter: Arc::clone(&hl),
                         hl_theme_ptr,
                         content_hash,
-                        line_ranges: ranges.clone(),
+                        line_ranges: Arc::clone(&ranges),
                     },
                 );
                 (hl, ranges)
             });
             let mut line_ranges = HashMap::with_capacity(side_lines.len());
-            for ((line_no, _), range) in side_lines.into_iter().zip(ranges) {
+            for ((line_no, _), range) in side_lines.into_iter().zip(ranges.iter().cloned()) {
                 line_ranges.insert(line_no, range);
             }
             out.insert(
@@ -254,7 +255,7 @@ pub(crate) fn file_line_syntax_spans(
                 existing.highlighter = hl;
                 existing.hl_theme_ptr = hl_theme_ptr;
                 existing.content_hash = content_hash;
-                existing.line_ranges = ranges;
+                existing.line_ranges = Arc::new(ranges);
                 existing
             }
         } else {
@@ -265,7 +266,7 @@ pub(crate) fn file_line_syntax_spans(
                     highlighter: hl,
                     hl_theme_ptr,
                     content_hash,
-                    line_ranges: ranges,
+                    line_ranges: Arc::new(ranges),
                 },
             );
             cache.get_mut(cache_key).expect("just inserted")
@@ -356,11 +357,19 @@ pub(crate) fn compute_line_highlights(
     if text.is_empty() {
         return Vec::new();
     }
+    // Fast path: most visible diff lines have no word-diff, search, or selection overlays.
+    if word_highlights.is_empty() && search_spans.is_empty() && selection_range.is_none() {
+        return syntax_spans.to_vec();
+    }
     let syntax_ranges: Vec<Range<usize>> = syntax_spans.iter().map(|(r, _)| r.clone()).collect();
-    let search_for_merge: Vec<(Range<usize>, bool)> = search_spans
-        .iter()
-        .map(|(r, _, active)| (r.clone(), *active))
-        .collect();
+    let search_for_merge: Vec<(Range<usize>, bool)> = if search_spans.is_empty() {
+        Vec::new()
+    } else {
+        search_spans
+            .iter()
+            .map(|(r, _, active)| (r.clone(), *active))
+            .collect()
+    };
     let merged = merge_line_intervals(
         text,
         &syntax_ranges,
@@ -418,11 +427,11 @@ pub(crate) fn build_line_styled_text(
     word_bg: Option<Hsla>,
     colors: &ThemeColor,
 ) -> StyledText {
-    let shared = SharedString::from(if text.is_empty() {
-        " ".to_owned()
+    let shared = if text.is_empty() {
+        SharedString::from(" ")
     } else {
-        text.to_owned()
-    });
+        SharedString::from(text.to_owned())
+    };
     let highlights = compute_line_highlights(
         text,
         syntax_spans,

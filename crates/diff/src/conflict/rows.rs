@@ -125,11 +125,14 @@ pub(super) fn side_indent_meta_for(
     };
     if model.id != 0 {
         let hit = CONFLICT_INDENT_CACHE.with(|cache| {
-            cache
-                .borrow()
+            let mut cache = cache.borrow_mut();
+            let pos = cache
                 .iter()
-                .find(|e| e.model_id == model.id && e.side_id == side_id)
-                .map(|e| (Arc::clone(&e.indent), Arc::clone(&e.folds)))
+                .position(|e| e.model_id == model.id && e.side_id == side_id)?;
+            let entry = cache.remove(pos);
+            let result = (Arc::clone(&entry.indent), Arc::clone(&entry.folds));
+            cache.push(entry);
+            Some(result)
         });
         if let Some(hit) = hit {
             return hit;
@@ -205,17 +208,18 @@ pub(super) fn side_highlighter_for(
         && let Some(lang_str) = lang.as_deref()
     {
         let hit = CONFLICT_HL_CACHE.with(|cache| {
-            cache
-                .borrow()
-                .iter()
-                .find(|e| e.model_id == model.id && e.side_id == side_id && e.lang == lang_str)
-                .map(|e| {
-                    (
-                        e.highlighter.clone(),
-                        Arc::clone(&e.line_ranges),
-                        e.max_line_no,
-                    )
-                })
+            let mut cache = cache.borrow_mut();
+            let pos = cache.iter().position(|e| {
+                e.model_id == model.id && e.side_id == side_id && e.lang == lang_str
+            })?;
+            let entry = cache.remove(pos);
+            let result = (
+                entry.highlighter.clone(),
+                Arc::clone(&entry.line_ranges),
+                entry.max_line_no,
+            );
+            cache.push(entry);
+            Some(result)
         });
         if let Some(hit) = hit {
             return hit;
@@ -319,11 +323,14 @@ pub(super) fn base_highlighter_for(
     };
     if model.id != 0 {
         let hit = CONFLICT_BASE_HL_CACHE.with(|cache| {
-            cache
-                .borrow()
+            let mut cache = cache.borrow_mut();
+            let pos = cache
                 .iter()
-                .find(|e| e.model_id == model.id && e.lang == lang)
-                .map(|e| (e.highlighter.clone(), Arc::clone(&e.line_ranges)))
+                .position(|e| e.model_id == model.id && e.lang == lang)?;
+            let entry = cache.remove(pos);
+            let result = (entry.highlighter.clone(), Arc::clone(&entry.line_ranges));
+            cache.push(entry);
+            Some(result)
         });
         if let Some(hit) = hit {
             return hit;
@@ -398,25 +405,24 @@ pub(super) fn side_display_rows_for(
     let folded_hash = crate::folding::folded_lines_hash(hidden_lines);
     if model.id != 0 {
         let hit = CONFLICT_ROWS_CACHE.with(|cache| {
-            cache
-                .borrow()
-                .iter()
-                .find(|e| {
-                    e.model_id == model.id
-                        && e.side_id == side_id
-                        && e.show_base == show_base
-                        && e.ranges_len == ranges_len
-                        && e.base_ranges_len == base_ranges_len
-                        && e.folded_hash == folded_hash
-                })
-                .map(|e| {
-                    (
-                        Arc::clone(&e.rows),
-                        e.max_line_chars,
-                        Arc::clone(&e.line_to_row),
-                        Arc::clone(&e.hunk_to_row),
-                    )
-                })
+            let mut cache = cache.borrow_mut();
+            let pos = cache.iter().position(|e| {
+                e.model_id == model.id
+                    && e.side_id == side_id
+                    && e.show_base == show_base
+                    && e.ranges_len == ranges_len
+                    && e.base_ranges_len == base_ranges_len
+                    && e.folded_hash == folded_hash
+            })?;
+            let entry = cache.remove(pos);
+            let result = (
+                Arc::clone(&entry.rows),
+                entry.max_line_chars,
+                Arc::clone(&entry.line_to_row),
+                Arc::clone(&entry.hunk_to_row),
+            );
+            cache.push(entry);
+            Some(result)
         });
         if let Some(hit) = hit {
             return hit;

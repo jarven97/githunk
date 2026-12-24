@@ -207,7 +207,7 @@ type BlameRowHighlight = Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>
 
 struct CachedBlameRender {
     source: std::sync::Weak<githunk_core::FileBlame>,
-    path: String,
+    path: std::path::PathBuf,
     rows: Arc<Vec<PreparedBlameRow>>,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
     hl_theme_ptr: usize,
@@ -230,7 +230,6 @@ fn cached_blame_render(
     hl_theme_arc: &Arc<gpui_kit::component::highlighter::HighlightTheme>,
 ) -> (Arc<Vec<PreparedBlameRow>>, Arc<Vec<BlameRowHighlight>>) {
     let len = file_blame.lines.len();
-    let path_str = path.display().to_string();
     let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
     let hl_theme = hl_theme_arc.as_ref();
 
@@ -241,7 +240,7 @@ fn cached_blame_render(
                 .source
                 .upgrade()
                 .is_some_and(|prev| Arc::ptr_eq(&prev, file_blame))
-            && entry.path == path_str
+            && entry.path == path
         {
             if entry.hl_theme_ptr != hl_theme_ptr {
                 let row_highlights = compute_blame_row_highlights(
@@ -335,7 +334,7 @@ fn cached_blame_render(
         ));
         *cache = Some(CachedBlameRender {
             source: Arc::downgrade(file_blame),
-            path: path_str,
+            path: path.to_path_buf(),
             rows: Arc::clone(&rows),
             highlighter,
             hl_theme_ptr,

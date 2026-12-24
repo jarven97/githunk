@@ -187,6 +187,7 @@ pub struct ImageViewCallbacks {
 }
 
 struct CachedGpuiImage {
+    source: std::sync::Weak<Vec<u8>>,
     content_hash: u64,
     bytes_len: usize,
     format: DiffImageFormat,
@@ -209,16 +210,33 @@ pub fn clear_image_viewer_cache() {
 }
 
 pub fn to_gpui_image(side: &ImageDiffSide) -> Arc<Image> {
-    let content_hash = image_bytes_content_hash(&side.bytes);
     let bytes_len = side.bytes.len();
     let format = side.format;
 
     IMAGE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.iter().find(|e| {
+        // Fast path: skip hashing the full image buffer on repeated frames for the same Arc.
+        if let Some(pos) = cache.iter().position(|e| {
+            e.bytes_len == bytes_len
+                && e.format == format
+                && e.source
+                    .upgrade()
+                    .is_some_and(|prev| Arc::ptr_eq(&prev, &side.bytes))
+        }) {
+            let entry = cache.remove(pos);
+            let image = Arc::clone(&entry.image);
+            cache.push(entry);
+            return image;
+        }
+        let content_hash = image_bytes_content_hash(&side.bytes);
+        if let Some(pos) = cache.iter().position(|e| {
             e.content_hash == content_hash && e.bytes_len == bytes_len && e.format == format
         }) {
-            return Arc::clone(&entry.image);
+            let mut entry = cache.remove(pos);
+            entry.source = Arc::downgrade(&side.bytes);
+            let image = Arc::clone(&entry.image);
+            cache.push(entry);
+            return image;
         }
         let gpui_format = match format {
             DiffImageFormat::Png => ImageFormat::Png,
@@ -235,6 +253,7 @@ pub fn to_gpui_image(side: &ImageDiffSide) -> Arc<Image> {
             cache.remove(0);
         }
         cache.push(CachedGpuiImage {
+            source: Arc::downgrade(&side.bytes),
             content_hash,
             bytes_len,
             format,

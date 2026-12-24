@@ -161,12 +161,29 @@ mod disk {
         cache_dir.join(format!("{}.hdr", repo_cache_key_prefix(common_dir)))
     }
 
+    const MAX_LINE_STATS_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+    const MAX_HEADERS_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+
+    fn read_file_capped(file: File, max_bytes: u64) -> io::Result<Option<Vec<u8>>> {
+        if let Ok(meta) = file.metadata()
+            && meta.len() > max_bytes
+        {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_bytes {
+            return Ok(None);
+        }
+        Ok(Some(bytes))
+    }
+
     pub fn load_line_stats_cache(
         cache_dir: &Path,
         common_dir: &Path,
     ) -> HashMap<[u8; 20], CommitLineStats> {
         let path = repo_cache_file_path(cache_dir, common_dir);
-        let mut file = match File::open(&path) {
+        let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return HashMap::new(),
             Err(error) => {
@@ -174,11 +191,20 @@ mod disk {
                 return HashMap::new();
             }
         };
-        let mut bytes = Vec::new();
-        if let Err(error) = file.read_to_end(&mut bytes) {
-            log::warn!("Could not read activity cache {}: {error}", path.display());
-            return HashMap::new();
-        }
+        let bytes = match read_file_capped(file, MAX_LINE_STATS_CACHE_BYTES) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                log::warn!(
+                    "Activity cache {} exceeds size limit, rebuilding on demand",
+                    path.display()
+                );
+                return HashMap::new();
+            }
+            Err(error) => {
+                log::warn!("Could not read activity cache {}: {error}", path.display());
+                return HashMap::new();
+            }
+        };
         githunk_core::decode_line_stats_cache(&bytes).unwrap_or_else(|| {
             log::warn!(
                 "Corrupt or outdated activity cache {}, rebuilding on demand",
@@ -205,7 +231,7 @@ mod disk {
         use_mailmap: bool,
     ) -> Option<RepoActivityHeaderScan> {
         let path = repo_headers_cache_file_path(cache_dir, common_dir);
-        let mut file = match File::open(&path) {
+        let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return None,
             Err(error) => {
@@ -216,14 +242,23 @@ mod disk {
                 return None;
             }
         };
-        let mut bytes = Vec::new();
-        if let Err(error) = file.read_to_end(&mut bytes) {
-            log::warn!(
-                "Could not read activity headers cache {}: {error}",
-                path.display()
-            );
-            return None;
-        }
+        let bytes = match read_file_capped(file, MAX_HEADERS_CACHE_BYTES) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                log::warn!(
+                    "Activity headers cache {} exceeds size limit, rebuilding on demand",
+                    path.display()
+                );
+                return None;
+            }
+            Err(error) => {
+                log::warn!(
+                    "Could not read activity headers cache {}: {error}",
+                    path.display()
+                );
+                return None;
+            }
+        };
         decode_headers_bytes(&bytes, common_dir, scope, use_mailmap)
     }
 

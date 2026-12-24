@@ -10,6 +10,27 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+pub(super) const MAX_CAPTURED_PIPE_BYTES: usize = 256 * 1024;
+
+/// Reads a child process pipe to EOF while retaining at most `max_bytes`,
+/// continuing to drain excess bytes so the child never deadlocks on a full pipe.
+pub(super) fn read_to_end_capped(mut pipe: impl Read, max_bytes: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if captured.len() < max_bytes {
+                    let take = n.min(max_bytes - captured.len());
+                    captured.extend_from_slice(&buf[..take]);
+                }
+            }
+        }
+    }
+    captured
+}
+
 impl GitCli {
     pub fn run(&self, dir: &Path, args: &[impl AsRef<OsStr>]) -> Result<(), CliError> {
         self.output(dir, args, None).map(|_| ())
@@ -115,18 +136,12 @@ impl GitCli {
             crate::oplog::set_command_process(log_id, child.id(), own_process_group);
             let run_outcome: Result<Output, CliError> = if timeout.is_some() || cancel.is_some() {
                 let wait_started = Instant::now();
-                let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
-                let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
-                let stdout_reader = scope.spawn(move || {
-                    let mut buf = Vec::new();
-                    let _ = stdout_pipe.read_to_end(&mut buf);
-                    buf
-                });
-                let stderr_reader = scope.spawn(move || {
-                    let mut buf = Vec::new();
-                    let _ = stderr_pipe.read_to_end(&mut buf);
-                    buf
-                });
+                let stdout_pipe = child.stdout.take().expect("stdout is piped");
+                let stderr_pipe = child.stderr.take().expect("stderr is piped");
+                let stdout_reader =
+                    scope.spawn(move || read_to_end_capped(stdout_pipe, MAX_CAPTURED_PIPE_BYTES));
+                let stderr_reader =
+                    scope.spawn(move || read_to_end_capped(stderr_pipe, MAX_CAPTURED_PIPE_BYTES));
                 let wait_outcome = loop {
                     match child.try_wait() {
                         Ok(Some(status)) => break Ok(ChildWaitOutcome::Exited(status)),
@@ -371,7 +386,7 @@ impl GitCli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = match spawn_command(command) {
+        let mut child = match spawn_command(command) {
             Ok(child) => child,
             Err(source) => {
                 let err = CliError::Spawn {
@@ -392,7 +407,22 @@ impl GitCli {
                 return Err(err);
             }
         };
-        let output = match child.wait_with_output() {
+        let output = match thread::scope(|scope| {
+            let stdout_pipe = child.stdout.take().expect("stdout is piped");
+            let stderr_pipe = child.stderr.take().expect("stderr is piped");
+            let stdout_reader =
+                scope.spawn(move || read_to_end_capped(stdout_pipe, MAX_CAPTURED_PIPE_BYTES));
+            let stderr_reader =
+                scope.spawn(move || read_to_end_capped(stderr_pipe, MAX_CAPTURED_PIPE_BYTES));
+            let status = child.wait();
+            let stdout = stdout_reader.join().unwrap_or_default();
+            let stderr = stderr_reader.join().unwrap_or_default();
+            status.map(|status| Output {
+                status,
+                stdout,
+                stderr,
+            })
+        }) {
             Ok(output) => output,
             Err(source) => {
                 let err = CliError::Output {

@@ -26,7 +26,16 @@ fn patch_sample_hash(patch: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let bytes = patch.as_bytes();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
+    bytes.len().hash(&mut hasher);
+    if bytes.len() <= 4096 {
+        bytes.hash(&mut hasher);
+    } else {
+        const SAMPLE: usize = 128;
+        let mid = bytes.len() / 2 - SAMPLE / 2;
+        bytes[..SAMPLE].hash(&mut hasher);
+        bytes[mid..mid + SAMPLE].hash(&mut hasher);
+        bytes[bytes.len() - SAMPLE..].hash(&mut hasher);
+    }
     hasher.finish()
 }
 
