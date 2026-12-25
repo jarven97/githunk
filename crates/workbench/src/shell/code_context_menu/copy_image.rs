@@ -11,12 +11,8 @@ pub struct CodeImagePayload {
 }
 
 impl AppShell {
-    pub fn copy_code_as_image(
-        &mut self,
-        payload: CodeImagePayload,
-        cx: &mut Context<Self>,
-    ) {
-        #[cfg(target_os = "macos")]
+    pub fn copy_code_as_image(&mut self, payload: CodeImagePayload, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
         {
             match render_code_snapshot_png(&payload) {
                 Ok(png_bytes) => {
@@ -36,7 +32,7 @@ impl AppShell {
                 }
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_family = "wasm")]
         {
             let _ = payload;
             self.notify_code_image_status(
@@ -56,183 +52,189 @@ impl AppShell {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn render_code_snapshot_png(payload: &CodeImagePayload) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    use std::process::Command;
+fn escape_xml(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // Strip XML-invalid control characters (keep tab/newline/CR handled separately).
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
 
-    let code_json = serde_json::to_string(&payload.code).map_err(|e| e.to_string())?;
-    let title_json = serde_json::to_string(&payload.title).map_err(|e| e.to_string())?;
+/// Estimates display width in em-units for monospace code sizing (CJK chars count as ~2 cols).
+fn estimate_monospace_columns(text: &str) -> usize {
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+        .sum()
+}
+
+pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u32, u32) {
+    let normalized = payload.code.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = normalized
+        .split('\n')
+        .map(|line| line.replace('\t', "    "))
+        .collect();
+    if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+
     let start_line = payload.start_line.max(1);
-    let is_dark = if payload.is_dark { "true" } else { "false" };
+    let font_size = 13.0_f32;
+    let char_width = 7.9_f32;
+    let line_height = 20.0_f32;
+    let header_h = 38.0_f32;
+    let body_pad_x = 18.0_f32;
+    let body_pad_y = 14.0_f32;
+    let outer_pad = 24.0_f32;
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let out_path = std::env::temp_dir().join(format!("githunk_code_{nanos}.png"));
-    let out_path_str = out_path.to_string_lossy().to_string();
-    let out_path_json = serde_json::to_string(&out_path_str).map_err(|e| e.to_string())?;
+    let max_line_no = start_line.saturating_add(lines.len().saturating_sub(1));
+    let max_digits = max_line_no.to_string().len().max(2);
+    let gutter_w = max_digits as f32 * 8.5 + 22.0;
 
-    let script = format!(
-        r#"ObjC.import('AppKit');
-ObjC.import('Foundation');
+    let max_code_cols = lines
+        .iter()
+        .map(|l| estimate_monospace_columns(l))
+        .max()
+        .unwrap_or(1)
+        .max(20);
+    let title_cols = estimate_monospace_columns(&payload.title);
+    let content_w = gutter_w + (max_code_cols as f32 * char_width) + body_pad_x * 2.0;
+    let title_w = (title_cols as f32 * 7.5) + 140.0;
+    let card_w = content_w.max(title_w).clamp(420.0, 1200.0).ceil();
+    let card_h = (header_h + body_pad_y * 2.0 + lines.len() as f32 * line_height).ceil();
 
-function rgba(r, g, b, a) {{
-  return $.NSColor.colorWithSRGBRedGreenBlueAlpha(r, g, b, a);
-}}
+    let canvas_w = (card_w + outer_pad * 2.0).ceil() as u32;
+    let canvas_h = (card_h + outer_pad * 2.0).ceil() as u32;
 
-function run() {{
-  var title = {title_json};
-  var rawCode = {code_json};
-  var startLine = {start_line};
-  var isDark = {is_dark};
-  var outPath = {out_path_json};
+    let (bg_start, bg_end, card_fill, card_stroke, divider, title_fg, num_fg, code_fg) =
+        if payload.is_dark {
+            (
+                "#1c212e",
+                "#14171f",
+                "#1a1c24",
+                "rgba(255,255,255,0.12)",
+                "rgba(255,255,255,0.08)",
+                "#bfc7d6",
+                "#737d8f",
+                "#e6ebf5",
+            )
+        } else {
+            (
+                "#e0e8f5",
+                "#d1dbed",
+                "#fcfdff",
+                "rgba(0,0,0,0.09)",
+                "rgba(0,0,0,0.07)",
+                "#525c6b",
+                "#8c96a6",
+                "#1f242e",
+            )
+        };
 
-  var lines = rawCode.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  if (lines.length === 0) lines = [''];
+    let code_font =
+        "Menlo, Consolas, 'DejaVu Sans Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace";
+    let ui_font =
+        "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
 
-  var scale = 2.0;
-  var fontSize = 13.0;
-  var lineHeight = 20.0;
-  var headerH = 38.0;
-  var bodyPadX = 18.0;
-  var bodyPadY = 14.0;
-  var outerPad = 24.0;
-  var maxDigits = String(startLine + lines.length - 1).length;
-  var gutterW = Math.max(2, maxDigits) * 8.5 + 22.0;
-
-  var codeFont = $.NSFont.fontWithNameSize('Menlo', fontSize) || $.NSFont.monospacedSystemFontOfSizeWeight(fontSize, $.NSFontWeightRegular);
-  var titleFont = $.NSFont.systemFontOfSizeWeight(12.0, $.NSFontWeightMedium);
-
-  var measureAttrs = $.NSMutableDictionary.dictionary;
-  measureAttrs.setObjectForKey(codeFont, $.NSFontAttributeName);
-
-  var maxLineW = 240.0;
-  for (var i = 0; i < lines.length; i++) {{
-    var expanded = lines[i].replace(/\t/g, '    ');
-    var ns = $(expanded);
-    var w = ns.sizeWithAttributes(measureAttrs).width;
-    if (w > maxLineW) maxLineW = w;
-  }}
-  var titleW = $(title).sizeWithAttributes(measureAttrs).width + 120.0;
-  var cardW = Math.ceil(Math.min(1200.0, Math.max(420.0, Math.max(titleW, gutterW + maxLineW + bodyPadX * 2.0))));
-  var cardH = Math.ceil(headerH + bodyPadY * 2.0 + lines.length * lineHeight);
-  var canvasW = Math.ceil(cardW + outerPad * 2.0);
-  var canvasH = Math.ceil(cardH + outerPad * 2.0);
-
-  var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
-    null,
-    canvasW * scale,
-    canvasH * scale,
-    8,
-    4,
-    true,
-    false,
-    $.NSCalibratedRGBColorSpace,
-    0,
-    0
-  );
-  rep.setSize($.NSMakeSize(canvasW, canvasH));
-
-  $.NSGraphicsContext.saveGraphicsState;
-  $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep));
-
-  var bgGrad = $.NSGradient.alloc.initWithStartingColorEndingColor(
-    isDark ? rgba(0.11, 0.13, 0.18, 1.0) : rgba(0.88, 0.91, 0.96, 1.0),
-    isDark ? rgba(0.08, 0.09, 0.12, 1.0) : rgba(0.82, 0.86, 0.93, 1.0)
-  );
-  bgGrad.drawInRectAngle($.NSMakeRect(0, 0, canvasW, canvasH), -35.0);
-
-  var cardRect = $.NSMakeRect(outerPad, outerPad, cardW, cardH);
-  var cardPath = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(cardRect, 12.0, 12.0);
-  (isDark ? rgba(0.10, 0.11, 0.14, 0.97) : rgba(0.99, 0.99, 1.0, 0.98)).setFill;
-  cardPath.fill;
-  (isDark ? rgba(1.0, 1.0, 1.0, 0.12) : rgba(0.0, 0.0, 0.0, 0.09)).setStroke;
-  cardPath.setLineWidth(1.0);
-  cardPath.stroke;
-
-  // Header divider
-  var divPath = $.NSBezierPath.bezierPath;
-  divPath.moveToPoint($.NSMakePoint(outerPad, outerPad + cardH - headerH));
-  divPath.lineToPoint($.NSMakePoint(outerPad + cardW, outerPad + cardH - headerH));
-  (isDark ? rgba(1.0, 1.0, 1.0, 0.08) : rgba(0.0, 0.0, 0.0, 0.07)).setStroke;
-  divPath.setLineWidth(1.0);
-  divPath.stroke;
-
-  // macOS traffic lights
-  var dotY = outerPad + cardH - headerH / 2.0;
-  var dotColors = [rgba(1.0, 0.37, 0.34, 1.0), rgba(1.0, 0.74, 0.18, 1.0), rgba(0.15, 0.79, 0.25, 1.0)];
-  for (var d = 0; d < 3; d++) {{
-    var dot = $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(outerPad + 16.0 + d * 20.0 - 5.5, dotY - 5.5, 11.0, 11.0));
-    dotColors[d].setFill;
-    dot.fill;
-  }}
-
-  // File title
-  var titleAttrs = $.NSMutableDictionary.dictionary;
-  titleAttrs.setObjectForKey(titleFont, $.NSFontAttributeName);
-  titleAttrs.setObjectForKey(isDark ? rgba(0.75, 0.78, 0.84, 1.0) : rgba(0.32, 0.36, 0.42, 1.0), $.NSForegroundColorAttributeName);
-  var ts = $(title);
-  var tSize = ts.sizeWithAttributes(titleAttrs);
-  ts.drawAtPointWithAttributes($.NSMakePoint(outerPad + (cardW - tSize.width) / 2.0, dotY - tSize.height / 2.0), titleAttrs);
-
-  var numAttrs = $.NSMutableDictionary.dictionary;
-  numAttrs.setObjectForKey(codeFont, $.NSFontAttributeName);
-  numAttrs.setObjectForKey(isDark ? rgba(0.45, 0.49, 0.56, 1.0) : rgba(0.55, 0.59, 0.65, 1.0), $.NSForegroundColorAttributeName);
-
-  var codeAttrs = $.NSMutableDictionary.dictionary;
-  codeAttrs.setObjectForKey(codeFont, $.NSFontAttributeName);
-  codeAttrs.setObjectForKey(isDark ? rgba(0.90, 0.92, 0.96, 1.0) : rgba(0.12, 0.14, 0.18, 1.0), $.NSForegroundColorAttributeName);
-
-  var topY = outerPad + cardH - headerH - bodyPadY;
-  for (var i = 0; i < lines.length; i++) {{
-    var y = topY - (i + 1) * lineHeight + 3.0;
-    var lnStr = $(String(startLine + i));
-    var lnSize = lnStr.sizeWithAttributes(numAttrs);
-    lnStr.drawAtPointWithAttributes($.NSMakePoint(outerPad + gutterW - 14.0 - lnSize.width, y), numAttrs);
-    var expanded = lines[i].replace(/\t/g, '    ');
-    $(expanded).drawAtPointWithAttributes($.NSMakePoint(outerPad + gutterW, y), codeAttrs);
-  }}
-
-  $.NSGraphicsContext.restoreGraphicsState;
-
-  var pngData = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
-  pngData.writeToFileAtomically(outPath, true);
-}}
-run();
-"#
+    let mut svg = String::with_capacity(1024 + lines.len() * 160);
+    use std::fmt::Write as _;
+    let _ = write!(
+        svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{canvas_w}" height="{canvas_h}" viewBox="0 0 {canvas_w} {canvas_h}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="{bg_start}"/>
+      <stop offset="100%" stop-color="{bg_end}"/>
+    </linearGradient>
+    <clipPath id="card-clip">
+      <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="12" ry="12"/>
+    </clipPath>
+  </defs>
+  <rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="url(#bg)"/>
+  <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="12" ry="12" fill="{card_fill}" stroke="{card_stroke}" stroke-width="1"/>
+  <line x1="{outer_pad}" y1="{header_y}" x2="{card_right}" y2="{header_y}" stroke="{divider}" stroke-width="1"/>
+  <circle cx="{dot1_x}" cy="{dot_y}" r="5.5" fill="#ff5e57"/>
+  <circle cx="{dot2_x}" cy="{dot_y}" r="5.5" fill="#ffbd2e"/>
+  <circle cx="{dot3_x}" cy="{dot_y}" r="5.5" fill="#26c940"/>
+  <text x="{title_x}" y="{title_y}" fill="{title_fg}" font-family="{ui_font}" font-size="12" font-weight="500" text-anchor="middle">{title}</text>
+  <g clip-path="url(#card-clip)">
+"##,
+        header_y = outer_pad + header_h,
+        card_right = outer_pad + card_w,
+        dot1_x = outer_pad + 16.0,
+        dot2_x = outer_pad + 36.0,
+        dot3_x = outer_pad + 56.0,
+        dot_y = outer_pad + header_h / 2.0,
+        title_x = outer_pad + card_w / 2.0,
+        title_y = outer_pad + header_h / 2.0 + 4.0,
+        title = escape_xml(&payload.title),
     );
 
-    let mut child = Command::new("osascript")
-        .arg("-l")
-        .arg("JavaScript")
-        .arg("-")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("spawn osascript: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(script.as_bytes())
-            .map_err(|e| format!("write osascript stdin: {e}"))?;
+    let top_y = outer_pad + header_h + body_pad_y;
+    let num_x = outer_pad + gutter_w - 14.0;
+    let code_x = outer_pad + gutter_w;
+    for (idx, line) in lines.iter().enumerate() {
+        let y = top_y + (idx as f32 + 1.0) * line_height - 5.0;
+        let line_no = start_line + idx;
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{num_x}" y="{y}" fill="{num_fg}" font-family="{code_font}" font-size="{font_size}" text-anchor="end">{line_no}</text>"#
+        );
+        if !line.is_empty() {
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{code_x}" y="{y}" fill="{code_fg}" font-family="{code_font}" font-size="{font_size}" xml:space="preserve">{}</text>"#,
+                escape_xml(line)
+            );
+        }
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("wait osascript: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let _ = std::fs::remove_file(&out_path);
-        return Err(format!("osascript failed: {}", stderr.trim()));
-    }
+    svg.push_str("  </g>\n</svg>\n");
+    (svg, canvas_w, canvas_h)
+}
 
-    let bytes = std::fs::read(&out_path).map_err(|e| format!("read png: {e}"))?;
-    let _ = std::fs::remove_file(&out_path);
-    Ok(bytes)
+#[cfg(not(target_family = "wasm"))]
+fn shared_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
+    use std::sync::{Arc, OnceLock};
+    static FONT_DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    Arc::clone(FONT_DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        Arc::new(db)
+    }))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn render_code_snapshot_png(payload: &CodeImagePayload) -> Result<Vec<u8>, String> {
+    let (svg, canvas_w, canvas_h) = build_code_snapshot_svg(payload);
+    let scale = 2.0_f32;
+    let pixel_w = (canvas_w as f32 * scale).ceil() as u32;
+    let pixel_h = (canvas_h as f32 * scale).ceil() as u32;
+
+    let options = resvg::usvg::Options {
+        fontdb: shared_fontdb(),
+        ..Default::default()
+    };
+    let tree =
+        resvg::usvg::Tree::from_str(&svg, &options).map_err(|e| format!("parse svg: {e}"))?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixel_w, pixel_h)
+        .ok_or_else(|| format!("allocate pixmap {pixel_w}x{pixel_h}"))?;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    pixmap
+        .encode_png()
+        .map_err(|e| format!("encode png: {e}"))
 }
 
 #[cfg(test)]
@@ -251,7 +253,21 @@ mod tests {
         assert!(payload.is_dark);
     }
 
-    #[cfg(target_os = "macos")]
+    #[test]
+    fn build_code_snapshot_svg_escapes_xml_and_expands_tabs() {
+        let payload = CodeImagePayload {
+            title: "src/<demo>&.rs".to_owned(),
+            code: "\tif a < b && c > d { \"ok\" }".to_owned(),
+            start_line: 5,
+            is_dark: false,
+        };
+        let (svg, w, h) = build_code_snapshot_svg(&payload);
+        assert!(w >= 468 && h > 80);
+        assert!(svg.contains("src/&lt;demo&gt;&amp;.rs"));
+        assert!(svg.contains("    if a &lt; b &amp;&amp; c &gt; d { &quot;ok&quot; }"));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn render_code_snapshot_png_produces_valid_png_header() {
         let payload = CodeImagePayload {

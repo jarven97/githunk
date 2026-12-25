@@ -3242,6 +3242,7 @@ dependencies = [
  "gpui-kit",
  "log",
  "lru",
+ "resvg",
  "rust-i18n",
  "serde",
  "serde_json",

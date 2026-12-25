@@ -31,6 +31,9 @@ serde.workspace = true
 serde_json.workspace = true
 web-time.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+resvg.workspace = true
+
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 githunk-demo-backend.workspace = true
 githunk-git-core.workspace = true
