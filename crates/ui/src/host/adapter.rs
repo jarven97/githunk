@@ -267,6 +267,7 @@ impl WorkspaceHostAdapter {
             }),
             on_decorate_text: None,
             on_open_url: None,
+            author_avatar_resolver: None,
             sidebar_host: self.sidebar_host(),
         }
     }
@@ -376,6 +377,7 @@ impl WorkspaceHostAdapter {
             on_decorate_text: None,
             on_open_url: None,
             on_load_commit_body: None,
+            on_resolve_author: None,
         }
     }
 

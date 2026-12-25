@@ -5,6 +5,7 @@ mod tests;
 
 pub use self::host::PluginHost;
 
+pub mod author_identity;
 pub mod cli;
 pub mod commands;
 pub mod diff_host;
@@ -29,6 +30,10 @@ use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
 
+pub use author_identity::{
+    AuthorIdentityNotifyCallback, AuthorIdentityProvider, AuthorIdentityServiceKey,
+    ResolvedAuthorIdentity,
+};
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
     CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
@@ -40,7 +45,8 @@ pub use commands::{
     ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn,
 };
 pub use diff_host::{
-    ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
+    ActiveDiffContext, BranchRefInfo, DiffViewPreferences, ResolvedRepoInfo, WorkbenchDiffHost,
+    WorkbenchDiffHostKey,
 };
 pub use diff_overlay::{
     DiffDecoration, DiffGutterLane, DiffOverlayLayer, DiffSpanHighlight, FileHeaderActionRenderFn,

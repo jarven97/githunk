@@ -612,3 +612,103 @@ fn creates_comments_and_lists_mentionable_users() {
             .ends_with("/repos/jarven97/githunk/assignees?per_page=100")
     );
 }
+
+#[test]
+fn pr_commits_commit_files_and_recent_authors() {
+    let commits_json = r#"[
+        {
+            "sha": "abcdef1234567890",
+            "commit": {
+                "message": "feat: add avatar\n\nDetailed body",
+                "author": { "name": "Alice", "date": "2026-12-20T00:00:00Z" }
+            },
+            "author": { "login": "alice", "avatar_url": "https://avatars.example/alice.png" },
+            "html_url": "https://github.com/jarven97/githunk/commit/abcdef1234567890"
+        }
+    ]"#;
+    let commit_detail_json = r#"{
+        "files": [
+            {
+                "filename": "src/lib.rs",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1,
+                "patch": "@@ -1 +1,3 @@\n-old\n+new\n+more\n+end"
+            }
+        ]
+    }"#;
+    let recent_authors_json = r#"[
+        {
+            "sha": "1111111111111111",
+            "commit": { "author": { "email": "alice@example.com" } },
+            "author": { "login": "alice", "avatar_url": "https://avatars.example/alice.png" }
+        },
+        {
+            "sha": "2222222222222222",
+            "commit": { "author": { "email": "unlinked@example.com" } },
+            "author": null
+        }
+    ]"#;
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: commits_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: commit_detail_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: recent_authors_json.into(),
+        },
+    ]));
+    let provider =
+        GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
+
+    let commits = futures::executor::block_on(provider.list_pull_request_commits(&repo, 42))
+        .expect("pr commits");
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].short_sha, "abcdef1");
+    assert_eq!(commits[0].subject, "feat: add avatar");
+    assert_eq!(commits[0].body.as_deref(), Some("Detailed body"));
+    assert_eq!(commits[0].author.login, "alice");
+
+    let files =
+        futures::executor::block_on(provider.get_commit_changed_files(&repo, "abcdef1234567890"))
+            .expect("commit files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "src/lib.rs");
+    assert_eq!(files[0].additions, 3);
+    assert_eq!(files[0].deletions, 1);
+
+    let hints = futures::executor::block_on(provider.list_recent_commit_authors(&repo))
+        .expect("recent commit authors");
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].sha, "1111111111111111");
+    assert_eq!(hints[0].email, "alice@example.com");
+    assert_eq!(hints[0].user.login, "alice");
+
+    let reqs = transport.recorded.read();
+    assert!(
+        reqs[0]
+            .url
+            .ends_with("/repos/jarven97/githunk/pulls/42/commits?per_page=100")
+    );
+    assert!(
+        reqs[1]
+            .url
+            .ends_with("/repos/jarven97/githunk/commits/abcdef1234567890")
+    );
+    assert!(
+        reqs[2]
+            .url
+            .ends_with("/repos/jarven97/githunk/commits?per_page=100")
+    );
+}

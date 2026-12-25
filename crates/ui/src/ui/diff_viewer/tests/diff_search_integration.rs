@@ -98,6 +98,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         multi_file: false,
                         can_toggle_multi_file: false,
                         multi_file_count: 0,
+                        multi_file_loading: None,
                         inline_mode: crate::settings::DiffInlineMode::Words,
                         search_open: true,
                         span_highlights: Vec::new(),

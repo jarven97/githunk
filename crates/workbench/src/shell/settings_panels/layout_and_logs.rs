@@ -27,6 +27,7 @@ impl AppShell {
                 .diff_split_ratio
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO);
             self.file_tree_diff.diff_full_context = parsed.diff_full_context;
+            self.file_tree_diff.diff_multi_file = parsed.diff_multi_file;
             self.file_tree_diff.diff_inline_mode = parsed.diff_inline_mode;
             self.file_tree_diff.diff_markdown_preview = parsed.diff_markdown_preview;
             let prev_settings = self.plugins.settings_store().snapshot();
@@ -287,6 +288,7 @@ impl AppShell {
             .diff_split_ratio
             .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO);
         self.file_tree_diff.diff_full_context = defaults.diff_full_context;
+        self.file_tree_diff.diff_multi_file = defaults.diff_multi_file;
         self.file_tree_diff.diff_inline_mode = defaults.diff_inline_mode;
         let inline_unit = defaults.diff_inline_mode.to_inline_unit();
         self.for_each_cached_diff_state(|s| {
@@ -348,6 +350,17 @@ impl AppShell {
         if self.settings_form.settings.inline_blame_enabled != enabled {
             self.settings_form.settings.inline_blame_enabled = enabled;
             self.save_settings();
+        }
+        cx.notify();
+    }
+
+    pub fn set_graph_show_author_avatars(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.graph_show_author_avatars != enabled {
+            self.settings_form.settings.graph_show_author_avatars = enabled;
+            self.save_settings();
+            self.graph_ui
+                .commit_graph_view
+                .update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }

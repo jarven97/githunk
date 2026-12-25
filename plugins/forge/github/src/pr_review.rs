@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    ForgeError, ForgeProvider, ForgeRepoRef, ForgeUser, PrChangedFile, PrDiffSide, PrReviewComment,
-    PrReviewData, PrReviewThread, paginate_numbered_pages,
+    ForgeError, ForgeProvider, ForgeRepoRef, ForgeUser, PrChangedFile, PrCommitSummary, PrDiffSide,
+    PrReviewComment, PrReviewData, PrReviewThread, paginate_numbered_pages,
 };
 use serde::Deserialize;
 
@@ -497,6 +497,7 @@ impl GitHubForgeProvider {
                         pr_node_id: Some(pr.id),
                         files,
                         threads,
+                        commits: Vec::new(),
                     });
                 }
             }
@@ -513,7 +514,179 @@ impl GitHubForgeProvider {
                 pr_node_id: None,
                 files,
                 threads: group_rest_comments_into_threads(rest_comments),
+                commits: Vec::new(),
             })
+        })
+    }
+
+    pub(crate) fn list_pull_request_commits_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<Vec<PrCommitSummary>> {
+        let req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/repos/{}/{}/pulls/{number}/commits?per_page=100",
+                Self::api_base_url(&repo.host),
+                repo.namespace,
+                repo.name
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct GhPrCommitAuthor {
+                #[serde(default)]
+                name: String,
+                #[serde(default)]
+                date: String,
+            }
+            #[derive(Deserialize)]
+            struct GhPrCommitInner {
+                #[serde(default)]
+                message: String,
+                #[serde(default)]
+                author: Option<GhPrCommitAuthor>,
+            }
+            #[derive(Deserialize)]
+            struct GhPrCommit {
+                sha: String,
+                commit: GhPrCommitInner,
+                #[serde(default)]
+                author: Option<GhUser>,
+                #[serde(default)]
+                html_url: Option<String>,
+            }
+            let resp = transport.send(req).await?;
+            let items: Vec<GhPrCommit> = Self::parse_json(&host, &resp)?;
+            Ok(items
+                .into_iter()
+                .map(|c| {
+                    let msg = c.commit.message.trim();
+                    let (subject, body) = match msg.split_once('\n') {
+                        Some((s, rest)) => {
+                            let b = rest.trim();
+                            (s.trim().to_owned(), (!b.is_empty()).then(|| b.to_owned()))
+                        }
+                        None => (msg.to_owned(), None),
+                    };
+                    let short_sha: String = c.sha.chars().take(7).collect();
+                    let author = match c.author {
+                        Some(user) => user.into(),
+                        None => ForgeUser {
+                            login: c
+                                .commit
+                                .author
+                                .as_ref()
+                                .map(|a| a.name.clone())
+                                .unwrap_or_default(),
+                            display_name: None,
+                            avatar_url: None,
+                        },
+                    };
+                    let authored_at = c.commit.author.map(|a| a.date).unwrap_or_default();
+                    PrCommitSummary {
+                        sha: c.sha,
+                        short_sha,
+                        subject,
+                        body,
+                        author,
+                        authored_at,
+                        html_url: c.html_url,
+                    }
+                })
+                .collect())
+        })
+    }
+
+    pub(crate) fn get_commit_changed_files_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        sha: &str,
+    ) -> ForgeFuture<Vec<PrChangedFile>> {
+        let req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/repos/{}/{}/commits/{sha}",
+                Self::api_base_url(&repo.host),
+                repo.namespace,
+                repo.name
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct GhCommitDetail {
+                #[serde(default)]
+                files: Vec<GhPrFile>,
+            }
+            let resp = transport.send(req).await?;
+            let detail: GhCommitDetail = Self::parse_json(&host, &resp)?;
+            Ok(detail.files.into_iter().map(Into::into).collect())
+        })
+    }
+
+    pub(crate) fn list_recent_commit_authors_impl(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::CommitAuthorHint>> {
+        let req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/repos/{}/{}/commits?per_page=100",
+                Self::api_base_url(&repo.host),
+                repo.namespace,
+                repo.name
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct GhCommitAuthorEmail {
+                #[serde(default)]
+                email: String,
+            }
+            #[derive(Deserialize)]
+            struct GhCommitMeta {
+                #[serde(default)]
+                author: Option<GhCommitAuthorEmail>,
+            }
+            #[derive(Deserialize)]
+            struct GhCommitAuthorItem {
+                sha: String,
+                #[serde(default)]
+                commit: Option<GhCommitMeta>,
+                #[serde(default)]
+                author: Option<GhUser>,
+            }
+            let resp = transport.send(req).await?;
+            let items: Vec<GhCommitAuthorItem> = Self::parse_json(&host, &resp)?;
+            Ok(items
+                .into_iter()
+                .filter_map(|item| {
+                    let user = item.author?;
+                    let email = item
+                        .commit
+                        .and_then(|c| c.author)
+                        .map(|a| a.email)
+                        .unwrap_or_default();
+                    Some(githunk_plugin_forge_api::CommitAuthorHint {
+                        sha: item.sha,
+                        email,
+                        user: user.into(),
+                    })
+                })
+                .collect())
         })
     }
 

@@ -272,7 +272,21 @@ pub(super) fn render_diff_header(
     toolbar_props.full_context = full_context;
     toolbar_props.search_open = search_open;
     toolbar_props.multi_file = props.multi_file;
-    toolbar_props.show_multi_file_toggle = has_diff && props.can_toggle_multi_file;
+    toolbar_props.loading_progress = if has_diff {
+        props.multi_file_loading.map(|(loaded, total)| {
+            crate::t!(
+                "diff.loading_multi_file_progress",
+                loaded = loaded,
+                total = total
+            )
+            .to_string()
+            .into()
+        })
+    } else {
+        None
+    };
+    toolbar_props.show_multi_file_toggle =
+        (has_diff || props.multi_file) && props.can_toggle_multi_file;
     toolbar_props.show_search_toggle =
         has_diff && (showing_text_diff || showing_structured_conflict);
     toolbar_props.show_change_nav = show_text_controls;

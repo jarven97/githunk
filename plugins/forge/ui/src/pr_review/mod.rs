@@ -11,6 +11,7 @@ use githunk_plugin_forge_api::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Window};
 
+mod commits;
 mod inspector;
 mod search;
 mod state;
@@ -20,6 +21,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use commits::render_pr_commit_card;
 pub use inspector::{PrCommentFilter, PrReviewInspectorState, PrReviewInspectorView};
 pub use state::{OnClosePrReviewFn, OnOpenAuthFn, OnPrReviewSubmittedFn, PrReviewWorkspaceView};
 
@@ -196,10 +198,10 @@ pub fn open_pr_review_workspace(
             on_open_auth,
             on_submitted,
             on_close,
+            diff_host,
             window,
             cx,
         );
-        ws.diff_host = diff_host;
         if initial_finish_tab {
             ws.focus_finish_tab(cx);
         }

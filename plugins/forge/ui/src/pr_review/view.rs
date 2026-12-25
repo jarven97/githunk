@@ -109,13 +109,14 @@ impl Render for PrReviewWorkspaceView {
                 .into_any_element(),
         ];
 
-        let has_files = !self.files.is_empty();
+        let active_files = self.active_files();
+        let has_files = !active_files.is_empty();
         let mut toolbar_props = DiffToolbarProps::new(&self.diff_state, current_mode);
         toolbar_props.inline_unit = self.inline_unit;
         toolbar_props.full_context = self.full_context;
         toolbar_props.search_open = self.diff_search.is_any_open();
         toolbar_props.multi_file = self.multi_file;
-        toolbar_props.show_multi_file_toggle = self.files.len() > 1;
+        toolbar_props.show_multi_file_toggle = active_files.len() > 1;
         toolbar_props.show_search_toggle = has_files;
         toolbar_props.show_change_nav = has_files;
         toolbar_props.show_context_toggle = has_files;
@@ -211,7 +212,20 @@ impl Render for PrReviewWorkspaceView {
         let weak_expand = cx.weak_entity();
         let (search_overlays, search_spans, search_decorations) =
             self.build_search_layer(colors, cx);
-        let main_pane = if self.loading && self.files.is_empty() {
+        let main_pane = if self.commit_files_loading {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(Icon::new(AssetIconName::Loader).size_4())
+                .child(t!("forge.pr_review.loading_commit").to_string())
+                .into_any_element()
+        } else if self.loading && self.files.is_empty() {
             div()
                 .flex_1()
                 .min_h_0()

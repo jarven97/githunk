@@ -72,6 +72,8 @@ settings.highlight_commit_chain.label: 高亮关联提交
 settings.highlight_commit_chain.description: 选中提交时淡化无关提交与连线
 settings.inline_blame.label: 当前行内联 Blame
 settings.inline_blame.description: 在当前激活行末尾显示提交人、时间与摘要，悬停可查看详情与改动片段
+settings.graph_show_author_avatars.label: 提交图谱节点显示作者头像
+settings.graph_show_author_avatars.description: 在提交节点内显示 GitHub/GitLab 头像并保留分支色外环
 settings.language: 语言
 settings.language.auto: 自动
 settings.language.zh_cn: 简体中文
@@ -146,6 +148,7 @@ commit.pulling: 正在拉取…
 commit.pushing: 正在推送…
 diff.no_file_selected: 未选择文件
 diff.loading: 正在加载差异…
+diff.loading_multi_file_progress: "正在加载差异 (%{loaded}/%{total})…"
 diff.load_failed: "无法加载差异：%{error}"
 diff.select_file_hint: 选择文件以查看改动
 diff.close: 关闭差异视图

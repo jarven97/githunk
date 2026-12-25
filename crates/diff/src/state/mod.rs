@@ -528,6 +528,61 @@ impl NativeDiffState {
         self.set_document(DiffDocument::new(files), cx);
     }
 
+    /// Appends additional diff files while preserving the reader's current
+    /// scroll position and selection. Used by progressive multi-file loading.
+    pub fn append_files(&mut self, mut files: Vec<DiffDocumentFile>, cx: &mut Context<Self>) {
+        if files.is_empty() {
+            return;
+        }
+        let unit = self.inline_unit;
+        let max_len = self.inline_max_line_length;
+        for file in &mut files {
+            file.recompute_inline_highlights_with_limit(unit, max_len);
+        }
+        self.document.extend_files(files);
+        if self.document.files().len() > 1 {
+            self.show_file_headers = true;
+        }
+        self.reproject_preserving_scroll(false);
+        cx.notify();
+    }
+
+    /// Appends additional diff files and orders all document files according to
+    /// `canonical_order` while preserving the reader's scroll anchor.
+    pub fn append_files_ordered(
+        &mut self,
+        mut files: Vec<DiffDocumentFile>,
+        canonical_order: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if files.is_empty() {
+            return;
+        }
+        let unit = self.inline_unit;
+        let max_len = self.inline_max_line_length;
+        for file in &mut files {
+            file.recompute_inline_highlights_with_limit(unit, max_len);
+        }
+        self.document.extend_files(files);
+        if self.document.files().len() > 1 {
+            self.show_file_headers = true;
+        }
+        self.document.sort_files_by_order(canonical_order);
+        self.reproject_preserving_scroll(false);
+        cx.notify();
+    }
+
+    /// Reorders existing document files according to `canonical_order` while
+    /// preserving the reader's scroll anchor.
+    pub fn reorder_files(&mut self, canonical_order: &[String], cx: &mut Context<Self>) {
+        if self.document.files().len() <= 1 {
+            return;
+        }
+        self.document.sort_files_by_order(canonical_order);
+        self.reproject_preserving_scroll(false);
+        cx.notify();
+    }
+
     pub fn set_inline_unit(&mut self, unit: Option<DiffInlineUnit>, cx: &mut Context<Self>) {
         if self.inline_unit == unit {
             return;

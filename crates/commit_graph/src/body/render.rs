@@ -175,6 +175,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_text_cache = self.text_cache.clone();
         let paint_visible_columns = visible_columns.clone();
         let paint_on_decorate_text = host.on_decorate_text.clone();
+        let paint_author_avatar_resolver = host.author_avatar_resolver.clone();
         let paint_hovered_subject_link = self.hovered_subject_link.clone();
         let rendered_viewport_width = f32::from(viewport.size.width);
         let resize_view = cx.entity().downgrade();
@@ -238,6 +239,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     lane_step,
                                     &paint_text_cache,
                                     paint_on_decorate_text.as_ref(),
+                                    paint_author_avatar_resolver.as_ref(),
                                     window,
                                     cx,
                                 );

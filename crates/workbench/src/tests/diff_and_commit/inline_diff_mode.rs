@@ -253,3 +253,255 @@ fn open_file_history_revision_loads_diff_without_cached_commit_files() {
         },
     );
 }
+
+#[test]
+fn multi_file_selection_stays_rendered_and_diff_prefs_roundtrip() {
+    with_test_context(
+        "multi_file_selection_stays_rendered_and_diff_prefs_roundtrip",
+        |cx| {
+            let mut settings = githunk_ui::settings::AppSettings::default();
+            assert!(!settings.diff_multi_file);
+            assert!(settings.graph_show_author_avatars);
+            settings.diff_multi_file = true;
+            settings.graph_show_author_avatars = false;
+            let json = serde_json::to_string(&settings).expect("serialize settings");
+            let parsed: githunk_ui::settings::AppSettings =
+                serde_json::from_str(&json).expect("deserialize settings");
+            assert!(parsed.diff_multi_file);
+            assert!(!parsed.graph_show_author_avatars);
+
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::write(repo.path.join("a.rs"), "fn a() { let x = 1; }\n").expect("write a");
+            fs::write(repo.path.join("b.rs"), "fn b() { let y = 2; }\n").expect("write b");
+            cli.run(&repo.path, &["add", "a.rs", "b.rs"])
+                .expect("stage");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "two files",
+                ],
+            )
+            .expect("commit two");
+            fs::write(repo.path.join("a.rs"), "fn a() { let x = 10; }\n").expect("mod a");
+            fs::write(repo.path.join("b.rs"), "fn b() { let y = 20; }\n").expect("mod b");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("a.rs"), false, cx);
+                app.toggle_diff_multi_file(cx);
+            });
+            cx.run_until_parked();
+
+            // Syncing inspector selection to the last file keeps multi-file diff rendered.
+            app.update(cx, |app, cx| {
+                app.sync_inspector_selection_from_multi_file("b.rs", cx);
+            });
+            cx.run_until_parked();
+            app.read_with(cx, |app, cx| {
+                let (state, _) = app
+                    .peek_active_multi_file_diff(cx)
+                    .expect("multi-file diff still active");
+                assert!(state.read(cx).files().iter().any(|f| f.path == "a.rs"));
+                assert!(state.read(cx).files().iter().any(|f| f.path == "b.rs"));
+                assert!(app.active_multi_file_loading_progress(cx).is_none());
+                let tab = app.active_tab().expect("active tab");
+                assert_eq!(tab.read(cx).selected_path(), Some(Path::new("b.rs")));
+            });
+
+            // WorkbenchDiffHost round-trips shared diff preferences.
+            app.update(cx, |app, cx| {
+                let host = app.lease_diff_host(cx);
+                let _ = host;
+                let prefs = githunk_plugin_api::DiffViewPreferences {
+                    mode: githunk_diff::DiffMode::Split,
+                    full_context: true,
+                    inline_unit: Some(DiffInlineUnit::Character),
+                    multi_file: true,
+                };
+                if let Some(dh) = app
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_api::WorkbenchDiffHostKey>()
+                {
+                    dh.set_diff_view_preferences(prefs, cx);
+                }
+            });
+            cx.run_until_parked();
+            app.read_with(cx, |app, cx| {
+                assert!(app.file_tree_diff.diff_multi_file);
+                assert!(app.file_tree_diff.diff_full_context);
+                assert_eq!(app.file_tree_diff.diff_mode, githunk_diff::DiffMode::Split);
+                assert_eq!(
+                    app.file_tree_diff.diff_inline_mode,
+                    DiffInlineMode::Characters
+                );
+                if let Some(dh) = app
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_api::WorkbenchDiffHostKey>()
+                {
+                    let got = dh.diff_view_preferences(cx);
+                    assert!(got.multi_file);
+                    assert!(got.full_context);
+                    assert_eq!(got.mode, githunk_diff::DiffMode::Split);
+                    assert_eq!(got.inline_unit, Some(DiffInlineUnit::Character));
+                }
+            });
+
+            // With diff_multi_file still enabled, selecting a 1-file commit falls back to single-file diff.
+            fs::write(repo.path.join("only.rs"), "pub fn only() {}\n").expect("write only");
+            cli.run(&repo.path, &["add", "only.rs"])
+                .expect("stage only");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "single file commit",
+                ],
+            )
+            .expect("commit single");
+            reload_test_repo(&mut repo);
+            let tab = app.read_with(cx, |app, _| app.active_tab().expect("active tab"));
+            app.update(cx, |app, cx| {
+                app.refresh_tab(tab.clone(), cx);
+            });
+            cx.run_until_parked();
+            let single_oid = tab.read_with(cx, |tab, _| {
+                tab.history()
+                    .as_ref()
+                    .expect("history")
+                    .commits
+                    .iter()
+                    .find(|c| c.subject.as_ref() == "single file commit")
+                    .map(|c| c.oid)
+                    .expect("single file commit oid")
+            });
+            app.update(cx, |app, cx| {
+                app.select_commit(single_oid, cx);
+            });
+            cx.run_until_parked();
+            app.update(cx, |app, cx| {
+                app.select_commit_path(PathBuf::from("only.rs"), cx);
+            });
+            cx.run_until_parked();
+            app.read_with(cx, |_, cx| {
+                let diff = tab.read(cx).diff().expect("single-file commit diff loaded");
+                assert_eq!(diff.path, PathBuf::from("only.rs"));
+            });
+        },
+    );
+}
+
+#[test]
+fn toggle_diff_multi_file_activates_on_first_click_when_flag_stale_and_matches_tree_order() {
+    with_test_context(
+        "toggle_diff_multi_file_activates_on_first_click_when_flag_stale_and_matches_tree_order",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::create_dir_all(repo.path.join("src")).expect("mkdir src");
+            fs::write(repo.path.join("README.md"), "# init\n").expect("write readme");
+            fs::write(repo.path.join("Cargo.toml"), "[package]\n").expect("write cargo");
+            fs::write(repo.path.join("src/main.rs"), "fn main() {}\n").expect("write main");
+            cli.run(&repo.path, &["add", "README.md", "Cargo.toml", "src/main.rs"])
+                .expect("stage files");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "seed tree",
+                ],
+            )
+            .expect("commit seed");
+            fs::write(repo.path.join("README.md"), "# updated\n").expect("mod readme");
+            fs::write(repo.path.join("Cargo.toml"), "[package]\nname = \"x\"\n")
+                .expect("mod cargo");
+            fs::write(repo.path.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n")
+                .expect("mod main");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+
+            // Simulate stale diff_multi_file=true with no cached multi-file state.
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("README.md"), false, cx);
+                app.file_tree_diff.diff_multi_file = true;
+                app.file_tree_diff.multi_file_diff_states.clear();
+                app.file_tree_diff.file_tree_view = githunk_file_tree::FileTreeView::Tree;
+            });
+            cx.run_until_parked();
+
+            // First click must activate multi-file view rather than silently flipping true->false.
+            app.update(cx, |app, cx| {
+                app.toggle_diff_multi_file(cx);
+            });
+            cx.run_until_parked();
+
+            let tree_paths = app.read_with(cx, |app, cx| {
+                assert!(app.file_tree_diff.diff_multi_file);
+                let (state, _) = app
+                    .peek_active_multi_file_diff(cx)
+                    .expect("multi-file diff activated on first click");
+                assert!(state.read(cx).show_file_headers());
+                state
+                    .read(cx)
+                    .files()
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(
+                tree_paths,
+                vec!["src/main.rs", "Cargo.toml", "notes.txt", "README.md"]
+            );
+
+            // Switching sidebar to List view reorders the multi-file diff to match flat path order.
+            app.update(cx, |app, cx| {
+                app.set_file_tree_view(githunk_file_tree::FileTreeView::List, cx);
+            });
+            cx.run_until_parked();
+
+            let list_paths = app.read_with(cx, |app, cx| {
+                let (state, _) = app
+                    .peek_active_multi_file_diff(cx)
+                    .expect("multi-file diff still active");
+                state
+                    .read(cx)
+                    .files()
+                    .iter()
+                    .map(|f| f.path.clone())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(
+                list_paths,
+                vec!["Cargo.toml", "notes.txt", "README.md", "src/main.rs"]
+            );
+        },
+    );
+}

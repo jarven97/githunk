@@ -10,6 +10,8 @@ pub type GraphWindowBranchFn = Rc<dyn Fn(String, &mut gpui_kit::Window, &mut gpu
 pub type GraphOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::App)>;
 pub type GraphWindowOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
+pub type CommitAuthorAvatarResolver =
+    Rc<dyn Fn([u8; 20], &str, &str, &gpui_kit::App) -> Option<Arc<gpui_kit::RenderImage>>>;
 
 #[derive(Clone)]
 pub struct CommitGraphBodyHost {
@@ -25,6 +27,7 @@ pub struct CommitGraphBodyHost {
     pub on_decorate_text: Option<SubjectTextDecorator>,
     pub on_open_url: Option<OpenUrlCallback>,
     pub on_build_context_menu: Option<GraphContextMenuBuilder>,
+    pub author_avatar_resolver: Option<CommitAuthorAvatarResolver>,
 }
 
 pub(super) const GRAPH_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
@@ -650,7 +653,9 @@ pub(super) fn sync_body(
             .as_ref()
             .is_some_and(|state| state.matches(&next_state));
         state_matches
-            && current.host.is_some()
+            && current.host.as_ref().is_some_and(|existing| {
+                existing.author_avatar_resolver.is_some() == host.author_avatar_resolver.is_some()
+            })
             && current.last_scroll_offset == scroll_offset
             && current.last_horizontal_offset == horizontal_offset
             && current.last_rem_size == rem_size

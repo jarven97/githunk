@@ -13,11 +13,11 @@ use gpui_kit::prelude::InteractiveElement as _;
 use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, Window};
 
 pub use githunk_commit_graph::{
-    AuthorFilterComboboxState, AuthorFilterStore, CommitAuthor, CommitGraphBodyView,
-    CommitGraphColumn, DEFAULT_COLUMN_WIDTHS, DragInsertSide, MergeParentState, RefSlotBadge,
-    RefSlotMetadata, SelectedCommits, WipRowState, available_table_width_for,
-    build_ref_slot_badges, compute_commit_branch_owners, format_date, reset_column_widths_for,
-    resize_column_widths_for, reveal_commit_lane, wip_row_for,
+    AuthorFilterComboboxState, AuthorFilterStore, CommitAuthor, CommitAuthorAvatarResolver,
+    CommitGraphBodyView, CommitGraphColumn, DEFAULT_COLUMN_WIDTHS, DragInsertSide,
+    MergeParentState, RefSlotBadge, RefSlotMetadata, SelectedCommits, WipRowState,
+    available_table_width_for, build_ref_slot_badges, compute_commit_branch_owners, format_date,
+    reset_column_widths_for, resize_column_widths_for, reveal_commit_lane, wip_row_for,
 };
 
 use crate::state::RepoTab;
@@ -57,6 +57,7 @@ pub struct CommitGraphBodyHost {
     pub on_discard_all: GraphWindowActionFn,
     pub on_decorate_text: Option<TextDecoratorCallback>,
     pub on_open_url: Option<OpenUrlCallback>,
+    pub author_avatar_resolver: Option<CommitAuthorAvatarResolver>,
     pub sidebar_host: SidebarHost,
 }
 
@@ -390,6 +391,7 @@ pub fn render(
         on_decorate_text,
         on_open_url: callbacks.body_host.on_open_url,
         on_build_context_menu: Some(on_build_context_menu),
+        author_avatar_resolver: callbacks.body_host.author_avatar_resolver,
     };
 
     githunk_commit_graph::render(

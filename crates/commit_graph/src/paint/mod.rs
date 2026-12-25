@@ -399,6 +399,7 @@ pub(crate) fn paint_history(
     lane_step: gpui_kit::Pixels,
     text_cache: &CommitTextCacheHandle,
     on_decorate_text: Option<&SubjectTextDecorator>,
+    author_avatar_resolver: Option<&CommitAuthorAvatarResolver>,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) {
@@ -771,6 +772,7 @@ pub(crate) fn paint_history(
             &mut curves_dimmed,
             &mut text_cache,
             &visuals,
+            author_avatar_resolver,
             window,
             cx,
         );

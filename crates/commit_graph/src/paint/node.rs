@@ -22,6 +22,7 @@ pub(crate) fn paint_graph_node(
     lane_palette: &[gpui_kit::Hsla; 8],
     metrics: GraphMetrics,
     author_initial: Option<&gpui_kit::ShapedLine>,
+    author_avatar: Option<Arc<gpui_kit::RenderImage>>,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) {
@@ -80,7 +81,30 @@ pub(crate) fn paint_graph_node(
     }
 
     paint_circle(window, node_x, center_y, node, node_color);
-    if let Some(initial) = author_initial {
+    if let Some(avatar) = author_avatar {
+        let inner_radius = (node - px(1.5)).max(px(3.0));
+        let avatar_bounds = Bounds::new(
+            point(node_x - inner_radius, center_y - inner_radius),
+            size(inner_radius * 2.0, inner_radius * 2.0),
+        );
+        let _ = window.paint_image(
+            avatar_bounds,
+            avatar_bounds,
+            Corners::all(inner_radius),
+            avatar,
+            0,
+            false,
+        );
+        if opacity < 0.99 {
+            paint_circle(
+                window,
+                node_x,
+                center_y,
+                inner_radius,
+                background.opacity((1.0 - opacity).clamp(0.0, 0.72)),
+            );
+        }
+    } else if let Some(initial) = author_initial {
         let line_height = initial.font_size * 1.15;
         let cap_height = initial
             .runs

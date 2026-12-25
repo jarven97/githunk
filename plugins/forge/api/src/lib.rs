@@ -208,6 +208,34 @@ pub trait ForgeProvider: 'static {
         })
     }
 
+    fn list_pull_request_commits(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+    ) -> ForgeFuture<Vec<PrCommitSummary>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn get_commit_changed_files(
+        &self,
+        repo: &ForgeRepoRef,
+        _sha: &str,
+    ) -> ForgeFuture<Vec<PrChangedFile>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_commit_changed_files not supported for {host}"
+            )))
+        })
+    }
+
+    fn list_recent_commit_authors(
+        &self,
+        _repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<CommitAuthorHint>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn list_issues(
         &self,
         repo: &ForgeRepoRef,

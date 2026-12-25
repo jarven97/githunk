@@ -43,6 +43,16 @@ pub type CommitOpenUrlCallback = Rc<dyn Fn(String, &mut App)>;
 pub type CommitBodyDeliverCallback = Box<dyn FnOnce(Option<String>, &mut gpui_kit::AsyncApp)>;
 pub type CommitLoadBodyCallback =
     Rc<dyn Fn(githunk_core::RepoContext, [u8; 20], CommitBodyDeliverCallback, &App)>;
+
+#[derive(Clone)]
+pub struct CommitAuthorPresentation {
+    pub login: Option<String>,
+    pub profile_url: Option<String>,
+    pub avatar: Option<std::sync::Arc<gpui_kit::RenderImage>>,
+}
+
+pub type CommitResolveAuthorCallback =
+    Rc<dyn Fn([u8; 20], &str, &str, &App) -> Option<CommitAuthorPresentation>>;
 pub type TextDecoratorCallback = CommitDecorateTextCallback;
 pub type OpenUrlCallback = CommitOpenUrlCallback;
 
@@ -76,6 +86,7 @@ pub struct CommitDetailCallbacks {
     pub on_decorate_text: Option<CommitDecorateTextCallback>,
     pub on_open_url: Option<CommitOpenUrlCallback>,
     pub on_load_commit_body: Option<CommitLoadBodyCallback>,
+    pub on_resolve_author: Option<CommitResolveAuthorCallback>,
 }
 
 pub(super) fn commits_section_header(

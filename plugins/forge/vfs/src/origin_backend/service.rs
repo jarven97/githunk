@@ -35,53 +35,68 @@ impl ForgeVirtualBackendService {
                 continue;
             }
 
-            let status_lower = file.status.to_ascii_lowercase();
-            let is_added = matches!(status_lower.as_str(), "added" | "new");
-            let is_deleted = matches!(status_lower.as_str(), "removed" | "deleted");
-            let old_path_str = file.previous_path.as_deref().unwrap_or(&file.path);
-
-            let before = if is_added {
-                Ok(None)
-            } else {
-                self.fetch_blob_for_oid_cached(Some(base_oid), &base_hex, old_path_str)
-                    .await
-                    .map(Some)
-            };
-            let after = if is_deleted {
-                Ok(None)
-            } else {
-                self.fetch_blob_for_oid_cached(Some(head_oid), &head_hex, &file.path)
-                    .await
-                    .map(Some)
-            };
-
             let path_buf = PathBuf::from(&file.path);
             let old_path_buf = file.previous_path.as_ref().map(PathBuf::from);
-            let diff = match (before, after) {
-                (Ok(before_text), Ok(after_text)) => build_blob_file_diff(
-                    path_buf.clone(),
-                    old_path_buf.clone(),
-                    before_text.as_deref().map(str::as_bytes),
-                    after_text.as_deref().map(str::as_bytes),
+            // Multi-file batches reuse inline compare patches directly to avoid
+            // issuing 2 serial blob HTTP requests per file.
+            let diff = if requested.len() > 1
+                && let Some(patch) = file.patch.as_deref()
+            {
+                build_file_diff(
+                    path_buf,
+                    old_path_buf,
+                    Some(file.status.as_str()),
+                    patch,
+                    file.additions,
+                    file.deletions,
                 )
-                .unwrap_or_else(|| {
-                    build_file_diff(
+            } else {
+                let status_lower = file.status.to_ascii_lowercase();
+                let is_added = matches!(status_lower.as_str(), "added" | "new");
+                let is_deleted = matches!(status_lower.as_str(), "removed" | "deleted");
+                let old_path_str = file.previous_path.as_deref().unwrap_or(&file.path);
+
+                let before = if is_added {
+                    Ok(None)
+                } else {
+                    self.fetch_blob_for_oid_cached(Some(base_oid), &base_hex, old_path_str)
+                        .await
+                        .map(Some)
+                };
+                let after = if is_deleted {
+                    Ok(None)
+                } else {
+                    self.fetch_blob_for_oid_cached(Some(head_oid), &head_hex, &file.path)
+                        .await
+                        .map(Some)
+                };
+
+                match (before, after) {
+                    (Ok(before_text), Ok(after_text)) => build_blob_file_diff(
+                        path_buf.clone(),
+                        old_path_buf.clone(),
+                        before_text.as_deref().map(str::as_bytes),
+                        after_text.as_deref().map(str::as_bytes),
+                    )
+                    .unwrap_or_else(|| {
+                        build_file_diff(
+                            path_buf,
+                            old_path_buf,
+                            Some(file.status.as_str()),
+                            file.patch.as_deref().unwrap_or(""),
+                            file.additions,
+                            file.deletions,
+                        )
+                    }),
+                    _ => build_file_diff(
                         path_buf,
                         old_path_buf,
                         Some(file.status.as_str()),
                         file.patch.as_deref().unwrap_or(""),
                         file.additions,
                         file.deletions,
-                    )
-                }),
-                _ => build_file_diff(
-                    path_buf,
-                    old_path_buf,
-                    Some(file.status.as_str()),
-                    file.patch.as_deref().unwrap_or(""),
-                    file.additions,
-                    file.deletions,
-                ),
+                    ),
+                }
             };
 
             self.cache.put_file_diff(

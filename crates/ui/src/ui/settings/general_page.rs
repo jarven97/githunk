@@ -296,6 +296,37 @@ fn build_general_page(
                     "追溯".to_owned(),
                 ])
             })
+            .item({
+                let show_avatars = props.graph_show_author_avatars;
+                let on_set_avatars = callbacks.on_set_graph_show_author_avatars.clone();
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_set = on_set_avatars.clone();
+                    setting_row(
+                        "settings-graph-show-author-avatars-row",
+                        crate::t!("settings.graph_show_author_avatars.label").to_string(),
+                        Some(
+                            crate::t!("settings.graph_show_author_avatars.description").to_string(),
+                        ),
+                        Switch::new("settings-graph-show-author-avatars")
+                            .checked(show_avatars)
+                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("settings.graph_show_author_avatars.label").to_string(),
+                    "avatar".to_owned(),
+                    "graph".to_owned(),
+                    "commit".to_owned(),
+                    "author".to_owned(),
+                    "github".to_owned(),
+                    "gitlab".to_owned(),
+                    "头像".to_owned(),
+                    "图谱".to_owned(),
+                    "作者".to_owned(),
+                ])
+            })
     };
 
     let language_group = {

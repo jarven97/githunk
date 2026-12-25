@@ -321,6 +321,57 @@ pub fn build_file_entry_items(
     }
 }
 
+/// Returns the display-order index permutation for `paths` matching either
+/// [`FileTreeView::Tree`] (folders before files, depth-first via
+/// `sorted_children`) or [`FileTreeView::List`] (`compare_paths`).
+pub fn order_indices_for_file_tree_view<'a>(paths: &[&'a Path], view: FileTreeView) -> Vec<usize> {
+    if paths.len() <= 1 {
+        return (0..paths.len()).collect();
+    }
+    match view {
+        FileTreeView::List => {
+            let mut indices: Vec<usize> = (0..paths.len()).collect();
+            indices.sort_by(|&a, &b| compare_paths(paths[a], paths[b]));
+            indices
+        }
+        FileTreeView::Tree => {
+            let mut by_norm: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (ix, path) in paths.iter().enumerate() {
+                by_norm
+                    .entry(normalize_tree_path_id(path))
+                    .or_default()
+                    .push(ix);
+            }
+            let root = insert_paths_into_tree(paths.iter().copied());
+            let mut order = Vec::with_capacity(paths.len());
+            let mut stack: Vec<(String, std::vec::IntoIter<(String, TreeNode<'_>)>)> =
+                vec![(String::new(), sorted_children(root.children).into_iter())];
+            while let Some((prefix, iter)) = stack.last_mut() {
+                let Some((name, node)) = iter.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let full = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                let is_folder = node.file.is_none() || !node.children.is_empty();
+                if !is_folder && let Some(indices) = by_norm.remove(&full) {
+                    order.extend(indices);
+                }
+                if !node.children.is_empty() {
+                    stack.push((full, sorted_children(node.children).into_iter()));
+                }
+            }
+            for (_, indices) in by_norm {
+                order.extend(indices);
+            }
+            order
+        }
+    }
+}
+
 pub fn file_expansion_ids<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     namespace: &str,

@@ -221,6 +221,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub diff_full_context: bool,
     #[serde(default)]
+    pub diff_multi_file: bool,
+    #[serde(default)]
     pub diff_inline_mode: DiffInlineMode,
     #[serde(default)]
     pub diff_markdown_preview: bool,
@@ -240,6 +242,8 @@ pub struct AppSettings {
     pub highlight_commit_chain: bool,
     #[serde(default = "default_true")]
     pub inline_blame_enabled: bool,
+    #[serde(default = "default_true")]
+    pub graph_show_author_avatars: bool,
     #[serde(default)]
     pub launch_at_login: bool,
     #[serde(default)]
@@ -306,6 +310,8 @@ pub(super) struct AppSettingsWire {
     #[serde(default)]
     diff_markdown_preview: bool,
     #[serde(default)]
+    diff_multi_file: bool,
+    #[serde(default)]
     pull_action: Option<String>,
     #[serde(default)]
     open_in_app: Option<String>,
@@ -321,6 +327,8 @@ pub(super) struct AppSettingsWire {
     highlight_commit_chain: bool,
     #[serde(default = "default_true")]
     inline_blame_enabled: bool,
+    #[serde(default = "default_true")]
+    graph_show_author_avatars: bool,
     #[serde(default)]
     launch_at_login: bool,
     #[serde(default)]
@@ -384,6 +392,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             diff_full_context: wire.diff_full_context,
             diff_inline_mode: DiffInlineMode::from_wire(wire.diff_inline_mode.as_deref()),
             diff_markdown_preview: wire.diff_markdown_preview,
+            diff_multi_file: wire.diff_multi_file,
             pull_action: wire
                 .pull_action
                 .as_deref()
@@ -396,6 +405,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             commit_graph_hidden_columns: sanitize_hidden_columns(wire.commit_graph_hidden_columns),
             highlight_commit_chain: wire.highlight_commit_chain,
             inline_blame_enabled: wire.inline_blame_enabled,
+            graph_show_author_avatars: wire.graph_show_author_avatars,
             launch_at_login: wire.launch_at_login,
             silent_start: wire.silent_start,
             global_hotkey: wire
@@ -440,6 +450,7 @@ impl Default for AppSettings {
             diff_full_context: false,
             diff_inline_mode: DiffInlineMode::default(),
             diff_markdown_preview: false,
+            diff_multi_file: false,
             pull_action: PullAction::default(),
             open_in_app: None,
             dock: DockSettings::default(),
@@ -448,6 +459,7 @@ impl Default for AppSettings {
             commit_graph_hidden_columns: Vec::new(),
             highlight_commit_chain: false,
             inline_blame_enabled: true,
+            graph_show_author_avatars: true,
             launch_at_login: false,
             silent_start: false,
             global_hotkey: None,

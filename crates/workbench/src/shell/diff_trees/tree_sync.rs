@@ -172,6 +172,7 @@ impl AppShell {
 
         self.file_tree_diff.file_tree_view = view;
         self.sync_file_tree(cx);
+        self.reorder_active_multi_file_diff(cx);
         cx.notify();
     }
 
@@ -248,6 +249,7 @@ impl AppShell {
 
         self.file_tree_diff.commit_file_tree_view = view;
         self.sync_commit_file_tree(cx);
+        self.reorder_active_multi_file_diff(cx);
         cx.notify();
     }
 
@@ -466,7 +468,11 @@ impl AppShell {
                 .as_deref()
                 .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
             {
-                self.load_diff(tab, cx);
+                if self.file_tree_diff.diff_multi_file && self.active_multi_file_toggle_info(cx).0 {
+                    self.load_active_multi_file_diff(cx);
+                } else {
+                    self.load_diff(tab, cx);
+                }
             }
         }
         cx.notify();

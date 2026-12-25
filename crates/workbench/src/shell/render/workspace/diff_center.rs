@@ -352,7 +352,12 @@ impl AppShell {
                 })),
             }
         });
-        let has_diff = active_diff.is_some();
+        let multi_file_loading = self.active_multi_file_loading_progress(cx);
+        let has_diff = if is_multi_file {
+            !diff_state.read(cx).files().is_empty()
+        } else {
+            active_diff.is_some()
+        };
         ui::render_diff(
             ui::DiffViewerProps {
                 selected_path,
@@ -384,6 +389,7 @@ impl AppShell {
                 multi_file: is_multi_file,
                 can_toggle_multi_file,
                 multi_file_count,
+                multi_file_loading,
                 inline_mode: self.file_tree_diff.diff_inline_mode,
                 search_open: search_open
                     || (showing_structured_conflict

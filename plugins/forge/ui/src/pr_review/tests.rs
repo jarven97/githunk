@@ -204,6 +204,7 @@ impl ForgeProvider for MockPrReviewProvider {
                         comments: Vec::new(),
                     },
                 ],
+                commits: Vec::new(),
             })
         })
     }
@@ -285,6 +286,46 @@ impl ForgeProvider for MockPrReviewProvider {
     ) -> ForgeFuture<IssueSummary> {
         Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
     }
+    fn list_pull_request_commits(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::PrCommitSummary>> {
+        Box::pin(async {
+            Ok(vec![githunk_plugin_forge_api::PrCommitSummary {
+                sha: "c111111111111111".into(),
+                short_sha: "c111111".into(),
+                subject: "feat: first pr commit".into(),
+                body: None,
+                author: ForgeUser {
+                    login: "jarven".into(),
+                    display_name: None,
+                    avatar_url: None,
+                },
+                authored_at: "2026-12-20T00:00:00Z".into(),
+                html_url: None,
+            }])
+        })
+    }
+    fn get_commit_changed_files(
+        &self,
+        _repo: &ForgeRepoRef,
+        sha: &str,
+    ) -> ForgeFuture<Vec<PrChangedFile>> {
+        let sha = sha.to_owned();
+        Box::pin(async move {
+            Ok(vec![PrChangedFile {
+                path: format!("src/{sha}.rs"),
+                previous_path: None,
+                status: "added".into(),
+                additions: 1,
+                deletions: 0,
+                patch: Some("@@ -0,0 +1 @@\n+fn commit_only() {}".into()),
+                blob_sha: None,
+                viewed: false,
+            }])
+        })
+    }
 }
 
 #[gpui_kit::test]
@@ -332,6 +373,7 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
             true,
             Rc::new(|_, _| {}),
             Rc::new(|_, _, _| {}),
+            None,
             None,
             window,
             cx,
@@ -413,11 +455,11 @@ fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed
             assert_eq!(ws.file_tree_view, githunk_file_tree::FileTreeView::Tree);
             ws.set_file_tree_view(githunk_file_tree::FileTreeView::List, cx);
             assert_eq!(ws.file_tree_view, githunk_file_tree::FileTreeView::List);
-            assert!(ws.multi_file);
-            ws.toggle_multi_file(cx);
             assert!(!ws.multi_file);
             ws.toggle_multi_file(cx);
             assert!(ws.multi_file);
+            ws.toggle_multi_file(cx);
+            assert!(!ws.multi_file);
         });
     });
 
@@ -487,6 +529,7 @@ fn pr_review_inspector_renders_files_switches_tabs_and_filters_comments(cx: &mut
                 Rc::new(|_, _| {}),
                 Rc::new(|_, _, _| {}),
                 None,
+                None,
                 window,
                 cx,
             )
@@ -503,10 +546,48 @@ fn pr_review_inspector_renders_files_switches_tabs_and_filters_comments(cx: &mut
     });
     assert!(cx.debug_bounds("pr-review-inspector").is_some());
     assert!(
+        cx.debug_bounds("pr-review-inspector-commits-header")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("pr-review-inspector-commits-body")
+            .is_some(),
+        "PR Commits section should be expanded by default"
+    );
+    assert!(
         cx.debug_bounds("pr-review-inspector-files-header")
             .is_some()
     );
     assert!(cx.debug_bounds("pr-review-verdict-header").is_some());
+
+    // Selecting a PR commit filters active files & diff to that commit; selecting again restores all PR files.
+    cx.update(|_, cx| {
+        ws.update(cx, |v, cx| {
+            v.select_commit(Some("c111111111111111".into()), cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |v, _| v
+            .active_files()
+            .iter()
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>()),
+        vec!["src/c111111111111111.rs"]
+    );
+    cx.update(|_, cx| {
+        ws.update(cx, |v, cx| {
+            v.select_commit(Some("c111111111111111".into()), cx);
+        });
+    });
+    assert_eq!(
+        ws.read_with(cx, |v, _| v
+            .active_files()
+            .iter()
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>()),
+        vec!["src/app.rs"]
+    );
 
     // Switch to Finish tab, verify composer renders, then submit review from Inspector state.
     cx.update(|window, cx| {

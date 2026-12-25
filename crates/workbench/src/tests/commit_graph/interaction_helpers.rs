@@ -192,6 +192,12 @@ pub(super) fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppCon
             .patch
             .clone()
     });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     cx.update(|window, cx| window.click("swap-comparison", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));

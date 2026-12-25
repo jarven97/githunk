@@ -1,4 +1,4 @@
-use crate::pr_review::open_pr_review_workspace;
+use crate::pr_review::{open_pr_review_workspace, render_pr_commit_card};
 use crate::review_dialog::decision_label;
 use githunk_comment_ui::{
     CommentComposerCallbacks, CommentComposerLabels, CommentComposerProps,
@@ -627,6 +627,61 @@ impl ForgeSidebarPanelView {
                         })
                         .child(div().cursor_text().child(body_el)),
                 );
+            if !self.pr_commits.is_empty() {
+                let collapsed = self.pr_commits_collapsed;
+                let commit_count = self.pr_commits.len();
+                let commits_header = div()
+                    .id(SharedString::from(format!(
+                        "{prefix}-detail-pr-{number}-commits-header"
+                    )))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .hover(|s| s.text_color(colors.foreground))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.pr_commits_collapsed = !view.pr_commits_collapsed;
+                        cx.notify();
+                    }))
+                    .child(gpui_kit::component::Icon::new(if collapsed {
+                        gpui_kit::assets::IconName::ChevronRight
+                    } else {
+                        gpui_kit::assets::IconName::ChevronDown
+                    }))
+                    .child(t!("forge.detail.commits", count = commit_count).to_string());
+                content = content.child(commits_header);
+                if !collapsed {
+                    let open_url_cb = self.host.clone().map(|h| {
+                        Rc::new(move |url: String, _: &mut App| {
+                            let _ = h.open_url(&url);
+                        }) as Rc<dyn Fn(String, &mut App)>
+                    });
+                    let mut cards = Vec::with_capacity(self.pr_commits.len());
+                    for commit in &self.pr_commits {
+                        let url = commit.html_url.clone();
+                        let host_for_click = self.host.clone();
+                        cards.push(render_pr_commit_card(
+                            &format!("{prefix}-detail-pr-{number}"),
+                            repo,
+                            commit,
+                            false,
+                            Rc::new(move |_, _| {
+                                if let (Some(h), Some(u)) = (host_for_click.as_ref(), url.as_ref())
+                                {
+                                    let _ = h.open_url(u);
+                                }
+                            }),
+                            open_url_cb.clone(),
+                            *colors,
+                            cx,
+                        ));
+                    }
+                    content = content.child(div().flex().flex_col().gap_1p5().children(cards));
+                }
+            }
             let comments_el = self.render_detail_comments_and_composer(
                 prefix,
                 "pr",

@@ -262,6 +262,29 @@ impl ForgeProvider for GitHubForgeProvider {
         self.set_pull_request_file_viewed_impl(repo, pr_node_id, path, viewed)
     }
 
+    fn list_pull_request_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::PrCommitSummary>> {
+        self.list_pull_request_commits_impl(repo, number)
+    }
+
+    fn get_commit_changed_files(
+        &self,
+        repo: &ForgeRepoRef,
+        sha: &str,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::PrChangedFile>> {
+        self.get_commit_changed_files_impl(repo, sha)
+    }
+
+    fn list_recent_commit_authors(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<githunk_plugin_forge_api::CommitAuthorHint>> {
+        self.list_recent_commit_authors_impl(repo)
+    }
+
     fn list_issues(
         &self,
         repo: &ForgeRepoRef,

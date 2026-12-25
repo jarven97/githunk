@@ -8,6 +8,10 @@ mod search_query;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use avatar::detect_image_format;
+pub(crate) use avatar::forge_user_profile_url;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,8 +23,9 @@ use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsScope}
 use githunk_plugin_forge_api::find_pr_template_path;
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
-    ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, PullRequestDetail,
-    PullRequestSummary, ResolvedForgeRemote, read_git_user_email, resolve_account_for_repo,
+    ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, PrCommitSummary,
+    PullRequestDetail, PullRequestSummary, ResolvedForgeRemote, read_git_user_email,
+    resolve_account_for_repo,
 };
 use gpui_kit::component::input::{
     InlineToken, InlineTokenClickEvent, InputEvent, InputState, TextareaState,
@@ -198,6 +203,8 @@ pub(crate) struct ForgeSidebarPanelView {
     creating: bool,
     detail_loading: bool,
     selected_pr_detail: Option<PullRequestDetail>,
+    pr_commits: Vec<PrCommitSummary>,
+    pr_commits_collapsed: bool,
     selected_issue_detail: Option<IssueDetail>,
     detail_gen: u64,
     branch_ci: Option<(String, CiStatusSummary)>,
@@ -418,6 +425,8 @@ impl ForgeSidebarPanelView {
             creating: false,
             detail_loading: false,
             selected_pr_detail: None,
+            pr_commits: Vec::new(),
+            pr_commits_collapsed: false,
             selected_issue_detail: None,
             detail_gen: 0,
             branch_ci: None,

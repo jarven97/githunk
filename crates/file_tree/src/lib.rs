@@ -25,8 +25,9 @@ pub use tree_builder::{
     FileEntry, FileTreeView, PreparedRepoTree, PreparedTreeNode, build_file_entry_items,
     build_path_tree_items, build_repo_file_items, build_tree_items_for_paths, file_expansion_ids,
     file_path_from_tree_id, folder_path_from_tree_id, normalize_tree_path_id,
-    path_from_file_tree_id, paths_all_expanded, prepare_path_tree, prepare_repo_file_tree,
-    repo_file_expansion_ids, repo_items_all_expanded, selected_tree_item_id,
+    order_indices_for_file_tree_view, path_from_file_tree_id, paths_all_expanded,
+    prepare_path_tree, prepare_repo_file_tree, repo_file_expansion_ids, repo_items_all_expanded,
+    selected_tree_item_id,
 };
 
 #[cfg(test)]
@@ -178,5 +179,34 @@ mod tests {
         }
         assert_eq!(cursor.label, "leaf.rs");
         assert!(cursor.children.is_empty());
+    }
+
+    #[test]
+    fn order_indices_for_file_tree_view_matches_tree_and_list_order() {
+        let paths = [
+            PathBuf::from("README.md"),
+            PathBuf::from("src/main.rs"),
+            PathBuf::from("Cargo.toml"),
+            PathBuf::from("alpha/mod.rs"),
+        ];
+        let refs: Vec<&std::path::Path> = paths.iter().map(|p| p.as_path()).collect();
+
+        let tree_order: Vec<&str> = order_indices_for_file_tree_view(&refs, FileTreeView::Tree)
+            .into_iter()
+            .map(|i| refs[i].to_str().unwrap())
+            .collect();
+        assert_eq!(
+            tree_order,
+            vec!["alpha/mod.rs", "src/main.rs", "Cargo.toml", "README.md"]
+        );
+
+        let list_order: Vec<&str> = order_indices_for_file_tree_view(&refs, FileTreeView::List)
+            .into_iter()
+            .map(|i| refs[i].to_str().unwrap())
+            .collect();
+        assert_eq!(
+            list_order,
+            vec!["alpha/mod.rs", "Cargo.toml", "README.md", "src/main.rs"]
+        );
     }
 }

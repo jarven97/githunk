@@ -235,7 +235,11 @@ impl AppShell {
             .as_deref()
             .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
         {
-            self.load_comparison_diff(tab, cx);
+            if self.file_tree_diff.diff_multi_file && self.active_multi_file_toggle_info(cx).0 {
+                self.load_active_multi_file_diff(cx);
+            } else {
+                self.load_comparison_diff(tab, cx);
+            }
         }
         cx.notify();
     }
@@ -349,7 +353,11 @@ impl AppShell {
             if !accepted {
                 self.load_comparison_files(current.clone(), target, cx);
             }
-            self.load_comparison_diff(current, cx);
+            if self.file_tree_diff.diff_multi_file {
+                self.load_active_multi_file_diff(cx);
+            } else {
+                self.load_comparison_diff(current, cx);
+            }
         }
     }
 
@@ -544,7 +552,11 @@ impl AppShell {
             .as_deref()
             .is_some_and(|p| self.try_scroll_multi_file_to_path(p, cx))
         {
-            self.load_commit_diff(tab, cx);
+            if self.file_tree_diff.diff_multi_file && self.active_multi_file_toggle_info(cx).0 {
+                self.load_active_multi_file_diff(cx);
+            } else {
+                self.load_commit_diff(tab, cx);
+            }
         }
         cx.notify();
     }
@@ -699,6 +711,9 @@ impl AppShell {
                 });
                 if accepted {
                     app.sync_commit_file_tree(cx);
+                    if app.file_tree_diff.diff_multi_file {
+                        app.load_active_multi_file_diff(cx);
+                    }
                 }
             });
         })

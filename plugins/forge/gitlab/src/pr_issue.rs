@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeComment, ForgeRepoRef,
-    ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery,
-    PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
-    percent_encode_query,
+    CiState, CiStatusSummary, CommitAuthorHint, CreateIssueRequest, CreatePrRequest, ForgeComment,
+    ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, ListIssueQuery,
+    ListPrQuery, PrChangedFile, PrCommitSummary, PullRequestDetail, PullRequestSummary,
+    ReviewDecision, SubmitReviewRequest, percent_encode_query,
 };
 
 use crate::GitLabForgeProvider;
@@ -333,6 +333,207 @@ impl GitLabForgeProvider {
             let response = transport.send(http_req).await?;
             let users: Vec<GlUser> = Self::parse_json(&host, &response)?;
             Ok(users.into_iter().map(Into::into).collect())
+        })
+    }
+
+    pub(crate) fn list_pull_request_commits_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<Vec<PrCommitSummary>> {
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/merge_requests/{number}/commits?per_page=100",
+                Self::api_project_base(repo)
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            struct GlCommit {
+                id: String,
+                #[serde(default)]
+                short_id: String,
+                #[serde(default)]
+                title: String,
+                #[serde(default)]
+                message: String,
+                #[serde(default)]
+                author_name: String,
+                #[serde(default)]
+                authored_date: String,
+                #[serde(default)]
+                web_url: Option<String>,
+            }
+            let response = transport.send(http_req).await?;
+            let items: Vec<GlCommit> = Self::parse_json(&host, &response)?;
+            Ok(items
+                .into_iter()
+                .map(|c| {
+                    let short_sha = if c.short_id.is_empty() {
+                        c.id.chars().take(7).collect()
+                    } else {
+                        c.short_id
+                    };
+                    let body = c
+                        .message
+                        .split_once('\n')
+                        .map(|(_, rest)| rest.trim().to_owned())
+                        .filter(|s| !s.is_empty());
+                    PrCommitSummary {
+                        sha: c.id,
+                        short_sha,
+                        subject: c.title,
+                        body,
+                        author: ForgeUser {
+                            login: c.author_name,
+                            display_name: None,
+                            avatar_url: None,
+                        },
+                        authored_at: c.authored_date,
+                        html_url: c.web_url,
+                    }
+                })
+                .collect())
+        })
+    }
+
+    pub(crate) fn get_commit_changed_files_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        sha: &str,
+    ) -> ForgeFuture<Vec<PrChangedFile>> {
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!(
+                "{}/repository/commits/{sha}/diff?per_page=100",
+                Self::api_project_base(repo)
+            ),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            struct GlCommitDiff {
+                new_path: String,
+                #[serde(default)]
+                old_path: String,
+                #[serde(default)]
+                new_file: bool,
+                #[serde(default)]
+                deleted_file: bool,
+                #[serde(default)]
+                renamed_file: bool,
+                #[serde(default)]
+                diff: String,
+            }
+            let response = transport.send(http_req).await?;
+            let items: Vec<GlCommitDiff> = Self::parse_json(&host, &response)?;
+            Ok(items
+                .into_iter()
+                .map(|d| {
+                    let status = if d.new_file {
+                        "added"
+                    } else if d.deleted_file {
+                        "removed"
+                    } else if d.renamed_file {
+                        "renamed"
+                    } else {
+                        "modified"
+                    };
+                    let mut additions = 0u32;
+                    let mut deletions = 0u32;
+                    for line in d.diff.lines() {
+                        if line.starts_with('+') && !line.starts_with("+++") {
+                            additions += 1;
+                        } else if line.starts_with('-') && !line.starts_with("---") {
+                            deletions += 1;
+                        }
+                    }
+                    let previous_path =
+                        (!d.old_path.is_empty() && d.old_path != d.new_path).then_some(d.old_path);
+                    PrChangedFile {
+                        path: d.new_path,
+                        previous_path,
+                        status: status.to_owned(),
+                        additions,
+                        deletions,
+                        patch: (!d.diff.is_empty()).then_some(d.diff),
+                        blob_sha: None,
+                        viewed: false,
+                    }
+                })
+                .collect())
+        })
+    }
+
+    pub(crate) fn list_recent_commit_authors_impl(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<Vec<CommitAuthorHint>> {
+        let project_base = Self::api_project_base(repo);
+        let commits_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{project_base}/repository/commits?per_page=100"),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let users_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{project_base}/users?per_page=100"),
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            #[derive(serde::Deserialize)]
+            struct GlAuthorCommit {
+                id: String,
+                #[serde(default)]
+                author_name: String,
+                #[serde(default)]
+                author_email: String,
+            }
+            let commits_resp = transport.send(commits_req).await?;
+            let commits: Vec<GlAuthorCommit> = Self::parse_json(&host, &commits_resp)?;
+            let users: Vec<GlUser> = match transport.send(users_req).await {
+                Ok(resp) => Self::parse_json(&host, &resp).unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            let mut by_key: std::collections::HashMap<String, ForgeUser> =
+                std::collections::HashMap::new();
+            for gl_user in users {
+                let user: ForgeUser = gl_user.into();
+                let login_key = user.login.trim().to_ascii_lowercase();
+                if !login_key.is_empty() {
+                    by_key.entry(login_key).or_insert_with(|| user.clone());
+                }
+                if let Some(name) = user.display_name.as_deref() {
+                    let name_key = name.trim().to_ascii_lowercase();
+                    if !name_key.is_empty() {
+                        by_key.entry(name_key).or_insert_with(|| user.clone());
+                    }
+                }
+            }
+            let mut hints = Vec::new();
+            for commit in commits {
+                let key = commit.author_name.trim().to_ascii_lowercase();
+                if let Some(user) = by_key.get(&key) {
+                    hints.push(CommitAuthorHint {
+                        sha: commit.id,
+                        email: commit.author_email,
+                        user: user.clone(),
+                    });
+                }
+            }
+            Ok(hints)
         })
     }
 

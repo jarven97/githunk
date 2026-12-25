@@ -39,6 +39,7 @@ pub struct DiffViewerProps {
     pub multi_file: bool,
     pub can_toggle_multi_file: bool,
     pub multi_file_count: usize,
+    pub multi_file_loading: Option<(usize, usize)>,
     pub inline_mode: crate::settings::DiffInlineMode,
     pub search_open: bool,
     pub span_highlights: Vec<DiffSpanHighlight>,

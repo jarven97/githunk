@@ -49,6 +49,27 @@ pub struct BranchRefInfo {
     pub branch_ref: String,
 }
 
+/// Shared persisted diff-view preferences synchronized between local diffs
+/// and plugin-hosted review views (such as PR Review).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiffViewPreferences {
+    pub mode: githunk_diff::DiffMode,
+    pub full_context: bool,
+    pub inline_unit: Option<githunk_diff::DiffInlineUnit>,
+    pub multi_file: bool,
+}
+
+impl Default for DiffViewPreferences {
+    fn default() -> Self {
+        Self {
+            mode: githunk_diff::DiffMode::Split,
+            full_context: false,
+            inline_unit: Some(githunk_diff::DiffInlineUnit::Word),
+            multi_file: false,
+        }
+    }
+}
+
 /// Generic diff/code-view host capability exposed by the workbench shell via
 /// [`crate::ServiceRegistry`] so diff-aware plugins (Code Review, AI Review,
 /// Coverage, Blame extensions) can inspect active diff targets, capture code
@@ -140,6 +161,12 @@ pub trait WorkbenchDiffHost {
     fn host(&self) -> Arc<dyn AppHost>;
 
     fn router(&self) -> Rc<dyn BackendRouter>;
+
+    fn diff_view_preferences(&self, _cx: &App) -> DiffViewPreferences {
+        DiffViewPreferences::default()
+    }
+
+    fn set_diff_view_preferences(&self, _prefs: DiffViewPreferences, _cx: &mut App) {}
 }
 
 /// Service registry key exposing the workbench-provided [`WorkbenchDiffHost`].

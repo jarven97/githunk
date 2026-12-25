@@ -8,20 +8,22 @@ use githunk_comment_ui::{
 };
 use githunk_diff::{DiffLinePosition, DiffSide};
 use githunk_file_tree::{
-    FileTreeLabels, FileTreeRowMeta, FileTreeTone, GenericFileTreeCallbacks, GenericFileTreeProps,
-    render_generic_file_tree,
+    FileTreeLabels, FileTreeRowMeta, FileTreeTone, FileTreeView, GenericFileTreeCallbacks,
+    GenericFileTreeProps, render_generic_file_tree,
 };
 use githunk_plugin_forge_api::ReviewDecision;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, Subscription, Window, div, px,
 };
 use rust_i18n::t;
+
+use super::commits::{render_inspector_commits_body, render_inspector_commits_header};
 
 use super::pr_side_to_diff_side;
 use super::state::PrReviewWorkspaceView;
@@ -39,6 +41,7 @@ pub enum PrCommentFilter {
 /// Companion Inspector UI state owned by [`PrReviewWorkspaceView`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PrReviewInspectorState {
+    pub commits_collapsed: bool,
     pub files_collapsed: bool,
     pub verdict_collapsed: bool,
     pub finish_tab_active: bool,
@@ -110,9 +113,25 @@ impl PrReviewInspectorView {
 
     fn render_files_header(&self, view: &PrReviewWorkspaceView, cx: &App) -> AnyElement {
         let colors = cx.theme().colors;
-        let (viewed_count, total_files) = view.viewed_progress();
+        let active_files = view.active_files();
+        let total_files = active_files.len();
+        let viewed_count = active_files.iter().filter(|f| f.viewed).count();
         let collapsed = view.inspector.files_collapsed;
+        let tree_view = view.file_tree_view;
+        let all_expanded = view.file_tree_all_expanded();
+        let tree_labels = FileTreeLabels::default();
+        let (view_icon, view_label) = match tree_view {
+            FileTreeView::Tree => (AssetIconName::FolderTree, tree_labels.list_view_tooltip),
+            FileTreeView::List => (AssetIconName::List, tree_labels.tree_view_tooltip),
+        };
+        let (expand_icon, expand_label) = if all_expanded {
+            (AssetIconName::ChevronsUp, tree_labels.collapse_all_tooltip)
+        } else {
+            (AssetIconName::ChevronsDown, tree_labels.expand_all_tooltip)
+        };
         let ws = self.workspace.clone();
+        let ws_view = self.workspace.clone();
+        let ws_expand = self.workspace.clone();
         div()
             .id("pr-review-inspector-files-header")
             .debug_selector(|| "pr-review-inspector-files-header".into())
@@ -157,27 +176,77 @@ impl PrReviewInspectorView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_color(if total_files > 0 && viewed_count == total_files {
-                        colors.success
-                    } else {
-                        colors.muted_foreground
-                    })
+                    .gap_1()
                     .child(
-                        t!(
-                            "forge.pr_review.viewed_progress",
-                            viewed = viewed_count,
-                            total = total_files
-                        )
-                        .to_string(),
-                    ),
+                        div()
+                            .text_color(if total_files > 0 && viewed_count == total_files {
+                                colors.success
+                            } else {
+                                colors.muted_foreground
+                            })
+                            .child(if view.selected_commit_sha.is_some() {
+                                format!("{total_files}")
+                            } else {
+                                t!(
+                                    "forge.pr_review.viewed_progress",
+                                    viewed = viewed_count,
+                                    total = total_files
+                                )
+                                .to_string()
+                            }),
+                    )
+                    .when(!collapsed, |actions| {
+                        actions
+                            .child(
+                                Button::new("pr-review-files-view-toggle")
+                                    .icon(Icon::new(view_icon))
+                                    .small()
+                                    .ghost()
+                                    .accessibility_label(view_label.clone())
+                                    .tooltip(view_label)
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        ws_view.update(cx, |v, cx| {
+                                            v.set_file_tree_view(tree_view.toggled(), cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("pr-review-files-expand-toggle")
+                                    .icon(Icon::new(expand_icon))
+                                    .small()
+                                    .ghost()
+                                    .disabled(total_files == 0 || tree_view == FileTreeView::List)
+                                    .accessibility_label(expand_label.clone())
+                                    .tooltip(expand_label)
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        ws_expand.update(cx, |v, cx| {
+                                            v.set_all_files_expanded(!all_expanded, cx);
+                                        });
+                                    }),
+                            )
+                    }),
             )
             .into_any_element()
     }
 
     fn render_files_body(&self, view: &PrReviewWorkspaceView, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors;
+        if view.commit_files_loading {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(colors.muted_foreground)
+                .child(Icon::new(AssetIconName::Loader).size_4())
+                .child(t!("forge.pr_review.loading_commit").to_string())
+                .into_any_element();
+        }
         let entries: Vec<FileTreeRowMeta> = view
-            .files
+            .active_files()
             .iter()
             .map(|file| {
                 let (open_threads, pending_here) = view.file_counts(&file.path);
@@ -189,7 +258,7 @@ impl PrReviewInspectorView {
                     tags.push((format!("{pending_here}p").into(), FileTreeTone::Warning));
                 }
                 let mut meta = FileTreeRowMeta::new(file.path.clone());
-                if view.file_tree_view == githunk_file_tree::FileTreeView::List
+                if view.file_tree_view == FileTreeView::List
                     && let Some(prev) = file.previous_path.as_deref()
                     && prev != file.path.as_str()
                 {
@@ -221,7 +290,7 @@ impl PrReviewInspectorView {
                     all_expanded: view.file_tree_all_expanded(),
                     selected_path: view.active_file_path.as_deref().map(Path::new),
                     labels,
-                    show_header: true,
+                    show_header: false,
                     extra_header_actions: Vec::new(),
                 },
                 GenericFileTreeCallbacks {
@@ -660,28 +729,38 @@ impl Render for PrReviewInspectorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let (
+            commits_collapsed,
             files_collapsed,
             verdict_collapsed,
             finish_active,
             total_comments,
             pr_number,
+            commits_header,
+            commits_body,
             files_header,
             files_body,
         ) = {
             let view = self.workspace.read(cx);
+            let commits_collapsed = view.inspector.commits_collapsed;
             let files_collapsed = view.inspector.files_collapsed;
             let verdict_collapsed = view.inspector.verdict_collapsed;
             let finish_active = view.inspector.finish_tab_active;
             let total_comments = view.threads.len() + view.pending_comments.len();
             let pr_number = view.pr.number;
+            let commits_header = render_inspector_commits_header(&self.workspace, view, cx);
+            let commits_body = (!commits_collapsed)
+                .then(|| render_inspector_commits_body(&self.workspace, view, cx));
             let files_header = self.render_files_header(view, cx);
             let files_body = (!files_collapsed).then(|| self.render_files_body(view, cx));
             (
+                commits_collapsed,
                 files_collapsed,
                 verdict_collapsed,
                 finish_active,
                 total_comments,
                 pr_number,
+                commits_header,
+                commits_body,
                 files_header,
                 files_body,
             )
@@ -736,7 +815,7 @@ impl Render for PrReviewInspectorView {
             None
         };
 
-        let root = div()
+        let mut root = div()
             .debug_selector(|| "pr-review-inspector".into())
             .size_full()
             .min_h_0()
@@ -745,49 +824,68 @@ impl Render for PrReviewInspectorView {
             .flex_col()
             .bg(colors.sidebar)
             .border_l_1()
-            .border_color(colors.border);
+            .border_color(colors.border)
+            .child(commits_header);
+
+        if !commits_collapsed && let Some(body) = commits_body {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .child(body),
+            );
+        }
+
+        let files_header = div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(colors.border)
+            .child(files_header);
 
         match (files_collapsed, verdict_collapsed) {
             (false, false) => root.child(
-                v_resizable("pr-review-inspector-v")
-                    .child(
-                        resizable_panel().size_range(px(120.0)..px(4000.0)).child(
-                            div()
-                                .size_full()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .child(files_header)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .border_t_1()
-                                        .border_color(colors.border)
-                                        .children(files_body),
-                                ),
+                div().flex_1().min_h_0().child(
+                    v_resizable("pr-review-inspector-v")
+                        .child(
+                            resizable_panel().size_range(px(120.0)..px(4000.0)).child(
+                                div()
+                                    .size_full()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(files_header)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .border_t_1()
+                                            .border_color(colors.border)
+                                            .children(files_body),
+                                    ),
+                            ),
+                        )
+                        .child(
+                            resizable_panel().size_range(px(140.0)..px(4000.0)).child(
+                                div()
+                                    .size_full()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .border_t_1()
+                                    .border_color(colors.border)
+                                    .child(verdict_header)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .border_t_1()
+                                            .border_color(colors.border)
+                                            .children(verdict_body),
+                                    ),
+                            ),
                         ),
-                    )
-                    .child(
-                        resizable_panel().size_range(px(140.0)..px(4000.0)).child(
-                            div()
-                                .size_full()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .border_t_1()
-                                .border_color(colors.border)
-                                .child(verdict_header)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .border_t_1()
-                                        .border_color(colors.border)
-                                        .children(verdict_body),
-                                ),
-                        ),
-                    ),
+                ),
             ),
             (true, false) => root
                 .child(files_header)

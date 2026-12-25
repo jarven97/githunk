@@ -114,6 +114,31 @@ impl PrReviewThread {
     }
 }
 
+/// Summary of a commit belonging to a Pull Request / Merge Request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrCommitSummary {
+    pub sha: String,
+    pub short_sha: String,
+    pub subject: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    pub author: ForgeUser,
+    #[serde(default)]
+    pub authored_at: String,
+    #[serde(default)]
+    pub html_url: Option<String>,
+}
+
+/// Mapping hint linking a Git commit SHA or email to a Forge user identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitAuthorHint {
+    #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
+    pub email: String,
+    pub user: ForgeUser,
+}
+
 /// Aggregated changed files and review threads powering the PR Review workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrReviewData {
@@ -123,6 +148,8 @@ pub struct PrReviewData {
     pub files: Vec<PrChangedFile>,
     #[serde(default)]
     pub threads: Vec<PrReviewThread>,
+    #[serde(default)]
+    pub commits: Vec<PrCommitSummary>,
 }
 
 #[cfg(test)]

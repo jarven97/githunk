@@ -129,6 +129,7 @@ pub struct DiffToolbarProps<'a> {
     pub full_context: bool,
     pub search_open: bool,
     pub multi_file: bool,
+    pub loading_progress: Option<SharedString>,
     pub show_change_nav: bool,
     pub show_context_toggle: bool,
     pub show_inline_unit_toggle: bool,
@@ -152,6 +153,7 @@ impl<'a> DiffToolbarProps<'a> {
             full_context: false,
             search_open: false,
             multi_file: false,
+            loading_progress: None,
             show_change_nav: true,
             show_context_toggle: false,
             show_inline_unit_toggle: false,
@@ -211,24 +213,25 @@ pub fn render_diff_toolbar(
         .children(props.leading)
         .children(props.extra_controls);
 
-    if props.show_multi_file_toggle
-        && let Some(on_toggle_multi) = callbacks.on_toggle_multi_file.clone()
-    {
-        let tip = if multi_file {
-            labels.multi_file_off.clone()
-        } else {
-            labels.multi_file_on.clone()
-        };
+    if let Some(progress) = props.loading_progress {
         bar = bar.child(
-            Button::new("diff-toggle-multi-file")
-                .icon(Icon::new(AssetIconName::Files))
-                .when(multi_file, |b| b.secondary())
-                .when(!multi_file, |b| b.ghost())
-                .toggled(multi_file)
-                .tooltip(tip.clone())
-                .accessibility_label(tip)
-                .debug_selector(|| "diff-toggle-multi-file".into())
-                .on_click(move |event, window, cx| on_toggle_multi(event, window, cx)),
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .bg(colors.muted.opacity(0.6))
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(
+                    Icon::new(AssetIconName::Loader)
+                        .size_3()
+                        .text_color(colors.muted_foreground),
+                )
+                .child(progress),
         );
     }
 
@@ -281,8 +284,28 @@ pub fn render_diff_toolbar(
         );
     }
 
-    if props.show_context_toggle || props.show_inline_unit_toggle {
+    if props.show_multi_file_toggle || props.show_context_toggle || props.show_inline_unit_toggle {
         let mut group = div().flex().items_center().gap_1();
+        if props.show_multi_file_toggle
+            && let Some(on_toggle_multi) = callbacks.on_toggle_multi_file.clone()
+        {
+            let tip = if multi_file {
+                labels.multi_file_off.clone()
+            } else {
+                labels.multi_file_on.clone()
+            };
+            group = group.child(
+                Button::new("diff-toggle-multi-file")
+                    .icon(Icon::new(AssetIconName::Files))
+                    .when(multi_file, |b| b.secondary())
+                    .when(!multi_file, |b| b.ghost())
+                    .toggled(multi_file)
+                    .tooltip(tip.clone())
+                    .accessibility_label(tip)
+                    .debug_selector(|| "diff-toggle-multi-file".into())
+                    .on_click(move |event, window, cx| on_toggle_multi(event, window, cx)),
+            );
+        }
         if props.show_context_toggle
             && let Some(on_toggle_ctx) = callbacks.on_toggle_full_context.clone()
         {
@@ -315,11 +338,12 @@ pub fn render_diff_toolbar(
                     .gap_0p5()
                     .child(
                         Button::new("diff-inline-words")
-                            .label("W")
+                            .icon(Icon::new(AssetIconName::WholeWord))
                             .when(inline_unit == Some(DiffInlineUnit::Word), |b| b.secondary())
                             .when(inline_unit != Some(DiffInlineUnit::Word), |b| b.ghost())
                             .toggled(inline_unit == Some(DiffInlineUnit::Word))
                             .tooltip(labels.inline_words.clone())
+                            .accessibility_label(labels.inline_words.clone())
                             .debug_selector(|| "diff-inline-words".into())
                             .on_click(move |_: &ClickEvent, window, cx| {
                                 on_words(Some(DiffInlineUnit::Word), window, cx);
@@ -327,7 +351,7 @@ pub fn render_diff_toolbar(
                     )
                     .child(
                         Button::new("diff-inline-chars")
-                            .label("Aa")
+                            .icon(Icon::new(AssetIconName::CaseSensitive))
                             .when(inline_unit == Some(DiffInlineUnit::Character), |b| {
                                 b.secondary()
                             })
@@ -336,6 +360,7 @@ pub fn render_diff_toolbar(
                             })
                             .toggled(inline_unit == Some(DiffInlineUnit::Character))
                             .tooltip(labels.inline_chars.clone())
+                            .accessibility_label(labels.inline_chars.clone())
                             .debug_selector(|| "diff-inline-chars".into())
                             .on_click(move |_: &ClickEvent, window, cx| {
                                 on_chars(Some(DiffInlineUnit::Character), window, cx);
@@ -343,11 +368,12 @@ pub fn render_diff_toolbar(
                     )
                     .child(
                         Button::new("diff-inline-lines")
-                            .label("≡")
+                            .icon(Icon::new(AssetIconName::TextAlignJustify))
                             .when(inline_unit.is_none(), |b| b.secondary())
                             .when(inline_unit.is_some(), |b| b.ghost())
                             .toggled(inline_unit.is_none())
                             .tooltip(labels.inline_lines.clone())
+                            .accessibility_label(labels.inline_lines.clone())
                             .debug_selector(|| "diff-inline-lines".into())
                             .on_click(move |_: &ClickEvent, window, cx| {
                                 on_lines(None, window, cx);
@@ -461,6 +487,7 @@ mod tests {
         });
         assert!(cx.debug_bounds("diff-mode-split").is_some());
         assert!(cx.debug_bounds("diff-mode-unified").is_some());
+        assert!(cx.debug_bounds("diff-inline-lines").is_some());
         assert!(cx.debug_bounds("diff-toggle-multi-file").is_some());
         assert!(cx.debug_bounds("diff-previous-change").is_some());
         assert!(cx.debug_bounds("diff-next-change").is_some());
@@ -472,6 +499,7 @@ mod tests {
     impl gpui_kit::Render for ToolbarHost {
         fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
             let mut props = DiffToolbarProps::new(&self.0, DiffMode::Split);
+            props.show_inline_unit_toggle = true;
             props.show_multi_file_toggle = true;
             props.show_search_toggle = true;
             props.show_close = true;
@@ -481,6 +509,7 @@ mod tests {
             render_diff_toolbar(
                 props,
                 DiffToolbarCallbacks {
+                    on_set_inline_unit: Some(Rc::new(|_, _, _| {})),
                     on_toggle_multi_file: Some(Rc::new(|_, _, _| {})),
                     on_toggle_search: Some(Rc::new(|_, _, _| {})),
                     on_close: Some(Rc::new(|_, _, _| {})),

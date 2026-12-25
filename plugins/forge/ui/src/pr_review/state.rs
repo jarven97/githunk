@@ -3,24 +3,22 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_diff::{
-    DiffDocument, DiffInlineUnit, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-    DiffSourceLine, ExpandDirection, LineKind, NativeDiffEvent, NativeDiffState,
+    DiffDocument, DiffInlineUnit, DiffLinePosition, DiffLineRange, DiffSide, DiffSourceLine,
+    ExpandDirection, LineKind, NativeDiffEvent, NativeDiffState,
 };
 use githunk_file_tree::{
     FileEntry, FileTreeView, build_file_entry_items, file_expansion_ids, paths_all_expanded,
     selected_tree_item_id,
 };
 use githunk_plugin_forge_api::{
-    ForgeProvider, ForgeRepoRef, InlineReviewComment, PrChangedFile, PrReviewThread,
-    PullRequestSummary, ReviewDecision, SubmitReviewRequest,
+    ForgeProvider, ForgeRepoRef, InlineReviewComment, PrChangedFile, PrCommitSummary,
+    PrReviewThread, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
-use super::{
-    PendingInlineComment, build_pr_diff_document, diff_side_to_pr_side, pr_side_to_diff_side,
-};
+use super::{PendingInlineComment, diff_side_to_pr_side, pr_side_to_diff_side};
 use rust_i18n::t;
 
 use crate::accounts::is_auth_recoverable_error;
@@ -49,6 +47,11 @@ pub struct PrReviewWorkspaceView {
     pub(super) diff_host: Option<Rc<dyn githunk_plugin_api::WorkbenchDiffHost>>,
 
     pub(super) files: Vec<PrChangedFile>,
+    pub(super) commits: Vec<PrCommitSummary>,
+    pub(super) selected_commit_sha: Option<String>,
+    pub(super) commit_files_cache: HashMap<String, Vec<PrChangedFile>>,
+    pub(super) commit_files_loading: bool,
+    pub(super) commit_load_gen: u64,
     pub(super) active_file_path: Option<String>,
     pub(super) threads: Vec<PrReviewThread>,
     pub(super) pending_comments: Vec<PendingInlineComment>,
@@ -108,11 +111,17 @@ impl PrReviewWorkspaceView {
         on_open_auth: OnOpenAuthFn,
         on_submitted: OnPrReviewSubmittedFn,
         on_close: Option<OnClosePrReviewFn>,
+        diff_host: Option<Rc<dyn githunk_plugin_api::WorkbenchDiffHost>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let prefs = diff_host
+            .as_ref()
+            .map(|h| h.diff_view_preferences(cx))
+            .unwrap_or_default();
         let diff_state = cx.new(|cx| {
             NativeDiffState::new(DiffDocument::empty(), cx)
+                .with_mode(prefs.mode)
                 .with_show_file_headers(true)
                 .with_sticky_header(true)
                 .with_bottom_spacer(true)
@@ -204,8 +213,13 @@ impl PrReviewWorkspaceView {
             on_open_auth,
             on_submitted,
             on_close,
-            diff_host: None,
+            diff_host,
             files: Vec::new(),
+            commits: Vec::new(),
+            selected_commit_sha: None,
+            commit_files_cache: HashMap::new(),
+            commit_files_loading: false,
+            commit_load_gen: 0,
             active_file_path: None,
             threads: Vec::new(),
             pending_comments: Vec::new(),
@@ -214,9 +228,9 @@ impl PrReviewWorkspaceView {
             file_tree_state,
             file_tree_view: FileTreeView::Tree,
             file_tree_expanded: HashSet::new(),
-            multi_file: true,
-            full_context: false,
-            inline_unit: Some(DiffInlineUnit::Word),
+            multi_file: prefs.multi_file,
+            full_context: prefs.full_context,
+            inline_unit: prefs.inline_unit,
             diff_search: githunk_diff::DiffSearchState::default(),
             search_left_input,
             search_right_input,
@@ -272,6 +286,9 @@ impl PrReviewWorkspaceView {
                             .filter(|p| data.files.iter().any(|f| &f.path == p))
                             .or_else(|| data.files.first().map(|f| f.path.clone()));
                         view.files = data.files;
+                        if !data.commits.is_empty() {
+                            view.commits = data.commits;
+                        }
                         view.threads = data.threads;
                         if view.file_tree_expanded.is_empty() {
                             view.file_tree_expanded = file_expansion_ids(
@@ -282,6 +299,9 @@ impl PrReviewWorkspaceView {
                         view.sync_file_tree(cx);
                         view.rebuild_diff_document(cx);
                         view.error = None;
+                        if view.commits.is_empty() {
+                            view.load_pr_commits(cx);
+                        }
                     }
                     Err(err) => {
                         view.error_needs_auth = is_auth_recoverable_error(&err);
@@ -295,78 +315,9 @@ impl PrReviewWorkspaceView {
         cx.notify();
     }
 
-    pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
-        self.diff_state.update(cx, |ds, cx| ds.set_mode(mode, cx));
-        self.sync_search_for_current_diff(cx);
-        cx.notify();
-    }
-
-    pub fn toggle_full_context(&mut self, cx: &mut Context<Self>) {
-        self.full_context = !self.full_context;
-        let full = self.full_context;
-        self.diff_state.update(cx, |ds, cx| {
-            if full {
-                ds.set_context_lines(None, cx);
-                ds.expand_unchanged(cx);
-            } else {
-                ds.set_context_lines(Some(3), cx);
-                ds.collapse_unchanged(cx);
-            }
-        });
-        cx.notify();
-    }
-
-    pub fn set_inline_unit(&mut self, unit: Option<DiffInlineUnit>, cx: &mut Context<Self>) {
-        self.inline_unit = unit;
-        self.diff_state
-            .update(cx, |ds, cx| ds.set_inline_unit(unit, cx));
-        cx.notify();
-    }
-
-    pub fn rebuild_diff_document(&mut self, cx: &mut Context<Self>) {
-        let doc = if self.multi_file || self.files.len() <= 1 {
-            build_pr_diff_document(&self.files)
-        } else if let Some(active) = self.active_file_path.as_deref() {
-            let subset: Vec<PrChangedFile> = self
-                .files
-                .iter()
-                .filter(|f| f.path == active)
-                .cloned()
-                .collect();
-            build_pr_diff_document(&subset)
-        } else {
-            build_pr_diff_document(&self.files)
-        };
-        let full_context = self.full_context;
-        let inline_unit = self.inline_unit;
-        self.diff_state.update(cx, |ds, cx| {
-            ds.set_document(doc, cx);
-            ds.set_inline_unit(inline_unit, cx);
-            if full_context {
-                ds.set_context_lines(None, cx);
-                ds.expand_unchanged(cx);
-            }
-        });
-        self.sync_search_for_current_diff(cx);
-    }
-
-    pub fn toggle_multi_file(&mut self, cx: &mut Context<Self>) {
-        self.multi_file = !self.multi_file;
-        let target_path = self.active_file_path.clone();
-        self.rebuild_diff_document(cx);
-        if self.multi_file
-            && let Some(path) = target_path
-        {
-            self.diff_state.update(cx, |ds, cx| {
-                ds.scroll_to_file(&path, cx);
-            });
-        }
-        cx.notify();
-    }
-
     pub fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
         let entries: Vec<FileEntry> = self
-            .files
+            .active_files()
             .iter()
             .map(|f| {
                 let mut entry = FileEntry::new(f.path.clone());
@@ -399,6 +350,9 @@ impl PrReviewWorkspaceView {
         }
         self.file_tree_view = view;
         self.sync_file_tree(cx);
+        if self.multi_file {
+            self.rebuild_diff_document(cx);
+        }
         cx.notify();
     }
 

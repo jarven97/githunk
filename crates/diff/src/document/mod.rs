@@ -760,6 +760,23 @@ impl DiffDocument {
         &mut self.files
     }
 
+    pub fn extend_files(&mut self, files: impl IntoIterator<Item = DiffDocumentFile>) {
+        self.files.extend(files);
+    }
+
+    pub fn sort_files_by_order(&mut self, order: &[String]) {
+        if self.files.len() <= 1 || order.is_empty() {
+            return;
+        }
+        let rank: HashMap<&str, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(ix, path)| (path.as_str(), ix))
+            .collect();
+        self.files
+            .sort_by_key(|f| rank.get(f.path.as_str()).copied().unwrap_or(usize::MAX));
+    }
+
     pub fn file(&self, path: &str) -> Option<&DiffDocumentFile> {
         self.files.iter().find(|f| f.path == path)
     }

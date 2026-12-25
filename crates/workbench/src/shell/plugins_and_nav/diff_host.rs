@@ -825,4 +825,48 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     fn router(&self) -> Rc<dyn BackendRouter> {
         Rc::clone(&self.router)
     }
+
+    fn diff_view_preferences(&self, cx: &App) -> githunk_plugin_api::DiffViewPreferences {
+        let Some(entity) = self.app.upgrade() else {
+            return githunk_plugin_api::DiffViewPreferences::default();
+        };
+        let shell = entity.read(cx);
+        githunk_plugin_api::DiffViewPreferences {
+            mode: shell.file_tree_diff.diff_mode,
+            full_context: shell.file_tree_diff.diff_full_context,
+            inline_unit: shell.file_tree_diff.diff_inline_mode.to_inline_unit(),
+            multi_file: shell.file_tree_diff.diff_multi_file,
+        }
+    }
+
+    fn set_diff_view_preferences(
+        &self,
+        prefs: githunk_plugin_api::DiffViewPreferences,
+        cx: &mut App,
+    ) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |shell, cx| {
+                let inline_mode = match prefs.inline_unit {
+                    Some(githunk_diff::DiffInlineUnit::Word) => {
+                        githunk_ui::settings::DiffInlineMode::Words
+                    }
+                    Some(githunk_diff::DiffInlineUnit::Character) => {
+                        githunk_ui::settings::DiffInlineMode::Characters
+                    }
+                    None => githunk_ui::settings::DiffInlineMode::WholeLines,
+                };
+                shell.file_tree_diff.diff_mode = prefs.mode;
+                shell.file_tree_diff.diff_full_context = prefs.full_context;
+                shell.file_tree_diff.diff_inline_mode = inline_mode;
+                shell.file_tree_diff.diff_multi_file = prefs.multi_file;
+                shell.settings_form.settings.diff_mode = prefs.mode;
+                shell.settings_form.settings.diff_full_context = prefs.full_context;
+                shell.settings_form.settings.diff_inline_mode = inline_mode;
+                shell.settings_form.settings.diff_multi_file = prefs.multi_file;
+                shell.save_settings();
+                cx.notify();
+            });
+        });
+    }
 }

@@ -667,3 +667,93 @@ fn multi_branch_history_merges_graphql_topologically_and_respects_solo_and_hide(
         assert_eq!(solo_subjects, vec!["feat tip", "base"]);
     });
 }
+
+#[test]
+fn multi_file_compare_uses_inline_patch_without_blob_requests() {
+    let sha_base = "1000000000000000000000000000000000000000";
+    let sha_head = "2000000000000000000000000000000000000000";
+    let gh_host = ["github", "com"].join(".");
+    let scheme = "https";
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: format!(
+                r#"{{"name":"mf","full_name":"org/mf","private":false,"default_branch":"main","html_url":"{scheme}://{gh_host}/org/mf","clone_url":"{scheme}://{gh_host}/org/mf.git","updated_at":"2026-12-20T00:00:00Z"}}"#
+            ),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: format!(
+                r#"[{{"name":"main","commit":{{"sha":"{sha_head}"}},"protected":true}}]"#
+            ),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: format!(
+                r#"{{"files":[{{"filename":"a.rs","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-old a\n+new a"}},{{"filename":"b.rs","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1,2 @@\n stay\n+new b"}}]}}"#
+            ),
+        },
+    ]));
+    let provider = Rc::new(GitHubForgeProvider::with_transport(
+        Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
+    ));
+    let mut registry = ForgeRegistry::new();
+    registry.register(provider);
+    let repo = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: gh_host,
+        namespace: "org".into(),
+        name: "mf".into(),
+    };
+    let backend_provider = Rc::new(ForgeOriginBackendProvider::new(Rc::new(registry)));
+    let router = CompositeBackendRouter::new(RepoOrigin::Local).with_provider(backend_provider);
+    let origin = forge_virtual_origin(&repo, None);
+    let path = forge_virtual_path(&repo);
+    let base_oid = parse_oid(sha_base).unwrap();
+    let head_oid = parse_oid(sha_head).unwrap();
+
+    futures::executor::block_on(async {
+        let bundle = router.connect(origin).await.expect("connect");
+        let snapshot = bundle
+            .read
+            .load_snapshot_head_only(path)
+            .await
+            .expect("snapshot");
+        let requested = vec![
+            FileChange {
+                path: PathBuf::from("a.rs"),
+                old_path: None,
+                staged: Some(githunk_core::ChangeKind::Modified),
+                unstaged: None,
+            },
+            FileChange {
+                path: PathBuf::from("b.rs"),
+                old_path: None,
+                staged: Some(githunk_core::ChangeKind::Modified),
+                unstaged: None,
+            },
+        ];
+        // Any unexpected blob HTTP call would panic inside MockTransport::send.
+        let diffs = bundle
+            .read
+            .load_commit_pair_file_diffs(
+                snapshot.context,
+                githunk_core::CommitPair {
+                    base: base_oid,
+                    target: head_oid,
+                },
+                requested,
+            )
+            .await
+            .expect("multi-file compare diffs");
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].path, PathBuf::from("a.rs"));
+        assert!(diffs[0].patch.contains("+new a"));
+        assert_eq!(diffs[1].path, PathBuf::from("b.rs"));
+        assert!(diffs[1].patch.contains("+new b"));
+        assert!(transport.responses.read().is_empty());
+    });
+}

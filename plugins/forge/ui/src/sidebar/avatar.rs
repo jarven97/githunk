@@ -66,7 +66,7 @@ impl AvatarCache {
 
 /// Detects supported raster image formats from magic header bytes.
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
+pub(crate) fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(ImageFormat::Png)
     } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
@@ -81,7 +81,7 @@ pub(super) fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
 }
 
 /// Builds the browser profile URL for a Forge user on the repository's host.
-pub(super) fn forge_user_profile_url(repo: &ForgeRepoRef, login: &str) -> Option<String> {
+pub(crate) fn forge_user_profile_url(repo: &ForgeRepoRef, login: &str) -> Option<String> {
     let login = login.trim().trim_start_matches('@').trim();
     let host = repo.host.trim().trim_end_matches('/');
     if login.is_empty() || host.is_empty() {

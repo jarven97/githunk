@@ -795,3 +795,99 @@ diff --git a/review.rs b/review.rs
         "modified note {modi:?} must start right of seam {seam_x:?}"
     );
 }
+
+#[gpui_kit::test]
+fn append_files_preserves_mode_and_computes_inline_highlights(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let patch_a = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1 +1 @@
+-let foo = old_val;
++let foo = new_val;
+";
+    let patch_b = "\
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1 +1 @@
+-let bar = alpha_one;
++let bar = alpha_two;
+";
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch_a, cx).with_mode(DiffMode::Split));
+    let extra_files = crate::parse_unified_patch(patch_b);
+    cx.update(|cx| {
+        state.update(cx, |s, cx| {
+            s.set_inline_unit(Some(DiffInlineUnit::Character), cx);
+            s.append_files(extra_files, cx);
+        });
+    });
+    let (mode, inline_unit, file_paths, b_has_inline) = state.read_with(cx, |s, _| {
+        let paths: Vec<String> = s.files().iter().map(|f| f.path.clone()).collect();
+        let has_inline = s.files()[1]
+            .hunks
+            .iter()
+            .any(|h| h.lines.iter().any(|l| !l.word_highlights.is_empty()));
+        (s.mode(), s.inline_unit(), paths, has_inline)
+    });
+    assert_eq!(mode, DiffMode::Split);
+    assert_eq!(inline_unit, Some(DiffInlineUnit::Character));
+    assert_eq!(file_paths, vec!["a.rs", "b.rs"]);
+    assert!(
+        b_has_inline,
+        "appended file should have inline highlights computed"
+    );
+}
+
+#[gpui_kit::test]
+fn append_files_ordered_enables_headers_and_respects_canonical_order(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let patch_z = "\
+diff --git a/z.rs b/z.rs
+--- a/z.rs
++++ b/z.rs
+@@ -1 +1 @@
+-let z = 1;
++let z = 2;
+";
+    let patch_a = "\
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1 +1 @@
+-let a = 1;
++let a = 2;
+";
+    let patch_m = "\
+diff --git a/m.rs b/m.rs
+--- a/m.rs
++++ b/m.rs
+@@ -1 +1 @@
+-let m = 1;
++let m = 2;
+";
+    let canonical = vec!["src/a.rs".to_string(), "m.rs".to_string(), "z.rs".to_string()];
+    let state = cx.new(|cx| {
+        NativeDiffState::from_patch(patch_z, cx).with_show_file_headers(false)
+    });
+    assert!(!state.read_with(cx, |s, _| s.show_file_headers()));
+
+    let extra = [
+        crate::parse_unified_patch(patch_m),
+        crate::parse_unified_patch(patch_a),
+    ]
+    .concat();
+    cx.update(|cx| {
+        state.update(cx, |s, cx| {
+            s.append_files_ordered(extra, &canonical, cx);
+        });
+    });
+
+    let (headers, paths) = state.read_with(cx, |s, _| {
+        let paths: Vec<String> = s.files().iter().map(|f| f.path.clone()).collect();
+        (s.show_file_headers(), paths)
+    });
+    assert!(headers, "appending past 1 file must enable file headers");
+    assert_eq!(paths, canonical);
+}

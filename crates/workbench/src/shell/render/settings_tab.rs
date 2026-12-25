@@ -128,6 +128,7 @@ impl AppShell {
                 code_diff_font_size: self.code_diff_font_size(),
                 highlight_commit_chain: self.settings_form.settings.highlight_commit_chain,
                 inline_blame_enabled: self.settings_form.settings.inline_blame_enabled,
+                graph_show_author_avatars: self.settings_form.settings.graph_show_author_avatars,
                 layout: self.layout_control_props(),
                 startup: (caps.can_autostart || caps.can_use_global_hotkey).then_some(
                     ui::StartupSettingsProps {
@@ -187,6 +188,13 @@ impl AppShell {
                     let app = app_entity.clone();
                     move |enabled, cx| {
                         app.update(cx, |app, cx| app.set_inline_blame_enabled(enabled, cx))
+                            .ok();
+                    }
+                }),
+                on_set_graph_show_author_avatars: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |enabled, cx| {
+                        app.update(cx, |app, cx| app.set_graph_show_author_avatars(enabled, cx))
                             .ok();
                     }
                 }),

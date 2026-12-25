@@ -381,6 +381,7 @@ pub struct FileTreeDiffState {
     pub diff_multi_file: bool,
     pub multi_file_diff_states: LruCache<(u64, PathBuf, MultiFileDiffScope), Entity<DiffState>>,
     pub multi_file_diffs: LruCache<(u64, PathBuf, MultiFileDiffScope), Arc<FileDiff>>,
+    pub multi_file_loading: Option<((u64, PathBuf, MultiFileDiffScope), usize, usize)>,
     pub multi_file_diff_generation: u64,
     pub active_plugin_center_view: Option<ActivePluginCenterView>,
     pub diff_inline_mode: settings::DiffInlineMode,

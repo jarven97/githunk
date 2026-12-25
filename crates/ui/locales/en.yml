@@ -72,6 +72,8 @@ settings.highlight_commit_chain.label: Highlight related commits
 settings.highlight_commit_chain.description: Dim unrelated commits and graph lines on selection
 settings.inline_blame.label: Inline current line blame
 settings.inline_blame.description: Show author, time, and commit summary at the end of the active line with hover details
+settings.graph_show_author_avatars.label: Show author avatars in commit graph
+settings.graph_show_author_avatars.description: Display GitHub/GitLab avatars inside commit nodes with a branch-colored ring
 settings.language: Language
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
@@ -146,6 +148,7 @@ commit.pulling: Pulling…
 commit.pushing: Pushing…
 diff.no_file_selected: No file selected
 diff.loading: Loading diff…
+diff.loading_multi_file_progress: "Loading diffs (%{loaded}/%{total})…"
 diff.load_failed: "Could not load diff: %{error}"
 diff.select_file_hint: Select a file to review its changes
 diff.close: Close diff

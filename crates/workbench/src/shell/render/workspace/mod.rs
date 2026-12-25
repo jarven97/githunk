@@ -63,6 +63,23 @@ impl AppShell {
                         log::warn!("failed to open autolink url {url}: {err}");
                     }
                 }));
+                if self.settings_form.settings.graph_show_author_avatars
+                    && let Some((service, remotes)) = self.active_author_identity_binding(&tab, cx)
+                {
+                    graph_callbacks.body_host.author_avatar_resolver = Some(std::rc::Rc::new(
+                        move |oid, author_name, author_email, cx| {
+                            service
+                                .resolve_commit_author(
+                                    remotes.as_slice(),
+                                    oid,
+                                    author_name,
+                                    author_email,
+                                    cx,
+                                )
+                                .and_then(|identity| identity.avatar)
+                        },
+                    ));
+                }
                 let rendered = ui::render_commit_graph(
                     ui::CommitGraphProps {
                         tab,
@@ -212,6 +229,48 @@ impl AppShell {
         }
     }
 
+    fn active_author_identity_binding(
+        &self,
+        tab: &Entity<RepoTab>,
+        cx: &Context<Self>,
+    ) -> Option<(
+        Rc<dyn githunk_plugin_api::AuthorIdentityProvider>,
+        Rc<Vec<(String, String)>>,
+    )> {
+        let service = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::AuthorIdentityServiceKey>()?;
+        let remotes: Vec<(String, String)> = tab
+            .read(cx)
+            .snapshot
+            .as_ref()?
+            .remotes
+            .iter()
+            .filter_map(|r| {
+                let url = if !r.fetch_url.trim().is_empty() {
+                    r.fetch_url.as_str()
+                } else {
+                    r.push_url.as_deref().filter(|s| !s.trim().is_empty())?
+                };
+                Some((r.name.clone(), url.to_owned()))
+            })
+            .collect();
+        if remotes.is_empty() {
+            return None;
+        }
+        let app_weak = cx.weak_entity();
+        service.set_update_listener(Some(Rc::new(move |cx| {
+            let _ = app_weak.update(cx, |app, cx| {
+                app.graph_ui
+                    .commit_graph_view
+                    .update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+        })));
+        Some((service, Rc::new(remotes)))
+    }
+
     pub(crate) fn commit_detail_callbacks(&self, cx: &Context<Self>) -> ui::CommitDetailCallbacks {
         let mut callbacks = self.host_adapter.commit_detail_callbacks();
         let app_for_open = cx.weak_entity();
@@ -222,6 +281,26 @@ impl AppShell {
                 log::warn!("failed to open autolink url {url}: {err}");
             }
         }));
+        if let Some(tab) = self.active_tab()
+            && let Some((service, remotes)) = self.active_author_identity_binding(&tab, cx)
+        {
+            callbacks.on_resolve_author = Some(std::rc::Rc::new(
+                move |oid, author_name, author_email, cx| {
+                    let identity = service.resolve_commit_author(
+                        remotes.as_slice(),
+                        oid,
+                        author_name,
+                        author_email,
+                        cx,
+                    )?;
+                    Some(ui::CommitAuthorPresentation {
+                        login: Some(identity.login),
+                        profile_url: identity.profile_url,
+                        avatar: identity.avatar,
+                    })
+                },
+            ));
+        }
         if let Some(read_service) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))

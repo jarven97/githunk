@@ -41,6 +41,7 @@ pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
 
 pub mod accounts;
 mod auth_dialog;
+mod author_identity;
 mod commands;
 pub mod pr_review;
 pub mod remote_repo_dialog;
@@ -732,6 +733,13 @@ impl WorkbenchPlugin for ForgePlugin {
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<ForgeContextKey>(self.context_service());
+        registrar.provide_service::<githunk_plugin_api::AuthorIdentityServiceKey>(Rc::new(
+            author_identity::ForgeAuthorIdentityService::new(
+                Rc::clone(&self.registry),
+                Rc::clone(&self.ssh_aliases),
+                registrar.settings(),
+            ),
+        ));
         registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(
             Rc::clone(&self.registry),
             Rc::clone(&self.ssh_aliases),

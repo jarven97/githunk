@@ -25,6 +25,7 @@ pub(super) fn render_diff_content(
         error,
         diff_state,
         busy,
+        multi_file_loading,
         submodule,
         submodule_exists,
         custom_renderer_view,
@@ -196,6 +197,15 @@ pub(super) fn render_diff_content(
             .child(crate::t!("diff.load_failed", error = error).to_string())
             .into_any_element()
     } else if selected_path.is_some() {
+        let loading_text = match multi_file_loading {
+            Some((loaded, total)) => crate::t!(
+                "diff.loading_multi_file_progress",
+                loaded = loaded,
+                total = total
+            )
+            .to_string(),
+            None => crate::t!("diff.loading").to_string(),
+        };
         div()
             .debug_selector(|| "diff-loading".into())
             .flex_1()
@@ -211,7 +221,7 @@ pub(super) fn render_diff_content(
                     .size_4()
                     .text_color(colors.muted_foreground),
             )
-            .child(crate::t!("diff.loading").to_string())
+            .child(loading_text)
             .into_any_element()
     } else {
         div()

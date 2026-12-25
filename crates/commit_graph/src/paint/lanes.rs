@@ -30,6 +30,7 @@ pub(super) fn paint_graph_column(
     mut curves_dimmed: &mut CurveBuffers,
     text_cache: &mut CommitTextCache,
     visuals: &impl Fn(usize) -> RowVisuals,
+    author_avatar_resolver: Option<&CommitAuthorAvatarResolver>,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
@@ -610,7 +611,15 @@ pub(super) fn paint_graph_column(
                 let visuals = visuals(index);
                 let node_fill =
                     lane_color(usize::from(row.color), lane_palette).opacity(visuals.opacity);
-                let author_initial = if row.is_stash {
+                let author_avatar = if row.is_stash {
+                    None
+                } else {
+                    author_avatar_resolver.and_then(|resolve| {
+                        let commit = &commits.commits[index];
+                        resolve(commit.oid, commit.author_name(), commit.author_email(), cx)
+                    })
+                };
+                let author_initial = if row.is_stash || author_avatar.is_some() {
                     None
                 } else {
                     Some(text_cache.get_or_shape_author_initial(
@@ -632,6 +641,7 @@ pub(super) fn paint_graph_column(
                     lane_palette,
                     graph_metrics,
                     author_initial,
+                    author_avatar,
                     window,
                     cx,
                 );
@@ -647,7 +657,15 @@ pub(super) fn paint_graph_column(
                 let visuals = visuals(index);
                 let node_fill =
                     lane_color(usize::from(row.color), lane_palette).opacity(visuals.opacity);
-                let author_initial = if row.is_stash {
+                let author_avatar = if row.is_stash {
+                    None
+                } else {
+                    author_avatar_resolver.and_then(|resolve| {
+                        let commit = &commits.commits[index];
+                        resolve(commit.oid, commit.author_name(), commit.author_email(), cx)
+                    })
+                };
+                let author_initial = if row.is_stash || author_avatar.is_some() {
                     None
                 } else {
                     Some(text_cache.get_or_shape_author_initial(
@@ -669,6 +687,7 @@ pub(super) fn paint_graph_column(
                     lane_palette,
                     graph_metrics,
                     author_initial,
+                    author_avatar,
                     window,
                     cx,
                 );

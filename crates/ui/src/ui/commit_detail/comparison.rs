@@ -778,7 +778,62 @@ pub(super) fn commit_card(
                         ),
                 ),
         )
-        .child(
+        .child({
+            let resolved_author = callbacks.on_resolve_author.as_ref().and_then(|resolve| {
+                resolve(commit.oid, commit.author_name(), commit.author_email(), cx)
+            });
+            let leading: AnyElement = if let Some(avatar) = resolved_author
+                .as_ref()
+                .and_then(|info| info.avatar.clone())
+            {
+                gpui_kit::img(gpui_kit::ImageSource::Render(avatar))
+                    .size(px(18.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .into_any_element()
+            } else {
+                Icon::new(AssetIconName::User)
+                    .size_3()
+                    .flex_shrink_0()
+                    .into_any_element()
+            };
+            let author_el: AnyElement = if let (Some(profile_url), Some(open_url)) = (
+                resolved_author
+                    .as_ref()
+                    .and_then(|info| info.profile_url.clone()),
+                callbacks.on_open_url.clone(),
+            ) {
+                let tooltip_text = match resolved_author
+                    .as_ref()
+                    .and_then(|info| info.login.as_deref())
+                {
+                    Some(login) if !login.trim().is_empty() => format!("@{login}\n{profile_url}"),
+                    _ => profile_url.clone(),
+                };
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("{selector}-author-{oid_key}").into(),
+                    ))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(colors.primary).underline())
+                    .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        open_url(profile_url.clone(), cx);
+                    })
+                    .child(author_label)
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(author_label)
+                    .into_any_element()
+            };
             div()
                 .flex()
                 .items_center()
@@ -786,9 +841,9 @@ pub(super) fn commit_card(
                 .min_w_0()
                 .text_xs()
                 .text_color(colors.muted_foreground)
-                .child(Icon::new(AssetIconName::User).size_3().flex_shrink_0())
-                .child(div().flex_1().min_w_0().truncate().child(author_label)),
-        )
+                .child(leading)
+                .child(author_el)
+        })
         .when_some(ref_badges_row, |card, badges_row| card.child(badges_row))
         .into_any_element()
 }

@@ -18,6 +18,7 @@ impl ForgeSidebarPanelView {
         self.comment_submitting = false;
         self.detail_loading = false;
         self.selected_pr_detail = None;
+        self.pr_commits.clear();
         self.selected_issue_detail = None;
         self.detail_comment_input.update(cx, |input, cx| {
             input.set_value(String::new(), window, cx);
@@ -43,12 +44,15 @@ impl ForgeSidebarPanelView {
         self.creating = false;
         self.detail_loading = true;
         self.selected_pr_detail = None;
+        self.pr_commits.clear();
         self.selected_issue_detail = None;
         self.error = None;
         self.detail_comment_input.update(cx, |input, cx| {
             input.set_value(String::new(), window, cx);
         });
         cx.notify();
+        let prov_commits = Rc::clone(&provider);
+        let repo_commits = repo.clone();
         cx.spawn(async move |this, cx| {
             let res = provider.get_pull_request(&repo, number).await;
             let _ = this.update(cx, |view, cx| {
@@ -65,6 +69,18 @@ impl ForgeSidebarPanelView {
                     }
                 }
                 cx.notify();
+            });
+            let commits_res = prov_commits
+                .list_pull_request_commits(&repo_commits, number)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.detail_gen != detail_gen {
+                    return;
+                }
+                if let Ok(commits) = commits_res {
+                    view.pr_commits = commits;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -88,6 +104,7 @@ impl ForgeSidebarPanelView {
         self.creating = false;
         self.detail_loading = true;
         self.selected_pr_detail = None;
+        self.pr_commits.clear();
         self.selected_issue_detail = None;
         self.error = None;
         self.detail_comment_input.update(cx, |input, cx| {

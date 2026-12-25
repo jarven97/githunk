@@ -479,3 +479,97 @@ fn creates_notes_and_lists_mentionable_users() {
     assert!(reqs[1].url.ends_with("/issues/5/notes"));
     assert!(reqs[2].url.ends_with("/users?per_page=100"));
 }
+
+#[test]
+fn mr_commits_commit_files_and_recent_authors() {
+    let commits_json = r#"[
+        {
+            "id": "abcdef1234567890",
+            "short_id": "abcdef1",
+            "title": "feat: add gitlab avatar",
+            "message": "feat: add gitlab avatar\n\nMore info",
+            "author_name": "Alice Wang",
+            "authored_date": "2026-12-20T00:00:00Z",
+            "web_url": "https://gitlab.com/acme/app/-/commit/abcdef1234567890"
+        }
+    ]"#;
+    let diff_json = r#"[
+        {
+            "old_path": "src/old.rs",
+            "new_path": "src/new.rs",
+            "renamed_file": true,
+            "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c"
+        }
+    ]"#;
+    let repo_commits_json = r#"[
+        {
+            "id": "1111111111111111",
+            "author_name": "Alice Wang",
+            "author_email": "alice@example.com"
+        },
+        {
+            "id": "2222222222222222",
+            "author_name": "Nobody",
+            "author_email": "nobody@example.com"
+        }
+    ]"#;
+    let users_json = r#"[
+        {
+            "username": "alice",
+            "name": "Alice Wang",
+            "avatar_url": "https://gitlab.com/uploads/alice.png"
+        }
+    ]"#;
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: commits_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: diff_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: repo_commits_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: users_json.into(),
+        },
+    ]));
+    let provider =
+        GitLabForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@gitlab.com:acme/app.git")
+        .unwrap();
+
+    let commits = futures::executor::block_on(provider.list_pull_request_commits(&repo, 19))
+        .expect("mr commits");
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].short_sha, "abcdef1");
+    assert_eq!(commits[0].body.as_deref(), Some("More info"));
+
+    let files =
+        futures::executor::block_on(provider.get_commit_changed_files(&repo, "abcdef1234567890"))
+            .expect("commit diff files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, "renamed");
+    assert_eq!(files[0].previous_path.as_deref(), Some("src/old.rs"));
+    assert_eq!(files[0].additions, 2);
+    assert_eq!(files[0].deletions, 1);
+
+    let hints = futures::executor::block_on(provider.list_recent_commit_authors(&repo))
+        .expect("recent commit authors");
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].sha, "1111111111111111");
+    assert_eq!(hints[0].user.login, "alice");
+    assert_eq!(
+        hints[0].user.avatar_url.as_deref(),
+        Some("https://gitlab.com/uploads/alice.png")
+    );
+}

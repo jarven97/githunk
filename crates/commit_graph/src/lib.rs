@@ -444,8 +444,9 @@ impl SelectedCommits {
 
 use body::*;
 pub use body::{
-    CommitGraphBodyHost, CommitGraphBodyView, GraphActionFn, GraphBoolQueryFn, GraphBranchFn,
-    GraphOffsetYFn, GraphOidFn, GraphWindowBranchFn, GraphWindowOidFn, reveal_commit_lane,
+    CommitAuthorAvatarResolver, CommitGraphBodyHost, CommitGraphBodyView, GraphActionFn,
+    GraphBoolQueryFn, GraphBranchFn, GraphOffsetYFn, GraphOidFn, GraphWindowBranchFn,
+    GraphWindowOidFn, reveal_commit_lane,
 };
 use paint::*;
 pub use render::render;

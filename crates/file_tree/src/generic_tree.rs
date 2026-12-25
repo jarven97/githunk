@@ -308,7 +308,7 @@ pub fn render_generic_file_tree(
                     };
                     let icon_el = if meta.is_some_and(|m| m.checked) {
                         Icon::new(AssetIconName::Check)
-                            .size_3p5()
+                            .size_4()
                             .text_color(colors.success)
                             .into_any_element()
                     } else if let Some(renderer) = icon_renderer.as_ref() {
@@ -338,7 +338,6 @@ pub fn render_generic_file_tree(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
                                 .text_color(if is_folder {
                                     colors.muted_foreground
                                 } else {
@@ -396,6 +395,7 @@ pub fn render_generic_file_tree(
 
                     ListItem::new(id.clone())
                         .accessibility_label(item.label.to_string())
+                        .h_8()
                         .pl(padding)
                         .pr_2()
                         .selected(is_selected)
