@@ -976,6 +976,9 @@ code_menu.add_comment_range: "Add comment (%{range})"
 code_menu.copy: Copy
 code_menu.copy_line: Copy Line
 code_menu.copy_line_ref: "Copy Line Reference (%{line_ref})"
+code_menu.copy_as_image: Copy as Image
+code_menu.copied_image: Copied code image to clipboard
+code_menu.copy_as_image_failed: "Failed to copy code as image: %{error}"
 code_menu.view_line_history: "View History for %{range}"
 code_menu.view_file_history: View File History
 code_menu.exit_blame: Close Blame

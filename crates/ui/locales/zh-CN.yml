@@ -976,6 +976,9 @@ code_menu.add_comment_range: "添加批注 (%{range})"
 code_menu.copy: 复制
 code_menu.copy_line: 复制当前行
 code_menu.copy_line_ref: "复制行引用 (%{line_ref})"
+code_menu.copy_as_image: 复制为图片
+code_menu.copied_image: 已将代码复制为图片
+code_menu.copy_as_image_failed: "复制代码为图片失败：%{error}"
 code_menu.view_line_history: "查看选中行历史 (%{range})"
 code_menu.view_file_history: 查看文件历史
 code_menu.exit_blame: 关闭 Blame

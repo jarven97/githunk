@@ -19,7 +19,6 @@ use crate::types::{
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
@@ -166,12 +165,12 @@ pub(crate) fn render_file_header(
         .id(ElementId::Name(format!("nd-fh:{row_key}").into()))
         .debug_selector(|| "file-header".into())
         .w_full()
+        .h(crate::viewport::FILE_HEADER_ROW_HEIGHT)
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
         .px_3()
-        .py_1p5()
         .bg(colors.background)
         .border_b_1()
         .border_t_1()
@@ -183,7 +182,6 @@ pub(crate) fn render_file_header(
                 .gap_2()
                 .min_w_0()
                 .flex_1()
-                .bg(colors.muted.opacity(0.6))
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     state_toggle.update(cx, |s, cx| {
@@ -239,11 +237,15 @@ pub(crate) fn render_file_header(
                 .flex_shrink_0()
                 .children(extra_actions)
                 .child(
-                    Checkbox::new(ElementId::Name(format!("nd-viewed:{path}").into()))
-                        .checked(viewed)
-                        .label(ctx.labels.viewed.clone())
-                        .on_click(move |checked, window, cx| {
-                            let next = *checked;
+                    div()
+                        .id(ElementId::Name(format!("nd-viewed:{path}").into()))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, window, cx| {
+                            let next = !viewed;
                             state_viewed.update(cx, |s, cx| {
                                 if s.document()
                                     .file(&path_viewed)
@@ -255,7 +257,45 @@ pub(crate) fn render_file_header(
                             if let Some(cb) = on_viewed.as_ref() {
                                 cb(path_viewed.clone(), next, window, cx);
                             }
-                        }),
+                        })
+                        .child(
+                            div()
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(if viewed {
+                                    colors.primary
+                                } else {
+                                    colors.border
+                                })
+                                .bg(if viewed {
+                                    colors.primary
+                                } else {
+                                    colors.background
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(viewed, |box_el| {
+                                    box_el.child(
+                                        Icon::new(AssetIconName::Check)
+                                            .size(px(10.0))
+                                            .text_color(colors.primary_foreground),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(rems(1.0))
+                                .text_color(if viewed {
+                                    colors.foreground
+                                } else {
+                                    colors.muted_foreground
+                                })
+                                .child(ctx.labels.viewed.clone()),
+                        ),
                 ),
         )
         .into_any_element()

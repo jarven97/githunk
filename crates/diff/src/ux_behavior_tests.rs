@@ -225,16 +225,18 @@ diff --git a/guides.rs b/guides.rs
 #[test]
 fn shared_line_number_width_matches_symmetrically_across_digit_counts() {
     let w1 = line_number_column_width(9, px(12.0));
+    let w2 = line_number_column_width(99, px(12.0));
     let w3 = line_number_column_width(999, px(12.0));
     let w4 = line_number_column_width(1_000, px(12.0));
     let w5 = line_number_column_width(12_345, px(12.0));
-    assert_eq!(w1, w3, "minimum 3-digit width must match Editor gutter");
+    assert_eq!(w1, w2, "minimum 2-digit width keeps gutter compact");
+    assert!(w3 > w2);
     assert!(w4 > w3);
     assert!(w5 > w4);
 }
 
 #[gpui_kit::test]
-fn diff_view_has_no_code_fold_toggle_and_uses_min_three_digits(cx: &mut TestAppContext) {
+fn diff_view_has_no_code_fold_toggle_and_uses_min_two_digits(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -260,7 +262,7 @@ diff --git a/fold.rs b/fold.rs
         draw(cx);
     }
 
-    assert_eq!(crate::viewport::MIN_LINE_NUMBER_DIGITS, 3);
+    assert_eq!(crate::viewport::MIN_LINE_NUMBER_DIGITS, 2);
     assert!(
         cx.debug_bounds("diff-fold-toggle").is_none(),
         "diff view must not render code-block fold toggles"

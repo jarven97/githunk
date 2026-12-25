@@ -105,7 +105,7 @@ impl AppShell {
         self.file_tree_diff
             .multi_file_loading
             .as_ref()
-            .filter(|(k, _, _)| *k == key)
+            .filter(|(k, loaded, total)| *k == key && *loaded < *total)
             .map(|(_, loaded, total)| (*loaded, *total))
     }
 
@@ -321,6 +321,15 @@ impl AppShell {
             let mut has_rendered_first = seeded_any;
             for batch in remaining_changes.chunks(MULTI_FILE_BATCH_SIZE) {
                 if cancel.is_cancelled() {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.file_tree_diff.multi_file_diff_generation == req_gen {
+                            app.file_tree_diff.multi_file_loading = None;
+                            if !has_rendered_first {
+                                app.file_tree_diff.multi_file_diff_states.pop(&key);
+                            }
+                            cx.notify();
+                        }
+                    });
                     return;
                 }
                 let result = match &scope {
@@ -356,6 +365,15 @@ impl AppShell {
                     }
                 };
                 if cancel.is_cancelled() {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.file_tree_diff.multi_file_diff_generation == req_gen {
+                            app.file_tree_diff.multi_file_loading = None;
+                            if !has_rendered_first {
+                                app.file_tree_diff.multi_file_diff_states.pop(&key);
+                            }
+                            cx.notify();
+                        }
+                    });
                     return;
                 }
                 let batch_len = batch.len();
@@ -366,13 +384,23 @@ impl AppShell {
                         return;
                     }
                     let Some(current) = app.repository_tab(id, cx) else {
+                        app.file_tree_diff.multi_file_loading = None;
+                        if !has_rendered_first {
+                            app.file_tree_diff.multi_file_diff_states.pop(&key);
+                        }
                         should_stop = true;
+                        cx.notify();
                         return;
                     };
                     if current.read(cx).generation != generation
                         || current.read(cx).active_worktree != worktree
                     {
+                        app.file_tree_diff.multi_file_loading = None;
+                        if !has_rendered_first {
+                            app.file_tree_diff.multi_file_diff_states.pop(&key);
+                        }
                         should_stop = true;
+                        cx.notify();
                         return;
                     }
                     match result {
@@ -396,41 +424,48 @@ impl AppShell {
                             }
                             accumulated_added += diff.added;
                             accumulated_removed += diff.removed;
-                            if !has_rendered_first {
-                                app.apply_diff_state_preferences(&state, Some(files), ov, cx);
-                                if let Some(path_str) = selected_path.as_deref() {
+                            if !files.is_empty() {
+                                if !has_rendered_first {
+                                    app.apply_diff_state_preferences(&state, Some(files), ov, cx);
+                                    if let Some(path_str) = selected_path.as_deref() {
+                                        state.update(cx, |s, cx| {
+                                            s.scroll_to_file(path_str, cx);
+                                        });
+                                    }
+                                    has_rendered_first = true;
+                                } else {
                                     state.update(cx, |s, cx| {
-                                        s.scroll_to_file(path_str, cx);
+                                        s.append_files_ordered(files, &canonical_order, cx);
                                     });
                                 }
-                                has_rendered_first = true;
-                            } else {
-                                state.update(cx, |s, cx| {
-                                    s.append_files_ordered(files, &canonical_order, cx);
-                                });
                             }
                             loaded_count = (loaded_count + batch_len).min(total);
-                            let combined_diff = FileDiff {
-                                path: synthetic_target.path().to_path_buf(),
-                                old_path: None,
-                                rows: Arc::new(Vec::new()),
-                                patch: Arc::new(accumulated_patch.clone()),
-                                full_patch: Arc::new(accumulated_full_patch.clone()),
-                                added: accumulated_added,
-                                removed: accumulated_removed,
-                                fingerprint: diff.fingerprint,
-                                submodule: None,
-                                image: None,
-                                binary: None,
-                                markdown_preview: None,
-                                markdown_before: None,
-                                conflict_stages: None,
+                            if has_rendered_first {
+                                let combined_diff = FileDiff {
+                                    path: synthetic_target.path().to_path_buf(),
+                                    old_path: None,
+                                    rows: Arc::new(Vec::new()),
+                                    patch: Arc::new(accumulated_patch.clone()),
+                                    full_patch: Arc::new(accumulated_full_patch.clone()),
+                                    added: accumulated_added,
+                                    removed: accumulated_removed,
+                                    fingerprint: diff.fingerprint,
+                                    submodule: None,
+                                    image: None,
+                                    binary: None,
+                                    markdown_preview: None,
+                                    markdown_before: None,
+                                    conflict_stages: None,
+                                };
+                                app.file_tree_diff
+                                    .multi_file_diffs
+                                    .put(key.clone(), Arc::new(combined_diff));
+                            }
+                            app.file_tree_diff.multi_file_loading = if loaded_count < total {
+                                Some((key.clone(), loaded_count, total))
+                            } else {
+                                None
                             };
-                            app.file_tree_diff
-                                .multi_file_diffs
-                                .put(key.clone(), Arc::new(combined_diff));
-                            app.file_tree_diff.multi_file_loading =
-                                Some((key.clone(), loaded_count, total));
                             cx.notify();
                         }
                         Err(err) => {
@@ -454,6 +489,9 @@ impl AppShell {
             let _ = app.update(cx, |app, cx| {
                 if app.file_tree_diff.multi_file_diff_generation == req_gen {
                     app.file_tree_diff.multi_file_loading = None;
+                    if !has_rendered_first {
+                        app.file_tree_diff.multi_file_diff_states.pop(&key);
+                    }
                     cx.notify();
                 }
             });

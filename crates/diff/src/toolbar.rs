@@ -368,7 +368,7 @@ pub fn render_diff_toolbar(
                     )
                     .child(
                         Button::new("diff-inline-lines")
-                            .icon(Icon::new(AssetIconName::TextAlignJustify))
+                            .icon(Icon::new(AssetIconName::TextAlignJustify).size_4())
                             .when(inline_unit.is_none(), |b| b.secondary())
                             .when(inline_unit.is_some(), |b| b.ghost())
                             .toggled(inline_unit.is_none())

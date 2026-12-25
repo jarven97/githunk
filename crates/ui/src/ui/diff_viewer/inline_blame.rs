@@ -40,6 +40,7 @@ pub struct InlineBlameData {
     pub oid: Option<[u8; 20]>,
     pub short_oid: String,
     pub previous_oid: Option<String>,
+    pub branch: Option<String>,
     pub author: String,
     pub is_current_user: bool,
     pub author_time: i64,
@@ -116,7 +117,12 @@ pub fn format_blame_datetime(timestamp_secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
 }
 
-/// Extracts up to `max_lines` changed lines from a unified patch near `target_line`.
+/// Extracts the diff lines matching `target_line` from a unified patch.
+///
+/// For a contiguous block of `-` / `+` lines inside a hunk, pairs the exact
+/// added line at `target_line` with its corresponding removed line (by offset
+/// within the block). If `target_line` falls outside all changed lines, falls
+/// back to up to `max_lines` changed lines from the enclosing hunk.
 pub fn extract_mini_diff_snippet(
     patch: &str,
     target_line: usize,
@@ -125,18 +131,47 @@ pub fn extract_mini_diff_snippet(
     if patch.is_empty() || max_lines == 0 {
         return Vec::new();
     }
+
+    let mut exact_match: Option<Vec<InlineBlameDiffLine>> = None;
     let mut best_hunk: Vec<InlineBlameDiffLine> = Vec::new();
     let mut fallback_hunk: Vec<InlineBlameDiffLine> = Vec::new();
-    let mut current_lines: Vec<InlineBlameDiffLine> = Vec::new();
+
+    let mut hunk_lines: Vec<InlineBlameDiffLine> = Vec::new();
+    let mut removed_block: Vec<String> = Vec::new();
+    let mut added_block: Vec<(usize, String)> = Vec::new();
     let mut hunk_new_start = 0usize;
     let mut hunk_new_len = 0usize;
+    let mut cur_new_line = 0usize;
     let mut in_hunk = false;
 
-    let flush = |best: &mut Vec<InlineBlameDiffLine>,
-                 fallback: &mut Vec<InlineBlameDiffLine>,
-                 lines: &mut Vec<InlineBlameDiffLine>,
-                 new_start: usize,
-                 new_len: usize| {
+    let flush_change_block = |exact: &mut Option<Vec<InlineBlameDiffLine>>,
+                              removed: &mut Vec<String>,
+                              added: &mut Vec<(usize, String)>| {
+        if exact.is_none()
+            && let Some(idx) = added.iter().position(|(ln, _)| *ln == target_line)
+        {
+            let mut pair = Vec::with_capacity(2);
+            if let Some(old_text) = removed.get(idx) {
+                pair.push(InlineBlameDiffLine {
+                    kind: InlineBlameDiffKind::Removed,
+                    text: old_text.clone(),
+                });
+            }
+            pair.push(InlineBlameDiffLine {
+                kind: InlineBlameDiffKind::Added,
+                text: added[idx].1.clone(),
+            });
+            *exact = Some(pair);
+        }
+        removed.clear();
+        added.clear();
+    };
+
+    let flush_hunk = |best: &mut Vec<InlineBlameDiffLine>,
+                      fallback: &mut Vec<InlineBlameDiffLine>,
+                      lines: &mut Vec<InlineBlameDiffLine>,
+                      new_start: usize,
+                      new_len: usize| {
         if lines.is_empty() {
             return;
         }
@@ -164,10 +199,11 @@ pub fn extract_mini_diff_snippet(
     for raw in patch.lines() {
         if let Some(rest) = raw.strip_prefix("@@ ") {
             if in_hunk {
-                flush(
+                flush_change_block(&mut exact_match, &mut removed_block, &mut added_block);
+                flush_hunk(
                     &mut best_hunk,
                     &mut fallback_hunk,
-                    &mut current_lines,
+                    &mut hunk_lines,
                     hunk_new_start,
                     hunk_new_len,
                 );
@@ -176,6 +212,7 @@ pub fn extract_mini_diff_snippet(
             let (ns, nl) = parse_hunk_new_range(rest);
             hunk_new_start = ns;
             hunk_new_len = nl;
+            cur_new_line = ns;
             continue;
         }
         if !in_hunk {
@@ -185,32 +222,44 @@ pub fn extract_mini_diff_snippet(
             continue;
         }
         if let Some(added) = raw.strip_prefix('+') {
-            current_lines.push(InlineBlameDiffLine {
+            added_block.push((cur_new_line, added.to_owned()));
+            cur_new_line = cur_new_line.saturating_add(1);
+            hunk_lines.push(InlineBlameDiffLine {
                 kind: InlineBlameDiffKind::Added,
                 text: added.to_owned(),
             });
         } else if let Some(removed) = raw.strip_prefix('-') {
-            current_lines.push(InlineBlameDiffLine {
+            if !added_block.is_empty() {
+                flush_change_block(&mut exact_match, &mut removed_block, &mut added_block);
+            }
+            removed_block.push(removed.to_owned());
+            hunk_lines.push(InlineBlameDiffLine {
                 kind: InlineBlameDiffKind::Removed,
                 text: removed.to_owned(),
             });
         } else if let Some(ctx) = raw.strip_prefix(' ') {
-            current_lines.push(InlineBlameDiffLine {
+            flush_change_block(&mut exact_match, &mut removed_block, &mut added_block);
+            cur_new_line = cur_new_line.saturating_add(1);
+            hunk_lines.push(InlineBlameDiffLine {
                 kind: InlineBlameDiffKind::Context,
                 text: ctx.to_owned(),
             });
         }
     }
     if in_hunk {
-        flush(
+        flush_change_block(&mut exact_match, &mut removed_block, &mut added_block);
+        flush_hunk(
             &mut best_hunk,
             &mut fallback_hunk,
-            &mut current_lines,
+            &mut hunk_lines,
             hunk_new_start,
             hunk_new_len,
         );
     }
-    if !best_hunk.is_empty() {
+
+    if let Some(pair) = exact_match {
+        pair
+    } else if !best_hunk.is_empty() {
         best_hunk
     } else {
         fallback_hunk
@@ -308,6 +357,7 @@ pub fn render_inline_blame_trailing(
 
     HoverCard::new(gpui_kit::ElementId::Name(id_str.into()))
         .anchor(Anchor::BottomLeft)
+        .appearance(false)
         .open_delay(Duration::from_millis(260))
         .close_delay(Duration::from_millis(240))
         .trigger(trigger)
@@ -316,7 +366,6 @@ pub fn render_inline_blame_trailing(
                 cb(window, cx);
             }
         })
-        .w(px(520.0))
         .content(move |_, _, cx| {
             let colors = cx.theme().colors;
             let short_oid = if card_data.short_oid.is_empty() {
@@ -336,12 +385,36 @@ pub fn render_inline_blame_trailing(
                 .unwrap_or_else(|| short_oid.clone());
             let prev_short = card_data.previous_oid.as_deref().map(short_hex);
 
+            let branch_badge = card_data
+                .branch
+                .as_deref()
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .map(|branch| {
+                    Tag::secondary()
+                        .small()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Icon::new(AssetIconName::GitBranch)
+                                .size(px(11.0))
+                                .text_color(colors.muted_foreground),
+                        )
+                        .child(branch.to_owned())
+                });
+
             let header = div()
                 .flex()
                 .items_center()
                 .flex_wrap()
                 .gap_1p5()
-                .child(Icon::new(AssetIconName::User).text_color(colors.muted_foreground))
+                .text_xs()
+                .child(
+                    Icon::new(AssetIconName::User)
+                        .size(px(13.0))
+                        .text_color(colors.muted_foreground),
+                )
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -353,25 +426,35 @@ pub fn render_inline_blame_trailing(
                         }),
                 )
                 .when(card_data.is_current_user, |row| {
-                    row.child(Tag::secondary().child(crate::t!("inline_blame.you").to_string()))
+                    row.child(
+                        Tag::secondary()
+                            .small()
+                            .child(crate::t!("inline_blame.you").to_string()),
+                    )
                 })
                 .when(!rel_time.is_empty(), |row| {
-                    row.child(Icon::new(AssetIconName::Clock).text_color(colors.muted_foreground))
-                        .child(
-                            div()
-                                .text_color(colors.muted_foreground)
-                                .child(rel_time.clone()),
-                        )
+                    row.child(
+                        Icon::new(AssetIconName::Clock)
+                            .size(px(12.0))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_color(colors.muted_foreground)
+                            .child(rel_time.clone()),
+                    )
                 })
                 .when(!full_time.is_empty(), |row| {
                     row.child(
                         div()
-                            .text_color(colors.muted_foreground.opacity(0.8))
+                            .text_color(colors.muted_foreground.opacity(0.75))
                             .child(format!("({full_time})")),
                     )
-                });
+                })
+                .when_some(branch_badge, |row, badge| row.child(badge));
 
             let subject = div()
+                .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.foreground)
                 .child(card_data.summary.clone());
@@ -387,8 +470,9 @@ pub fn render_inline_blame_trailing(
                         .id(gpui_kit::ElementId::Name(
                             format!("inline-blame-body:{short_oid}").into(),
                         ))
-                        .max_h(rems(8.0))
+                        .max_h(rems(6.0))
                         .overflow_y_scrollbar()
+                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(body.to_owned())
                         .into_any_element()
@@ -396,6 +480,7 @@ pub fn render_inline_blame_trailing(
                 .or_else(|| {
                     card_data.detail.loading.then(|| {
                         div()
+                            .text_xs()
                             .text_color(colors.muted_foreground.opacity(0.75))
                             .child(crate::t!("inline_blame.loading_details").to_string())
                             .into_any_element()
@@ -413,9 +498,8 @@ pub fn render_inline_blame_trailing(
             let actions = div()
                 .flex()
                 .items_center()
-                .gap_1()
-                .pt_1p5()
-                .pb_1p5()
+                .gap_0p5()
+                .py_1()
                 .border_t_1()
                 .border_b_1()
                 .border_color(colors.border)
@@ -424,6 +508,7 @@ pub fn render_inline_blame_trailing(
                         format!("inline-blame-sha:{short_oid}").into(),
                     ))
                     .ghost()
+                    .xsmall()
                     .icon(Icon::new(AssetIconName::GitCommitHorizontal).text_color(colors.primary))
                     .label(short_oid.clone())
                     .tooltip(crate::t!("inline_blame.open_commit").to_string())
@@ -438,6 +523,7 @@ pub fn render_inline_blame_trailing(
                         format!("inline-blame-copy-sha:{short_oid}").into(),
                     ))
                     .ghost()
+                    .xsmall()
                     .icon(Icon::new(AssetIconName::Copy))
                     .tooltip(crate::t!("inline_blame.copy_sha").to_string())
                     .on_click(move |_, _, cx| {
@@ -453,6 +539,7 @@ pub fn render_inline_blame_trailing(
                             format!("inline-blame-history:{short_oid}").into(),
                         ))
                         .ghost()
+                        .xsmall()
                         .icon(Icon::new(AssetIconName::Clock))
                         .tooltip(crate::t!("inline_blame.open_file_history").to_string())
                         .on_click(move |_, window, cx| cb(window, cx)),
@@ -464,6 +551,7 @@ pub fn render_inline_blame_trailing(
                             format!("inline-blame-compare:{short_oid}").into(),
                         ))
                         .ghost()
+                        .xsmall()
                         .icon(Icon::new(AssetIconName::GitCompare))
                         .tooltip(crate::t!("inline_blame.compare_previous").to_string())
                         .on_click(move |_, window, cx| cb(oid, window, cx)),
@@ -503,6 +591,7 @@ pub fn render_inline_blame_trailing(
                         .py_px()
                         .when_some(bg, |d, c| d.bg(c))
                         .font_family(mono_font.clone())
+                        .text_xs()
                         .flex()
                         .gap_1p5()
                         .child(div().flex_shrink_0().text_color(color).child(prefix))
@@ -527,7 +616,7 @@ pub fn render_inline_blame_trailing(
                     .flex_col()
                     .children(lines)
                     .child(
-                        div().absolute().top_1().right_1().child(
+                        div().absolute().top_0p5().right_0p5().child(
                             Button::new(gpui_kit::ElementId::Name(
                                 format!("inline-blame-copy-diff:{short_oid}").into(),
                             ))
@@ -558,6 +647,7 @@ pub fn render_inline_blame_trailing(
                         format!("inline-blame-changes:{short_oid}").into(),
                     ))
                     .ghost()
+                    .xsmall()
                     .icon(Icon::new(AssetIconName::GitCompare).text_color(colors.muted_foreground))
                     .label(label)
                     .on_click(move |_, window, cx| {
@@ -569,11 +659,17 @@ pub fn render_inline_blame_trailing(
             });
 
             div()
-                .w_full()
-                .p_3()
+                .w(px(460.0))
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.popover)
+                .shadow_md()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1p5()
                 .child(header)
                 .child(subject)
                 .children(body_el)
@@ -615,7 +711,7 @@ mod tests {
         let patch = "\
 diff --git a/a.rs b/a.rs
 --- a/a.rs
-+++ b/a.rs
++++ a/a.rs
 @@ -1,3 +1,3 @@
 -let a = 1;
 +let a = 2;
@@ -623,7 +719,7 @@ diff --git a/a.rs b/a.rs
 -let b = old();
 +let b = new();
 ";
-        let snippet = extract_mini_diff_snippet(patch, 21, 6);
+        let snippet = extract_mini_diff_snippet(patch, 20, 6);
         assert_eq!(
             snippet,
             vec![
@@ -634,6 +730,36 @@ diff --git a/a.rs b/a.rs
                 InlineBlameDiffLine {
                     kind: InlineBlameDiffKind::Added,
                     text: "let b = new();".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_mini_diff_snippet_pairs_exact_line_in_multi_change_block() {
+        let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -10,5 +10,5 @@
+ let keep = 0;
+-let first = old_1();
+-let second = old_2();
++let first = new_1();
++let second = new_2();
+ let tail = 9;
+";
+        let snippet = extract_mini_diff_snippet(patch, 12, 6);
+        assert_eq!(
+            snippet,
+            vec![
+                InlineBlameDiffLine {
+                    kind: InlineBlameDiffKind::Removed,
+                    text: "let second = old_2();".to_owned(),
+                },
+                InlineBlameDiffLine {
+                    kind: InlineBlameDiffKind::Added,
+                    text: "let second = new_2();".to_owned(),
                 },
             ]
         );

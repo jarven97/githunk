@@ -164,10 +164,19 @@ impl AppShell {
                 }
             })
             .unwrap_or_default();
+        let branch = oid.and_then(|o| {
+            let tab_ref = self.repository_tab(tab_id, cx)?.read(cx);
+            tab_ref
+                .history()
+                .and_then(|h| h.commits.iter().find(|c| c.oid == o))
+                .and_then(|c| commit_branch_name(c).map(str::to_owned))
+                .or_else(|| tab_ref.snapshot.as_ref().map(|s| s.branch.clone()).filter(|b| !b.is_empty()))
+        });
         let data = ui::InlineBlameData {
             oid,
             short_oid: entry.short_oid.clone(),
             previous_oid: entry.previous_oid.clone(),
+            branch,
             author: entry.author.clone(),
             is_current_user: false,
             author_time: entry.author_time,
@@ -251,7 +260,10 @@ impl AppShell {
         if !self.settings_form.settings.inline_blame_enabled {
             return None;
         }
-        let cursor = self.active_code_cursor(cx)?;
+        let cursor = self
+            .peek_active_multi_file_diff(cx)
+            .and_then(|(multi_state, _)| multi_state.read(cx).cursor().cloned())
+            .or_else(|| self.active_code_cursor(cx))?;
         let tab = self.active_tab()?;
         let (tab_id, worktree) = {
             let tab_ref = tab.read(cx);
@@ -264,6 +276,9 @@ impl AppShell {
         Some(Rc::new(move |pos, row_height, _window, cx| {
             let app = app_weak.upgrade()?;
             let app_ref = app.read(cx);
+            if app_ref.file_tree_diff.inline_blame_revealed_pos.as_ref() != Some(pos) {
+                return None;
+            }
             let rev = app_ref.inline_blame_rev_for_diff(pos.side(), cx)?;
             let path = PathBuf::from(pos.path());
             let key: BlameCacheKey = (tab_id, worktree.clone(), path.clone(), rev);
@@ -310,6 +325,15 @@ impl AppShell {
         Some(Rc::new(move |side, line_no, row_height, _window, cx| {
             let app = app_weak.upgrade()?;
             let app_ref = app.read(cx);
+            let diff_side = match side {
+                ui::ConflictSide::Current => DiffSide::Original,
+                ui::ConflictSide::Incoming => DiffSide::Modified,
+            };
+            let path_str = path.display().to_string();
+            let expected = DiffLinePosition::new(path_str, diff_side, line_no);
+            if app_ref.file_tree_diff.inline_blame_revealed_pos.as_ref() != Some(&expected) {
+                return None;
+            }
             let rev = app_ref.inline_blame_rev_for_conflict(side, cx);
             let key: BlameCacheKey = (tab_id, worktree.clone(), path.clone(), Some(rev));
             let entry = app_ref.blame_line_from_cache(&key, line_no)?;
@@ -377,6 +401,31 @@ impl AppShell {
             };
             Some((oid, detail))
         });
+        let active_branch = {
+            let tab_ref = tab.read(cx);
+            let history_branch = active_line
+                .and_then(|line_no| {
+                    blame
+                        .lines
+                        .get(line_no.saturating_sub(1))
+                        .filter(|l| l.line == line_no)
+                        .or_else(|| blame.lines.iter().find(|l| l.line == line_no))
+                })
+                .and_then(|entry| entry.oid)
+                .and_then(|o| {
+                    tab_ref
+                        .history()
+                        .and_then(|h| h.commits.iter().find(|c| c.oid == o))
+                        .and_then(|c| commit_branch_name(c).map(str::to_owned))
+                });
+            history_branch.or_else(|| {
+                tab_ref
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.branch.clone())
+                    .filter(|b| !b.is_empty())
+            })
+        };
         let app_weak = cx.weak_entity();
         Some(Rc::new(move |line_no, row_height, _window, cx| {
             let entry = blame
@@ -395,6 +444,7 @@ impl AppShell {
                 oid,
                 short_oid: entry.short_oid.clone(),
                 previous_oid: entry.previous_oid.clone(),
+                branch: active_branch.clone(),
                 author: entry.author.clone(),
                 is_current_user: false,
                 author_time: entry.author_time,

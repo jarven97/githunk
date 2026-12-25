@@ -338,7 +338,7 @@ pub(super) fn render_code_line(
                 .top(px(1.0))
                 .bottom(px(1.0))
                 .w(px(1.0))
-                .bg(style.colors.caret),
+                .bg(style.colors.foreground),
         )
     } else {
         None

@@ -284,6 +284,7 @@ impl AppShell {
     }
 
     pub fn set_code_cursor(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
+        const INLINE_BLAME_REVEAL_DELAY: Duration = Duration::from_millis(300);
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -295,7 +296,32 @@ impl AppShell {
         if self.file_tree_diff.code_cursors.peek(&key) == Some(&pos) {
             return;
         }
-        self.file_tree_diff.code_cursors.put(key, pos);
+        self.file_tree_diff.code_cursors.put(key, pos.clone());
+        self.file_tree_diff.inline_blame_revealed_pos = None;
+        self.file_tree_diff.inline_blame_delay_gen =
+            self.file_tree_diff.inline_blame_delay_gen.wrapping_add(1);
+        let delay_gen = self.file_tree_diff.inline_blame_delay_gen;
+        let target_pos = pos;
+        let app = cx.weak_entity();
+        self.file_tree_diff.inline_blame_delay_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(INLINE_BLAME_REVEAL_DELAY)
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                if app.file_tree_diff.inline_blame_delay_gen != delay_gen {
+                    return;
+                }
+                let matches_single = app.active_code_cursor(cx).as_ref() == Some(&target_pos);
+                let matches_multi = app
+                    .peek_active_multi_file_diff(cx)
+                    .is_some_and(|(ms, _)| ms.read(cx).cursor() == Some(&target_pos));
+                if !matches_single && !matches_multi {
+                    return;
+                }
+                app.file_tree_diff.inline_blame_revealed_pos = Some(target_pos);
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 

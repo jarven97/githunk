@@ -25,6 +25,8 @@ fn apply_app_theme_defaults(
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     theme.colors.scrollbar = theme.transparent;
     theme.tokens.scrollbar = theme.transparent.into();
+    theme.colors.caret = theme.colors.foreground;
+    theme.tokens.caret = theme.colors.foreground.into();
 }
 
 pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {

@@ -1,6 +1,6 @@
 use gpui_kit::component::ThemeColor;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Entity, MouseButton, div, px, relative};
+use gpui_kit::{AnyElement, Entity, MouseButton, Pixels, div, px, relative};
 
 use crate::document::{DiffDocumentFile, DisplayRowKind, ProjectedDiff};
 use crate::state::NativeDiffState;
@@ -19,6 +19,7 @@ pub enum DiffOverviewKind {
 pub struct DiffOverviewMarker {
     pub start_row: usize,
     pub end_row: usize,
+    pub file_headers_before: usize,
     pub kind: DiffOverviewKind,
     pub jump_pos: DiffLinePosition,
 }
@@ -36,6 +37,33 @@ pub fn compute_overview_marker_fractions(
     let top_frac = (start_row as f32 / denom).clamp(0.0, 0.99);
     let height_frac =
         ((end_row.saturating_sub(start_row)) as f32 / denom).clamp(0.0, 1.0 - top_frac);
+    (top_frac, height_frac)
+}
+
+/// Computes `(top_frac, height_frac)` accounting for taller `FileHeader` rows
+/// so overview ruler markers stay aligned with the scrollbar thumb in multi-file
+/// diffs.
+pub fn compute_overview_marker_fractions_weighted(
+    start_row: usize,
+    end_row: usize,
+    file_headers_before: usize,
+    total_rows: usize,
+    total_file_headers: usize,
+    row_height: Pixels,
+    file_header_height: Pixels,
+    bottom_spacer_rows: f32,
+) -> (f32, f32) {
+    let rh = f32::from(row_height).max(1.0);
+    let extra_per_header = f32::from(file_header_height) - rh;
+    let total_height =
+        (total_rows as f32 + bottom_spacer_rows.max(0.0)) * rh + total_file_headers as f32 * extra_per_header;
+    if total_height <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let start_y = start_row as f32 * rh + file_headers_before as f32 * extra_per_header;
+    let marker_h = end_row.saturating_sub(start_row) as f32 * rh;
+    let top_frac = (start_y / total_height).clamp(0.0, 0.99);
+    let height_frac = (marker_h / total_height).clamp(0.0, 1.0 - top_frac);
     (top_frac, height_frac)
 }
 
@@ -79,14 +107,17 @@ pub fn extract_overview_markers(
     files: &[DiffDocumentFile],
 ) -> (usize, Vec<DiffOverviewMarker>) {
     let mut total_rows = 0usize;
+    let mut file_headers_seen = 0usize;
     let mut markers: Vec<DiffOverviewMarker> = Vec::new();
     let mut run_start: Option<usize> = None;
+    let mut run_file_headers_before = 0usize;
     let mut run_has_add = false;
     let mut run_has_del = false;
     let mut run_jump: Option<DiffLinePosition> = None;
 
     let flush = |markers: &mut Vec<DiffOverviewMarker>,
                  run_start: &mut Option<usize>,
+                 run_file_headers_before: &mut usize,
                  run_has_add: &mut bool,
                  run_has_del: &mut bool,
                  run_jump: &mut Option<DiffLinePosition>,
@@ -100,6 +131,7 @@ pub fn extract_overview_markers(
             markers.push(DiffOverviewMarker {
                 start_row: start,
                 end_row: end_row.max(start + 1),
+                file_headers_before: *run_file_headers_before,
                 kind,
                 jump_pos,
             });
@@ -116,6 +148,18 @@ pub fn extract_overview_markers(
         let path = files.get(row.file_ix).map(|f| f.path.as_str());
 
         match &row.kind {
+            DisplayRowKind::FileHeader { .. } => {
+                flush(
+                    &mut markers,
+                    &mut run_start,
+                    &mut run_file_headers_before,
+                    &mut run_has_add,
+                    &mut run_has_del,
+                    &mut run_jump,
+                    row_ix,
+                );
+                file_headers_seen += 1;
+            }
             DisplayRowKind::UnifiedLine {
                 kind: LineKind::Removed,
                 old_line,
@@ -130,6 +174,7 @@ pub fn extract_overview_markers(
                         .or_else(|| new_line.map(|n| (DiffSide::Modified, n)))
                         .unwrap_or((DiffSide::Original, 1));
                     run_start = Some(row_ix);
+                    run_file_headers_before = file_headers_seen;
                     run_jump = Some(DiffLinePosition::new(path, side, line));
                 }
                 run_has_del = true;
@@ -148,6 +193,7 @@ pub fn extract_overview_markers(
                         .or_else(|| old_line.map(|n| (DiffSide::Original, n)))
                         .unwrap_or((DiffSide::Modified, 1));
                     run_start = Some(row_ix);
+                    run_file_headers_before = file_headers_seen;
                     run_jump = Some(DiffLinePosition::new(path, side, line));
                 }
                 run_has_add = true;
@@ -169,6 +215,7 @@ pub fn extract_overview_markers(
                         };
                         if let Some(pos) = jump {
                             run_start = Some(row_ix);
+                            run_file_headers_before = file_headers_seen;
                             run_jump = Some(pos);
                         }
                     }
@@ -178,6 +225,7 @@ pub fn extract_overview_markers(
                     flush(
                         &mut markers,
                         &mut run_start,
+                        &mut run_file_headers_before,
                         &mut run_has_add,
                         &mut run_has_del,
                         &mut run_jump,
@@ -189,6 +237,7 @@ pub fn extract_overview_markers(
                 flush(
                     &mut markers,
                     &mut run_start,
+                    &mut run_file_headers_before,
                     &mut run_has_add,
                     &mut run_has_del,
                     &mut run_jump,
@@ -200,6 +249,7 @@ pub fn extract_overview_markers(
     flush(
         &mut markers,
         &mut run_start,
+        &mut run_file_headers_before,
         &mut run_has_add,
         &mut run_has_del,
         &mut run_jump,
@@ -212,6 +262,7 @@ pub fn extract_overview_markers(
 pub(crate) fn render_overview_strip(
     projected: &ProjectedDiff,
     diff_state: &Entity<NativeDiffState>,
+    row_height: Pixels,
     bottom_spacer_rows: f32,
     colors: ThemeColor,
 ) -> Option<AnyElement> {
@@ -219,6 +270,7 @@ pub(crate) fn render_overview_strip(
     if total_rows == 0 || projected.overview_markers.is_empty() {
         return None;
     }
+    let total_file_headers = projected.overview_total_file_headers;
     let state = diff_state.clone();
     Some(
         div()
@@ -229,10 +281,14 @@ pub(crate) fn render_overview_strip(
             .right(px(4.0))
             .w(px(6.0))
             .children(projected.overview_markers.iter().map(|marker| {
-                let (top_frac, height_frac) = compute_overview_marker_fractions(
+                let (top_frac, height_frac) = compute_overview_marker_fractions_weighted(
                     marker.start_row,
                     marker.end_row,
+                    marker.file_headers_before,
                     total_rows,
+                    total_file_headers,
+                    row_height,
+                    crate::viewport::FILE_HEADER_ROW_HEIGHT,
                     bottom_spacer_rows,
                 );
                 let color = match marker.kind {
@@ -333,6 +389,23 @@ diff --git a/src/a.rs b/src/a.rs
         assert_eq!(markers_s.len(), 2);
         assert_eq!(markers_s[0].kind, DiffOverviewKind::Modified);
         assert_eq!(markers_s[1].kind, DiffOverviewKind::Added);
+    }
+
+    #[test]
+    fn overview_marker_fractions_account_for_file_header_heights() {
+        let row_h = px(20.0);
+        let header_h = px(30.0); // +10px per file header
+        // 2 file headers total: row 5 has 1 header before it -> start_y = 5*20 + 10 = 110
+        // total_height = 10*20 + 2*10 = 220
+        let (top, height) =
+            compute_overview_marker_fractions_weighted(5, 6, 1, 10, 2, row_h, header_h, 0.0);
+        assert!((top - 0.5).abs() < 1e-5);
+        assert!((height - (20.0 / 220.0)).abs() < 1e-5);
+        // 1 header before row 2 out of 10 rows total -> start_y = 50, total = 210
+        let (top_asym, _) =
+            compute_overview_marker_fractions_weighted(2, 3, 1, 10, 1, row_h, header_h, 0.0);
+        assert!((top_asym - (50.0 / 210.0)).abs() < 1e-5);
+        assert!(top_asym > 0.2);
     }
 
     #[test]

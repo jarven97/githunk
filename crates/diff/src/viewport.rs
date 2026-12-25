@@ -12,9 +12,10 @@ pub type RedrawCallback = Rc<dyn Fn(&mut App)>;
 pub const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 320.0;
 const BLAME_BOTTOM_SPACER_ROWS_FALLBACK: usize = 12;
 
-pub const LINE_NUMBER_PAD_X: Pixels = px(8.0);
-pub const MIN_LINE_NUMBER_DIGITS: usize = 3;
+pub const LINE_NUMBER_PAD_X: Pixels = px(4.0);
+pub const MIN_LINE_NUMBER_DIGITS: usize = 2;
 pub const FOLD_LANE_WIDTH: Pixels = px(16.0);
+pub const FILE_HEADER_ROW_HEIGHT: Pixels = px(30.0);
 pub(crate) const CONFLICT_CODE_LEFT_PAD: Pixels = px(4.0);
 
 /// Symmetrical single-column line-number width shared by Diff Split mode,

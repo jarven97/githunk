@@ -553,7 +553,15 @@ impl RenderOnce for NativeDiff {
         };
         let overview_strip_el = self
             .show_overview_strip
-            .then(|| render_overview_strip(&projected, &self.state, bottom_spacer_rows, colors))
+            .then(|| {
+                render_overview_strip(
+                    &projected,
+                    &self.state,
+                    row_height,
+                    bottom_spacer_rows,
+                    colors,
+                )
+            })
             .flatten();
 
         let state_bounce = self.state.clone();
@@ -696,7 +704,6 @@ impl RenderOnce for NativeDiff {
                     cb(range, window, cx);
                 }
             })
-            .children(sticky_header_el)
             .child(
                 div()
                     .relative()
@@ -704,6 +711,16 @@ impl RenderOnce for NativeDiff {
                     .min_h_0()
                     .min_w_0()
                     .child(bounce_el)
+                    .when_some(sticky_header_el, |container, header| {
+                        container.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .child(header),
+                        )
+                    })
                     .child(
                         canvas(
                             move |bounds, window, _| {

@@ -177,7 +177,7 @@ pub(crate) fn render_code_viewport(
                 .top(px(1.0))
                 .bottom(px(1.0))
                 .w(px(1.0))
-                .bg(ctx.colors.caret)
+                .bg(ctx.colors.foreground)
         })
     } else {
         None

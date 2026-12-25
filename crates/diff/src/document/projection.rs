@@ -116,6 +116,7 @@ pub struct ProjectedDiff {
     pub seq_indices: Vec<usize>,
     pub max_line_number: usize,
     pub overview_total_rows: usize,
+    pub overview_total_file_headers: usize,
     pub overview_markers: Vec<crate::overview::DiffOverviewMarker>,
     pub(crate) side_indents: HashMap<(usize, DiffSide), Arc<crate::indent_guides::SideIndentMeta>>,
     pub max_code_chars: usize,
@@ -802,6 +803,7 @@ pub fn project_document(doc: &DiffDocument, opts: &ProjectionOptions) -> Project
     let (overview_total_rows, overview_markers) =
         crate::overview::extract_overview_markers(&out, doc.files());
     out.overview_total_rows = overview_total_rows;
+    out.overview_total_file_headers = out.file_header_rows.len();
     out.overview_markers = overview_markers;
 
     for (file_ix, file) in doc.files().iter().enumerate() {

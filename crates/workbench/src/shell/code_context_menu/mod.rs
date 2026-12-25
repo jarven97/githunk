@@ -1,3 +1,4 @@
+mod copy_image;
 mod preview_blame_conflict;
 pub use preview_blame_conflict::byte_range_to_line_range;
 #[cfg(test)]
@@ -10,6 +11,7 @@ use githunk_core::{
     build_line_selection_patch, has_line_selection_changes,
 };
 use githunk_diff::{DiffDocumentFile as DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Focusable as _, Window};
 
@@ -420,9 +422,34 @@ impl AppShell {
             } else {
                 crate::t!("code_menu.copy_line").to_string()
             };
+            let code_for_image = copy_text.clone();
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_text.clone()));
             }));
+            let title = snap.path.clone().unwrap_or_else(|| "code".to_owned());
+            let start_line = snap
+                .target
+                .as_ref()
+                .map(|r| r.start().min(r.end()).max(1))
+                .unwrap_or(1);
+            let app = app_weak.clone();
+            menu = menu.item(
+                PopupMenuItem::new(crate::t!("code_menu.copy_as_image").to_string()).on_click(
+                    move |_, _, cx| {
+                        let is_dark = cx.theme().mode.is_dark();
+                        let payload = copy_image::CodeImagePayload {
+                            title: title.clone(),
+                            code: code_for_image.clone(),
+                            start_line,
+                            is_dark,
+                        };
+                        app.update(cx, |app, cx| {
+                            app.copy_code_as_image(payload, cx);
+                        })
+                        .ok();
+                    },
+                ),
+            );
             needs_sep = true;
         }
 
