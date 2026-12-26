@@ -72,8 +72,8 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         display_name: None,
         emails: Vec::new(),
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: true,
+        auth_status: Default::default(),
     });
     cfg.upsert_account(ForgeAccountRecord {
         id: acc2.clone(),
@@ -83,8 +83,8 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         display_name: None,
         emails: Vec::new(),
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: false,
+        auth_status: Default::default(),
     });
     cfg.bind_repo(format!("github:{gh_host}/jarven97/githunk"), &acc2);
     save_forge_config(&settings_scope, &cfg);
@@ -173,50 +173,45 @@ fn filter_user_repositories_matches_name_url_and_description() {
 fn parse_remote_repo_input_supports_slugs_nested_groups_and_urls() {
     let mut registry = ForgeRegistry::new();
     registry.register(Rc::new(DummyForgeProvider::new()));
-    let ssh_aliases = BTreeMap::new();
 
     // Standard owner/repo slug with custom host override
-    let (prov, repo, alias) = parse_remote_repo_input(
+    let (prov, repo) = parse_remote_repo_input(
         &registry,
         "acme/widget",
         "dummy",
         Some("self.example"),
-        &ssh_aliases,
     )
     .expect("parse slug");
     assert_eq!(prov.id(), "dummy");
     assert_eq!(repo.host, "self.example");
     assert_eq!(repo.namespace, "acme");
     assert_eq!(repo.name, "widget");
-    assert!(alias.is_none());
 
     // Nested GitLab-style group/subgroup/repo
-    let (_, nested, _) = parse_remote_repo_input(
+    let (_, nested) = parse_remote_repo_input(
         &registry,
         "corp/platform/core-service.git",
         "dummy",
         Some("git.internal.example"),
-        &ssh_aliases,
     )
     .expect("parse nested group");
     assert_eq!(nested.namespace, "corp/platform");
     assert_eq!(nested.name, "core-service");
 
     // Matched remote URL
-    let (_, from_remote, _) = parse_remote_repo_input(
+    let (_, from_remote) = parse_remote_repo_input(
         &registry,
         "git@dummy.example:repo.git",
         "dummy",
         None,
-        &ssh_aliases,
     )
     .expect("parse ssh remote");
     assert_eq!(from_remote.host, "dummy.example");
     assert_eq!(from_remote.name, "repo");
 
     // Invalid input rejected
-    assert!(parse_remote_repo_input(&registry, "not-a-repo", "dummy", None, &ssh_aliases).is_err());
-    assert!(parse_remote_repo_input(&registry, "", "dummy", None, &ssh_aliases).is_err());
+    assert!(parse_remote_repo_input(&registry, "not-a-repo", "dummy", None).is_err());
+    assert!(parse_remote_repo_input(&registry, "", "dummy", None).is_err());
 }
 
 #[test]
@@ -369,9 +364,6 @@ fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
         allow_nested: true,
     }));
 
-    let mut ssh_aliases = BTreeMap::new();
-    ssh_aliases.insert("work-gh".into(), gh_host.clone());
-
     let cases = [
         format!("{scheme}://{gh_host}/jarven97/githunk"),
         format!("{scheme}://{gh_host}/jarven97/githunk.git"),
@@ -381,10 +373,9 @@ fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
         format!("{gh_host}/jarven97/githunk"),
         format!("git@{gh_host}:jarven97/githunk.git"),
         format!("{ssh_scheme}://git@{gh_host}/jarven97/githunk.git"),
-        "git@work-gh:jarven97/githunk.git".to_owned(),
     ];
     for input in &cases {
-        let (prov, repo, _) = parse_remote_repo_url_query(&registry, input, &ssh_aliases)
+        let (prov, repo) = parse_remote_repo_url_query(&registry, input)
             .unwrap_or_else(|| panic!("expected URL query to match: {input}"));
         assert_eq!(prov.id(), "github", "input={input}");
         assert_eq!(repo.host, gh_host, "input={input}");
@@ -392,7 +383,7 @@ fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
     }
 
     let gl_mr_url = format!("{scheme}://{gl_host}/org/team/service/-/merge_requests/19");
-    let (gl_prov, gl_repo, _) = parse_remote_repo_url_query(&registry, &gl_mr_url, &ssh_aliases)
+    let (gl_prov, gl_repo) = parse_remote_repo_url_query(&registry, &gl_mr_url)
         .expect("gitlab nested MR URL");
     assert_eq!(gl_prov.id(), "gitlab");
     assert_eq!(gl_repo.full_name(), "org/team/service");
@@ -407,7 +398,7 @@ fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
     ];
     for rejected in &rejected_cases {
         assert!(
-            parse_remote_repo_url_query(&registry, rejected, &ssh_aliases).is_none(),
+            parse_remote_repo_url_query(&registry, rejected).is_none(),
             "unexpected match for: {rejected}"
         );
     }
@@ -598,8 +589,8 @@ fn forge_plugin_on_event_restores_custom_host_and_token_for_virtual_origin(
         display_name: None,
         emails: Vec::new(),
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: true,
+        auth_status: Default::default(),
     });
     save_forge_config(&settings, &cfg);
     let token_json = serde_json::to_string(&OAuthTokenSet {

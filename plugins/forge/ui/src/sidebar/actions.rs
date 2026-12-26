@@ -1,8 +1,8 @@
 use crate::accounts::{is_access_denied_error, is_auth_recoverable_error, state_badge_label};
 use crate::auth_dialog::open_forge_auth_dialog;
 use githunk_plugin_forge_api::{
-    CreateIssueRequest, CreatePrRequest, ForgeItemState, ForgeStateFilter, ListIssueQuery,
-    ListPrQuery,
+    AccountAuthStatus, CreateIssueRequest, CreatePrRequest, ForgeError, ForgeItemState,
+    ForgeStateFilter, ListIssueQuery, ListPrQuery,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FontWeight, Window, div, px};
@@ -62,11 +62,7 @@ impl ForgeSidebarPanelView {
                 view.detail_loading = false;
                 match res {
                     Ok(detail) => view.selected_pr_detail = Some(detail),
-                    Err(err) => {
-                        view.error_needs_auth = is_auth_recoverable_error(&err);
-                        view.error_is_access_denied = is_access_denied_error(&err);
-                        view.error = Some(err.to_string());
-                    }
+                    Err(err) => view.record_forge_error(&err),
                 }
                 cx.notify();
             });
@@ -120,11 +116,7 @@ impl ForgeSidebarPanelView {
                 view.detail_loading = false;
                 match res {
                     Ok(detail) => view.selected_issue_detail = Some(detail),
-                    Err(err) => {
-                        view.error_needs_auth = is_auth_recoverable_error(&err);
-                        view.error_is_access_denied = is_access_denied_error(&err);
-                        view.error = Some(err.to_string());
-                    }
+                    Err(err) => view.record_forge_error(&err),
                 }
                 cx.notify();
             });
@@ -239,11 +231,7 @@ impl ForgeSidebarPanelView {
                                 );
                             }
                         }
-                        Err(err) => {
-                            view.error_needs_auth = is_auth_recoverable_error(&err);
-                            view.error_is_access_denied = is_access_denied_error(&err);
-                            view.error = Some(err.to_string());
-                        }
+                        Err(err) => view.record_forge_error(&err),
                     }
                     cx.notify();
                 });
@@ -296,11 +284,7 @@ impl ForgeSidebarPanelView {
                                 );
                             }
                         }
-                        Err(err) => {
-                            view.error_needs_auth = is_auth_recoverable_error(&err);
-                            view.error_is_access_denied = is_access_denied_error(&err);
-                            view.error = Some(err.to_string());
-                        }
+                        Err(err) => view.record_forge_error(&err),
                     }
                     cx.notify();
                 });
@@ -328,7 +312,6 @@ impl ForgeSidebarPanelView {
             &self.registry,
             host,
             settings,
-            &self.ssh_aliases,
             self.active_repo.as_ref(),
             Rc::clone(&self.auth_revision),
             Some(on_changed),
@@ -395,8 +378,7 @@ impl ForgeSidebarPanelView {
                                 view.restore_from_cache_or_load(true, cx);
                             }
                             Err(err) => {
-                                view.error_needs_auth = is_auth_recoverable_error(&err);
-                                view.error = Some(err.to_string());
+                                view.record_forge_error(&err);
                                 cx.notify();
                             }
                         }
@@ -440,14 +422,38 @@ impl ForgeSidebarPanelView {
                                 view.restore_from_cache_or_load(true, cx);
                             }
                             Err(err) => {
-                                view.error_needs_auth = is_auth_recoverable_error(&err);
-                                view.error = Some(err.to_string());
+                                view.record_forge_error(&err);
                                 cx.notify();
                             }
                         }
                     });
                 })
                 .detach();
+            }
+        }
+    }
+
+    /// Records a Forge API error on the sidebar view. On HTTP 401 (`Unauthorized`),
+    /// marks the active resolved account's status as [`AccountAuthStatus::TokenExpired`]
+    /// non-destructively (preserving `repo_account_bindings` and account metadata).
+    pub(super) fn record_forge_error(&mut self, err: &ForgeError) {
+        self.error_needs_auth = is_auth_recoverable_error(err);
+        self.error_is_access_denied = is_access_denied_error(err);
+        self.error = Some(err.to_string());
+
+        if self.authenticated
+            && matches!(err, ForgeError::Unauthenticated(_))
+            && let Some((acc, _)) = self.resolved_account.as_mut()
+            && acc.auth_status == AccountAuthStatus::Active
+        {
+            acc.auth_status = AccountAuthStatus::TokenExpired;
+            let account_id = acc.id.clone();
+            let mut config = load_forge_config(&self.settings);
+            if config.mark_account_token_expired(&account_id) {
+                save_forge_config(&self.settings, &config);
+            }
+            if let Some(host_acc) = self.host_accounts.iter_mut().find(|a| a.id == account_id) {
+                host_acc.auth_status = AccountAuthStatus::TokenExpired;
             }
         }
     }

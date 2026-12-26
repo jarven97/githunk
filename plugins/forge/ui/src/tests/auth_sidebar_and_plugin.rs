@@ -201,7 +201,6 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     registry.register(Rc::clone(&provider));
     let registry = Rc::new(registry);
     let auth_revision = Rc::new(Cell::new(0u64));
-    let ssh_aliases = Rc::new(BTreeMap::new());
     let settings_store = Rc::new(PluginSettingsStore::default());
     let settings = settings_store.scoped(ForgePlugin::ID);
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
@@ -218,7 +217,6 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     let mut built_view = None;
     let registry_for_view = Rc::clone(&registry);
     let auth_rev_for_view = Rc::clone(&auth_revision);
-    let ssh_for_view = Rc::clone(&ssh_aliases);
     let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
     let settings_for_view = settings.clone();
     let (_root, cx) = cx.add_window_view(|window, cx| {
@@ -227,7 +225,6 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
                 ForgeSidebarMode::Issues,
                 registry_for_view,
                 auth_rev_for_view,
-                ssh_for_view,
                 selected_remotes,
                 settings_for_view,
                 window,
@@ -360,8 +357,8 @@ fn multi_account_per_account_keychain_and_config_roundtrip() {
         display_name: None,
         emails: vec!["me@personal.dev".into()],
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: true,
+        auth_status: Default::default(),
     });
     cfg.upsert_account(ForgeAccountRecord {
         id: work_id.clone(),
@@ -371,8 +368,8 @@ fn multi_account_per_account_keychain_and_config_roundtrip() {
         display_name: None,
         emails: vec!["me@acme.io".into()],
         orgs: vec!["acme-corp".into()],
-        ssh_hosts: vec!["dummy-work".into()],
         is_default: false,
+        auth_status: Default::default(),
     });
     save_forge_config(&settings, &cfg);
 
@@ -436,7 +433,6 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     registry.register(Rc::clone(&provider));
     let registry = Rc::new(registry);
     let auth_revision = Rc::new(Cell::new(0u64));
-    let ssh_aliases = Rc::new(BTreeMap::new());
     let settings_store = Rc::new(PluginSettingsStore::default());
     let settings = settings_store.scoped(ForgePlugin::ID);
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
@@ -482,8 +478,8 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         display_name: None,
         emails: Vec::new(),
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: true,
+        auth_status: Default::default(),
     });
     cfg.upsert_account(ForgeAccountRecord {
         id: work_id.clone(),
@@ -493,12 +489,12 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         display_name: None,
         emails: Vec::new(),
         orgs: Vec::new(),
-        ssh_hosts: Vec::new(),
         is_default: false,
+        auth_status: Default::default(),
     });
     save_forge_config(&settings, &cfg);
 
-    // Private repo whose org isn't in `work.orgs` yet -> defaults to `@personal` (default),
+    // Private repo -> defaults to `@personal` (default),
     // which hits 404 and offers a 1-click quick-switch button to `@work`.
     let active_repo = Some(ActiveRepoInfo {
         origin: githunk_core::RepoOrigin::Local,
@@ -513,7 +509,6 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     let mut built_view = None;
     let registry_for_view = Rc::clone(&registry);
     let auth_rev_for_view = Rc::clone(&auth_revision);
-    let ssh_for_view = Rc::clone(&ssh_aliases);
     let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
     let settings_for_view = settings.clone();
     let (_root, cx) = cx.add_window_view(|window, cx| {
@@ -522,7 +517,6 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
                 ForgeSidebarMode::Issues,
                 registry_for_view,
                 auth_rev_for_view,
-                ssh_for_view,
                 selected_remotes,
                 settings_for_view,
                 window,

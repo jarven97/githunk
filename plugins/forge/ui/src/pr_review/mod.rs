@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use githunk_diff::{
@@ -141,24 +140,23 @@ pub fn build_pr_diff_document(files: &[PrChangedFile]) -> DiffDocument {
 
 fn empty_notice_file(file: &PrChangedFile, status: DiffFileStatus) -> DiffDocumentFile {
     let is_binary = file.additions == 0 && file.deletions == 0 && file.patch.is_none();
-    DiffDocumentFile {
-        path: file.path.clone(),
-        old_path: file.previous_path.clone(),
-        status,
-        added: file.additions,
-        removed: file.deletions,
-        is_binary,
-        is_large: !is_binary && file.patch.is_none(),
-        size_bytes: 0,
-        hunks: Vec::new(),
-        viewed: file.viewed,
-        collapsed: file.viewed,
-        full_old_lines: None,
-        full_new_lines: None,
-        expanded_gaps: HashMap::new(),
-        expanded_hunk_folds: HashMap::new(),
-        language: None,
-    }
+    let mut doc = DiffDocumentFile::unchanged(file.path.clone(), "");
+    doc.old_path = file.previous_path.clone();
+    doc.status = status;
+    doc.added = file.additions;
+    doc.removed = file.deletions;
+    doc.is_binary = is_binary;
+    doc.is_large = !is_binary && file.patch.is_none();
+    doc.size_bytes = 0;
+    doc.hunks.clear();
+    doc.viewed = file.viewed;
+    doc.collapsed = file.viewed;
+    doc.full_old_lines = None;
+    doc.full_new_lines = None;
+    doc.expanded_gaps.clear();
+    doc.expanded_hunk_folds.clear();
+    doc.language = None;
+    doc
 }
 
 /// Opens the multi-file GitHub/GitLab PR Review workspace directly inside the

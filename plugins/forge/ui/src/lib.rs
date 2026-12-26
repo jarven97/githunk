@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use githunk_plugin_api::{
 };
 use githunk_plugin_forge_api::{
     AutolinkSpan, ForgeContextProvider, ForgePluginConfig, ForgeProvider, ForgeRegistry,
-    ForgeRepoRef, ForgeRepositorySummary, load_user_ssh_config_aliases, parse_autolinks,
+    ForgeRepoRef, ForgeRepositorySummary, parse_autolinks,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::{App, Entity, Window};
@@ -86,7 +86,6 @@ pub(crate) fn provider_icon_path(provider_id: &str) -> Option<&'static str> {
 pub struct ForgePlugin {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
     account_repos_cache: AccountReposCache,
     pr_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
@@ -147,9 +146,6 @@ impl ForgePlugin {
         Self {
             registry: Rc::new(ForgeRegistry::new()),
             auth_revision: Rc::new(Cell::new(0)),
-            ssh_aliases: Rc::new(load_user_ssh_config_aliases(
-                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
-            )),
             selected_remote_by_worktree: Rc::new(RefCell::new(HashMap::new())),
             account_repos_cache: Rc::new(RefCell::new(HashMap::new())),
             pr_sidebar_view: Rc::new(RefCell::new(None)),
@@ -177,25 +173,17 @@ impl ForgePlugin {
     ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
         let repo = active_repo?;
         self.registry
-            .resolve_remotes_with_ssh_aliases(
-                repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                &self.ssh_aliases,
-            )
-            .map(|(provider, repo, _)| (provider, repo))
+            .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
     }
 
-    pub fn resolve_active_target_with_alias(
+    pub fn resolve_active_target_with_settings(
         &self,
         active_repo: Option<&ActiveRepoInfo>,
         settings: &impl PluginSettingsRead,
-    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
+    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
         let config = load_forge_config(settings);
         sync_custom_hosts_from_config(&self.registry, &config);
-        let repo = active_repo?;
-        self.registry.resolve_remotes_with_ssh_aliases(
-            repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-            &self.ssh_aliases,
-        )
+        self.resolve_active_target(active_repo)
     }
 
     pub fn resolve_autolinks(
@@ -315,8 +303,6 @@ impl OriginExtension for ForgeOriginExtension {
                 &config,
                 &repo,
                 &[binding_key.as_str()],
-                None,
-                None,
             ) {
                 let login = resolved.account.login.trim();
                 if !login.is_empty() {
@@ -348,13 +334,12 @@ impl OriginExtension for ForgeOriginExtension {
 struct ForgeCommandProvider {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
 }
 
 impl CommandProvider for ForgeCommandProvider {
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        build_forge_commands(&self.registry, &self.ssh_aliases, ctx)
+        build_forge_commands(&self.registry, ctx)
     }
 
     fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
@@ -364,9 +349,7 @@ impl CommandProvider for ForgeCommandProvider {
         let config = load_forge_config(&ctx.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
         let cleaned = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
-        let Some((provider, repo_ref, _)) =
-            parse_remote_repo_url_query(&self.registry, cleaned, &self.ssh_aliases)
-        else {
+        let Some((provider, repo_ref)) = parse_remote_repo_url_query(&self.registry, cleaned) else {
             return Vec::new();
         };
         let mut spec = CommandSpec::dynamic(
@@ -405,8 +388,7 @@ impl CommandProvider for ForgeCommandProvider {
         if let Some(raw_url) = command_id.strip_prefix(ForgePlugin::CMD_OPEN_REMOTE_URL_PREFIX) {
             let config = load_forge_config(&ctx.settings);
             sync_custom_hosts_from_config(&self.registry, &config);
-            let Some((provider, repo_ref, ssh_alias)) =
-                parse_remote_repo_url_query(&self.registry, raw_url, &self.ssh_aliases)
+            let Some((provider, repo_ref)) = parse_remote_repo_url_query(&self.registry, raw_url)
             else {
                 return false;
             };
@@ -414,11 +396,9 @@ impl CommandProvider for ForgeCommandProvider {
                 raw_url.to_owned(),
                 provider,
                 repo_ref,
-                ssh_alias,
                 Rc::clone(&self.registry),
                 Arc::clone(&ctx.host),
                 ctx.settings.clone(),
-                Rc::clone(&self.ssh_aliases),
                 Rc::clone(&self.account_repos_cache),
                 Rc::clone(&ctx.router),
                 Rc::clone(&ctx.open_repository),
@@ -440,7 +420,6 @@ impl CommandProvider for ForgeCommandProvider {
                     &self.registry,
                     &ctx.host,
                     ctx.settings.clone(),
-                    &self.ssh_aliases,
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
                     Some(on_changed),
@@ -455,7 +434,6 @@ impl CommandProvider for ForgeCommandProvider {
                     &self.registry,
                     &ctx.host,
                     ctx.settings.clone(),
-                    &self.ssh_aliases,
                     Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
                     Rc::clone(&ctx.open_repository),
@@ -470,7 +448,6 @@ impl CommandProvider for ForgeCommandProvider {
                     &self.registry,
                     &ctx.host,
                     ctx.settings.clone(),
-                    &self.ssh_aliases,
                     Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
                     Rc::clone(&ctx.open_repository),
@@ -527,15 +504,13 @@ struct ForgeDecoratorCache {
 
 struct ForgeTextDecorator {
     registry: Rc<ForgeRegistry>,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     cache: RefCell<ForgeDecoratorCache>,
 }
 
 impl ForgeTextDecorator {
-    fn new(registry: Rc<ForgeRegistry>, ssh_aliases: Rc<BTreeMap<String, String>>) -> Self {
+    fn new(registry: Rc<ForgeRegistry>) -> Self {
         Self {
             registry,
-            ssh_aliases,
             cache: RefCell::new(ForgeDecoratorCache::default()),
         }
     }
@@ -563,11 +538,8 @@ impl TextDecorator for ForgeTextDecorator {
             cache.remotes = current_remotes.to_vec();
             cache.active_target = ctx.active_repo.as_ref().and_then(|repo| {
                 self.registry
-                    .resolve_remotes_with_ssh_aliases(
-                        repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                        &self.ssh_aliases,
-                    )
-                    .map(|(provider, repo, _)| (provider.id().to_owned(), repo))
+                    .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
+                    .map(|(provider, repo)| (provider.id().to_owned(), repo))
             });
         }
 
@@ -664,7 +636,6 @@ impl ForgePlugin {
         ForgeCommandProvider {
             registry: Rc::clone(&self.registry),
             auth_revision: Rc::clone(&self.auth_revision),
-            ssh_aliases: Rc::clone(&self.ssh_aliases),
             account_repos_cache: Rc::clone(&self.account_repos_cache),
         }
         .query_commands(query, ctx)
@@ -676,15 +647,14 @@ impl ForgePlugin {
         text: &str,
         ctx: &PluginReadContext<'_>,
     ) -> Vec<TextDecoration> {
-        ForgeTextDecorator::new(Rc::clone(&self.registry), Rc::clone(&self.ssh_aliases))
-            .decorate_text(text, ctx)
+        ForgeTextDecorator::new(Rc::clone(&self.registry)).decorate_text(text, ctx)
     }
 
     #[cfg(test)]
     pub(crate) fn is_view_visible(&self, view_id: &str, ctx: &PluginReadContext<'_>) -> bool {
         match view_id {
             Self::VIEW_PULL_REQUESTS | Self::VIEW_ISSUES => self
-                .resolve_active_target_with_alias(ctx.active_repo.as_ref(), &ctx.settings)
+                .resolve_active_target_with_settings(ctx.active_repo.as_ref(), &ctx.settings)
                 .is_some(),
             _ => true,
         }
@@ -692,7 +662,7 @@ impl ForgePlugin {
 
     #[cfg(test)]
     pub(crate) fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        build_forge_commands(&self.registry, &self.ssh_aliases, ctx)
+        build_forge_commands(&self.registry, ctx)
     }
 }
 
@@ -736,27 +706,22 @@ impl WorkbenchPlugin for ForgePlugin {
         registrar.provide_service::<githunk_plugin_api::AuthorIdentityServiceKey>(Rc::new(
             author_identity::ForgeAuthorIdentityService::new(
                 Rc::clone(&self.registry),
-                Rc::clone(&self.ssh_aliases),
                 registrar.settings(),
             ),
         ));
-        registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(
-            Rc::clone(&self.registry),
-            Rc::clone(&self.ssh_aliases),
-        )));
+        registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(Rc::clone(
+            &self.registry,
+        ))));
         registrar.register_command_provider(Rc::new(ForgeCommandProvider {
             registry: Rc::clone(&self.registry),
             auth_revision: Rc::clone(&self.auth_revision),
-            ssh_aliases: Rc::clone(&self.ssh_aliases),
             account_repos_cache: Rc::clone(&self.account_repos_cache),
         }));
 
         if !self.registry.is_empty() {
             let vis_registry_pr = Rc::clone(&self.registry);
-            let vis_ssh_pr = Rc::clone(&self.ssh_aliases);
             let pr_registry = Rc::clone(&self.registry);
             let pr_auth_rev = Rc::clone(&self.auth_revision);
-            let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let pr_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let pr_slot = Rc::clone(&self.pr_sidebar_view);
             let pr_settings = registrar.settings();
@@ -776,7 +741,6 @@ impl WorkbenchPlugin for ForgePlugin {
                             ForgeSidebarMode::PullRequests,
                             &pr_registry,
                             &pr_auth_rev,
-                            &pr_ssh_aliases,
                             &pr_selected_remote,
                             &pr_settings,
                             ctx,
@@ -785,16 +749,12 @@ impl WorkbenchPlugin for ForgePlugin {
                         )
                     }),
                 }
-                .with_visibility(move |ctx| {
-                    has_active_forge_target(&vis_registry_pr, &vis_ssh_pr, ctx)
-                }),
+                .with_visibility(move |ctx| has_active_forge_target(&vis_registry_pr, ctx)),
             );
 
             let vis_registry_issues = Rc::clone(&self.registry);
-            let vis_ssh_issues = Rc::clone(&self.ssh_aliases);
             let issues_registry = Rc::clone(&self.registry);
             let issues_auth_rev = Rc::clone(&self.auth_revision);
-            let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let issues_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let issues_slot = Rc::clone(&self.issues_sidebar_view);
             let issues_settings = registrar.settings();
@@ -814,7 +774,6 @@ impl WorkbenchPlugin for ForgePlugin {
                             ForgeSidebarMode::Issues,
                             &issues_registry,
                             &issues_auth_rev,
-                            &issues_ssh_aliases,
                             &issues_selected_remote,
                             &issues_settings,
                             ctx,
@@ -823,9 +782,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         )
                     }),
                 }
-                .with_visibility(move |ctx| {
-                    has_active_forge_target(&vis_registry_issues, &vis_ssh_issues, ctx)
-                }),
+                .with_visibility(move |ctx| has_active_forge_target(&vis_registry_issues, ctx)),
             );
         }
 

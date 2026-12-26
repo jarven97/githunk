@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ForgeRepoRef, parse_git_remote_url};
+use crate::ForgeRepoRef;
 
 /// Authenticated user identity fetched from a Forge provider (`GET /user`,
 /// `/user/emails`, `/user/orgs`, or GitLab `/api/v4/user` + `/api/v4/groups`).
@@ -16,6 +16,26 @@ pub struct ForgeUserIdentity {
     pub emails: Vec<String>,
     #[serde(default)]
     pub orgs: Vec<String>,
+}
+
+/// Non-destructive authentication state for a persisted Forge account.
+///
+/// Signing out or encountering an expired/revoked token keeps the account
+/// record and its `repo_account_bindings` intact so re-authenticating
+/// immediately restores every repository binding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountAuthStatus {
+    #[default]
+    Active,
+    SignedOut,
+    TokenExpired,
+}
+
+impl AccountAuthStatus {
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
 }
 
 /// Non-secret metadata for a single connected Forge account persisted in
@@ -34,9 +54,9 @@ pub struct ForgeAccountRecord {
     #[serde(default)]
     pub orgs: Vec<String>,
     #[serde(default)]
-    pub ssh_hosts: Vec<String>,
-    #[serde(default)]
     pub is_default: bool,
+    #[serde(default)]
+    pub auth_status: AccountAuthStatus,
 }
 
 impl ForgeAccountRecord {
@@ -63,14 +83,18 @@ impl ForgeAccountRecord {
             display_name: None,
             emails: Vec::new(),
             orgs: Vec::new(),
-            ssh_hosts: Vec::new(),
             is_default: false,
+            auth_status: AccountAuthStatus::Active,
         }
     }
 
     pub fn matches_provider_host(&self, provider: &str, host: &str) -> bool {
         self.provider.eq_ignore_ascii_case(provider.trim())
             && self.host.eq_ignore_ascii_case(host.trim())
+    }
+
+    pub const fn is_active(&self) -> bool {
+        self.auth_status.is_active()
     }
 }
 
@@ -80,8 +104,8 @@ impl ForgeAccountRecord {
 pub struct ForgePluginConfig {
     #[serde(default)]
     pub accounts: Vec<ForgeAccountRecord>,
-    /// Maps a repository binding key (worktree path or canonical slug) to an
-    /// explicit [`ForgeAccountRecord::id`].
+    /// Maps a repository binding key (`provider:host/namespace/name` or remote
+    /// binding key) to an explicit [`ForgeAccountRecord::id`].
     #[serde(default)]
     pub repo_account_bindings: BTreeMap<String, String>,
     /// Optional custom autolink rules (e.g. Jira `PROJ-\d+` -> URL template).
@@ -101,7 +125,6 @@ impl ForgePluginConfig {
         }
         record.emails = normalize_unique_lower(record.emails);
         record.orgs = normalize_unique_lower(record.orgs);
-        record.ssh_hosts = normalize_unique_lower(record.ssh_hosts);
 
         let has_other_default = self.accounts.iter().any(|a| {
             a.id != record.id
@@ -121,19 +144,45 @@ impl ForgePluginConfig {
         }
 
         if let Some(existing) = self.accounts.iter_mut().find(|a| a.id == record.id) {
-            // Preserve existing SSH host aliases if the updated record omitted them.
-            if record.ssh_hosts.is_empty() && !existing.ssh_hosts.is_empty() {
-                record.ssh_hosts = existing.ssh_hosts.clone();
-            }
             *existing = record;
         } else {
             self.accounts.push(record);
         }
     }
 
-    /// Removes an account by ID, removes stale repo bindings pointing to it,
-    /// and promotes another account on the same `(provider, host)` to default
-    /// if the removed account was default.
+    /// Marks an account as signed out while preserving the account record and
+    /// all `repo_account_bindings` pointing to it.
+    pub fn sign_out_account(&mut self, account_id: &str) -> bool {
+        let Some(acc) = self.accounts.iter_mut().find(|a| a.id == account_id) else {
+            return false;
+        };
+        acc.auth_status = AccountAuthStatus::SignedOut;
+        true
+    }
+
+    /// Marks an account's token as expired while preserving the account record
+    /// and all `repo_account_bindings` pointing to it.
+    pub fn mark_account_token_expired(&mut self, account_id: &str) -> bool {
+        let Some(acc) = self.accounts.iter_mut().find(|a| a.id == account_id) else {
+            return false;
+        };
+        acc.auth_status = AccountAuthStatus::TokenExpired;
+        true
+    }
+
+    /// Restores an account's status to [`AccountAuthStatus::Active`] after
+    /// re-authentication or in-place token update.
+    pub fn mark_account_active(&mut self, account_id: &str) -> bool {
+        let Some(acc) = self.accounts.iter_mut().find(|a| a.id == account_id) else {
+            return false;
+        };
+        acc.auth_status = AccountAuthStatus::Active;
+        true
+    }
+
+    /// Permanently removes an account by ID, removes stale repo bindings
+    /// pointing to it, and promotes another account on the same `(provider, host)`
+    /// to default if the removed account was default.
     pub fn remove_account(&mut self, account_id: &str) -> Option<ForgeAccountRecord> {
         let pos = self.accounts.iter().position(|a| a.id == account_id)?;
         let removed = self.accounts.remove(pos);
@@ -180,6 +229,10 @@ impl ForgePluginConfig {
         self.accounts.iter().find(|a| a.id == account_id)
     }
 
+    pub fn bound_account_id(&self, repo_key: &str) -> Option<&str> {
+        self.repo_account_bindings.get(repo_key).map(String::as_str)
+    }
+
     pub fn bind_repo(&mut self, repo_key: impl Into<String>, account_id: impl Into<String>) {
         let key = repo_key.into();
         if !key.trim().is_empty() {
@@ -192,39 +245,27 @@ impl ForgePluginConfig {
     }
 }
 
-/// Which tier in the 5-tier resolver selected the active account.
+/// Which tier in the 2-tier deterministic resolver selected the active account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountMatchReason {
     /// Tier 1: Explicit per-repository binding selected by the user.
     ExplicitRepoBinding,
-    /// Tier 2: Remote URL SSH `Host` alias matched `account.ssh_hosts`.
-    SshHostAlias,
-    /// Tier 3: Repository owner/namespace matched `account.login` or `account.orgs`.
-    OwnerOrOrg,
-    /// Tier 4: Repository's local Git `user.email` matched `account.emails`.
-    LocalGitEmail,
-    /// Tier 5: Host default account (or first account on that host).
+    /// Tier 2: Host default account (or first account on that host).
     HostDefault,
 }
 
 impl AccountMatchReason {
     pub const fn label_zh(self) -> &'static str {
         match self {
-            Self::ExplicitRepoBinding => "仓库绑定",
-            Self::SshHostAlias => "SSH 别名",
-            Self::OwnerOrOrg => "Owner/Org 匹配",
-            Self::LocalGitEmail => "Git 邮箱匹配",
-            Self::HostDefault => "默认账号",
+            Self::ExplicitRepoBinding => "已绑定",
+            Self::HostDefault => "默认",
         }
     }
 
     pub const fn label_en(self) -> &'static str {
         match self {
-            Self::ExplicitRepoBinding => "Repo Binding",
-            Self::SshHostAlias => "SSH Alias",
-            Self::OwnerOrOrg => "Owner/Org Match",
-            Self::LocalGitEmail => "Git Email Match",
-            Self::HostDefault => "Default Account",
+            Self::ExplicitRepoBinding => "Bound",
+            Self::HostDefault => "Default",
         }
     }
 
@@ -244,18 +285,17 @@ pub struct ResolvedForgeAccount<'a> {
     pub reason: AccountMatchReason,
 }
 
-/// 5-tier deterministic account resolver for a matched repository:
+/// 2-tier deterministic account resolver for a matched repository:
 /// 1. Explicit per-repo binding (`repo_account_bindings`)
-/// 2. SSH `Host` alias match (`remote_ssh_alias` in `account.ssh_hosts`)
-/// 3. Owner / Org match (`repo.namespace` or top-level group == `login` or in `orgs`)
-/// 4. Local Git `user.email` match (`local_git_email` in `account.emails`)
-/// 5. Host default account (`is_default == true`, else first account for `(provider, host)`)
+/// 2. Host default account (`is_default == true`, else first account for `(provider, host)`)
+///
+/// Accounts in [`AccountAuthStatus::SignedOut`] or [`AccountAuthStatus::TokenExpired`]
+/// state remain resolvable when explicitly bound so bindings are never silently
+/// dropped or switched to another account.
 pub fn resolve_account_for_repo<'a>(
     config: &'a ForgePluginConfig,
     repo: &ForgeRepoRef,
     repo_binding_keys: &[&str],
-    remote_ssh_alias: Option<&str>,
-    local_git_email: Option<&str>,
 ) -> Option<ResolvedForgeAccount<'a>> {
     let candidates = config.accounts_for_host(&repo.provider_id, &repo.host);
     if candidates.is_empty() {
@@ -274,51 +314,7 @@ pub fn resolve_account_for_repo<'a>(
         }
     }
 
-    // Tier 2: SSH Host alias match.
-    if let Some(alias) = remote_ssh_alias.map(str::trim).filter(|s| !s.is_empty())
-        && let Some(acc) = candidates
-            .iter()
-            .copied()
-            .find(|a| a.ssh_hosts.iter().any(|h| h.eq_ignore_ascii_case(alias)))
-    {
-        return Some(ResolvedForgeAccount {
-            account: acc,
-            reason: AccountMatchReason::SshHostAlias,
-        });
-    }
-
-    // Tier 3: Owner / Org match (full namespace or top-level group for GitLab subgroups).
-    let namespace = repo.namespace.trim();
-    let top_group = namespace.split('/').next().unwrap_or(namespace);
-    if !namespace.is_empty()
-        && let Some(acc) = candidates.iter().copied().find(|a| {
-            a.login.eq_ignore_ascii_case(namespace)
-                || a.login.eq_ignore_ascii_case(top_group)
-                || a.orgs.iter().any(|org| {
-                    org.eq_ignore_ascii_case(namespace) || org.eq_ignore_ascii_case(top_group)
-                })
-        })
-    {
-        return Some(ResolvedForgeAccount {
-            account: acc,
-            reason: AccountMatchReason::OwnerOrOrg,
-        });
-    }
-
-    // Tier 4: Local Git `user.email` match.
-    if let Some(email) = local_git_email.map(str::trim).filter(|s| !s.is_empty())
-        && let Some(acc) = candidates
-            .iter()
-            .copied()
-            .find(|a| a.emails.iter().any(|e| e.eq_ignore_ascii_case(email)))
-    {
-        return Some(ResolvedForgeAccount {
-            account: acc,
-            reason: AccountMatchReason::LocalGitEmail,
-        });
-    }
-
-    // Tier 5: Host default account (fallback to first candidate).
+    // Tier 2: Host default account (fallback to first candidate).
     let default_acc = candidates
         .iter()
         .copied()
@@ -330,85 +326,46 @@ pub fn resolve_account_for_repo<'a>(
     })
 }
 
-/// Parses `~/.ssh/config` `Host <alias>` -> `HostName <real_host>` mappings.
-/// Ignores comments, wildcard patterns (`*`, `?`), and negated entries (`!`).
-pub fn parse_ssh_config_aliases(content: &str) -> BTreeMap<String, String> {
-    let mut aliases = BTreeMap::new();
-    let mut current_hosts: Vec<String> = Vec::new();
-
-    for raw_line in content.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let Some(key) = parts.next() else {
-            continue;
-        };
-        if key.eq_ignore_ascii_case("host") {
-            current_hosts = parts
-                .filter(|token| {
-                    !token.starts_with('!') && !token.contains('*') && !token.contains('?')
-                })
-                .map(|token| token.to_ascii_lowercase())
-                .collect();
-        } else if key.eq_ignore_ascii_case("hostname")
-            && let Some(hostname) = parts.next()
-        {
-            let real_host = hostname.trim().to_ascii_lowercase();
-            if !real_host.is_empty() {
-                for alias in &current_hosts {
-                    if alias != &real_host {
-                        aliases
-                            .entry(alias.clone())
-                            .or_insert_with(|| real_host.clone());
-                    }
-                }
-            }
-        }
+/// Returns `true` when `account`'s login or org memberships match `repo`'s
+/// namespace (or top-level GitLab group). Used strictly as a UI picker sort
+/// hint — never for silent background account switching.
+pub fn account_matches_owner_or_org(account: &ForgeAccountRecord, repo: &ForgeRepoRef) -> bool {
+    let namespace = repo.namespace.trim();
+    if namespace.is_empty() {
+        return false;
     }
-
-    aliases
+    let top_group = namespace.split('/').next().unwrap_or(namespace);
+    account.login.eq_ignore_ascii_case(namespace)
+        || account.login.eq_ignore_ascii_case(top_group)
+        || account
+            .orgs
+            .iter()
+            .any(|org| org.eq_ignore_ascii_case(namespace) || org.eq_ignore_ascii_case(top_group))
 }
 
-/// Loads `~/.ssh/config` aliases if readable on non-WASM targets.
-pub fn load_user_ssh_config_aliases(home_dir: Option<&Path>) -> BTreeMap<String, String> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let Some(home) = home_dir else {
-            return BTreeMap::new();
-        };
-        let path = home.join(".ssh").join("config");
-        let Ok(content) = std::fs::read_to_string(path) else {
-            return BTreeMap::new();
-        };
-        parse_ssh_config_aliases(&content)
+/// Orders candidate accounts for the UI account switcher dropdown so accounts
+/// matching the repository's owner/org appear first, while keeping relative
+/// order stable for non-matching accounts.
+pub fn sort_accounts_for_repo_picker<'a>(
+    accounts: &[&'a ForgeAccountRecord],
+    repo: &ForgeRepoRef,
+) -> Vec<&'a ForgeAccountRecord> {
+    let mut matching = Vec::new();
+    let mut rest = Vec::new();
+    for &acc in accounts {
+        if account_matches_owner_or_org(acc, repo) {
+            matching.push(acc);
+        } else {
+            rest.push(acc);
+        }
     }
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = home_dir;
-        BTreeMap::new()
-    }
-}
-
-/// If `remote_url` uses a host present in `aliases`, rewrites the URL to use
-/// the real `HostName` and returns `(rewritten_url, Some(original_alias))`.
-pub fn rewrite_remote_with_ssh_aliases(
-    remote_url: &str,
-    aliases: &BTreeMap<String, String>,
-) -> (String, Option<String>) {
-    let Some(parsed) = parse_git_remote_url(remote_url) else {
-        return (remote_url.to_owned(), None);
-    };
-    let Some(real_host) = aliases.get(&parsed.host) else {
-        return (remote_url.to_owned(), None);
-    };
-    let rewritten = format!("git@{real_host}:{}/{}.git", parsed.namespace, parsed.name);
-    (rewritten, Some(parsed.host))
+    matching.extend(rest);
+    matching
 }
 
 /// Lightweight, zero-subprocess reader for `[user] email = ...` from a
 /// repository's `.git/config` (falling back to `~/.gitconfig`).
+/// Used only for optional non-blocking commit author email mismatch hints.
 pub fn read_git_user_email(worktree_path: &Path, home_dir: Option<&Path>) -> Option<String> {
     #[cfg(not(target_family = "wasm"))]
     {
@@ -506,10 +463,10 @@ fn normalize_unique_lower(items: Vec<String>) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn sample_repo(namespace: &str, name: &str) -> ForgeRepoRef {
+    fn sample_repo(provider: &str, host: &str, namespace: &str, name: &str) -> ForgeRepoRef {
         ForgeRepoRef {
-            provider_id: "github".into(),
-            host: "github.com".into(),
+            provider_id: provider.into(),
+            host: host.into(),
             namespace: namespace.into(),
             name: name.into(),
         }
@@ -518,110 +475,120 @@ mod tests {
     fn sample_config() -> ForgePluginConfig {
         let mut cfg = ForgePluginConfig::default();
 
-        let mut personal = ForgeAccountRecord::new("github", "github.com", "jarven97");
-        personal.emails = vec!["jarven@personal.dev".into()];
+        let mut personal = ForgeAccountRecord::new("github", "gh.example", "jarven97");
+        personal.emails = vec!["jarven@personal.example".into()];
         personal.orgs = vec!["jarven-labs".into()];
-        personal.ssh_hosts = vec!["github-personal".into()];
         personal.is_default = true;
         cfg.upsert_account(personal);
 
-        let mut work = ForgeAccountRecord::new("github", "github.com", "jarven-corp");
-        work.emails = vec!["jarven@company.com".into()];
+        let mut work = ForgeAccountRecord::new("github", "gh.example", "jarven-corp");
+        work.emails = vec!["jarven@company.example".into()];
         work.orgs = vec!["acme-corp".into()];
-        work.ssh_hosts = vec!["github-work".into()];
         cfg.upsert_account(work);
 
         cfg
     }
 
     #[test]
-    fn five_tier_account_resolver_respects_priority_chain() {
+    fn two_tier_account_resolver_prefers_explicit_binding_then_host_default() {
         let mut cfg = sample_config();
-        let repo_acme = sample_repo("acme-corp", "backend");
-        let repo_other = sample_repo("random-oss", "tool");
+        let repo_acme = sample_repo("github", "gh.example", "acme-corp", "backend");
 
-        // Tier 5: Host default when nothing else matches.
-        let r5 = resolve_account_for_repo(&cfg, &repo_other, &[], None, None).unwrap();
-        assert_eq!(r5.account.login, "jarven97");
-        assert_eq!(r5.reason, AccountMatchReason::HostDefault);
+        // Unbound repo resolves to host default even though `jarven-corp` owns `acme-corp`.
+        let r_default = resolve_account_for_repo(&cfg, &repo_acme, &[]).unwrap();
+        assert_eq!(r_default.account.login, "jarven97");
+        assert_eq!(r_default.reason, AccountMatchReason::HostDefault);
 
-        // Tier 4: Local git user.email beats host default.
-        let r4 = resolve_account_for_repo(&cfg, &repo_other, &[], None, Some("jarven@company.com"))
-            .unwrap();
-        assert_eq!(r4.account.login, "jarven-corp");
-        assert_eq!(r4.reason, AccountMatchReason::LocalGitEmail);
+        // Explicit binding overrides host default.
+        let work_id = ForgeAccountRecord::make_id("github", "gh.example", "jarven-corp");
+        let bind_key = "github:gh.example/acme-corp/backend";
+        cfg.bind_repo(bind_key, work_id);
+        let r_bound = resolve_account_for_repo(&cfg, &repo_acme, &[bind_key]).unwrap();
+        assert_eq!(r_bound.account.login, "jarven-corp");
+        assert_eq!(r_bound.reason, AccountMatchReason::ExplicitRepoBinding);
 
-        // Tier 3: Owner/Org match beats local email.
-        let r3 = resolve_account_for_repo(&cfg, &repo_acme, &[], None, Some("jarven@personal.dev"))
-            .unwrap();
-        assert_eq!(r3.account.login, "jarven-corp");
-        assert_eq!(r3.reason, AccountMatchReason::OwnerOrOrg);
-
-        // Tier 2: SSH Host alias beats Owner/Org.
-        let r2 = resolve_account_for_repo(
-            &cfg,
-            &repo_acme,
-            &[],
-            Some("github-personal"),
-            Some("jarven@company.com"),
-        )
-        .unwrap();
-        assert_eq!(r2.account.login, "jarven97");
-        assert_eq!(r2.reason, AccountMatchReason::SshHostAlias);
-
-        // Tier 1: Explicit repo binding beats everything.
-        cfg.bind_repo(
-            "/work/acme-backend",
-            ForgeAccountRecord::make_id("github", "github.com", "jarven-corp"),
-        );
-        let r1 = resolve_account_for_repo(
-            &cfg,
-            &repo_acme,
-            &["/work/acme-backend"],
-            Some("github-personal"),
-            Some("jarven@personal.dev"),
-        )
-        .unwrap();
-        assert_eq!(r1.account.login, "jarven-corp");
-        assert_eq!(r1.reason, AccountMatchReason::ExplicitRepoBinding);
+        // Unbinding falls back cleanly to host default.
+        cfg.unbind_repo(bind_key);
+        let r_after_unbind = resolve_account_for_repo(&cfg, &repo_acme, &[bind_key]).unwrap();
+        assert_eq!(r_after_unbind.account.login, "jarven97");
+        assert_eq!(r_after_unbind.reason, AccountMatchReason::HostDefault);
     }
 
     #[test]
-    fn ssh_config_parser_and_remote_rewriter_resolve_aliases() {
-        let ssh_cfg = r#"
-# Personal GitHub
-Host github-personal gh-me
-    HostName github.com
-    User git
+    fn resolver_falls_back_to_first_candidate_when_no_default_flag_is_set() {
+        let mut cfg = ForgePluginConfig::default();
+        let first = ForgeAccountRecord::new("github", "gh.example", "alice");
+        let second = ForgeAccountRecord::new("github", "gh.example", "bob");
+        cfg.accounts.push(first);
+        cfg.accounts.push(second);
 
-Host github-work
-    HostName github.com
-    IdentityFile ~/.ssh/id_work
+        let repo = sample_repo("github", "gh.example", "org", "repo");
+        let resolved = resolve_account_for_repo(&cfg, &repo, &[]).unwrap();
+        assert_eq!(resolved.account.login, "alice");
+        assert_eq!(resolved.reason, AccountMatchReason::HostDefault);
+    }
 
-Host *
-    AddKeysToAgent yes
-"#;
-        let aliases = parse_ssh_config_aliases(ssh_cfg);
-        assert_eq!(
-            aliases.get("github-personal").map(String::as_str),
-            Some("github.com")
+    #[test]
+    fn multi_remote_different_providers_resolve_independently() {
+        let mut cfg = sample_config();
+        let gl_acc = ForgeAccountRecord::new("gitlab", "gl.example", "jarven-gl");
+        cfg.upsert_account(gl_acc);
+
+        let gh_repo = sample_repo("github", "gh.example", "acme-corp", "app");
+        let gl_repo = sample_repo("gitlab", "gl.example", "team/sub", "app");
+        let gh_key = "github:gh.example/acme-corp/app";
+        let gl_key = "gitlab:gl.example/team/sub/app";
+        cfg.bind_repo(
+            gh_key,
+            ForgeAccountRecord::make_id("github", "gh.example", "jarven-corp"),
         );
-        assert_eq!(aliases.get("gh-me").map(String::as_str), Some("github.com"));
-        assert_eq!(
-            aliases.get("github-work").map(String::as_str),
-            Some("github.com")
-        );
-        assert!(!aliases.contains_key("*"));
 
-        let (rewritten, alias) =
-            rewrite_remote_with_ssh_aliases("git@github-work:acme-corp/app.git", &aliases);
-        assert_eq!(rewritten, "git@github.com:acme-corp/app.git");
-        assert_eq!(alias.as_deref(), Some("github-work"));
+        let gh_res = resolve_account_for_repo(&cfg, &gh_repo, &[gh_key]).unwrap();
+        let gl_res = resolve_account_for_repo(&cfg, &gl_repo, &[gl_key]).unwrap();
 
-        let (unchanged, no_alias) =
-            rewrite_remote_with_ssh_aliases("git@github.com:jarven97/githunk.git", &aliases);
-        assert_eq!(unchanged, "git@github.com:jarven97/githunk.git");
-        assert_eq!(no_alias, None);
+        assert_eq!(gh_res.account.login, "jarven-corp");
+        assert_eq!(gh_res.reason, AccountMatchReason::ExplicitRepoBinding);
+        assert_eq!(gl_res.account.login, "jarven-gl");
+        assert_eq!(gl_res.reason, AccountMatchReason::HostDefault);
+    }
+
+    #[test]
+    fn non_destructive_sign_out_and_expired_status_preserve_bindings() {
+        let mut cfg = sample_config();
+        let work_id = ForgeAccountRecord::make_id("github", "gh.example", "jarven-corp");
+        let repo = sample_repo("github", "gh.example", "acme-corp", "backend");
+        let bind_key = "github:gh.example/acme-corp/backend";
+        cfg.bind_repo(bind_key, work_id.clone());
+
+        assert!(cfg.sign_out_account(&work_id));
+        let signed_out = resolve_account_for_repo(&cfg, &repo, &[bind_key]).unwrap();
+        assert_eq!(signed_out.account.id, work_id);
+        assert_eq!(signed_out.account.auth_status, AccountAuthStatus::SignedOut);
+        assert_eq!(signed_out.reason, AccountMatchReason::ExplicitRepoBinding);
+
+        assert!(cfg.mark_account_token_expired(&work_id));
+        let expired = resolve_account_for_repo(&cfg, &repo, &[bind_key]).unwrap();
+        assert_eq!(expired.account.auth_status, AccountAuthStatus::TokenExpired);
+
+        assert!(cfg.mark_account_active(&work_id));
+        let restored = resolve_account_for_repo(&cfg, &repo, &[bind_key]).unwrap();
+        assert_eq!(restored.account.auth_status, AccountAuthStatus::Active);
+    }
+
+    #[test]
+    fn picker_sort_prioritizes_owner_or_org_without_changing_default_resolution() {
+        let cfg = sample_config();
+        let repo = sample_repo("github", "gh.example", "acme-corp", "backend");
+
+        // Background resolution still returns host default (`jarven97`).
+        let resolved = resolve_account_for_repo(&cfg, &repo, &[]).unwrap();
+        assert_eq!(resolved.account.login, "jarven97");
+
+        // UI picker sorts matching org account (`jarven-corp`) first.
+        let candidates = cfg.accounts_for_host("github", "gh.example");
+        let sorted = sort_accounts_for_repo_picker(&candidates, &repo);
+        assert_eq!(sorted[0].login, "jarven-corp");
+        assert_eq!(sorted[1].login, "jarven97");
     }
 
     #[test]
@@ -631,21 +598,21 @@ Host *
     repositoryformatversion = 0
 [user]
     name = Jarven
-    email = "jarven@company.com"
+    email = "jarven@company.example"
 [remote "origin"]
-    url = git@github.com:acme/app.git
+    url = git@gh.example:acme/app.git
 "#;
         assert_eq!(
             parse_git_config_user_email(cfg).as_deref(),
-            Some("jarven@company.com")
+            Some("jarven@company.example")
         );
     }
 
     #[test]
     fn config_upsert_remove_and_default_promotion() {
         let mut cfg = sample_config();
-        let personal_id = ForgeAccountRecord::make_id("github", "github.com", "jarven97");
-        let work_id = ForgeAccountRecord::make_id("github", "github.com", "jarven-corp");
+        let personal_id = ForgeAccountRecord::make_id("github", "gh.example", "jarven97");
+        let work_id = ForgeAccountRecord::make_id("github", "gh.example", "jarven-corp");
 
         cfg.bind_repo("/repo/a", personal_id.clone());
         assert!(cfg.set_default_account(&work_id));

@@ -13,7 +13,7 @@ pub(crate) use avatar::detect_image_format;
 pub(crate) use avatar::forge_user_profile_url;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,8 +24,7 @@ use githunk_plugin_forge_api::find_pr_template_path;
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
     ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, PrCommitSummary,
-    PullRequestDetail, PullRequestSummary, ResolvedForgeRemote, read_git_user_email,
-    resolve_account_for_repo,
+    PullRequestDetail, PullRequestSummary, ResolvedForgeRemote, resolve_account_for_repo,
 };
 use gpui_kit::component::input::{
     InlineToken, InlineTokenClickEvent, InputEvent, InputState, TextareaState,
@@ -176,7 +175,6 @@ pub(crate) struct ForgeSidebarPanelView {
     mode: ForgeSidebarMode,
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
@@ -188,7 +186,6 @@ pub(crate) struct ForgeSidebarPanelView {
     unsupported_remotes: Vec<String>,
     selected_remote_name: Option<String>,
     target: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)>,
-    matched_ssh_alias: Option<String>,
     resolved_account: Option<(ForgeAccountRecord, AccountMatchReason)>,
     host_accounts: Vec<ForgeAccountRecord>,
     repo_key: Option<String>,
@@ -245,7 +242,6 @@ pub(crate) fn render_or_create_sidebar_view(
     mode: ForgeSidebarMode,
     registry: &Rc<ForgeRegistry>,
     auth_revision: &Rc<Cell<u64>>,
-    ssh_aliases: &Rc<BTreeMap<String, String>>,
     selected_remote_by_worktree: &Rc<RefCell<HashMap<PathBuf, String>>>,
     settings: &PluginSettingsScope,
     ctx: &PluginReadContext<'_>,
@@ -262,7 +258,6 @@ pub(crate) fn render_or_create_sidebar_view(
                     mode,
                     Rc::clone(registry),
                     Rc::clone(auth_revision),
-                    Rc::clone(ssh_aliases),
                     Rc::clone(selected_remote_by_worktree),
                     settings.clone(),
                     window,
@@ -293,7 +288,6 @@ impl ForgeSidebarPanelView {
         mode: ForgeSidebarMode,
         registry: Rc<ForgeRegistry>,
         auth_revision: Rc<Cell<u64>>,
-        ssh_aliases: Rc<BTreeMap<String, String>>,
         selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
         settings: PluginSettingsScope,
         window: &mut Window,
@@ -398,7 +392,6 @@ impl ForgeSidebarPanelView {
             mode,
             registry,
             auth_revision,
-            ssh_aliases,
             selected_remote_by_worktree,
             last_auth_revision: initial_rev,
             active_repo: None,
@@ -410,7 +403,6 @@ impl ForgeSidebarPanelView {
             unsupported_remotes: Vec::new(),
             selected_remote_name: None,
             target: None,
-            matched_ssh_alias: None,
             resolved_account: None,
             host_accounts: Vec::new(),
             repo_key: None,
@@ -551,12 +543,11 @@ impl ForgeSidebarPanelView {
 
     fn remote_key_for(entry: &ResolvedForgeRemote) -> String {
         format!(
-            "{}:{}:{}/{}@{}",
+            "{}:{}:{}/{}",
             entry.remote_name,
             entry.provider.id(),
             entry.repo.host,
-            entry.repo.full_name(),
-            entry.ssh_alias.as_deref().unwrap_or("")
+            entry.repo.full_name()
         )
     }
 
@@ -583,27 +574,20 @@ impl ForgeSidebarPanelView {
             .into_iter()
             .cloned()
             .collect();
-        let local_email = self.active_repo.as_ref().and_then(|active| {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            read_git_user_email(&active.worktree_path, home.as_deref())
-        });
         let binding_key = repo_binding_key(repo);
-        self.resolved_account = resolve_account_for_repo(
-            &config,
-            repo,
-            &[binding_key.as_str()],
-            self.matched_ssh_alias.as_deref(),
-            local_email.as_deref(),
-        )
-        .map(|r| (r.account.clone(), r.reason));
+        self.resolved_account = resolve_account_for_repo(&config, repo, &[binding_key.as_str()])
+            .map(|r| (r.account.clone(), r.reason));
         if let Some(host) = self.host.as_ref() {
+            let active_account_id = self
+                .resolved_account
+                .as_ref()
+                .filter(|(acc, _)| acc.is_active())
+                .map(|(acc, _)| acc.id.as_str());
             self.authenticated = restore_account_token_from_host(
                 host.as_ref(),
                 provider.as_ref(),
                 &repo.host,
-                self.resolved_account
-                    .as_ref()
-                    .map(|(acc, _)| acc.id.as_str()),
+                active_account_id,
             );
         }
     }
@@ -652,7 +636,6 @@ impl ForgeSidebarPanelView {
         }
         self.selected_remote_name = Some(chosen.remote_name);
         self.target = Some((chosen.provider, chosen.repo));
-        self.matched_ssh_alias = chosen.ssh_alias;
         self.repo_key = next_key;
         self.status = None;
         self.error = None;
@@ -684,9 +667,8 @@ impl ForgeSidebarPanelView {
         let all_remotes = active_repo
             .as_ref()
             .map(|repo| {
-                self.registry.resolve_all_remotes_with_ssh_aliases(
+                self.registry.resolve_all_remotes(
                     repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                    &self.ssh_aliases,
                 )
             })
             .unwrap_or_default();
@@ -720,17 +702,16 @@ impl ForgeSidebarPanelView {
             .or_else(|| all_remotes.first())
             .cloned();
 
-        let (selected_remote_name, target, ssh_alias, next_key) = match chosen {
+        let (selected_remote_name, target, next_key) = match chosen {
             Some(entry) => {
                 let key = Self::remote_key_for(&entry);
                 (
                     Some(entry.remote_name),
                     Some((entry.provider, entry.repo)),
-                    entry.ssh_alias,
                     Some(key),
                 )
             }
-            None => (None, None, None, None),
+            None => (None, None, None),
         };
 
         let auth_rev = self.auth_revision.get();
@@ -754,7 +735,6 @@ impl ForgeSidebarPanelView {
         self.unsupported_remotes = unsupported_remotes;
         self.selected_remote_name = selected_remote_name;
         self.target = target;
-        self.matched_ssh_alias = ssh_alias;
         self.repo_key = next_key;
         self.last_auth_revision = auth_rev;
 

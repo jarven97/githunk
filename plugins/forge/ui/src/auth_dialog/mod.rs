@@ -2,7 +2,6 @@ mod accounts_list;
 mod oauth_flows;
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -41,7 +40,6 @@ pub(crate) fn open_forge_auth_dialog(
     registry: &ForgeRegistry,
     host: &Arc<dyn githunk_platform::AppHost>,
     settings: PluginSettingsScope,
-    ssh_aliases: &BTreeMap<String, String>,
     active_repo: Option<&ActiveRepoInfo>,
     auth_revision: Rc<Cell<u64>>,
     on_changed: Option<OnAuthChanged>,
@@ -56,35 +54,20 @@ pub(crate) fn open_forge_auth_dialog(
     sync_custom_hosts_from_config(registry, &initial_config);
 
     let active_target = active_repo.and_then(|repo| {
-        registry.resolve_remotes_with_ssh_aliases(
-            repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-            ssh_aliases,
-        )
+        registry.resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
     });
     let initial_provider_idx = active_target
         .as_ref()
-        .and_then(|(p, _, _)| providers.iter().position(|cand| cand.id() == p.id()))
+        .and_then(|(p, _)| providers.iter().position(|cand| cand.id() == p.id()))
         .unwrap_or(0);
     let initial_host = active_target
         .as_ref()
-        .map(|(_, repo, _)| repo.host.clone())
+        .map(|(_, repo)| repo.host.clone())
         .unwrap_or_else(|| default_host_for_provider(providers[initial_provider_idx].id()));
-    let initial_ssh_alias = active_target
-        .as_ref()
-        .and_then(|(_, _, alias)| alias.clone())
-        .unwrap_or_default();
 
     let host_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx).placeholder("github.com / gitlab.com");
         input.set_value(initial_host.clone(), window, cx);
-        input
-    });
-    let ssh_aliases_input = cx.new(|cx| {
-        let mut input = InputState::new(window, cx)
-            .placeholder(t!("forge.auth.ssh_aliases_placeholder").to_string());
-        if !initial_ssh_alias.is_empty() {
-            input.set_value(initial_ssh_alias, window, cx);
-        }
         input
     });
     let pat_input = cx.new(|cx| {
@@ -181,7 +164,6 @@ pub(crate) fn open_forge_auth_dialog(
                 st: &st,
                 host_api: &host_api,
                 settings: &settings,
-                ssh_aliases_input: &ssh_aliases_input,
                 pat_input: &pat_input,
                 notify_auth_changed: &notify_auth_changed,
                 colors,
@@ -246,22 +228,7 @@ pub(crate) fn open_forge_auth_dialog(
                         )
                         .child(Input::new(&host_input).aria_label("Host")),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(t!("forge.auth.ssh_aliases_label").to_string()),
-                        )
-                        .child(
-                            Input::new(&ssh_aliases_input)
-                                .aria_label(t!("forge.auth.ssh_aliases_aria").to_string()),
-                        ),
-                )
+
                 .child(oauth_flows::render_auth_method_section(
                     &auth_method,
                     &flow_ctx,

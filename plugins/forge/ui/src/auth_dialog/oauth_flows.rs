@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Entity, div};
 
 use rust_i18n::t;
 
-use crate::accounts::{finalize_account_authentication, parse_ssh_aliases_input};
+use crate::accounts::finalize_account_authentication;
 
 use super::ForgeAuthDialogState;
 
@@ -23,7 +23,6 @@ pub(super) struct OAuthFlowCtx<'a> {
     pub(super) st: &'a ForgeAuthDialogState,
     pub(super) host_api: &'a Arc<dyn githunk_platform::AppHost>,
     pub(super) settings: &'a PluginSettingsScope,
-    pub(super) ssh_aliases_input: &'a Entity<InputState>,
     pub(super) pat_input: &'a Entity<InputState>,
     pub(super) notify_auth_changed: &'a Rc<dyn Fn(&mut App)>,
     pub(super) colors: ThemeColor,
@@ -127,7 +126,6 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         let state_poll = ctx.state.clone();
         let host_api_poll = Arc::clone(ctx.host_api);
         let settings_poll = ctx.settings.clone();
-        let ssh_input_poll = ctx.ssh_aliases_input.clone();
         let notify_poll = Rc::clone(ctx.notify_auth_changed);
         oauth_row = oauth_row.child(
             Button::new("forge-device-poll")
@@ -142,8 +140,6 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     let state = state_poll.clone();
                     let host_api = Arc::clone(&host_api_poll);
                     let settings = settings_poll.clone();
-                    let ssh_hosts =
-                        parse_ssh_aliases_input(ssh_input_poll.read(cx).value().as_ref());
                     let notify_poll = Rc::clone(&notify_poll);
                     state.update(cx, |s, cx| {
                         s.busy = true;
@@ -155,7 +151,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                         match res {
                             Ok(DevicePollOutcome::Authorized(set)) => {
                                 let saved = finalize_account_authentication(
-                                    host_api, prov, host, set, ssh_hosts, settings,
+                                    host_api, prov, host, set, settings,
                                 )
                                 .await;
                                 cx.update(|cx| {
@@ -242,7 +238,6 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         let state_pkce = ctx.state.clone();
         let host_api_pkce = Arc::clone(ctx.host_api);
         let settings_pkce = ctx.settings.clone();
-        let ssh_input_pkce = ctx.ssh_aliases_input.clone();
         let notify_pkce = Rc::clone(ctx.notify_auth_changed);
         Button::new("forge-pkce-start")
             .primary()
@@ -261,7 +256,6 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 let state = state_pkce.clone();
                 let host_api = Arc::clone(&host_api_pkce);
                 let settings = settings_pkce.clone();
-                let ssh_hosts = parse_ssh_aliases_input(ssh_input_pkce.read(cx).value().as_ref());
                 let notify_pkce = Rc::clone(&notify_pkce);
                 let pkce = match githunk_plugin_forge_api::PkceChallenge::try_generate() {
                     Ok(pkce) => pkce,
@@ -326,10 +320,8 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     };
                     let saved = match token_res {
                         Ok(set) => {
-                            finalize_account_authentication(
-                                host_api, prov, host, set, ssh_hosts, settings,
-                            )
-                            .await
+                            finalize_account_authentication(host_api, prov, host, set, settings)
+                                .await
                         }
                         Err(err) => Err(err.to_string()),
                     };
@@ -379,7 +371,6 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     let prov_save = Rc::clone(ctx.provider);
     let host_save = ctx.current_host.to_owned();
     let pat_save = ctx.pat_input.clone();
-    let ssh_save = ctx.ssh_aliases_input.clone();
     let state_save = ctx.state.clone();
     let host_api_save = Arc::clone(ctx.host_api);
     let settings_save = ctx.settings.clone();
@@ -420,8 +411,6 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                 });
                                 return;
                             }
-                            let ssh_hosts =
-                                parse_ssh_aliases_input(ssh_save.read(cx).value().as_ref());
                             let set = OAuthTokenSet {
                                 access_token: token,
                                 refresh_token: None,
@@ -446,7 +435,7 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             let notify = Rc::clone(&notify_save);
                             cx.spawn(async move |cx| {
                                 let saved = finalize_account_authentication(
-                                    host_api, prov, host, set, ssh_hosts, settings,
+                                    host_api, prov, host, set, settings,
                                 )
                                 .await;
                                 cx.update(|cx| {

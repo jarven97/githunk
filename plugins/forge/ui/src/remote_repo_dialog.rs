@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -313,11 +312,9 @@ pub(crate) fn open_forge_remote_repo_direct(
     raw_url: String,
     provider: Rc<dyn ForgeProvider>,
     repo_ref: ForgeRepoRef,
-    ssh_alias: Option<String>,
     registry: Rc<ForgeRegistry>,
     host: Arc<dyn githunk_platform::AppHost>,
     settings: PluginSettingsScope,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
@@ -328,19 +325,12 @@ pub(crate) fn open_forge_remote_repo_direct(
     let config = load_forge_config(&settings);
     sync_custom_hosts_from_config(&registry, &config);
     let binding_key = repo_binding_key(&repo_ref);
-    let resolved_account = resolve_account_for_repo(
-        &config,
-        &repo_ref,
-        &[binding_key.as_str()],
-        ssh_alias.as_deref(),
-        None,
-    );
-    restore_account_token_from_host(
-        host.as_ref(),
-        provider.as_ref(),
-        &repo_ref.host,
-        resolved_account.map(|r| r.account.id.as_str()),
-    );
+    let resolved_account = resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()]);
+    let account_id = resolved_account
+        .as_ref()
+        .filter(|r| r.account.is_active())
+        .map(|r| r.account.id.as_str());
+    restore_account_token_from_host(host.as_ref(), provider.as_ref(), &repo_ref.host, account_id);
 
     let origin = githunk_plugin_forge_vfs::forge_virtual_origin(&repo_ref, None);
     let virtual_path = githunk_plugin_forge_vfs::forge_virtual_path(&repo_ref);
@@ -365,7 +355,6 @@ pub(crate) fn open_forge_remote_repo_direct(
                             &registry,
                             &host,
                             settings,
-                            &ssh_aliases,
                             account_repos_cache,
                             router,
                             open_repository,
@@ -388,7 +377,6 @@ pub(crate) fn open_forge_remote_repo_dialog(
     registry: &Rc<ForgeRegistry>,
     host: &Arc<dyn githunk_platform::AppHost>,
     settings: PluginSettingsScope,
-    ssh_aliases: &Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
@@ -400,7 +388,6 @@ pub(crate) fn open_forge_remote_repo_dialog(
         registry,
         host,
         settings,
-        ssh_aliases,
         account_repos_cache,
         router,
         open_repository,
@@ -418,7 +405,6 @@ fn open_forge_remote_repo_dialog_with_initial(
     registry: &Rc<ForgeRegistry>,
     host: &Arc<dyn githunk_platform::AppHost>,
     settings: PluginSettingsScope,
-    ssh_aliases: &Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
@@ -500,7 +486,6 @@ fn open_forge_remote_repo_dialog_with_initial(
     }
 
     let registry_rc = Rc::clone(registry);
-    let ssh_aliases_rc = Rc::clone(ssh_aliases);
     let host_api = Arc::clone(host);
     let accounts_rc = Rc::new(provider_accounts);
     let provider_rc = Rc::clone(&provider);
@@ -766,7 +751,6 @@ fn open_forge_remote_repo_dialog_with_initial(
             let state_submit = state.clone();
             let repo_input_submit = repo_input.clone();
             let registry_submit = Rc::clone(&registry_rc);
-            let ssh_submit = Rc::clone(&ssh_aliases_rc);
             let settings_submit = settings.clone();
             let host_api_submit = Arc::clone(&host_api);
             let router_submit = Rc::clone(&router);
@@ -824,9 +808,8 @@ fn open_forge_remote_repo_dialog_with_initial(
                                         &raw_repo,
                                         &selected_provider_id,
                                         host_override,
-                                        &ssh_submit,
                                     );
-                                    let (provider, repo_ref, ssh_alias) = match parsed {
+                                    let (provider, repo_ref) = match parsed {
                                         Ok(res) => res,
                                         Err(err) => {
                                             state_submit.update(cx, |s, cx| {
@@ -850,7 +833,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                                             host_api_submit.as_ref(),
                                             provider.as_ref(),
                                             &repo_ref.host,
-                                            Some(acc.id.as_str()),
+                                            acc.is_active().then_some(acc.id.as_str()),
                                         );
                                         config.bind_repo(binding_key, acc.id.as_str());
                                         save_forge_config(&settings_submit, &config);
@@ -859,14 +842,16 @@ fn open_forge_remote_repo_dialog_with_initial(
                                             &config,
                                             &repo_ref,
                                             &[binding_key.as_str()],
-                                            ssh_alias.as_deref(),
-                                            None,
                                         );
+                                        let account_id = resolved_account
+                                            .as_ref()
+                                            .filter(|r| r.account.is_active())
+                                            .map(|r| r.account.id.as_str());
                                         restore_account_token_from_host(
                                             host_api_submit.as_ref(),
                                             provider.as_ref(),
                                             &repo_ref.host,
-                                            resolved_account.map(|r| r.account.id.as_str()),
+                                            account_id,
                                         );
                                     }
 

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use githunk_plugin_api::{CommandSpec, PluginReadContext};
 use githunk_plugin_forge_api::ForgeRegistry;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -13,7 +11,6 @@ use crate::{
 
 pub(crate) fn has_active_forge_target(
     registry: &ForgeRegistry,
-    ssh_aliases: &BTreeMap<String, String>,
     ctx: &PluginReadContext<'_>,
 ) -> bool {
     let config = load_forge_config(&ctx.settings);
@@ -22,16 +19,12 @@ pub(crate) fn has_active_forge_target(
         return false;
     };
     registry
-        .resolve_remotes_with_ssh_aliases(
-            repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-            ssh_aliases,
-        )
+        .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
         .is_some()
 }
 
 pub(crate) fn build_forge_commands(
     registry: &ForgeRegistry,
-    ssh_aliases: &BTreeMap<String, String>,
     ctx: &PluginReadContext<'_>,
 ) -> Vec<CommandSpec> {
     if registry.is_empty() {
@@ -43,12 +36,7 @@ pub(crate) fn build_forge_commands(
         .map(|p| p.display_name().to_owned())
         .collect();
     let active_target = ctx.active_repo.as_ref().and_then(|repo| {
-        registry
-            .resolve_remotes_with_ssh_aliases(
-                repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                ssh_aliases,
-            )
-            .map(|(provider, repo, _)| (provider, repo))
+        registry.resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
     });
     let has_target = active_target.is_some();
     let detail_auth = (!provider_names.is_empty()).then(|| provider_names.join(" / "));

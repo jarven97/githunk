@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -109,7 +109,6 @@ fn schedule_notify_inner(inner_rc: &Rc<RefCell<ForgeAuthorIdentityInner>>, cx: &
 /// decoded circular avatar images via non-blocking background caches.
 pub(crate) struct ForgeAuthorIdentityService {
     registry: Rc<ForgeRegistry>,
-    ssh_aliases: Rc<BTreeMap<String, String>>,
     settings: PluginSettingsScope,
     inner: Rc<RefCell<ForgeAuthorIdentityInner>>,
 }
@@ -117,12 +116,10 @@ pub(crate) struct ForgeAuthorIdentityService {
 impl ForgeAuthorIdentityService {
     pub(crate) fn new(
         registry: Rc<ForgeRegistry>,
-        ssh_aliases: Rc<BTreeMap<String, String>>,
         settings: PluginSettingsScope,
     ) -> Self {
         Self {
             registry,
-            ssh_aliases,
             settings,
             inner: Rc::new(RefCell::new(ForgeAuthorIdentityInner::default())),
         }
@@ -132,21 +129,8 @@ impl ForgeAuthorIdentityService {
         &self,
         remotes: &[(String, String)],
     ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
-        let mut fallback = None;
-        for (name, url) in remotes {
-            if let Some((provider, repo_ref, _)) = self
-                .registry
-                .resolve_remote_with_ssh_aliases(url, &self.ssh_aliases)
-            {
-                if name == "origin" {
-                    return Some((provider, repo_ref));
-                }
-                if fallback.is_none() {
-                    fallback = Some((provider, repo_ref));
-                }
-            }
-        }
-        fallback
+        self.registry
+            .resolve_remotes(remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
     }
 
     fn ensure_repo_authors_loaded(

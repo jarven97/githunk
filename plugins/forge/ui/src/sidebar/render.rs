@@ -1,4 +1,4 @@
-use crate::accounts::{ci_badge_label, match_reason_label};
+use crate::accounts::{account_badge_label, ci_badge_label};
 use crate::provider_icon_path;
 use githunk_plugin_forge_api::{CiState, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -489,7 +489,7 @@ impl Render for ForgeSidebarPanelView {
             let reason_text = self
                 .resolved_account
                 .as_ref()
-                .map(|(_, reason)| match_reason_label(*reason))
+                .map(|(acc, reason)| account_badge_label(*reason, acc.auth_status))
                 .unwrap_or_default();
             Some(
                 div()

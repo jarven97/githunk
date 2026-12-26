@@ -64,9 +64,6 @@ pub(super) fn render_accounts_section(
         if acc.is_default {
             subtitle.push_str(&t!("forge.auth.default_suffix"));
         }
-        if !acc.ssh_hosts.is_empty() {
-            subtitle.push_str(&format!(" · SSH: {}", acc.ssh_hosts.join(", ")));
-        }
 
         rows = rows.child(
             div()

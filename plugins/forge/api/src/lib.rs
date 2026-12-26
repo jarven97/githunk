@@ -8,14 +8,13 @@ pub mod provider_helpers;
 pub mod remote_url;
 pub mod types;
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use accounts::{
-    AccountMatchReason, ForgeAccountRecord, ForgePluginConfig, ForgeUserIdentity,
-    ResolvedForgeAccount, load_user_ssh_config_aliases, parse_git_config_user_email,
-    parse_ssh_config_aliases, read_git_user_email, resolve_account_for_repo,
-    rewrite_remote_with_ssh_aliases,
+    AccountAuthStatus, AccountMatchReason, ForgeAccountRecord, ForgePluginConfig,
+    ForgeUserIdentity, ResolvedForgeAccount, account_matches_owner_or_org,
+    parse_git_config_user_email, read_git_user_email, resolve_account_for_repo,
+    sort_accounts_for_repo_picker,
 };
 pub use auth::{
     DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeOAuthConfig, OAuthTokenSet,
@@ -426,14 +425,12 @@ pub trait ForgeProvider: 'static {
 }
 
 /// A resolved Forge remote entry associating a Git remote name (e.g. `"origin"`,
-/// `"upstream"`) with its matched [`ForgeProvider`], [`ForgeRepoRef`], and optional
-/// `~/.ssh/config` `Host` alias.
+/// `"upstream"`) with its matched [`ForgeProvider`] and [`ForgeRepoRef`].
 #[derive(Clone)]
 pub struct ResolvedForgeRemote {
     pub remote_name: String,
     pub provider: Rc<dyn ForgeProvider>,
     pub repo: ForgeRepoRef,
-    pub ssh_alias: Option<String>,
 }
 
 /// Registry held by `AppShell` that matches repository remotes against all
@@ -481,33 +478,9 @@ impl ForgeRegistry {
         None
     }
 
-    /// Matches a single remote URL, rewriting any `~/.ssh/config` `Host` alias to its
-    /// underlying `HostName` when needed and returning `(provider, repo_ref, ssh_host_alias)`.
-    pub fn resolve_remote_with_ssh_aliases(
-        &self,
-        remote_url: &str,
-        ssh_aliases: &BTreeMap<String, String>,
-    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
-        let (rewritten, alias) = rewrite_remote_with_ssh_aliases(remote_url, ssh_aliases);
-        if let Some((provider, repo_ref)) = self.resolve_remote(&rewritten) {
-            return Some((provider, repo_ref, alias));
-        }
-        if alias.is_some()
-            && let Some((provider, repo_ref)) = self.resolve_remote(remote_url)
-        {
-            return Some((provider, repo_ref, alias));
-        }
-        None
-    }
-
-    /// Resolves all matching remotes from a repository's remote list while
-    /// expanding `~/.ssh/config` `Host` aliases. `"origin"` is placed first
-    /// when present; remaining remotes keep their input order.
-    pub fn resolve_all_remotes_with_ssh_aliases<'a, I>(
-        &self,
-        remotes: I,
-        ssh_aliases: &BTreeMap<String, String>,
-    ) -> Vec<ResolvedForgeRemote>
+    /// Resolves all matching remotes from a repository's remote list.
+    /// `"origin"` is placed first when present; remaining remotes keep their input order.
+    pub fn resolve_all_remotes<'a, I>(&self, remotes: I) -> Vec<ResolvedForgeRemote>
     where
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
@@ -516,9 +489,7 @@ impl ForgeRegistry {
         let mut seen = std::collections::HashSet::new();
 
         for (name, url) in remotes {
-            if let Some((provider, repo, ssh_alias)) =
-                self.resolve_remote_with_ssh_aliases(url, ssh_aliases)
-            {
+            if let Some((provider, repo)) = self.resolve_remote(url) {
                 let dedup_key = (
                     name.to_owned(),
                     provider.id().to_owned(),
@@ -532,7 +503,6 @@ impl ForgeRegistry {
                     remote_name: name.to_owned(),
                     provider,
                     repo,
-                    ssh_alias,
                 };
                 if name == "origin" {
                     origin_entries.push(entry);
@@ -558,30 +528,6 @@ impl ForgeRegistry {
         let mut fallback: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> = None;
         for (name, url) in remotes {
             if let Some(found) = self.resolve_remote(url) {
-                if name == "origin" {
-                    return Some(found);
-                }
-                if fallback.is_none() {
-                    fallback = Some(found);
-                }
-            }
-        }
-        fallback
-    }
-
-    /// Resolves the first matching remote from a repository's remote list while
-    /// expanding `~/.ssh/config` `Host` aliases, preferring `"origin"` when present.
-    pub fn resolve_remotes_with_ssh_aliases<'a, I>(
-        &self,
-        remotes: I,
-        ssh_aliases: &BTreeMap<String, String>,
-    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)>
-    where
-        I: IntoIterator<Item = (&'a str, &'a str)>,
-    {
-        let mut fallback: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> = None;
-        for (name, url) in remotes {
-            if let Some(found) = self.resolve_remote_with_ssh_aliases(url, ssh_aliases) {
                 if name == "origin" {
                     return Some(found);
                 }
@@ -751,7 +697,7 @@ mod service_key_tests {
             ("other", "git@bitbucket.example:team/other.git"),
         ];
 
-        let resolved = registry.resolve_all_remotes_with_ssh_aliases(remotes, &BTreeMap::new());
+        let resolved = registry.resolve_all_remotes(remotes);
         let names: Vec<&str> = resolved.iter().map(|r| r.remote_name.as_str()).collect();
         assert_eq!(names, vec!["origin", "upstream", "corp-gl", "mirror-gl"]);
         assert_eq!(resolved[0].provider.id(), "github");

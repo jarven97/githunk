@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use githunk_plugin_api::{PluginSettingsRead, PluginSettingsScope};
 use githunk_plugin_forge_api::{
-    AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState, ForgePluginConfig,
-    ForgeProvider, ForgeRegistry, ForgeRepoRef, OAuthTokenSet, resolve_account_for_repo,
-    secret_key_for_account,
+    AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState,
+    ForgePluginConfig, ForgeProvider, ForgeRegistry, ForgeRepoRef, OAuthTokenSet,
+    resolve_account_for_repo, secret_key_for_account,
 };
 
 use crate::ForgePlugin;
@@ -60,30 +60,29 @@ pub(crate) fn match_reason_label(reason: AccountMatchReason) -> String {
         AccountMatchReason::ExplicitRepoBinding => {
             rust_i18n::t!("forge.account.match_reason.explicit_binding").to_string()
         }
-        AccountMatchReason::SshHostAlias => {
-            rust_i18n::t!("forge.account.match_reason.ssh_alias").to_string()
-        }
-        AccountMatchReason::OwnerOrOrg => {
-            rust_i18n::t!("forge.account.match_reason.owner_or_org").to_string()
-        }
-        AccountMatchReason::LocalGitEmail => {
-            rust_i18n::t!("forge.account.match_reason.local_git_email").to_string()
-        }
         AccountMatchReason::HostDefault => {
             rust_i18n::t!("forge.account.match_reason.host_default").to_string()
         }
     }
 }
 
-pub(crate) fn parse_ssh_aliases_input(raw: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for part in raw.split([',', ';', ' ', '\t', '\n']) {
-        let trimmed = part.trim().to_ascii_lowercase();
-        if !trimmed.is_empty() && !out.contains(&trimmed) {
-            out.push(trimmed);
+pub(crate) fn account_auth_status_label(status: AccountAuthStatus) -> Option<String> {
+    match status {
+        AccountAuthStatus::Active => None,
+        AccountAuthStatus::SignedOut => {
+            Some(rust_i18n::t!("forge.account.status.signed_out").to_string())
+        }
+        AccountAuthStatus::TokenExpired => {
+            Some(rust_i18n::t!("forge.account.status.token_expired").to_string())
         }
     }
-    out
+}
+
+pub(crate) fn account_badge_label(
+    reason: AccountMatchReason,
+    status: AccountAuthStatus,
+) -> String {
+    account_auth_status_label(status).unwrap_or_else(|| match_reason_label(reason))
 }
 
 /// Loads persisted multi-account Forge configuration from a scoped Forge settings handle.
@@ -118,6 +117,18 @@ fn extract_access_token(raw: String) -> Option<String> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
+/// Reads an account's raw access token from the OS Keychain without mutating provider state.
+pub fn read_account_token_from_host(
+    host: &dyn githunk_platform::AppHost,
+    provider_id: &str,
+    host_name: &str,
+    account_id: &str,
+) -> Option<String> {
+    let key = secret_key_for_account(provider_id, host_name, account_id);
+    let raw = host.get_secret(&key).ok().flatten()?;
+    extract_access_token(raw)
+}
+
 /// Restores a specific account's token from `host` into `provider`.
 pub fn restore_account_token_from_host(
     host: &dyn githunk_platform::AppHost,
@@ -125,14 +136,11 @@ pub fn restore_account_token_from_host(
     host_name: &str,
     account_id: Option<&str>,
 ) -> bool {
-    if let Some(acc_id) = account_id {
-        let key = secret_key_for_account(provider.id(), host_name, acc_id);
-        if let Ok(Some(raw)) = host.get_secret(&key)
-            && let Some(token) = extract_access_token(raw)
-        {
-            provider.set_token(host_name, Some(token));
-            return true;
-        }
+    if let Some(acc_id) = account_id
+        && let Some(token) = read_account_token_from_host(host, provider.id(), host_name, acc_id)
+    {
+        provider.set_token(host_name, Some(token));
+        return true;
     }
     provider.set_token(host_name, None);
     false
@@ -170,14 +178,13 @@ pub(crate) fn prepare_forge_virtual_origin(
     provider.register_custom_host(&repo_ref.host);
     let binding_key = repo_binding_key(&repo_ref);
     if let Some(resolved) =
-        resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()], None, None)
+        resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()])
     {
-        restore_account_token_from_host(
-            host,
-            provider.as_ref(),
-            &repo_ref.host,
-            Some(resolved.account.id.as_str()),
-        );
+        let account_id = resolved
+            .account
+            .is_active()
+            .then_some(resolved.account.id.as_str());
+        restore_account_token_from_host(host, provider.as_ref(), &repo_ref.host, account_id);
     }
 }
 
@@ -216,7 +223,6 @@ pub(crate) async fn finalize_account_authentication(
     provider: Rc<dyn ForgeProvider>,
     host: String,
     token_set: OAuthTokenSet,
-    ssh_hosts: Vec<String>,
     settings: PluginSettingsScope,
 ) -> Result<ForgeAccountRecord, String> {
     let normalized_host = host.trim().to_ascii_lowercase();
@@ -244,15 +250,6 @@ pub(crate) async fn finalize_account_authentication(
         .find_account(&account_id)
         .map(|a| a.is_default)
         .unwrap_or(false);
-    let mut merged_ssh_hosts = config
-        .find_account(&account_id)
-        .map(|a| a.ssh_hosts.clone())
-        .unwrap_or_default();
-    for alias in ssh_hosts {
-        if !merged_ssh_hosts.contains(&alias) {
-            merged_ssh_hosts.push(alias);
-        }
-    }
     let record = ForgeAccountRecord {
         id: account_id,
         provider: provider.id().to_owned(),
@@ -267,8 +264,8 @@ pub(crate) async fn finalize_account_authentication(
             .as_ref()
             .map(|i| i.orgs.clone())
             .unwrap_or_default(),
-        ssh_hosts: merged_ssh_hosts,
         is_default: existing_default,
+        auth_status: AccountAuthStatus::Active,
     };
     config.upsert_account(record.clone());
     save_forge_config(&settings, &config);

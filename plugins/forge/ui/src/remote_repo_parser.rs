@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use githunk_plugin_forge_api::{
@@ -10,33 +9,25 @@ use crate::accounts::default_host_for_provider;
 
 /// Parses a user-entered remote repository URL or `owner/repo` slug (including
 /// nested GitLab groups) into a resolved [`ForgeProvider`] and [`ForgeRepoRef`].
-#[allow(clippy::type_complexity)]
 pub fn parse_remote_repo_input(
     registry: &ForgeRegistry,
     raw_input: &str,
     selected_provider_id: &str,
     host_override: Option<&str>,
-    ssh_aliases: &BTreeMap<String, String>,
-) -> Result<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>), String> {
+) -> Result<(Rc<dyn ForgeProvider>, ForgeRepoRef), String> {
     let trimmed = raw_input.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return Err(t!("forge.remote_repo.invalid_input").to_string());
     }
 
     if trimmed.contains(':') {
-        if let Some(resolved) = registry
-            .resolve_remotes_with_ssh_aliases(std::iter::once(("origin", trimmed)), ssh_aliases)
-        {
+        if let Some(resolved) = registry.resolve_remotes(std::iter::once(("origin", trimmed))) {
             return Ok(resolved);
         }
         let Some(parsed) = parse_git_remote_url(trimmed) else {
             return Err(t!("forge.remote_repo.invalid_input").to_string());
         };
-        let raw_host = parsed.host.to_ascii_lowercase();
-        let (resolved_host, matched_alias) = match ssh_aliases.get(&raw_host) {
-            Some(actual) => (actual.to_ascii_lowercase(), Some(raw_host)),
-            None => (raw_host, None),
-        };
+        let resolved_host = parsed.host.to_ascii_lowercase();
         if parsed.namespace.is_empty() || parsed.name.is_empty() {
             return Err(t!("forge.remote_repo.invalid_input").to_string());
         }
@@ -52,7 +43,6 @@ pub fn parse_remote_repo_input(
                 namespace: parsed.namespace,
                 name: parsed.name,
             },
-            matched_alias,
         ));
     }
 
@@ -63,10 +53,9 @@ pub fn parse_remote_repo_input(
     {
         let seg_host = first.to_ascii_lowercase();
         let synthetic = format!("https:{}{}/{seg_host}/{rest}", '/', '/');
-        if let Some(resolved) = registry.resolve_remotes_with_ssh_aliases(
-            std::iter::once(("origin", synthetic.as_str())),
-            ssh_aliases,
-        ) {
+        if let Some(resolved) =
+            registry.resolve_remotes(std::iter::once(("origin", synthetic.as_str())))
+        {
             return Ok(resolved);
         }
         let Some((namespace, name)) = rest.rsplit_once('/') else {
@@ -87,7 +76,6 @@ pub fn parse_remote_repo_input(
                 namespace: namespace.to_owned(),
                 name: name.to_owned(),
             },
-            None,
         ));
     }
 
@@ -114,21 +102,18 @@ pub fn parse_remote_repo_input(
             namespace: namespace.to_owned(),
             name: name.to_owned(),
         },
-        None,
     ))
 }
 
 /// Strictly parses a URL-like command-palette query (HTTPS, HTTP, SSH, SCP
 /// `git@host:owner/repo`, or `<host>/owner/repo`) against registered Forge
-/// providers and SSH aliases. Strips common GitHub/GitLab web sub-paths
+/// providers. Strips common GitHub/GitLab web sub-paths
 /// (`/tree/...`, `/blob/...`, `/pull/...`, `/issues/...`, `/-/...`, query,
 /// fragment) so pasting any repository page URL works directly.
-#[allow(clippy::type_complexity)]
 pub fn parse_remote_repo_url_query(
     registry: &ForgeRegistry,
     raw_query: &str,
-    ssh_aliases: &BTreeMap<String, String>,
-) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
+) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
     let trimmed = raw_query.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return None;
@@ -168,10 +153,7 @@ pub fn parse_remote_repo_url_query(
         candidate = candidate.trim_end_matches('/').to_owned();
     }
 
-    if let Some(resolved) = registry.resolve_remotes_with_ssh_aliases(
-        std::iter::once(("origin", candidate.as_str())),
-        ssh_aliases,
-    ) {
+    if let Some(resolved) = registry.resolve_remotes(std::iter::once(("origin", candidate.as_str()))) {
         return Some(resolved);
     }
 
@@ -189,10 +171,9 @@ pub fn parse_remote_repo_url_query(
         let rest = parts.next();
         if rest.is_some() {
             let trimmed_repo = format!("{}://{host}/{owner}/{repo}", &candidate[..scheme_end]);
-            if let Some(resolved) = registry.resolve_remotes_with_ssh_aliases(
-                std::iter::once(("origin", trimmed_repo.as_str())),
-                ssh_aliases,
-            ) {
+            if let Some(resolved) =
+                registry.resolve_remotes(std::iter::once(("origin", trimmed_repo.as_str())))
+            {
                 return Some(resolved);
             }
         }

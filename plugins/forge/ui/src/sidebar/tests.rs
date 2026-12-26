@@ -489,7 +489,7 @@ async fn detail_comment_composer_suggests_mentions_quotes_and_submits(
     use gpui_kit::component::Root;
     use gpui_kit::{AppContext as _, VisualTestContext};
     use std::cell::{Cell, RefCell};
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     struct CommentMockProvider {
@@ -621,7 +621,6 @@ async fn detail_comment_composer_suggests_mentions_quotes_and_submits(
                 ForgeSidebarMode::PullRequests,
                 registry,
                 Rc::new(Cell::new(0)),
-                Rc::new(BTreeMap::new()),
                 Rc::new(RefCell::new(HashMap::new())),
                 settings,
                 window,
