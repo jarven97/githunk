@@ -1076,3 +1076,9 @@ inline_blame.copy_diff: 复制改动片段
 inline_blame.changes_between: "变更 %{from} ↔ %{to}"
 inline_blame.loading_details: 正在加载提交详情…
 inline_blame.copied: 已复制
+ephemeral_auth_failed.title: 绑定账号凭证已失效
+ephemeral_auth_failed.description: "使用绑定账号 @%{account}（%{host}）访问远程仓库失败（401/403）。为避免串号，GitHunk 未静默回退到其他账号或系统凭证管理器。"
+ephemeral_auth_failed.update_token: 更新 Token
+ephemeral_auth_failed.unbind_gcm: 解除绑定，改用系统 GCM
+ephemeral_auth_failed.unbound_notice: "已解除与 @%{account} 的仓库绑定，后续 Git 操作将改用系统 GCM。"
+commit.email_mismatch_hint: "当前仓库绑定了 @%{account}，但本地 user.email（%{email}）不在该账号邮箱列表中"

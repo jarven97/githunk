@@ -101,11 +101,18 @@ impl AppShell {
         );
         cx.notify();
 
+        let resolved_auth = self.resolve_https_auth_for_clone(&url);
+        let ephemeral_auth = resolved_auth.as_ref().map(|r| r.auth.clone());
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
-                .clone_repository(url.clone(), destination.clone(), options)
+                .clone_repository_with_auth(
+                    url.clone(),
+                    destination.clone(),
+                    options,
+                    ephemeral_auth,
+                )
                 .await;
             app.update(cx, |app, cx| {
                 app.tab_state.open_busy = None;
@@ -124,6 +131,15 @@ impl AppShell {
                     }
                     Err(error) => {
                         let raw = error.to_string();
+                        if let Some(resolved) = resolved_auth.as_ref() {
+                            app.handle_ephemeral_http_auth_failure(
+                                None,
+                                resolved,
+                                error.stderr_text(),
+                                true,
+                                cx,
+                            );
+                        }
                         let message = super::git_ops::format_git_remote_error(&raw, &origin);
                         app_log::warn("repo", "clone-failed", format!("{url}: {raw}"));
                         app.tab_state.open_error = Some(message.clone());

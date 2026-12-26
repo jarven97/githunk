@@ -1076,3 +1076,9 @@ inline_blame.copy_diff: Copy diff
 inline_blame.changes_between: "Changes %{from} ↔ %{to}"
 inline_blame.loading_details: Loading commit details…
 inline_blame.copied: Copied
+ephemeral_auth_failed.title: Bound Account Token Rejected
+ephemeral_auth_failed.description: "Authentication failed (401/403) using bound account @%{account} (%{host}). To avoid using the wrong account, GitHunk did not silently fall back to another account or system GCM."
+ephemeral_auth_failed.update_token: Update Token
+ephemeral_auth_failed.unbind_gcm: Unbind & Use System GCM
+ephemeral_auth_failed.unbound_notice: "Unbound repository from @%{account}. Future Git operations will use system GCM."
+commit.email_mismatch_hint: "Repo is bound to @%{account}, but local user.email (%{email}) is not in its account emails"

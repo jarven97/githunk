@@ -89,12 +89,14 @@ pub struct LocalAsyncGitService {
     cli: Arc<RwLock<GitCli>>,
     runner: Option<AsyncDeliveryRunner>,
     refresh_slots: Arc<Mutex<HashMap<PathBuf, LatestTaskSlot>>>,
+    ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
 }
 
 impl std::fmt::Debug for LocalAsyncGitService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalAsyncGitService")
             .field("cli", &*self.cli.read())
+            .field("ephemeral_auth", &self.ephemeral_auth)
             .finish()
     }
 }
@@ -105,6 +107,7 @@ impl LocalAsyncGitService {
             cli: Arc::new(RwLock::new(cli)),
             runner: None,
             refresh_slots: Arc::new(Mutex::new(HashMap::new())),
+            ephemeral_auth: None,
         }
     }
 
@@ -113,11 +116,29 @@ impl LocalAsyncGitService {
             cli: Arc::new(RwLock::new(cli)),
             runner: Some(runner),
             refresh_slots: Arc::new(Mutex::new(HashMap::new())),
+            ephemeral_auth: None,
+        }
+    }
+
+    pub fn with_ephemeral_auth(
+        &self,
+        ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
+    ) -> Self {
+        Self {
+            cli: Arc::clone(&self.cli),
+            runner: self.runner.clone(),
+            refresh_slots: Arc::clone(&self.refresh_slots),
+            ephemeral_auth,
         }
     }
 
     pub fn cli(&self) -> GitCli {
-        self.cli.read().clone()
+        let cli = self.cli.read().clone();
+        if self.ephemeral_auth.is_some() {
+            cli.with_ephemeral_auth(self.ephemeral_auth.clone())
+        } else {
+            cli
+        }
     }
 
     /// Updates the wrapped [`GitCli`] (e.g. after asynchronous login-shell

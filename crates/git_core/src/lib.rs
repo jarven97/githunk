@@ -211,8 +211,9 @@ pub use activity::{
     scan_repo_line_stats_since,
 };
 pub use cli_runner::{
-    CliError, GitCli, ShellEnvironment, capture_login_shell_environment,
-    fallback_shell_environment, init_process_spawner,
+    CliError, EphemeralHttpAuth, GitCli, ShellEnvironment, capture_login_shell_environment,
+    fallback_shell_environment, init_process_spawner, is_http_auth_failure_stderr,
+    is_https_remote_url,
 };
 pub use commit_actions::{
     CommitActionError, CommitPatchKind, branch_url_from_remote, commit_branch_name,

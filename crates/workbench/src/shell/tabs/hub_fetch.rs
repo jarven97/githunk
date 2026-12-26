@@ -51,6 +51,20 @@ impl AppShell {
                     .finish(&req.repo_id, Some("backend unavailable".to_owned()));
                 continue;
             };
+            let resolved_auth = self
+                .repository_tabs()
+                .find_map(|tab| {
+                    let t = tab.read(cx);
+                    if t.session_id == req.repo_id || t.root_repo_path == req.repo_path {
+                        self.resolve_https_auth_for_tab_remote(&tab, None, cx)
+                    } else {
+                        None
+                    }
+                });
+            let bg_write = super::git_ops::ephemeral_auth::write_service_for_ephemeral_auth(
+                &bundle,
+                resolved_auth.as_ref(),
+            );
             let app = cx.weak_entity();
             let queued_started = Instant::now();
             cx.spawn(async move |_, cx| {
@@ -76,8 +90,7 @@ impl AppShell {
                             };
                             if has_remotes || has_submodules {
                                 let fetch_started = Instant::now();
-                                let result = bundle
-                                    .write
+                                let result = bg_write
                                     .fetch_all_background(ctx)
                                     .await
                                     .map_err(|e| e.to_string());
@@ -140,6 +153,16 @@ impl AppShell {
                         }
                         app.suppress_watcher_after_internal_op();
                     } else if let Some(err) = &fetch_err {
+                        if let Some(resolved) = resolved_auth.as_ref() {
+                            // Background fetch never pops up login dialogs: marks TokenExpired silently.
+                            app.handle_ephemeral_http_auth_failure(
+                                None,
+                                resolved,
+                                err,
+                                promoted_to_manual,
+                                cx,
+                            );
+                        }
                         let op_name = if is_hub_batch {
                             "hub-fetch-all"
                         } else {

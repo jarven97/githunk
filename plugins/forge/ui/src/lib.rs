@@ -43,6 +43,7 @@ pub mod accounts;
 mod auth_dialog;
 mod author_identity;
 mod commands;
+mod git_http_auth;
 pub mod pr_review;
 pub mod remote_repo_dialog;
 mod remote_repo_parser;
@@ -707,6 +708,13 @@ impl WorkbenchPlugin for ForgePlugin {
             author_identity::ForgeAuthorIdentityService::new(
                 Rc::clone(&self.registry),
                 registrar.settings(),
+            ),
+        ));
+        registrar.provide_service::<githunk_plugin_api::GitHttpAuthServiceKey>(Rc::new(
+            git_http_auth::ForgeGitHttpAuthService::new(
+                Rc::clone(&self.registry),
+                registrar.settings(),
+                Rc::clone(&self.auth_revision),
             ),
         ));
         registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(Rc::clone(

@@ -312,7 +312,37 @@ impl AppShell {
         success: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.run_toolbar_git_operation_full(
+        self.run_toolbar_git_operation_with_auth(
+            tab,
+            toolbar_op,
+            busy_message,
+            log_detail,
+            None,
+            operation,
+            success,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_toolbar_git_operation_with_auth(
+        &mut self,
+        tab: Entity<RepoTab>,
+        toolbar_op: Option<state::ActiveToolbarOperation>,
+        busy_message: String,
+        log_detail: String,
+        ephemeral_auth: Option<githunk_plugin_api::ResolvedGitHttpAuth>,
+        operation: impl FnOnce(
+            Rc<githunk_backend::RepoServiceBundle>,
+            githunk_core::RepoContext,
+        ) -> githunk_backend::BoxFuture<
+            'static,
+            Result<(), githunk_backend::BackendError>,
+        > + 'static,
+        success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_toolbar_git_operation_impl(
             tab,
             toolbar_op,
             busy_message,
@@ -321,6 +351,7 @@ impl AppShell {
             success,
             false,
             None,
+            ephemeral_auth,
             cx,
         );
     }
@@ -402,6 +433,40 @@ impl AppShell {
         success: Option<String>,
         clear_commit_draft: bool,
         undo_entry: Option<state::RepoUndoEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_toolbar_git_operation_impl(
+            tab,
+            toolbar_op,
+            busy_message,
+            log_detail,
+            operation,
+            success,
+            clear_commit_draft,
+            undo_entry,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_toolbar_git_operation_impl(
+        &mut self,
+        tab: Entity<RepoTab>,
+        toolbar_op: Option<state::ActiveToolbarOperation>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(
+            Rc<githunk_backend::RepoServiceBundle>,
+            githunk_core::RepoContext,
+        ) -> githunk_backend::BoxFuture<
+            'static,
+            Result<(), githunk_backend::BackendError>,
+        > + 'static,
+        success: Option<String>,
+        clear_commit_draft: bool,
+        undo_entry: Option<state::RepoUndoEntry>,
+        ephemeral_auth: Option<githunk_plugin_api::ResolvedGitHttpAuth>,
         cx: &mut Context<Self>,
     ) {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
@@ -596,28 +661,39 @@ impl AppShell {
                                 cx,
                             );
                         }
-                        if log_detail == "push"
-                            && githunk_core::is_push_rejected_non_fast_forward_stderr(
+                        let handled_ephemeral = ephemeral_auth.as_ref().is_some_and(|resolved| {
+                            app.handle_ephemeral_http_auth_failure(
+                                Some(&current),
+                                resolved,
                                 error.stderr_text(),
+                                true,
+                                cx,
                             )
-                        {
-                            app.queue_push_rejected_dialog(&current, None, cx);
-                        } else if log_detail == "push" {
-                            app.maybe_queue_remote_branch_prompt(
-                                &current,
-                                error,
-                                RemoteBranchPromptKind::Push,
-                                cx,
-                            );
-                        } else if let Some(mode) = pull_mode {
-                            app.maybe_queue_remote_branch_prompt(
-                                &current,
-                                error,
-                                RemoteBranchPromptKind::Pull { mode },
-                                cx,
-                            );
+                        });
+                        if !handled_ephemeral {
+                            if log_detail == "push"
+                                && githunk_core::is_push_rejected_non_fast_forward_stderr(
+                                    error.stderr_text(),
+                                )
+                            {
+                                app.queue_push_rejected_dialog(&current, None, cx);
+                            } else if log_detail == "push" {
+                                app.maybe_queue_remote_branch_prompt(
+                                    &current,
+                                    error,
+                                    RemoteBranchPromptKind::Push,
+                                    cx,
+                                );
+                            } else if let Some(mode) = pull_mode {
+                                app.maybe_queue_remote_branch_prompt(
+                                    &current,
+                                    error,
+                                    RemoteBranchPromptKind::Pull { mode },
+                                    cx,
+                                );
+                            }
+                            app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
                         }
-                        app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
                     }
                     app.refresh_tab_after_failure(current, cx);
                 }

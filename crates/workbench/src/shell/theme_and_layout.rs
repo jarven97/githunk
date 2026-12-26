@@ -502,6 +502,7 @@ impl AppShell {
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
             pending_missing_git_lfs: None,
+            pending_ephemeral_auth_failure: None,
             pending_force_remove_worktree: None,
             git_lfs_checked_repos: std::collections::HashSet::new(),
             git_slots: GitTaskSlots::default(),

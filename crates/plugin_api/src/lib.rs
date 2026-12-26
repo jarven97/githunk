@@ -15,6 +15,7 @@ pub mod events;
 pub mod export_preview;
 pub mod extensions;
 pub mod file_icon;
+pub mod git_http_auth;
 pub mod handle;
 pub mod services;
 pub mod settings;
@@ -33,6 +34,10 @@ use thiserror::Error;
 pub use author_identity::{
     AuthorIdentityNotifyCallback, AuthorIdentityProvider, AuthorIdentityServiceKey,
     ResolvedAuthorIdentity,
+};
+pub use git_http_auth::{
+    CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
+    ResolvedGitHttpAuth,
 };
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,

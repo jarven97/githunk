@@ -12,6 +12,7 @@ use self::shell_env::*;
 pub use self::shell_env::{capture_login_shell_environment, fallback_shell_environment};
 
 pub use crate::error::CliError;
+pub use githunk_core::{EphemeralHttpAuth, is_http_auth_failure_stderr, is_https_remote_url};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -30,13 +31,42 @@ const STREAM_LOG_CAPTURE_LIMIT_BYTES: usize = 64 * 1024;
 const GIT_COMMAND_TIMEOUT_ENV: &str = "GITHUNK_GIT_COMMAND_TIMEOUT_SECS";
 const DEFAULT_SILENCE_TIMEOUT_SECS: u64 = 60;
 const ASKPASS_PROMPT_LOG_ENV: &str = "GITHUNK_ASKPASS_PROMPT_LOG";
+const ASKPASS_USERNAME_ENV: &str = "GITHUNK_ASKPASS_USERNAME";
+const ASKPASS_TOKEN_ENV: &str = "GITHUNK_ASKPASS_TOKEN";
+const ASKPASS_HOST_ENV: &str = "GITHUNK_ASKPASS_HOST";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(unix)]
 const UNIX_ASKPASS_SCRIPT: &[u8] = br#"#!/bin/sh
+prompt="$1"
 if [ -n "${GITHUNK_ASKPASS_PROMPT_LOG:-}" ]; then
-  printf '%s\n' "$1" >> "${GITHUNK_ASKPASS_PROMPT_LOG}"
+  printf '%s\n' "$prompt" >> "${GITHUNK_ASKPASS_PROMPT_LOG}"
+fi
+if [ -n "${GITHUNK_ASKPASS_TOKEN:-}" ]; then
+  case "$prompt" in
+    *"https://"*|*"HTTPS://"*)
+      allow=1
+      if [ -n "${GITHUNK_ASKPASS_HOST:-}" ]; then
+        case "$prompt" in
+          *"${GITHUNK_ASKPASS_HOST}"*) allow=1 ;;
+          *) allow=0 ;;
+        esac
+      fi
+      if [ "$allow" = "1" ]; then
+        case "$prompt" in
+          Username*|username*)
+            printf '%s\n' "${GITHUNK_ASKPASS_USERNAME:-}"
+            exit 0
+            ;;
+          Password*|password*)
+            printf '%s\n' "${GITHUNK_ASKPASS_TOKEN}"
+            exit 0
+            ;;
+        esac
+      fi
+      ;;
+  esac
 fi
 printf '\n'
 "#;
@@ -55,6 +85,28 @@ if "!prompt:~-1!"==" " (
 )
 if not "!GITHUNK_ASKPASS_PROMPT_LOG!"=="" (
   >>"!GITHUNK_ASKPASS_PROMPT_LOG!" echo(!prompt!
+)
+if not "!GITHUNK_ASKPASS_TOKEN!"=="" (
+  echo(!prompt!| findstr /I "https://" >nul
+  if not errorlevel 1 (
+    set "allow=1"
+    if not "!GITHUNK_ASKPASS_HOST!"=="" (
+      echo(!prompt!| findstr /I "!GITHUNK_ASKPASS_HOST!" >nul
+      if errorlevel 1 set "allow=0"
+    )
+    if "!allow!"=="1" (
+      echo(!prompt!| findstr /I /B "Username" >nul
+      if not errorlevel 1 (
+        echo(!GITHUNK_ASKPASS_USERNAME!
+        exit /b 0
+      )
+      echo(!prompt!| findstr /I /B "Password" >nul
+      if not errorlevel 1 (
+        echo(!GITHUNK_ASKPASS_TOKEN!
+        exit /b 0
+      )
+    )
+  )
 )
 echo(
 "#;
@@ -282,11 +334,24 @@ impl AskpassGuard {
         })
     }
 
-    fn configure(&self, command: &mut Command) {
+    fn configure(&self, command: &mut Command, ephemeral_auth: Option<&EphemeralHttpAuth>) {
         command.env("GIT_ASKPASS", &self.script_path);
         command.env("SSH_ASKPASS", &self.script_path);
         command.env("SSH_ASKPASS_REQUIRE", "force");
         command.env(ASKPASS_PROMPT_LOG_ENV, &self.prompt_log_path);
+        if let Some(auth) = ephemeral_auth {
+            command.env(ASKPASS_USERNAME_ENV, &auth.username);
+            command.env(ASKPASS_TOKEN_ENV, &auth.token);
+            if let Some(host) = auth.allowed_host.as_deref() {
+                command.env(ASKPASS_HOST_ENV, host);
+            } else {
+                command.env_remove(ASKPASS_HOST_ENV);
+            }
+        } else {
+            command.env_remove(ASKPASS_USERNAME_ENV);
+            command.env_remove(ASKPASS_TOKEN_ENV);
+            command.env_remove(ASKPASS_HOST_ENV);
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         if std::env::var_os("DISPLAY").is_none() {
             command.env("DISPLAY", "githunk:0");
@@ -461,6 +526,7 @@ pub struct ShellEnvironment(pub Arc<HashMap<String, String>>);
 pub struct GitCli {
     environment: ShellEnvironment,
     restricted: bool,
+    ephemeral_auth: Option<EphemeralHttpAuth>,
 }
 
 impl GitCli {
@@ -468,6 +534,7 @@ impl GitCli {
         Self {
             environment,
             restricted: false,
+            ephemeral_auth: None,
         }
     }
 
@@ -481,6 +548,7 @@ impl GitCli {
         Self {
             environment: ShellEnvironment::default(),
             restricted: true,
+            ephemeral_auth: None,
         }
     }
 
@@ -489,12 +557,37 @@ impl GitCli {
         self
     }
 
+    /// Attaches ephemeral HTTPS credentials to be injected into auth-capable
+    /// Git subprocesses via `-c credential.helper=` and `GIT_ASKPASS`.
+    pub fn with_ephemeral_auth(mut self, ephemeral_auth: Option<EphemeralHttpAuth>) -> Self {
+        self.ephemeral_auth = ephemeral_auth;
+        self
+    }
+
+    pub fn ephemeral_auth(&self) -> Option<&EphemeralHttpAuth> {
+        self.ephemeral_auth.as_ref()
+    }
+
     pub fn is_restricted(&self) -> bool {
         self.restricted
     }
 
     pub fn environment(&self) -> &ShellEnvironment {
         &self.environment
+    }
+
+    pub(super) fn redact_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+        match &self.ephemeral_auth {
+            Some(auth) => auth.redact_bytes(bytes),
+            None => bytes.to_vec(),
+        }
+    }
+
+    pub(super) fn redact_str(&self, text: &str) -> String {
+        match &self.ephemeral_auth {
+            Some(auth) => auth.redact_secret(text),
+            None => text.to_owned(),
+        }
     }
 
     pub fn output(
@@ -554,7 +647,7 @@ impl GitCli {
         let askpass = if may_require_auth {
             match AskpassGuard::create() {
                 Ok(guard) => {
-                    guard.configure(&mut command);
+                    guard.configure(&mut command, self.ephemeral_auth.as_ref());
                     Some(guard)
                 }
                 Err(_) => None,
@@ -610,6 +703,7 @@ impl GitCli {
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
                 let stdout_liveness = liveness.clone();
+                let stdout_auth = self.ephemeral_auth.clone();
                 let stdout_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -619,13 +713,19 @@ impl GitCli {
                         }
                         stdout_liveness.touch();
                         if stream_live_output {
-                            crate::oplog::append_command_output(log_id, false, &chunk[..n]);
+                            if let Some(auth) = stdout_auth.as_ref() {
+                                let redacted = auth.redact_bytes(&chunk[..n]);
+                                crate::oplog::append_command_output(log_id, false, &redacted);
+                            } else {
+                                crate::oplog::append_command_output(log_id, false, &chunk[..n]);
+                            }
                         }
                         buf.extend_from_slice(&chunk[..n]);
                     }
                     buf
                 });
                 let stderr_liveness = liveness.clone();
+                let stderr_auth = self.ephemeral_auth.clone();
                 let stderr_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -635,7 +735,12 @@ impl GitCli {
                         }
                         stderr_liveness.touch();
                         if stream_live_output {
-                            crate::oplog::append_command_output(log_id, true, &chunk[..n]);
+                            if let Some(auth) = stderr_auth.as_ref() {
+                                let redacted = auth.redact_bytes(&chunk[..n]);
+                                crate::oplog::append_command_output(log_id, true, &redacted);
+                            } else {
+                                crate::oplog::append_command_output(log_id, true, &chunk[..n]);
+                            }
                         }
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -713,6 +818,12 @@ impl GitCli {
             output
         });
         let mut output = output;
+        if let Ok(out) = &mut output
+            && self.ephemeral_auth.is_some()
+        {
+            out.stdout = self.redact_bytes(&out.stdout);
+            out.stderr = self.redact_bytes(&out.stderr);
+        }
         match &output {
             Ok(output) => crate::oplog::finish_command(
                 log_id,
@@ -725,17 +836,20 @@ impl GitCli {
                 &output.stderr,
                 true,
             ),
-            Err(error) => crate::oplog::finish_command(
-                log_id,
-                dir,
-                "git",
-                &rendered_args,
-                started,
-                None,
-                &[],
-                error.to_string().as_bytes(),
-                false,
-            ),
+            Err(error) => {
+                let redacted_err = self.redact_str(&error.to_string());
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    "git",
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    redacted_err.as_bytes(),
+                    false,
+                );
+            }
         }
         if let Ok(output) = &mut output {
             output.stderr = strip_git_trace_performance_lines(&output.stderr);

@@ -490,6 +490,120 @@ pub fn is_git_auth_error_stderr(stderr: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+/// Pure in-memory HTTP credentials injected into a single Git subprocess via
+/// `GIT_ASKPASS` + `-c credential.helper=`. Never implements `Serialize` or
+/// `Deserialize`, and always redacts `token` in `Debug` output.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EphemeralHttpAuth {
+    pub username: String,
+    pub token: String,
+    /// Optional host restriction (e.g. `gh.example` or `gitlab.company.com`).
+    /// When set, the askpass helper only responds to HTTPS prompts matching this host.
+    pub allowed_host: Option<String>,
+}
+
+impl EphemeralHttpAuth {
+    pub fn new(username: impl Into<String>, token: impl Into<String>) -> Self {
+        Self {
+            username: username.into(),
+            token: token.into(),
+            allowed_host: None,
+        }
+    }
+
+    pub fn with_allowed_host(mut self, host: impl Into<String>) -> Self {
+        let trimmed = host.into().trim().to_ascii_lowercase();
+        self.allowed_host = (!trimmed.is_empty()).then_some(trimmed);
+        self
+    }
+
+    /// Builds an `EphemeralHttpAuth` using the Forge provider username convention:
+    /// `x-access-token` for GitHub, `oauth2` for GitLab.
+    pub fn for_provider(
+        provider_id: &str,
+        token: impl Into<String>,
+        allowed_host: Option<&str>,
+    ) -> Self {
+        let username = match provider_id {
+            "gitlab" => "oauth2",
+            _ => "x-access-token",
+        };
+        let mut auth = Self::new(username, token);
+        if let Some(host) = allowed_host {
+            auth = auth.with_allowed_host(host);
+        }
+        auth
+    }
+
+    /// Replaces any occurrence of the plaintext secret token in `text` with `[REDACTED]`.
+    pub fn redact_secret(&self, text: &str) -> String {
+        if self.token.is_empty() || !text.contains(&self.token) {
+            return text.to_owned();
+        }
+        text.replace(&self.token, "[REDACTED]")
+    }
+
+    /// Replaces any occurrence of the plaintext secret token bytes in `bytes` with `[REDACTED]`.
+    pub fn redact_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+        let needle = self.token.as_bytes();
+        if needle.is_empty() || bytes.len() < needle.len() {
+            return bytes.to_vec();
+        }
+        let replacement = b"[REDACTED]";
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i..].starts_with(needle) {
+                out.extend_from_slice(replacement);
+                i += needle.len();
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        out
+    }
+}
+
+impl std::fmt::Debug for EphemeralHttpAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EphemeralHttpAuth")
+            .field("username", &self.username)
+            .field("token", &"[REDACTED]")
+            .field("allowed_host", &self.allowed_host)
+            .finish()
+    }
+}
+
+/// Returns `true` when `url` uses the HTTPS transport scheme.
+/// Only HTTPS remote URLs are eligible for ephemeral `GIT_ASKPASS` injection.
+pub fn is_https_remote_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+}
+
+/// Returns `true` when Git stderr indicates an HTTPS 401/403 or token rejection.
+pub fn is_http_auth_failure_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "authentication failed",
+        "invalid username or password",
+        "invalid username or token",
+        "401 unauthorized",
+        "403 forbidden",
+        "the requested url returned error: 401",
+        "the requested url returned error: 403",
+        "http basic: access denied",
+        "could not read username",
+        "could not read password",
+        "authentication prompt required",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 #[cfg(test)]
 mod clone_options_tests {
     use super::*;

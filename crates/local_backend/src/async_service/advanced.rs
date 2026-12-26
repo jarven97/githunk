@@ -329,7 +329,18 @@ impl AsyncRepoAdvancedService for LocalAsyncGitService {
         destination: PathBuf,
         options: githunk_core::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let cli = self.cli();
+        self.clone_repository_with_auth(url, destination, options, None)
+    }
+
+    fn clone_repository_with_auth(
+        &self,
+        url: String,
+        destination: PathBuf,
+        options: githunk_core::CloneOptions,
+        ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let auth = ephemeral_auth.filter(|_| githunk_core::is_https_remote_url(&url));
+        let cli = self.cli().with_ephemeral_auth(auth);
         self.spawn_git(GitExecutorPool::Interactive, move || {
             githunk_git_core::clone_repository_with_options(&cli, &url, &destination, &options)
                 .map_err(map_cli_err)

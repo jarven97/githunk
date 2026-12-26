@@ -56,13 +56,14 @@ pub use ignore::{SubmoduleConflictResolution, ignore_patterns_for_path};
 pub use oid::{oid_hex, parse_oid};
 pub use ops::{
     BatchPullOutcome, BatchPullStrategy, BisectMark, BisectStatus, BlameLine, CloneOptions,
-    CommitPatchKind, FileBlame, FileHistoryEntry, PullMode, RebaseAction, RebasePlanItem,
-    ReflogEntry, ResetMode, Rewrite, ShallowHistoryLimit, WatchEvent, WatchScope,
+    CommitPatchKind, EphemeralHttpAuth, FileBlame, FileHistoryEntry, PullMode, RebaseAction,
+    RebasePlanItem, ReflogEntry, ResetMode, Rewrite, ShallowHistoryLimit, WatchEvent, WatchScope,
     WorktreeRemovalBlocker, classify_worktree_removal_blocker_stderr, commit_branch_name,
     default_review_base_branch, error_mentions_git_lfs_stderr, infer_repo_name_from_url,
-    is_git_auth_error_stderr, is_pull_no_tracking_information_stderr,
-    is_push_no_upstream_branch_stderr, is_push_rejected_non_fast_forward_stderr,
-    is_push_upstream_branch_mismatch_stderr, parse_clone_custom_flags, parse_sparse_checkout_paths,
+    is_git_auth_error_stderr, is_http_auth_failure_stderr, is_https_remote_url,
+    is_pull_no_tracking_information_stderr, is_push_no_upstream_branch_stderr,
+    is_push_rejected_non_fast_forward_stderr, is_push_upstream_branch_mismatch_stderr,
+    parse_clone_custom_flags, parse_sparse_checkout_paths,
 };
 pub use origin::RepoOrigin;
 pub use repo::{

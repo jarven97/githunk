@@ -95,6 +95,7 @@ impl GitCli {
             .rev()
             .find(|(name, _)| *name == "PATH")
             .map(|(_, value)| OsStr::new(*value));
+        let may_require_auth = command_may_require_auth(args);
         let mut command =
             self.try_command_with_program_and_path(dir, "git", args, override_path)?;
         command
@@ -109,6 +110,17 @@ impl GitCli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let _askpass = if may_require_auth && self.ephemeral_auth.is_some() {
+            match AskpassGuard::create() {
+                Ok(guard) => {
+                    guard.configure(&mut command, self.ephemeral_auth.as_ref());
+                    Some(guard)
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
         // Background timeout/cancel paths explicitly run non-interactively
         // (no TTY prompts), so always isolate them into their own process
         // group to terminate the full descendant tree reliably on timeout or cancel.
@@ -205,6 +217,7 @@ impl GitCli {
         let mut output = match result {
             Ok(output) => output,
             Err(err) => {
+                let redacted_err = self.redact_str(&err.to_string());
                 crate::oplog::finish_command(
                     log_id,
                     dir,
@@ -213,12 +226,16 @@ impl GitCli {
                     started,
                     None,
                     &[],
-                    err.to_string().as_bytes(),
+                    redacted_err.as_bytes(),
                     false,
                 );
                 return Err(err);
             }
         };
+        if self.ephemeral_auth.is_some() {
+            output.stdout = self.redact_bytes(&output.stdout);
+            output.stderr = self.redact_bytes(&output.stderr);
+        }
         crate::oplog::finish_command(
             log_id,
             dir,
@@ -235,7 +252,7 @@ impl GitCli {
             return Err(CliError::Failed {
                 program: program_label,
                 status: output.status,
-                stderr: failure_message_from_output(&output),
+                stderr: self.redact_str(&failure_message_from_output(&output)),
             });
         }
         Ok(())
@@ -659,6 +676,11 @@ impl GitCli {
                 "-c",
                 "maintenance.auto=false",
             ]);
+            if self.ephemeral_auth.is_some() && command_may_require_auth(args) {
+                // Clear inherited credential helpers (e.g. GCM) so only the single-shot
+                // GIT_ASKPASS token is offered for this subprocess.
+                command.args(["-c", "credential.helper="]);
+            }
             if self.restricted {
                 #[cfg(windows)]
                 const NULL_HOOKS_PATH: &str = "core.hooksPath=NUL";
@@ -746,6 +768,9 @@ impl GitCli {
             // credential helpers (background fetch/status helpers disable prompts separately).
             command.env_remove("GIT_ASKPASS");
             command.env_remove("SSH_ASKPASS");
+            command.env_remove(ASKPASS_USERNAME_ENV);
+            command.env_remove(ASKPASS_TOKEN_ENV);
+            command.env_remove(ASKPASS_HOST_ENV);
             command.env("GIT_TERMINAL_PROMPT", "0");
             command.env("GIT_MERGE_AUTOEDIT", "no");
             let has_trace_perf = self

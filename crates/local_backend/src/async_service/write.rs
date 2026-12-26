@@ -817,4 +817,11 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.remove_submodule_impl(context, path)
     }
+
+    fn with_ephemeral_http_auth(
+        &self,
+        ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
+    ) -> Option<std::rc::Rc<dyn AsyncRepoWriteService>> {
+        Some(std::rc::Rc::new(self.with_ephemeral_auth(ephemeral_auth)))
+    }
 }

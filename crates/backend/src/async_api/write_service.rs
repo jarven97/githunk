@@ -601,6 +601,16 @@ pub trait AsyncRepoWriteService {
         let _ = (context, path);
         unsupported_fut("remove_submodule")
     }
+
+    /// Returns a cloned write service that injects `ephemeral_auth` into
+    /// eligible HTTPS Git transport subprocesses for a single operation.
+    fn with_ephemeral_http_auth(
+        &self,
+        ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
+    ) -> Option<std::rc::Rc<dyn AsyncRepoWriteService>> {
+        let _ = ephemeral_auth;
+        None
+    }
 }
 
 /// Default no-op [`AsyncRepoWriteService`] returning `Unsupported` for all methods.

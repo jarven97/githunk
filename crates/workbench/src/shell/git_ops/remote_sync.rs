@@ -6,13 +6,18 @@ impl AppShell {
             return;
         };
         let mode = action.to_pull_mode();
-        self.run_toolbar_git_operation_with_kind(
+        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+        let op_auth = resolved_auth.clone();
+        self.run_toolbar_git_operation_with_auth(
             tab,
             Some(state::ActiveToolbarOperation::Pull),
             action.busy_message(),
             action.log_label().to_owned(),
+            resolved_auth,
             move |bundle, context| {
-                Box::pin(async move { bundle.write.pull_with_mode(context, mode).await })
+                let write =
+                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                Box::pin(async move { write.pull_with_mode(context, mode).await })
             },
             Some(action.success_message()),
             cx,
@@ -23,12 +28,19 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.run_toolbar_git_operation_with_kind(
+        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+        let op_auth = resolved_auth.clone();
+        self.run_toolbar_git_operation_with_auth(
             tab,
             Some(state::ActiveToolbarOperation::Push),
             t!("commit.pushing").to_string(),
             "push".to_owned(),
-            |bundle, context| Box::pin(async move { bundle.write.push(context).await }),
+            resolved_auth,
+            move |bundle, context| {
+                let write =
+                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                Box::pin(async move { write.push(context).await })
+            },
             Some(t!("commit.push_complete").to_string()),
             cx,
         );
@@ -43,15 +55,21 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
-                self.run_toolbar_git_operation_with_kind(
+                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+                let op_auth = resolved_auth.clone();
+                self.run_toolbar_git_operation_with_auth(
                     tab,
                     Some(state::ActiveToolbarOperation::Push),
                     t!("push_rejected.force_pushing").to_string(),
                     log_detail,
+                    resolved_auth,
                     move |bundle, context| {
+                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                            &bundle,
+                            op_auth.as_ref(),
+                        );
                         Box::pin(async move {
-                            bundle
-                                .write
+                            write
                                 .push_branch_force(context, remote, local_branch, remote_branch)
                                 .await
                         })
@@ -61,13 +79,20 @@ impl AppShell {
                 );
             }
             None => {
-                self.run_toolbar_git_operation_with_kind(
+                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+                let op_auth = resolved_auth.clone();
+                self.run_toolbar_git_operation_with_auth(
                     tab,
                     Some(state::ActiveToolbarOperation::Push),
                     t!("push_rejected.force_pushing").to_string(),
                     "push --force".to_owned(),
-                    |bundle, context| {
-                        Box::pin(async move { bundle.write.push_force(context).await })
+                    resolved_auth,
+                    move |bundle, context| {
+                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                            &bundle,
+                            op_auth.as_ref(),
+                        );
+                        Box::pin(async move { write.push_force(context).await })
                     },
                     Some(t!("push_rejected.force_push_complete").to_string()),
                     cx,
@@ -85,15 +110,21 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
-                self.run_toolbar_git_operation_with_kind(
+                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+                let op_auth = resolved_auth.clone();
+                self.run_toolbar_git_operation_with_auth(
                     tab,
                     Some(state::ActiveToolbarOperation::Pull),
                     t!("commit.pulling").to_string(),
                     log_detail,
+                    resolved_auth,
                     move |bundle, context| {
+                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                            &bundle,
+                            op_auth.as_ref(),
+                        );
                         Box::pin(async move {
-                            bundle
-                                .write
+                            write
                                 .pull_branch(context, remote, remote_branch, local_branch)
                                 .await
                         })
@@ -108,13 +139,20 @@ impl AppShell {
                     other => other,
                 };
                 let mode = action.to_pull_mode();
-                self.run_toolbar_git_operation_with_kind(
+                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+                let op_auth = resolved_auth.clone();
+                self.run_toolbar_git_operation_with_auth(
                     tab,
                     Some(state::ActiveToolbarOperation::Pull),
                     action.busy_message(),
                     action.log_label().to_owned(),
+                    resolved_auth,
                     move |bundle, context| {
-                        Box::pin(async move { bundle.write.pull_with_mode(context, mode).await })
+                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                            &bundle,
+                            op_auth.as_ref(),
+                        );
+                        Box::pin(async move { write.pull_with_mode(context, mode).await })
                     },
                     Some(action.success_message()),
                     cx,
@@ -262,15 +300,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("pull {remote} {remote_branch}");
-        self.run_toolbar_git_operation_with_kind(
+        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+        let op_auth = resolved_auth.clone();
+        self.run_toolbar_git_operation_with_auth(
             tab,
             Some(state::ActiveToolbarOperation::Pull),
             t!("commit.pulling").to_string(),
             log_detail,
+            resolved_auth,
             move |bundle, context| {
+                let write =
+                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move {
-                    bundle
-                        .write
+                    write
                         .pull_from_remote_branch_and_track(
                             context,
                             mode,
@@ -295,15 +337,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("push -u {remote} {local_branch}:{remote_branch}");
-        self.run_toolbar_git_operation_with_kind(
+        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+        let op_auth = resolved_auth.clone();
+        self.run_toolbar_git_operation_with_auth(
             tab,
             Some(state::ActiveToolbarOperation::Push),
             t!("commit.pushing").to_string(),
             log_detail,
+            resolved_auth,
             move |bundle, context| {
+                let write =
+                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move {
-                    bundle
-                        .write
+                    write
                         .push_to_remote_branch_and_track(
                             context,
                             remote,

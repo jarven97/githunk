@@ -366,13 +366,17 @@ impl AppShell {
     pub fn fetch_remote(&mut self, tab: Entity<RepoTab>, name: String, cx: &mut Context<Self>) {
         let log_detail = format!("git fetch --prune {name}");
         let op_name = name.clone();
-        self.run_remote_operation(
+        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&name), cx);
+        let op_auth = resolved_auth.clone();
+        self.run_remote_operation_with_auth(
             tab,
             t!("sidebar_menu.fetching_remote", name = &name).to_string(),
             t!("sidebar_menu.remote_fetched", name = &name).to_string(),
             log_detail,
+            resolved_auth,
             move |bundle, context| {
-                Box::pin(async move { bundle.write.fetch_remote(context, op_name).await })
+                let write = ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                Box::pin(async move { write.fetch_remote(context, op_name).await })
             },
             |_| {},
             cx,
@@ -470,6 +474,36 @@ impl AppShell {
         on_success: impl FnOnce(&mut RepoTab) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_remote_operation_with_auth(
+            tab,
+            busy_message,
+            success_message,
+            log_detail,
+            None,
+            operation,
+            on_success,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_remote_operation_with_auth(
+        &mut self,
+        tab: Entity<RepoTab>,
+        busy_message: String,
+        success_message: String,
+        log_detail: String,
+        ephemeral_auth: Option<githunk_plugin_api::ResolvedGitHttpAuth>,
+        operation: impl FnOnce(
+            Rc<githunk_backend::RepoServiceBundle>,
+            githunk_core::RepoContext,
+        ) -> githunk_backend::BoxFuture<
+            'static,
+            Result<(), githunk_backend::BackendError>,
+        > + 'static,
+        on_success: impl FnOnce(&mut RepoTab) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
@@ -498,6 +532,7 @@ impl AppShell {
                     return;
                 };
                 let mut on_success = Some(on_success);
+                let mut err_stderr: Option<String> = None;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
                         return false;
@@ -523,6 +558,7 @@ impl AppShell {
                                 format!("{log_detail}: {error}"),
                                 started,
                             );
+                            err_stderr = Some(error.stderr_text().to_owned());
                             tab.error =
                                 Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             cx.notify();
@@ -534,7 +570,20 @@ impl AppShell {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else {
-                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    let handled_ephemeral = err_stderr.as_deref().is_some_and(|stderr| {
+                        ephemeral_auth.as_ref().is_some_and(|resolved| {
+                            app.handle_ephemeral_http_auth_failure(
+                                Some(&current),
+                                resolved,
+                                stderr,
+                                true,
+                                cx,
+                            )
+                        })
+                    });
+                    if !handled_ephemeral {
+                        app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    }
                 }
                 cx.notify();
             });

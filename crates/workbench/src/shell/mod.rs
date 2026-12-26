@@ -637,6 +637,14 @@ pub struct PendingMissingGitLfs {
     pub from_error: bool,
 }
 
+pub struct PendingEphemeralAuthFailure {
+    pub tab: Option<Entity<RepoTab>>,
+    pub account_login: String,
+    pub host: String,
+    pub binding_key: String,
+    pub is_explicit_binding: bool,
+}
+
 pub struct PendingForceRemoveWorktree {
     pub tab: Entity<RepoTab>,
     pub path: PathBuf,
@@ -690,6 +698,7 @@ pub struct AppShell {
     pub pending_push_rejected: Option<PendingPushRejected>,
     pub pending_remote_branch_prompt: Option<PendingRemoteBranchPrompt>,
     pub pending_missing_git_lfs: Option<PendingMissingGitLfs>,
+    pub pending_ephemeral_auth_failure: Option<PendingEphemeralAuthFailure>,
     pub pending_force_remove_worktree: Option<PendingForceRemoveWorktree>,
     pub git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub git_slots: GitTaskSlots,

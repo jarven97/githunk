@@ -231,6 +231,20 @@ pub trait AsyncRepoAdvancedService {
         unsupported_fut("clone_repository")
     }
 
+    /// Clones a repository with optional single-shot ephemeral HTTPS credentials
+    /// injected via `GIT_ASKPASS` + `-c credential.helper=`. Non-local backends
+    /// default to [`Self::clone_repository`].
+    fn clone_repository_with_auth(
+        &self,
+        url: String,
+        destination: PathBuf,
+        options: githunk_core::CloneOptions,
+        ephemeral_auth: Option<githunk_core::EphemeralHttpAuth>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let _ = ephemeral_auth;
+        self.clone_repository(url, destination, options)
+    }
+
     fn init_repository(
         &self,
         path: PathBuf,
