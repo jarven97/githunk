@@ -117,6 +117,7 @@ pub struct DiffContextMenuSnapshot {
     pub can_review: bool,
     pub copy_text: Option<String>,
     pub copy_is_selection: bool,
+    pub image_lines: Vec<copy_image::CodeImageLine>,
     pub line_ref: Option<String>,
     pub can_history: bool,
     pub can_blame: bool,
@@ -347,6 +348,12 @@ impl AppShell {
             diff_is_conflict: change_is_conflict,
             active_diff_target,
         };
+        let image_lines = match (active_diff_state.as_ref(), normalized_range.as_ref()) {
+            (Some(state), Some(range)) => {
+                copy_image::extract_diff_image_lines(state.read(cx).projected(), range)
+            }
+            _ => Vec::new(),
+        };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
         let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
         Some(DiffContextMenuSnapshot {
@@ -356,6 +363,7 @@ impl AppShell {
             can_review,
             copy_text,
             copy_is_selection,
+            image_lines,
             line_ref,
             can_history: caps.supports_file_history,
             can_blame: !change_is_conflict && caps.supports_blame,
@@ -432,22 +440,27 @@ impl AppShell {
                 .as_ref()
                 .map(|r| r.start().min(r.end()).max(1))
                 .unwrap_or(1);
+            let image_lines = snap.image_lines.clone();
             let app = app_weak.clone();
             menu = menu.item(
                 PopupMenuItem::new(crate::t!("code_menu.copy_as_image").to_string()).on_click(
                     move |_, _, cx| {
-                        let is_dark = cx.theme().mode.is_dark();
-                        let highlight_theme = cx.theme().highlight_theme.clone();
+                        let theme = cx.theme();
+                        let palette = copy_image::CodeImagePalette::from_theme(theme);
+                        let lines = if image_lines.is_empty() {
+                            copy_image::plain_code_image_lines(&code_for_image, start_line)
+                        } else {
+                            image_lines.clone()
+                        };
                         let highlights = copy_image::compute_code_image_highlights(
                             &title,
-                            &code_for_image,
-                            highlight_theme.as_ref(),
+                            &lines,
+                            theme.highlight_theme.as_ref(),
                         );
                         let payload = copy_image::CodeImagePayload {
                             title: title.clone(),
-                            code: code_for_image.clone(),
-                            start_line,
-                            is_dark,
+                            lines,
+                            palette,
                             highlights,
                         };
                         app.update(cx, |app, cx| {

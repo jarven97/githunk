@@ -1,7 +1,8 @@
 use std::ops::Range;
 use std::path::Path;
 
-use gpui_kit::{ClipboardItem, Context, Image, ImageFormat};
+use githunk_diff::{DiffLineRange, DiffSide, DisplayRowKind, LineKind, ProjectedDiff};
+use gpui_kit::{ClipboardItem, Context, Hsla, Image, ImageFormat};
 
 use crate::shell::AppShell;
 
@@ -13,24 +14,221 @@ pub struct SvgTokenStyle {
     pub italic: bool,
 }
 
+/// One projected code/diff line captured directly from the live diff view.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeImageLine {
+    pub line_no: usize,
+    pub kind: LineKind,
+    pub text: String,
+    /// Inline word/character diff highlight byte ranges inside `text`.
+    pub word_highlights: Vec<Range<usize>>,
+}
+
+/// Live visual palette and typography captured directly from `cx.theme()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeImagePalette {
+    pub backdrop_start: String,
+    pub backdrop_end: String,
+    pub background: String,
+    pub border: String,
+    pub title_fg: String,
+    pub gutter_fg: String,
+    pub code_fg: String,
+    pub added_row_bg: String,
+    pub added_word_bg: String,
+    pub added_sign_fg: String,
+    pub removed_row_bg: String,
+    pub removed_word_bg: String,
+    pub removed_sign_fg: String,
+    pub mono_font_family: String,
+    pub ui_font_family: String,
+    pub font_size: f32,
+    pub line_height: f32,
+}
+
+fn hsla_to_hex(hsla: Hsla) -> String {
+    let rgb = hsla.to_rgb();
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn hsla_to_css_rgba(hsla: Hsla) -> String {
+    let rgb = hsla.to_rgb();
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a = hsla.a.clamp(0.0, 1.0);
+    format!("rgba({r},{g},{b},{a:.3})")
+}
+
+impl CodeImagePalette {
+    /// Builds a palette matching the live theme colors and typography 1:1.
+    pub fn from_theme(theme: &gpui_kit::component::Theme) -> Self {
+        let colors = theme.colors;
+        let font_size = f32::from(theme.mono_font_size).clamp(11.0, 20.0);
+        let line_height = (font_size * 1.65).round().max(font_size + 6.0);
+        let mono_family = theme.mono_font_family.trim();
+        let ui_family = theme.font_family.trim();
+        let mono_font_family = if mono_family.is_empty() {
+            "Menlo, Consolas, 'DejaVu Sans Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace".to_owned()
+        } else {
+            format!(
+                "'{mono_family}', Menlo, Consolas, 'DejaVu Sans Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace"
+            )
+        };
+        let ui_font_family = if ui_family.is_empty() {
+            "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif".to_owned()
+        } else {
+            format!(
+                "'{ui_family}', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif"
+            )
+        };
+        let (backdrop_start, backdrop_end) = if theme.mode.is_dark() {
+            (
+                hsla_to_hex(colors.muted.opacity(1.0)),
+                hsla_to_hex(colors.background.opacity(1.0)),
+            )
+        } else {
+            (
+                hsla_to_hex(colors.muted.opacity(1.0)),
+                hsla_to_hex(colors.secondary.opacity(1.0)),
+            )
+        };
+        Self {
+            backdrop_start,
+            backdrop_end,
+            background: hsla_to_hex(colors.background),
+            border: hsla_to_css_rgba(colors.border),
+            title_fg: hsla_to_hex(colors.foreground),
+            gutter_fg: hsla_to_hex(colors.muted_foreground),
+            code_fg: hsla_to_hex(colors.foreground),
+            // Exact opacities from `crates/diff/src/row_chrome.rs`.
+            added_row_bg: hsla_to_css_rgba(colors.success.opacity(0.11)),
+            added_word_bg: hsla_to_css_rgba(colors.success.opacity(0.32)),
+            added_sign_fg: hsla_to_hex(colors.success),
+            removed_row_bg: hsla_to_css_rgba(colors.danger.opacity(0.11)),
+            removed_word_bg: hsla_to_css_rgba(colors.danger.opacity(0.32)),
+            removed_sign_fg: hsla_to_hex(colors.danger),
+            mono_font_family,
+            ui_font_family,
+            font_size,
+            line_height,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CodeImagePayload {
     pub title: String,
-    pub code: String,
-    pub start_line: usize,
-    pub is_dark: bool,
+    pub lines: Vec<CodeImageLine>,
+    pub palette: CodeImagePalette,
     pub highlights: Vec<(Range<usize>, SvgTokenStyle)>,
 }
 
-/// Computes Tree-sitter syntax highlight spans for `code` using the file path's
-/// detected language and the active GPUI `HighlightTheme`.
+/// Extracts exact projected diff lines (preserving `LineKind`, line numbers, and
+/// inline word/character diff highlight ranges) for `range`.
+pub fn extract_diff_image_lines(
+    projected: &ProjectedDiff,
+    range: &DiffLineRange,
+) -> Vec<CodeImageLine> {
+    let lo = range.start().min(range.end());
+    let hi = range.start().max(range.end());
+    let target_side = range.side();
+    let mut out = Vec::new();
+    for row in &projected.rows {
+        match &row.kind {
+            DisplayRowKind::UnifiedLine {
+                kind,
+                old_line,
+                new_line,
+                text,
+                word_highlights,
+                ..
+            } => {
+                let line_no = match target_side {
+                    DiffSide::Original => old_line.or(*new_line),
+                    DiffSide::Modified => new_line.or(*old_line),
+                };
+                if let Some(ln) = line_no
+                    && ln >= lo
+                    && ln <= hi
+                {
+                    let side_matches = match target_side {
+                        DiffSide::Original => old_line.is_some(),
+                        DiffSide::Modified => new_line.is_some(),
+                    };
+                    if side_matches {
+                        out.push(CodeImageLine {
+                            line_no: ln,
+                            kind: *kind,
+                            text: text.to_string(),
+                            word_highlights: word_highlights.as_slice().to_vec(),
+                        });
+                    }
+                }
+            }
+            DisplayRowKind::SplitLine { left, right, .. } => {
+                let cell = match target_side {
+                    DiffSide::Original => left.as_ref(),
+                    DiffSide::Modified => right.as_ref(),
+                };
+                if let Some(cell) = cell
+                    && cell.line_no >= lo
+                    && cell.line_no <= hi
+                {
+                    out.push(CodeImageLine {
+                        line_no: cell.line_no,
+                        kind: cell.kind,
+                        text: cell.text.to_string(),
+                        word_highlights: cell.word_highlights.as_slice().to_vec(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Fallback: builds plain `Context` lines from copied text when no projected
+/// diff rows match the selection.
+pub fn plain_code_image_lines(code: &str, start_line: usize) -> Vec<CodeImageLine> {
+    let normalized = code.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = normalized.split('\n').map(str::to_owned).collect();
+    if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let start = start_line.max(1);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| CodeImageLine {
+            line_no: start + i,
+            kind: LineKind::Context,
+            text,
+            word_highlights: Vec::new(),
+        })
+        .collect()
+}
+
+/// Computes Tree-sitter syntax highlight spans for `lines` joined with `\n`
+/// using the file path's detected language and the active GPUI `HighlightTheme`.
 pub fn compute_code_image_highlights(
     path: &str,
-    code: &str,
+    lines: &[CodeImageLine],
     theme: &gpui_kit::component::highlighter::HighlightTheme,
 ) -> Vec<(Range<usize>, SvgTokenStyle)> {
-    let normalized = code.replace("\r\n", "\n").replace('\r', "\n");
-    if normalized.is_empty() {
+    let joined = lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if joined.is_empty() {
         return Vec::new();
     }
     let Some(language) = crate::shell::diff_trees::extra_language_for_path(path)
@@ -39,16 +237,10 @@ pub fn compute_code_image_highlights(
     else {
         return Vec::new();
     };
-    githunk_ui::syntax::highlight_source_with_injections(&language, &normalized, theme)
+    githunk_ui::syntax::highlight_source_with_injections(&language, &joined, theme)
         .into_iter()
         .map(|(range, style)| {
-            let color_hex = style.color.map(|hsla| {
-                let rgb = hsla.to_rgb();
-                let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-                let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-                let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-                format!("#{r:02x}{g:02x}{b:02x}")
-            });
+            let color_hex = style.color.map(hsla_to_hex);
             let bold = style
                 .font_weight
                 .is_some_and(|w| w >= gpui_kit::FontWeight::SEMIBOLD);
@@ -201,79 +393,51 @@ fn format_line_tspans(
 }
 
 pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u32, u32) {
-    let normalized = payload.code.replace("\r\n", "\n").replace('\r', "\n");
-    let mut line_slices: Vec<(usize, &str)> = Vec::new();
-    let mut offset = 0usize;
-    for raw_line in normalized.split('\n') {
-        line_slices.push((offset, raw_line));
-        offset += raw_line.len() + 1;
-    }
-    if line_slices.len() > 1 && line_slices.last().is_some_and(|(_, l)| l.is_empty()) {
-        line_slices.pop();
-    }
-    if line_slices.is_empty() {
-        line_slices.push((0, ""));
-    }
+    let palette = &payload.palette;
+    let empty_fallback;
+    let lines: &[CodeImageLine] = if payload.lines.is_empty() {
+        empty_fallback = [CodeImageLine {
+            line_no: 1,
+            kind: LineKind::Context,
+            text: String::new(),
+            word_highlights: Vec::new(),
+        }];
+        &empty_fallback
+    } else {
+        &payload.lines
+    };
 
-    let start_line = payload.start_line.max(1);
-    let font_size = 13.0_f32;
-    let char_width = 7.9_f32;
-    let line_height = 20.0_f32;
-    let header_h = 38.0_f32;
-    let body_pad_x = 18.0_f32;
-    let body_pad_y = 14.0_f32;
-    let outer_pad = 24.0_f32;
+    let show_diff_chrome = lines.iter().any(|l| l.kind != LineKind::Context);
+    let font_size = palette.font_size;
+    let char_width = font_size * 0.605;
+    let line_height = palette.line_height;
+    let header_h = 36.0_f32;
+    let body_pad_y = 8.0_f32;
+    let code_pad_right = 20.0_f32;
+    let outer_pad = 16.0_f32;
 
-    let max_line_no = start_line.saturating_add(line_slices.len().saturating_sub(1));
+    let max_line_no = lines.iter().map(|l| l.line_no).max().unwrap_or(1);
     let max_digits = max_line_no.to_string().len().max(2);
-    let gutter_w = max_digits as f32 * 8.5 + 22.0;
+    let line_num_w = (max_digits as f32 * char_width + 12.0).ceil();
+    let sign_w = if show_diff_chrome { 18.0_f32 } else { 10.0_f32 };
+    let gutter_w = line_num_w + sign_w;
 
-    let max_code_cols = line_slices
+    let max_code_cols = lines
         .iter()
-        .map(|(_, l)| estimate_monospace_columns(l))
+        .map(|l| estimate_monospace_columns(&l.text))
         .max()
         .unwrap_or(1)
         .max(20);
     let title_cols = estimate_monospace_columns(&payload.title);
-    let content_w = gutter_w + (max_code_cols as f32 * char_width) + body_pad_x * 2.0;
+    let content_w = gutter_w + (max_code_cols as f32 * char_width) + code_pad_right;
     let title_w = (title_cols as f32 * 7.5) + 140.0;
-    let card_w = content_w.max(title_w).clamp(420.0, 1200.0).ceil();
-    let card_h = (header_h + body_pad_y * 2.0 + line_slices.len() as f32 * line_height).ceil();
+    let card_w = content_w.max(title_w).clamp(420.0, 1400.0).ceil();
+    let card_h = (header_h + body_pad_y * 2.0 + lines.len() as f32 * line_height).ceil();
 
     let canvas_w = (card_w + outer_pad * 2.0).ceil() as u32;
     let canvas_h = (card_h + outer_pad * 2.0).ceil() as u32;
 
-    let (bg_start, bg_end, card_fill, card_stroke, divider, title_fg, num_fg, code_fg) =
-        if payload.is_dark {
-            (
-                "#1c212e",
-                "#14171f",
-                "#1a1c24",
-                "rgba(255,255,255,0.12)",
-                "rgba(255,255,255,0.08)",
-                "#bfc7d6",
-                "#737d8f",
-                "#e6ebf5",
-            )
-        } else {
-            (
-                "#e0e8f5",
-                "#d1dbed",
-                "#fcfdff",
-                "rgba(0,0,0,0.09)",
-                "rgba(0,0,0,0.07)",
-                "#525c6b",
-                "#8c96a6",
-                "#1f242e",
-            )
-        };
-
-    let code_font =
-        "Menlo, Consolas, 'DejaVu Sans Mono', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace";
-    let ui_font =
-        "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
-
-    let mut svg = String::with_capacity(1024 + line_slices.len() * 192);
+    let mut svg = String::with_capacity(1536 + lines.len() * 256);
     use std::fmt::Write as _;
     let _ = write!(
         svg,
@@ -284,46 +448,118 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
       <stop offset="100%" stop-color="{bg_end}"/>
     </linearGradient>
     <clipPath id="card-clip">
-      <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="12" ry="12"/>
+      <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="10" ry="10"/>
     </clipPath>
   </defs>
   <rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="url(#bg)"/>
-  <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="12" ry="12" fill="{card_fill}" stroke="{card_stroke}" stroke-width="1"/>
-  <line x1="{outer_pad}" y1="{header_y}" x2="{card_right}" y2="{header_y}" stroke="{divider}" stroke-width="1"/>
-  <circle cx="{dot1_x}" cy="{dot_y}" r="5.5" fill="#ff5e57"/>
-  <circle cx="{dot2_x}" cy="{dot_y}" r="5.5" fill="#ffbd2e"/>
-  <circle cx="{dot3_x}" cy="{dot_y}" r="5.5" fill="#26c940"/>
-  <text x="{title_x}" y="{title_y}" fill="{title_fg}" font-family="{ui_font}" font-size="12" font-weight="500" text-anchor="middle">{title}</text>
+  <rect x="{outer_pad}" y="{outer_pad}" width="{card_w}" height="{card_h}" rx="10" ry="10" fill="{card_bg}" stroke="{border}" stroke-width="1"/>
   <g clip-path="url(#card-clip)">
+    <line x1="{outer_pad}" y1="{header_y}" x2="{card_right}" y2="{header_y}" stroke="{border}" stroke-width="1"/>
+    <circle cx="{dot1_x}" cy="{dot_y}" r="5" fill="#ff5e57"/>
+    <circle cx="{dot2_x}" cy="{dot_y}" r="5" fill="#ffbd2e"/>
+    <circle cx="{dot3_x}" cy="{dot_y}" r="5" fill="#26c940"/>
+    <text x="{title_x}" y="{title_y}" fill="{title_fg}" font-family="{ui_font}" font-size="12" font-weight="500" text-anchor="middle">{title}</text>
 "##,
+        bg_start = palette.backdrop_start,
+        bg_end = palette.backdrop_end,
+        card_bg = palette.background,
+        border = palette.border,
         header_y = outer_pad + header_h,
         card_right = outer_pad + card_w,
         dot1_x = outer_pad + 16.0,
-        dot2_x = outer_pad + 36.0,
-        dot3_x = outer_pad + 56.0,
+        dot2_x = outer_pad + 34.0,
+        dot3_x = outer_pad + 52.0,
         dot_y = outer_pad + header_h / 2.0,
         title_x = outer_pad + card_w / 2.0,
         title_y = outer_pad + header_h / 2.0 + 4.0,
+        title_fg = palette.title_fg,
+        ui_font = palette.ui_font_family,
         title = escape_xml(&payload.title),
     );
 
     let top_y = outer_pad + header_h + body_pad_y;
-    let num_x = outer_pad + gutter_w - 14.0;
+    let num_x = outer_pad + line_num_w - 4.0;
+    let sign_x = outer_pad + line_num_w + 4.0;
     let code_x = outer_pad + gutter_w;
-    for (idx, (byte_start, line)) in line_slices.iter().enumerate() {
-        let y = top_y + (idx as f32 + 1.0) * line_height - 5.0;
-        let line_no = start_line + idx;
-        let _ = writeln!(
-            svg,
-            r#"    <text x="{num_x}" y="{y}" fill="{num_fg}" font-family="{code_font}" font-size="{font_size}" text-anchor="end">{line_no}</text>"#
-        );
-        if !line.is_empty() {
-            let content = format_line_tspans(line, *byte_start, &payload.highlights);
+    let text_offset_y = (line_height + font_size * 0.72) / 2.0;
+
+    let mut byte_cursor = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        let row_y = top_y + idx as f32 * line_height;
+        let baseline_y = row_y + text_offset_y;
+
+        // 1. Exact diff row background tint.
+        let (row_bg, sign, sign_color, word_bg) = match line.kind {
+            LineKind::Added => (
+                Some(palette.added_row_bg.as_str()),
+                "+",
+                palette.added_sign_fg.as_str(),
+                Some(palette.added_word_bg.as_str()),
+            ),
+            LineKind::Removed => (
+                Some(palette.removed_row_bg.as_str()),
+                "-",
+                palette.removed_sign_fg.as_str(),
+                Some(palette.removed_word_bg.as_str()),
+            ),
+            LineKind::Context => (None, " ", palette.gutter_fg.as_str(), None),
+        };
+        if let Some(bg) = row_bg {
             let _ = writeln!(
                 svg,
-                r#"    <text x="{code_x}" y="{y}" fill="{code_fg}" font-family="{code_font}" font-size="{font_size}" xml:space="preserve">{content}</text>"#
+                r#"    <rect x="{outer_pad}" y="{row_y}" width="{card_w}" height="{line_height}" fill="{bg}"/>"#
             );
         }
+
+        // 2. Inline word/character diff highlight rectangles behind the text.
+        if let Some(wbg) = word_bg {
+            for r in &line.word_highlights {
+                if r.start < r.end
+                    && r.end <= line.text.len()
+                    && line.text.is_char_boundary(r.start)
+                    && line.text.is_char_boundary(r.end)
+                {
+                    let start_col = estimate_monospace_columns(&line.text[..r.start]);
+                    let span_cols = estimate_monospace_columns(&line.text[r.start..r.end]);
+                    if span_cols > 0 {
+                        let hx = code_x + start_col as f32 * char_width;
+                        let hw = span_cols as f32 * char_width;
+                        let _ = writeln!(
+                            svg,
+                            r#"    <rect x="{hx:.2}" y="{row_y:.2}" width="{hw:.2}" height="{line_height:.2}" rx="2" fill="{wbg}"/>"#
+                        );
+                    }
+                }
+            }
+        }
+
+        // 3. Line number and diff sign (`+` / `-`).
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{num_x}" y="{baseline_y:.2}" fill="{gutter_fg}" font-family="{mono_font}" font-size="{font_size}" text-anchor="end">{}</text>"#,
+            line.line_no,
+            gutter_fg = palette.gutter_fg,
+            mono_font = palette.mono_font_family,
+        );
+        if show_diff_chrome && sign != " " {
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{sign_x}" y="{baseline_y:.2}" fill="{sign_color}" font-family="{mono_font}" font-size="{font_size}">{sign}</text>"#,
+                mono_font = palette.mono_font_family,
+            );
+        }
+
+        // 4. Syntax-highlighted code text.
+        if !line.text.is_empty() {
+            let content = format_line_tspans(&line.text, byte_cursor, &payload.highlights);
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{code_x}" y="{baseline_y:.2}" fill="{code_fg}" font-family="{mono_font}" font-size="{font_size}" xml:space="preserve">{content}</text>"#,
+                code_fg = palette.code_fg,
+                mono_font = palette.mono_font_family,
+            );
+        }
+        byte_cursor += line.text.len() + 1;
     }
 
     svg.push_str("  </g>\n</svg>\n");
@@ -367,26 +603,53 @@ fn render_code_snapshot_png(payload: &CodeImagePayload) -> Result<Vec<u8>, Strin
 mod tests {
     use super::*;
 
+    fn test_palette() -> CodeImagePalette {
+        CodeImagePalette {
+            backdrop_start: "#1c212e".to_owned(),
+            backdrop_end: "#14171f".to_owned(),
+            background: "#1a1c24".to_owned(),
+            border: "rgba(255,255,255,0.120)".to_owned(),
+            title_fg: "#bfc7d6".to_owned(),
+            gutter_fg: "#737d8f".to_owned(),
+            code_fg: "#e6ebf5".to_owned(),
+            added_row_bg: "rgba(40,200,90,0.110)".to_owned(),
+            added_word_bg: "rgba(40,200,90,0.320)".to_owned(),
+            added_sign_fg: "#28c85a".to_owned(),
+            removed_row_bg: "rgba(230,70,70,0.110)".to_owned(),
+            removed_word_bg: "rgba(230,70,70,0.320)".to_owned(),
+            removed_sign_fg: "#e64646".to_owned(),
+            mono_font_family: "Menlo, monospace".to_owned(),
+            ui_font_family: "system-ui, sans-serif".to_owned(),
+            font_size: 13.0,
+            line_height: 21.0,
+        }
+    }
+
     #[test]
-    fn code_image_payload_preserves_metadata() {
+    fn code_image_payload_preserves_diff_metadata() {
         let payload = CodeImagePayload {
             title: "src/main.rs".to_owned(),
-            code: "fn main() {}".to_owned(),
-            start_line: 10,
-            is_dark: true,
+            lines: vec![CodeImageLine {
+                line_no: 10,
+                kind: LineKind::Added,
+                text: "let x = 2;".to_owned(),
+                word_highlights: vec![8..9],
+            }],
+            palette: test_palette(),
             highlights: Vec::new(),
         };
-        assert_eq!(payload.start_line, 10);
-        assert!(payload.is_dark);
+        let (svg, _, _) = build_code_snapshot_svg(&payload);
+        assert!(svg.contains("rgba(40,200,90,0.110)"));
+        assert!(svg.contains("rgba(40,200,90,0.320)"));
+        assert!(svg.contains(">+<"));
     }
 
     #[test]
     fn build_code_snapshot_svg_escapes_xml_expands_tabs_and_emits_tspans() {
         let payload = CodeImagePayload {
             title: "src/<demo>&.rs".to_owned(),
-            code: "\tif a < b && c > d { \"ok\" }".to_owned(),
-            start_line: 5,
-            is_dark: false,
+            lines: plain_code_image_lines("\tif a < b && c > d { \"ok\" }", 5),
+            palette: test_palette(),
             highlights: vec![(
                 1..3,
                 SvgTokenStyle {
@@ -397,7 +660,7 @@ mod tests {
             )],
         };
         let (svg, w, h) = build_code_snapshot_svg(&payload);
-        assert!(w >= 468 && h > 80);
+        assert!(w >= 452 && h > 70);
         assert!(svg.contains("src/&lt;demo&gt;&amp;.rs"));
         assert!(svg.contains(r##"<tspan fill="#cc5500" font-weight="bold">if</tspan>"##));
         assert!(svg.contains(" a &lt; b &amp;&amp; c &gt; d { &quot;ok&quot; }"));
@@ -407,14 +670,35 @@ mod tests {
     #[test]
     fn render_code_snapshot_png_produces_valid_png_header() {
         let theme = gpui_kit::component::highlighter::HighlightTheme::default_dark();
-        let code = "fn greet() {\n    println!(\"你好\");\n}";
-        let highlights = compute_code_image_highlights("crates/demo/lib.rs", code, theme.as_ref());
-        assert!(!highlights.is_empty(), "rust code should produce highlight spans");
+        let lines = vec![
+            CodeImageLine {
+                line_no: 1,
+                kind: LineKind::Removed,
+                text: "fn old() {".to_owned(),
+                word_highlights: vec![3..6],
+            },
+            CodeImageLine {
+                line_no: 1,
+                kind: LineKind::Added,
+                text: "fn greet() {".to_owned(),
+                word_highlights: vec![3..8],
+            },
+            CodeImageLine {
+                line_no: 2,
+                kind: LineKind::Context,
+                text: "    println!(\"你好\");\n}".to_owned(),
+                word_highlights: Vec::new(),
+            },
+        ];
+        let highlights = compute_code_image_highlights("crates/demo/lib.rs", &lines, theme.as_ref());
+        assert!(
+            !highlights.is_empty(),
+            "rust code should produce highlight spans"
+        );
         let payload = CodeImagePayload {
             title: "crates/demo/lib.rs".to_owned(),
-            code: code.to_owned(),
-            start_line: 1,
-            is_dark: true,
+            lines,
+            palette: test_palette(),
             highlights,
         };
         let bytes = render_code_snapshot_png(&payload).expect("render png");
