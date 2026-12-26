@@ -12,9 +12,9 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Entity, div};
 
 use rust_i18n::t;
 
-use crate::accounts::finalize_account_authentication;
+use crate::accounts::{finalize_account_authentication, update_account_token_in_place};
 
-use super::ForgeAuthDialogState;
+use super::{ForgeAuthDialogState, UpdatingAccountTarget};
 
 pub(super) struct OAuthFlowCtx<'a> {
     pub(super) provider: &'a Rc<dyn ForgeProvider>,
@@ -127,6 +127,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         let host_api_poll = Arc::clone(ctx.host_api);
         let settings_poll = ctx.settings.clone();
         let notify_poll = Rc::clone(ctx.notify_auth_changed);
+        let updating_poll = ctx.st.updating_account.clone();
         oauth_row = oauth_row.child(
             Button::new("forge-device-poll")
                 .primary()
@@ -141,6 +142,7 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     let host_api = Arc::clone(&host_api_poll);
                     let settings = settings_poll.clone();
                     let notify_poll = Rc::clone(&notify_poll);
+                    let target = updating_poll.clone();
                     state.update(cx, |s, cx| {
                         s.busy = true;
                         s.error = None;
@@ -150,8 +152,8 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                         let res = prov.poll_device_flow(&host, &dev_code).await;
                         match res {
                             Ok(DevicePollOutcome::Authorized(set)) => {
-                                let saved = finalize_account_authentication(
-                                    host_api, prov, host, set, settings,
+                                let (was_update, saved) = save_token_for_dialog(
+                                    target, host_api, prov, host, set, settings,
                                 )
                                 .await;
                                 cx.update(|cx| {
@@ -162,14 +164,22 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                             Ok(acc) => {
                                                 authed = true;
                                                 s.device_challenge = None;
-                                                s.status = Some(
+                                                s.updating_account = None;
+                                                s.status = Some(if was_update {
+                                                    t!(
+                                                        "forge.auth.updated_token_done",
+                                                        login = acc.login.as_str(),
+                                                        host = acc.host.as_str()
+                                                    )
+                                                    .to_string()
+                                                } else {
                                                     t!(
                                                         "forge.auth.added_account",
                                                         login = acc.login.as_str(),
                                                         host = acc.host.as_str()
                                                     )
-                                                    .to_string(),
-                                                );
+                                                    .to_string()
+                                                });
                                             }
                                             Err(err) => s.error = Some(err),
                                         }
@@ -239,6 +249,7 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         let host_api_pkce = Arc::clone(ctx.host_api);
         let settings_pkce = ctx.settings.clone();
         let notify_pkce = Rc::clone(ctx.notify_auth_changed);
+        let updating_pkce = ctx.st.updating_account.clone();
         Button::new("forge-pkce-start")
             .primary()
             .small()
@@ -257,6 +268,7 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                 let host_api = Arc::clone(&host_api_pkce);
                 let settings = settings_pkce.clone();
                 let notify_pkce = Rc::clone(&notify_pkce);
+                let target = updating_pkce.clone();
                 let pkce = match githunk_plugin_forge_api::PkceChallenge::try_generate() {
                     Ok(pkce) => pkce,
                     Err(err) => {
@@ -318,12 +330,11 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                         }
                         Err(err) => Err(err),
                     };
-                    let saved = match token_res {
+                    let (was_update, saved) = match token_res {
                         Ok(set) => {
-                            finalize_account_authentication(host_api, prov, host, set, settings)
-                                .await
+                            save_token_for_dialog(target, host_api, prov, host, set, settings).await
                         }
-                        Err(err) => Err(err.to_string()),
+                        Err(err) => (target.is_some(), Err(err.to_string())),
                     };
                     cx.update(|cx| {
                         let mut authed = false;
@@ -332,14 +343,22 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             match saved {
                                 Ok(acc) => {
                                     authed = true;
-                                    s.status = Some(
+                                    s.updating_account = None;
+                                    s.status = Some(if was_update {
+                                        t!(
+                                            "forge.auth.updated_token_done",
+                                            login = acc.login.as_str(),
+                                            host = acc.host.as_str()
+                                        )
+                                        .to_string()
+                                    } else {
                                         t!(
                                             "forge.auth.added_account",
                                             login = acc.login.as_str(),
                                             host = acc.host.as_str()
                                         )
-                                        .to_string(),
-                                    );
+                                        .to_string()
+                                    });
                                 }
                                 Err(err) => {
                                     s.error = Some(err);
@@ -367,6 +386,31 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     }
 }
 
+async fn save_token_for_dialog(
+    updating_target: Option<UpdatingAccountTarget>,
+    host_api: Arc<dyn githunk_platform::AppHost>,
+    provider: Rc<dyn ForgeProvider>,
+    host: String,
+    token_set: OAuthTokenSet,
+    settings: PluginSettingsScope,
+) -> (bool, Result<githunk_plugin_forge_api::ForgeAccountRecord, String>) {
+    if let Some(target) = updating_target {
+        let res = update_account_token_in_place(
+            host_api,
+            provider,
+            target.account_id,
+            target.host,
+            token_set,
+            settings,
+        )
+        .await;
+        (true, res)
+    } else {
+        let res = finalize_account_authentication(host_api, provider, host, token_set, settings).await;
+        (false, res)
+    }
+}
+
 pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     let prov_save = Rc::clone(ctx.provider);
     let host_save = ctx.current_host.to_owned();
@@ -375,6 +419,12 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     let host_api_save = Arc::clone(ctx.host_api);
     let settings_save = ctx.settings.clone();
     let notify_save = Rc::clone(ctx.notify_auth_changed);
+    let updating_target = ctx.st.updating_account.clone();
+    let button_label = if updating_target.is_some() {
+        t!("forge.auth.update_token_save").to_string()
+    } else {
+        t!("forge.auth.add_account").to_string()
+    };
 
     div()
         .flex()
@@ -401,7 +451,7 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                     Button::new("forge-pat-save")
                         .secondary()
                         .disabled(ctx.st.busy)
-                        .label(t!("forge.auth.add_account").to_string())
+                        .label(button_label)
                         .on_click(move |_, window, cx| {
                             let token = pat_save.read(cx).value().trim().to_owned();
                             if token.is_empty() {
@@ -433,9 +483,10 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                             let settings = settings_save.clone();
                             let state = state_save.clone();
                             let notify = Rc::clone(&notify_save);
+                            let target = updating_target.clone();
                             cx.spawn(async move |cx| {
-                                let saved = finalize_account_authentication(
-                                    host_api, prov, host, set, settings,
+                                let (was_update, saved) = save_token_for_dialog(
+                                    target, host_api, prov, host, set, settings,
                                 )
                                 .await;
                                 cx.update(|cx| {
@@ -445,15 +496,23 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
                                         match saved {
                                             Ok(acc) => {
                                                 ok = true;
+                                                s.updating_account = None;
                                                 s.error = None;
-                                                s.status = Some(
+                                                s.status = Some(if was_update {
+                                                    t!(
+                                                        "forge.auth.updated_token_done",
+                                                        login = acc.login.as_str(),
+                                                        host = acc.host.as_str()
+                                                    )
+                                                    .to_string()
+                                                } else {
                                                     t!(
                                                         "forge.auth.added_account",
                                                         login = acc.login.as_str(),
                                                         host = acc.host.as_str()
                                                     )
-                                                    .to_string(),
-                                                );
+                                                    .to_string()
+                                                });
                                             }
                                             Err(err) => {
                                                 s.error = Some(err);

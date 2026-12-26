@@ -26,10 +26,19 @@ use crate::provider_icon_path;
 
 pub(crate) type OnAuthChanged = Rc<dyn Fn(&mut App)>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct UpdatingAccountTarget {
+    pub(super) account_id: String,
+    pub(super) provider: String,
+    pub(super) host: String,
+    pub(super) login: String,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ForgeAuthDialogState {
     pub(super) provider_idx: usize,
     pub(super) device_challenge: Option<DeviceCodeChallenge>,
+    pub(super) updating_account: Option<UpdatingAccountTarget>,
     pub(super) status: Option<String>,
     pub(super) error: Option<String>,
     pub(super) busy: bool,
@@ -56,6 +65,7 @@ pub(crate) fn open_forge_auth_dialog(
     let active_target = active_repo.and_then(|repo| {
         registry.resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
     });
+    let active_repo_ref = active_target.as_ref().map(|(_, repo)| repo.clone());
     let initial_provider_idx = active_target
         .as_ref()
         .and_then(|(p, _)| providers.iter().position(|cand| cand.id() == p.id()))
@@ -139,6 +149,7 @@ pub(crate) fn open_forge_auth_dialog(
                         state.update(cx, |s, cx| {
                             s.provider_idx = idx;
                             s.device_challenge = None;
+                            s.updating_account = None;
                             s.status = None;
                             s.error = None;
                             cx.notify();
@@ -148,14 +159,65 @@ pub(crate) fn open_forge_auth_dialog(
                 .collect();
 
             let accounts_section = accounts_list::render_accounts_section(
-                &config,
-                &settings,
-                &providers_rc,
-                &host_api,
-                &state,
-                &notify_auth_changed,
-                colors,
+                accounts_list::AccountsSectionCtx {
+                    config: &config,
+                    active_repo: active_repo_ref.as_ref(),
+                    settings: &settings,
+                    providers_rc: &providers_rc,
+                    host_api: &host_api,
+                    host_input: &host_input,
+                    state: &state,
+                    updating_account_id: st
+                        .updating_account
+                        .as_ref()
+                        .map(|t| t.account_id.as_str()),
+                    notify_auth_changed: &notify_auth_changed,
+                    colors,
+                },
             );
+
+            let updating_banner = st.updating_account.as_ref().map(|target| {
+                let state_cancel = state.clone();
+                div()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.warning.opacity(0.4))
+                    .bg(colors.warning.opacity(0.12))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(colors.foreground)
+                            .child(
+                                t!(
+                                    "forge.auth.updating_token_banner",
+                                    login = target.login.as_str(),
+                                    host = target.host.as_str()
+                                )
+                                .to_string(),
+                            ),
+                    )
+                    .child(
+                        Button::new("forge-auth-cancel-update-token")
+                            .ghost()
+                            .xsmall()
+                            .label(t!("forge.common.cancel").to_string())
+                            .on_click(move |_, _, cx| {
+                                state_cancel.update(cx, |s, cx| {
+                                    s.updating_account = None;
+                                    s.error = None;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+            });
 
             let flow_ctx = oauth_flows::OAuthFlowCtx {
                 provider: &provider,
@@ -174,6 +236,7 @@ pub(crate) fn open_forge_auth_dialog(
                 .flex_col()
                 .gap_2p5()
                 .child(accounts_section)
+                .when_some(updating_banner, |el, banner| el.child(banner))
                 .child(
                     div()
                         .flex()
@@ -228,7 +291,6 @@ pub(crate) fn open_forge_auth_dialog(
                         )
                         .child(Input::new(&host_input).aria_label("Host")),
                 )
-
                 .child(oauth_flows::render_auth_method_section(
                     &auth_method,
                     &flow_ctx,
@@ -242,7 +304,7 @@ pub(crate) fn open_forge_auth_dialog(
                 });
 
             dialog
-                .width(px(580.0))
+                .width(px(640.0))
                 .title(t!("forge.auth.title").to_string())
                 .child(body)
                 .footer(DialogFooter::new().child(

@@ -592,7 +592,7 @@ impl ForgeSidebarPanelView {
         }
     }
 
-    fn switch_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn switch_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
         let Some((_, repo)) = self.target.clone() else {
             return;
         };
@@ -608,6 +608,27 @@ impl ForgeSidebarPanelView {
         self.last_auth_revision = next_rev;
         self.status =
             Some(t!("forge.sidebar.switched_account", login = login.as_str()).to_string());
+        self.error = None;
+        self.error_needs_auth = false;
+        self.error_is_access_denied = false;
+        self.restore_from_cache_or_load(true, cx);
+    }
+
+    pub(super) fn clear_account_binding(&mut self, cx: &mut Context<Self>) {
+        let Some((_, repo)) = self.target.clone() else {
+            return;
+        };
+        let mut config = load_forge_config(&self.settings);
+        let binding_key = repo_binding_key(&repo);
+        if config.bound_account_id(&binding_key).is_none() {
+            return;
+        }
+        config.unbind_repo(&binding_key);
+        save_forge_config(&self.settings, &config);
+        let next_rev = self.auth_revision.get().wrapping_add(1);
+        self.auth_revision.set(next_rev);
+        self.last_auth_revision = next_rev;
+        self.status = Some(t!("forge.sidebar.restored_default_account").to_string());
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;

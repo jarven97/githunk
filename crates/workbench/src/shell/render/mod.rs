@@ -258,6 +258,7 @@ impl Render for AppShell {
             }) as ui::sidebar::SidebarWindowFn
         });
         let active_tab = self.active_tab();
+        let remote_account_badges = self.remote_account_badges_for_tab(active_tab.as_ref(), cx);
         let popover_visible = self.is_nav_popover_active(cx)
             || (active_tab
                 .as_ref()
@@ -280,6 +281,7 @@ impl Render for AppShell {
                 branch_sort_order: self.settings_form.settings.branch_sort_order,
                 popover_visible,
                 search_input: self.search_inputs.sidebar_search_input.clone(),
+                remote_account_badges,
                 host: sidebar_host,
                 on_close_popover: sidebar_close_popover,
             },

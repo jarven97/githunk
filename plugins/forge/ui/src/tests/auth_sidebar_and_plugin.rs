@@ -537,20 +537,32 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         window.draw(cx).clear(cx);
     });
 
-    // Inline switcher pills for both accounts AND 404 quick-switch button for `@work` must exist.
-    let personal_switch_id =
-        gpui_kit::SharedString::from(format!("forge-sidebar-issue-switch-account-{personal_id}"));
-    let work_switch_id =
-        gpui_kit::SharedString::from(format!("forge-sidebar-issue-switch-account-{work_id}"));
+    // Header account badge, unified switcher bar, account dropdown trigger, AND 404 quick-switch button must exist.
     let work_quick_switch_id =
         gpui_kit::SharedString::from(format!("forge-sidebar-issue-quick-switch-{work_id}"));
     assert!(
-        cx.update(|window, _| window.try_find(personal_switch_id.clone()).is_some()),
-        "inline switcher pill for @personal must render"
+        cx.update(|window, _| {
+            window
+                .try_find("forge-sidebar-issue-header-account")
+                .is_some()
+        }),
+        "header account badge must render"
     );
     assert!(
-        cx.update(|window, _| window.try_find(work_switch_id.clone()).is_some()),
-        "inline switcher pill for @work must render"
+        cx.update(|window, _| {
+            window
+                .try_find("forge-sidebar-issue-unified-switcher-bar")
+                .is_some()
+        }),
+        "unified remote & account switcher bar must render"
+    );
+    assert!(
+        cx.update(|window, _| {
+            window
+                .try_find("forge-sidebar-issue-account-menu")
+                .is_some()
+        }),
+        "account picker dropdown trigger must render"
     );
     assert!(
         cx.update(|window, _| window.try_find(work_quick_switch_id.clone()).is_some()),

@@ -82,6 +82,7 @@ pub struct CommitBoxProps<'a> {
     pub aborting_merge: bool,
     pub collapsed: bool,
     pub merge_in_progress: bool,
+    pub email_mismatch_hint: Option<String>,
 }
 
 pub fn split_commit_message(message: &str) -> (String, String) {
@@ -379,6 +380,31 @@ pub fn render_pane_parts(
                         }),
                 ),
         )
+        .when_some(props.email_mismatch_hint, |el, hint| {
+            el.child(
+                div()
+                    .debug_selector(|| "commit-email-mismatch-hint".into())
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(colors.warning.opacity(0.10))
+                    .border_1()
+                    .border_color(colors.warning.opacity(0.30))
+                    .flex()
+                    .items_start()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(
+                        Icon::new(AssetIconName::Info)
+                            .size_3p5()
+                            .flex_none()
+                            .text_color(colors.warning),
+                    )
+                    .child(div().min_w_0().flex_1().child(hint)),
+            )
+        })
         .child(if props.merge_in_progress {
             div()
                 .flex_shrink_0()

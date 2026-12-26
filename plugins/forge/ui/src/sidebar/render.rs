@@ -1,16 +1,20 @@
-use crate::accounts::{account_badge_label, ci_badge_label};
+use crate::accounts::{account_auth_status_label, account_badge_label, ci_badge_label};
 use crate::provider_icon_path;
-use githunk_plugin_forge_api::{CiState, ForgeAccountRecord};
+use githunk_plugin_forge_api::{
+    AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord,
+    sort_accounts_for_repo_picker,
+};
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::base::Disableable as _;
+use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InlineTokenClickEvent, Input};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, FontWeight, Render, SharedString, Window, div, px};
+use gpui_kit::{Anchor, Context, FontWeight, Render, SharedString, Window, div, px};
 use rust_i18n::t;
 
 use super::*;
@@ -30,11 +34,48 @@ impl Render for ForgeSidebarPanelView {
             .map(|(p, _)| p.display_name().to_owned())
             .unwrap_or_else(|| "Forge".to_owned());
 
-        let auth_status_dot_color = if self.authenticated {
-            colors.success
-        } else {
-            colors.warning
+        let active_auth_status = self
+            .resolved_account
+            .as_ref()
+            .map(|(acc, _)| acc.auth_status);
+        let auth_status_dot_color = match active_auth_status {
+            Some(AccountAuthStatus::TokenExpired) => colors.danger,
+            Some(AccountAuthStatus::SignedOut) => colors.warning,
+            _ if self.authenticated => colors.success,
+            _ => colors.warning,
         };
+
+        let header_account_badge = self.resolved_account.as_ref().map(|(acc, reason)| {
+            let status_text = account_badge_label(*reason, acc.auth_status);
+            let badge_color = match acc.auth_status {
+                AccountAuthStatus::TokenExpired => colors.danger,
+                AccountAuthStatus::SignedOut => colors.warning,
+                AccountAuthStatus::Active => colors.muted_foreground,
+            };
+            div()
+                .id(SharedString::from(format!("{prefix}-header-account")))
+                .test_support()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py(px(1.0))
+                .rounded_sm()
+                .bg(match acc.auth_status {
+                    AccountAuthStatus::TokenExpired => colors.danger.opacity(0.12),
+                    AccountAuthStatus::SignedOut => colors.warning.opacity(0.12),
+                    AccountAuthStatus::Active => colors.muted.opacity(0.45),
+                })
+                .text_xs()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(format!("@{}", acc.login)),
+                )
+                .child(div().text_color(badge_color).child(status_text))
+        });
 
         let header = div()
             .flex_none()
@@ -71,6 +112,7 @@ impl Render for ForgeSidebarPanelView {
                                 .child(slug.clone()),
                         )
                     })
+                    .when_some(header_account_badge, |row, badge| row.child(badge))
                     .when_some(
                         self.branch_ci
                             .as_ref()
@@ -301,70 +343,211 @@ impl Render for ForgeSidebarPanelView {
                 );
         };
 
-        let remote_switcher = if self.all_remotes.len() >= 2
-            || (!self.all_remotes.is_empty() && !self.unsupported_remotes.is_empty())
-        {
-            let mut pills = div().flex().flex_wrap().items_center().gap_1();
-            for remote in &self.all_remotes {
-                let is_selected = self
-                    .selected_remote_name
-                    .as_deref()
-                    .is_some_and(|n| n == remote.remote_name);
-                let remote_name = remote.remote_name.clone();
-                let label = format!("{} · {}", remote.remote_name, remote.repo.full_name());
-                let tooltip = format!(
-                    "{} ({}/{})",
-                    remote.provider.display_name(),
-                    remote.repo.host,
-                    remote.repo.full_name()
-                );
-                let mut btn = Button::new(SharedString::from(format!(
-                    "{prefix}-remote-{}",
-                    remote.remote_name
-                )))
-                .xsmall()
-                .label(label)
-                .tooltip(tooltip)
-                .aria_selected(is_selected);
-                if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
-                    btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
+        let active_account_id = self
+            .resolved_account
+            .as_ref()
+            .map(|(acc, _)| acc.id.clone());
+        let is_explicitly_bound = self
+            .resolved_account
+            .as_ref()
+            .is_some_and(|(_, reason)| *reason == AccountMatchReason::ExplicitRepoBinding);
+        let host_account_refs: Vec<&ForgeAccountRecord> = self.host_accounts.iter().collect();
+        let sorted_host_accounts: Vec<ForgeAccountRecord> =
+            sort_accounts_for_repo_picker(&host_account_refs, &repo)
+                .into_iter()
+                .cloned()
+                .collect();
+
+        // Unified Remote + Account switcher bar (P0):
+        // Left: remote pills (when multiple/unsupported remotes) or compact remote label.
+        // Right: account dropdown with 3 fixed action groups:
+        //   1. Switch to @other (sorted via sort_accounts_for_repo_picker, writes binding)
+        //   2. Restore default account (clears explicit binding)
+        //   3. Manage accounts
+        let unified_switcher_bar = {
+            let mut remote_group = div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1();
+            if self.all_remotes.len() >= 2
+                || (!self.all_remotes.is_empty() && !self.unsupported_remotes.is_empty())
+            {
+                for remote in &self.all_remotes {
+                    let is_selected = self
+                        .selected_remote_name
+                        .as_deref()
+                        .is_some_and(|n| n == remote.remote_name);
+                    let remote_name = remote.remote_name.clone();
+                    let label = format!("{} · {}", remote.remote_name, remote.repo.full_name());
+                    let tooltip = format!(
+                        "{} ({}/{})",
+                        remote.provider.display_name(),
+                        remote.repo.host,
+                        remote.repo.full_name()
+                    );
+                    let mut btn = Button::new(SharedString::from(format!(
+                        "{prefix}-remote-{}",
+                        remote.remote_name
+                    )))
+                    .xsmall()
+                    .label(label)
+                    .tooltip(tooltip)
+                    .aria_selected(is_selected);
+                    if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
+                        btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
+                    }
+                    let btn = if is_selected {
+                        btn.secondary().selected(true)
+                    } else {
+                        btn.ghost()
+                    };
+                    remote_group = remote_group.child(btn.on_click(cx.listener(
+                        move |view, _, _, cx| {
+                            view.select_remote(&remote_name, cx);
+                        },
+                    )));
                 }
-                let btn = if is_selected {
-                    btn.secondary().selected(true)
+                if !self.unsupported_remotes.is_empty() {
+                    let names = self.unsupported_remotes.join(", ");
+                    remote_group = remote_group.child(
+                        div()
+                            .px_1p5()
+                            .py(px(1.0))
+                            .rounded_sm()
+                            .bg(colors.muted.opacity(0.45))
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(
+                                t!("forge.sidebar.unsupported_remotes", names = names.as_str())
+                                    .to_string(),
+                            ),
+                    );
+                }
+            } else if let Some(remote_name) = self.selected_remote_name.as_deref() {
+                let mut label_row = div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(colors.muted_foreground);
+                if let Some(icon_path) = provider_icon_path(provider.id()) {
+                    label_row = label_row.child(
+                        Icon::empty()
+                            .path(SharedString::from(icon_path))
+                            .size_3()
+                            .flex_shrink_0(),
+                    );
+                }
+                label_row = label_row.child(div().truncate().child(remote_name.to_owned()));
+                remote_group = remote_group.child(label_row);
+            }
+
+            let (account_btn_label, account_btn_tooltip, account_btn_color) =
+                if let Some((acc, reason)) = self.resolved_account.as_ref() {
+                    let status_text = account_badge_label(*reason, acc.auth_status);
+                    let label = format!("@{} · {}", acc.login, status_text);
+                    let tip = t!(
+                        "forge.sidebar.account_picker_tooltip",
+                        login = acc.login.as_str(),
+                        status = status_text.as_str()
+                    )
+                    .to_string();
+                    let color = match acc.auth_status {
+                        AccountAuthStatus::TokenExpired => colors.danger,
+                        AccountAuthStatus::SignedOut => colors.warning,
+                        AccountAuthStatus::Active => colors.foreground,
+                    };
+                    (label, tip, color)
                 } else {
-                    btn.ghost()
+                    (
+                        t!("forge.sidebar.account_picker_empty").to_string(),
+                        t!("forge.sidebar.auth_disconnected_tooltip").to_string(),
+                        colors.muted_foreground,
+                    )
                 };
-                pills = pills.child(btn.on_click(cx.listener(move |view, _, _, cx| {
-                    view.select_remote(&remote_name, cx);
-                })));
-            }
-            if !self.unsupported_remotes.is_empty() {
-                let names = self.unsupported_remotes.join(", ");
-                pills = pills.child(
-                    div()
-                        .px_1p5()
-                        .py(px(1.0))
-                        .rounded_sm()
-                        .bg(colors.muted.opacity(0.45))
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            t!("forge.sidebar.unsupported_remotes", names = names.as_str())
-                                .to_string(),
-                        ),
-                );
-            }
-            Some(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(colors.sidebar_border)
-                    .child(pills),
-            )
-        } else {
-            None
+
+            let weak_view = cx.weak_entity();
+            let menu_accounts = sorted_host_accounts.clone();
+            let menu_active_id = active_account_id.clone();
+            let account_menu_btn =
+                Button::new(SharedString::from(format!("{prefix}-account-menu")))
+                    .ghost()
+                    .xsmall()
+                    .flex_shrink_0()
+                    .label(account_btn_label)
+                    .text_color(account_btn_color)
+                    .tooltip(account_btn_tooltip)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                        // Group 1: Switch to @other (writes explicit binding)
+                        for acc in &menu_accounts {
+                            let is_active = menu_active_id.as_deref() == Some(acc.id.as_str());
+                            let mut item_label = format!("@{}", acc.login);
+                            if let Some(status) = account_auth_status_label(acc.auth_status) {
+                                item_label.push_str(&format!(" ({status})"));
+                            }
+                            let acc_id = acc.id.clone();
+                            let weak = weak_view.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(item_label)
+                                    .checked(is_active)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = weak.update(cx, |view, cx| {
+                                            view.switch_account(&acc_id, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        // Group 2: Restore default account (clears explicit binding)
+                        if is_explicitly_bound {
+                            if !menu_accounts.is_empty() {
+                                menu = menu.separator();
+                            }
+                            let weak = weak_view.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(
+                                    t!("forge.sidebar.restore_default_account").to_string(),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        view.clear_account_binding(cx);
+                                    });
+                                }),
+                            );
+                        }
+                        // Group 3: Manage accounts
+                        if !menu_accounts.is_empty() || is_explicitly_bound {
+                            menu = menu.separator();
+                        }
+                        let weak = weak_view.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(t!("forge.sidebar.manage_accounts").to_string())
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        view.open_auth(window, cx);
+                                    });
+                                }),
+                        );
+                        menu
+                    });
+
+            div()
+                .id(SharedString::from(format!("{prefix}-unified-switcher-bar")))
+                .test_support()
+                .flex_none()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(colors.sidebar_border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1p5()
+                .child(remote_group)
+                .child(account_menu_btn)
         };
 
         let search_query = self.search_query(cx);
@@ -451,77 +634,9 @@ impl Render for ForgeSidebarPanelView {
                 )
         });
 
-        let active_account_id = self
-            .resolved_account
-            .as_ref()
-            .map(|(acc, _)| acc.id.clone());
-        let account_bar = if !self.host_accounts.is_empty() {
-            let mut switcher = div().flex().flex_wrap().items_center().gap_1();
-            if self.host_accounts.len() >= 2 {
-                for acc in &self.host_accounts {
-                    let is_active = active_account_id.as_deref() == Some(acc.id.as_str());
-                    let acc_id = acc.id.clone();
-                    let btn = Button::new(SharedString::from(format!(
-                        "{prefix}-switch-account-{}",
-                        acc.id
-                    )))
-                    .xsmall()
-                    .label(format!("@{}", acc.login))
-                    .aria_selected(is_active);
-                    let btn = if is_active {
-                        btn.secondary().selected(true)
-                    } else {
-                        btn.ghost()
-                    };
-                    switcher = switcher.child(btn.on_click(cx.listener(move |view, _, _, cx| {
-                        view.switch_account(&acc_id, cx);
-                    })));
-                }
-            } else if let Some((acc, _)) = self.resolved_account.as_ref() {
-                switcher = switcher.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.foreground)
-                        .child(format!("@{}", acc.login)),
-                );
-            }
-            let reason_text = self
-                .resolved_account
-                .as_ref()
-                .map(|(acc, reason)| account_badge_label(*reason, acc.auth_status))
-                .unwrap_or_default();
-            Some(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(colors.sidebar_border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .child(switcher)
-                    .when(!reason_text.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(reason_text),
-                        )
-                    }),
-            )
-        } else {
-            None
-        };
-
-        let other_host_accounts: Vec<ForgeAccountRecord> = self
-            .host_accounts
-            .iter()
+        let other_host_accounts: Vec<ForgeAccountRecord> = sorted_host_accounts
+            .into_iter()
             .filter(|acc| active_account_id.as_deref() != Some(acc.id.as_str()))
-            .cloned()
             .collect();
 
         let auth_banner = if self.error_is_access_denied && !other_host_accounts.is_empty() {
@@ -645,9 +760,8 @@ impl Render for ForgeSidebarPanelView {
             .min_h_0()
             .bg(colors.sidebar)
             .child(header)
-            .when_some(remote_switcher, |panel, bar| panel.child(bar))
+            .child(unified_switcher_bar)
             .when_some(search_bar, |panel, bar| panel.child(bar))
-            .when_some(account_bar, |panel, bar| panel.child(bar))
             .when_some(auth_banner, |panel, banner| panel.child(banner))
             .child(body)
             .when_some(self.status.clone(), |panel, msg| {

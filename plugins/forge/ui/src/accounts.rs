@@ -271,3 +271,74 @@ pub(crate) async fn finalize_account_authentication(
     save_forge_config(&settings, &config);
     Ok(record)
 }
+
+/// Updates an existing account's token in place without losing `is_default` or
+/// any `repo_account_bindings`, restoring [`AccountAuthStatus::Active`].
+pub(crate) async fn update_account_token_in_place(
+    host_api: Arc<dyn githunk_platform::AppHost>,
+    provider: Rc<dyn ForgeProvider>,
+    account_id: String,
+    host: String,
+    token_set: OAuthTokenSet,
+    settings: PluginSettingsScope,
+) -> Result<ForgeAccountRecord, String> {
+    let normalized_host = host.trim().to_ascii_lowercase();
+    provider.register_custom_host(&normalized_host);
+    provider.set_token(&normalized_host, Some(token_set.access_token.clone()));
+
+    let identity = provider.get_current_user(&normalized_host).await.ok();
+    persist_account_token_to_host(
+        host_api.as_ref(),
+        provider.as_ref(),
+        &normalized_host,
+        &account_id,
+        &token_set,
+    )?;
+
+    let mut config = load_forge_config(&settings);
+    let updated = if let Some(existing) = config.accounts.iter_mut().find(|a| a.id == account_id) {
+        if let Some(id_info) = identity.as_ref() {
+            if !id_info.login.trim().is_empty() {
+                existing.login = id_info.login.trim().to_owned();
+            }
+            if id_info.display_name.is_some() {
+                existing.display_name = id_info.display_name.clone();
+            }
+            if !id_info.emails.is_empty() {
+                existing.emails = id_info.emails.clone();
+            }
+            if !id_info.orgs.is_empty() {
+                existing.orgs = id_info.orgs.clone();
+            }
+        }
+        existing.auth_status = AccountAuthStatus::Active;
+        existing.clone()
+    } else {
+        let login = identity
+            .as_ref()
+            .map(|i| i.login.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "account".to_owned());
+        let record = ForgeAccountRecord {
+            id: account_id,
+            provider: provider.id().to_owned(),
+            host: normalized_host,
+            login,
+            display_name: identity.as_ref().and_then(|i| i.display_name.clone()),
+            emails: identity
+                .as_ref()
+                .map(|i| i.emails.clone())
+                .unwrap_or_default(),
+            orgs: identity
+                .as_ref()
+                .map(|i| i.orgs.clone())
+                .unwrap_or_default(),
+            is_default: false,
+            auth_status: AccountAuthStatus::Active,
+        };
+        config.upsert_account(record.clone());
+        record
+    };
+    save_forge_config(&settings, &config);
+    Ok(updated)
+}

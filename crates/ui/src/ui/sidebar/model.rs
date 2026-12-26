@@ -19,6 +19,7 @@ pub(super) struct SidebarKey {
     pub(super) search_queries: [String; 6],
     pub(super) search_options: githunk_core::SearchOptions,
     pub(super) history_visibility: HistoryVisibility,
+    pub(super) remote_account_badges: std::collections::BTreeMap<String, String>,
 }
 
 impl SidebarKey {
@@ -34,6 +35,7 @@ impl SidebarKey {
         branch_view_mode: BranchViewMode,
         branch_sort_order: BranchSortOrder,
         popover_visible: bool,
+        remote_account_badges: std::collections::BTreeMap<String, String>,
         cx: &App,
     ) -> Self {
         Self {
@@ -54,6 +56,7 @@ impl SidebarKey {
             search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
             search_options: tab.sidebar_search_options(),
             history_visibility: tab.history_visibility().clone(),
+            remote_account_badges,
         }
     }
 
@@ -66,6 +69,7 @@ impl SidebarKey {
         branch_view_mode: BranchViewMode,
         branch_sort_order: BranchSortOrder,
         popover_visible: bool,
+        remote_account_badges: &std::collections::BTreeMap<String, String>,
         cx: &App,
     ) -> bool {
         self.tab_id == tab.id
@@ -86,6 +90,7 @@ impl SidebarKey {
                 .all(|&group| self.search_queries[group.index()] == tab.sidebar_search_query(group))
             && self.search_options == tab.sidebar_search_options()
             && self.history_visibility == *tab.history_visibility()
+            && self.remote_account_badges == *remote_account_badges
             && self.locale == crate::i18n::current()
     }
 }
@@ -557,6 +562,7 @@ pub struct SidebarSyncProps<'a> {
     pub branch_sort_order: BranchSortOrder,
     pub popover_visible: bool,
     pub search_input: Entity<InputState>,
+    pub remote_account_badges: std::collections::BTreeMap<String, String>,
     pub host: SidebarHost,
     pub on_close_popover: Option<SidebarWindowFn>,
 }

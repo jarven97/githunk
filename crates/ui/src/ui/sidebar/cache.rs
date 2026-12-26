@@ -313,6 +313,7 @@ fn compute_group_fingerprint(tab: &RepoTab, key: &SidebarKey, group: SidebarGrou
         SidebarGroup::Remote => {
             snapshot.remotes.hash(&mut h);
             snapshot.remote_branches.hash(&mut h);
+            key.remote_account_badges.hash(&mut h);
             key.grouping_separator.hash(&mut h);
             key.branch_view_mode.hash(&mut h);
             key.branch_sort_order.hash(&mut h);
@@ -823,7 +824,7 @@ pub(super) fn build_single_group_cache(
                 .iter()
                 .map(|remote| remote.name.clone())
                 .collect();
-            GroupCache::from_entries(branch_entries(
+            let mut entries = branch_entries(
                 key.tab_id,
                 SidebarGroup::Remote,
                 sidebar_branches::remote_rows(
@@ -834,7 +835,15 @@ pub(super) fn build_single_group_cache(
                     key.branch_sort_order,
                     &tip_times,
                 ),
-            ))
+            );
+            for entry in &mut entries {
+                if let Some(remote_name) = entry.remote_host.as_deref()
+                    && let Some(badge) = key.remote_account_badges.get(remote_name)
+                {
+                    entry.suffix = Some(badge.clone().into());
+                }
+            }
+            GroupCache::from_entries(entries)
         }
         SidebarGroup::Stashes => {
             let entries = snapshot

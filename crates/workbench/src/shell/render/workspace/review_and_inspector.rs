@@ -133,6 +133,7 @@ impl AppShell {
         let staged_body = div().size_full().child(staged_view).into_any_element();
 
         let merge_in_progress = tab.read(cx).merge_head().is_some();
+        let email_mismatch_hint = self.commit_email_mismatch_hint_for_tab(&tab, cx);
         let commit_summary_input = self.search_inputs.commit_summary_input.clone();
         let commit_summary_counter = self.search_inputs.commit_summary_counter_view.clone();
         let commit_input = self.search_inputs.commit_input.clone();
@@ -155,6 +156,7 @@ impl AppShell {
                 aborting_merge: active_op == Some(state::ActiveToolbarOperation::AbortMerge),
                 collapsed: !commit_expanded,
                 merge_in_progress,
+                email_mismatch_hint,
             },
             self.host_adapter.commit_box_callbacks(id),
             cx,

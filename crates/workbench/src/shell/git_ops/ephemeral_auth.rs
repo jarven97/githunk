@@ -16,9 +16,112 @@ pub(crate) fn write_service_for_ephemeral_auth(
     Rc::clone(&bundle.write)
 }
 
+/// Reads `user.email` from the repository's local `.git/config` without spawning a subprocess.
+fn read_local_repo_git_email(git_dir: &std::path::Path) -> Option<String> {
+    let config_path = git_dir.join("config");
+    let content = std::fs::read_to_string(config_path).ok()?;
+    let mut in_user_section = false;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let section = line[1..line.len() - 1].trim();
+            in_user_section = section.eq_ignore_ascii_case("user");
+            continue;
+        }
+        if in_user_section
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("email")
+        {
+            let cleaned = value
+                .split(['#', ';'])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim();
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_owned());
+            }
+        }
+    }
+    None
+}
+
 impl AppShell {
     pub(crate) fn git_http_auth_service(&self) -> Option<Rc<dyn GitHttpAuthProvider>> {
         self.plugins.services().get::<GitHttpAuthServiceKey>()
+    }
+
+    /// Computes muted `@login` badges for the branch tree's Remote group headers.
+    /// Shown only when multiple remotes exist, or a remote is explicitly bound to
+    /// a non-default account, or its resolved account needs attention (`SignedOut` / `TokenExpired`).
+    pub(crate) fn remote_account_badges_for_tab(
+        &self,
+        tab: Option<&Entity<RepoTab>>,
+        cx: &gpui_kit::App,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut badges = std::collections::BTreeMap::new();
+        let Some(tab) = tab else {
+            return badges;
+        };
+        let Some(service) = self.git_http_auth_service() else {
+            return badges;
+        };
+        let tab_ref = tab.read(cx);
+        let Some(snapshot) = tab_ref.snapshot.as_ref() else {
+            return badges;
+        };
+        let multi_remote = snapshot.remotes.len() > 1;
+        for remote in &snapshot.remotes {
+            if let Some(badge) = service.resolve_remote_account_badge(&remote.fetch_url)
+                && (multi_remote
+                    || (badge.is_explicit_binding && !badge.is_default)
+                    || badge.needs_attention)
+            {
+                let label = if badge.needs_attention {
+                    format!("@{} !", badge.account_login)
+                } else {
+                    format!("@{}", badge.account_login)
+                };
+                badges.insert(remote.name.clone(), label);
+            }
+        }
+        badges
+    }
+
+    /// Returns a non-blocking hint near the Commit button when the repository is
+    /// explicitly bound to a Forge account whose known emails do not include the
+    /// local repository's `.git/config` `user.email`.
+    pub(crate) fn commit_email_mismatch_hint_for_tab(
+        &self,
+        tab: &Entity<RepoTab>,
+        cx: &gpui_kit::App,
+    ) -> Option<String> {
+        let service = self.git_http_auth_service()?;
+        let tab_ref = tab.read(cx);
+        let snapshot = tab_ref.snapshot.as_ref()?;
+        if snapshot.remotes.is_empty() {
+            return None;
+        }
+        let local_email = read_local_repo_git_email(&snapshot.context.git_dir)?;
+        let remotes: Vec<(String, String)> = snapshot
+            .remotes
+            .iter()
+            .map(|r| (r.name.clone(), r.fetch_url.clone()))
+            .collect();
+        let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
+        Some(
+            t!(
+                "commit.email_mismatch_hint",
+                email = hint.local_email.as_str(),
+                account = hint.account_login.as_str()
+            )
+            .to_string(),
+        )
     }
 
     pub(crate) fn resolve_https_auth_for_clone(&self, url: &str) -> Option<ResolvedGitHttpAuth> {

@@ -176,6 +176,7 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
     let branch_sort_order = props.branch_sort_order;
     let popover_visible = props.popover_visible;
     let search_input = props.search_input;
+    let remote_account_badges = props.remote_account_badges;
     let matches_current = {
         let current_view = view.read(cx);
         let key_matches = match (current_view.key.as_ref(), tab.as_ref()) {
@@ -186,6 +187,7 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
                 branch_view_mode,
                 branch_sort_order,
                 popover_visible,
+                &remote_account_badges,
                 cx,
             ),
             (None, None) => true,
@@ -207,6 +209,7 @@ pub fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut Ap
             branch_view_mode,
             branch_sort_order,
             popover_visible,
+            remote_account_badges,
             cx,
         )
     });
