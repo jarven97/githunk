@@ -1,6 +1,17 @@
+use std::ops::Range;
+use std::path::Path;
+
 use gpui_kit::{ClipboardItem, Context, Image, ImageFormat};
 
 use crate::shell::AppShell;
+
+/// Resolved SVG text styling for a byte range of code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SvgTokenStyle {
+    pub color_hex: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeImagePayload {
@@ -8,6 +19,52 @@ pub struct CodeImagePayload {
     pub code: String,
     pub start_line: usize,
     pub is_dark: bool,
+    pub highlights: Vec<(Range<usize>, SvgTokenStyle)>,
+}
+
+/// Computes Tree-sitter syntax highlight spans for `code` using the file path's
+/// detected language and the active GPUI `HighlightTheme`.
+pub fn compute_code_image_highlights(
+    path: &str,
+    code: &str,
+    theme: &gpui_kit::component::highlighter::HighlightTheme,
+) -> Vec<(Range<usize>, SvgTokenStyle)> {
+    let normalized = code.replace("\r\n", "\n").replace('\r', "\n");
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    let Some(language) = crate::shell::diff_trees::extra_language_for_path(path)
+        .map(str::to_owned)
+        .or_else(|| githunk_diff::detect_language(Path::new(path)))
+    else {
+        return Vec::new();
+    };
+    githunk_ui::syntax::highlight_source_with_injections(&language, &normalized, theme)
+        .into_iter()
+        .map(|(range, style)| {
+            let color_hex = style.color.map(|hsla| {
+                let rgb = hsla.to_rgb();
+                let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+                format!("#{r:02x}{g:02x}{b:02x}")
+            });
+            let bold = style
+                .font_weight
+                .is_some_and(|w| w >= gpui_kit::FontWeight::SEMIBOLD);
+            let italic = style
+                .font_style
+                .is_some_and(|s| matches!(s, gpui_kit::FontStyle::Italic));
+            (
+                range,
+                SvgTokenStyle {
+                    color_hex,
+                    bold,
+                    italic,
+                },
+            )
+        })
+        .collect()
 }
 
 impl AppShell {
@@ -61,7 +118,7 @@ fn escape_xml(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // Strip XML-invalid control characters (keep tab/newline/CR handled separately).
+            // Strip XML-invalid control characters (tabs/newlines handled separately).
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -72,21 +129,90 @@ fn escape_xml(input: &str) -> String {
 /// Estimates display width in em-units for monospace code sizing (CJK chars count as ~2 cols).
 fn estimate_monospace_columns(text: &str) -> usize {
     text.chars()
-        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
+        .map(|ch| {
+            if ch == '\t' {
+                4
+            } else if ch.is_ascii() {
+                1
+            } else {
+                2
+            }
+        })
         .sum()
+}
+
+fn format_line_tspans(
+    line: &str,
+    line_byte_start: usize,
+    highlights: &[(Range<usize>, SvgTokenStyle)],
+) -> String {
+    use std::fmt::Write as _;
+    let line_byte_end = line_byte_start + line.len();
+    let mut overlapping: Vec<(usize, usize, &SvgTokenStyle)> = highlights
+        .iter()
+        .filter_map(|(r, style)| {
+            let s = r.start.max(line_byte_start);
+            let e = r.end.min(line_byte_end);
+            (s < e).then(|| (s - line_byte_start, e - line_byte_start, style))
+        })
+        .collect();
+    if overlapping.is_empty() {
+        return escape_xml(&line.replace('\t', "    "));
+    }
+    overlapping.sort_by_key(|(s, e, _)| (*s, *e));
+
+    let mut out = String::with_capacity(line.len() * 2);
+    let mut cursor = 0usize;
+    for (s, e, style) in overlapping {
+        if e <= cursor || !line.is_char_boundary(s) || !line.is_char_boundary(e) {
+            continue;
+        }
+        let s = s.max(cursor);
+        if s > cursor {
+            out.push_str(&escape_xml(&line[cursor..s].replace('\t', "    ")));
+        }
+        let segment = escape_xml(&line[s..e].replace('\t', "    "));
+        if !segment.is_empty() {
+            let has_attr = style.color_hex.is_some() || style.bold || style.italic;
+            if has_attr {
+                out.push_str("<tspan");
+                if let Some(color) = style.color_hex.as_deref() {
+                    let _ = write!(out, r#" fill="{color}""#);
+                }
+                if style.bold {
+                    out.push_str(r#" font-weight="bold""#);
+                }
+                if style.italic {
+                    out.push_str(r#" font-style="italic""#);
+                }
+                out.push('>');
+                out.push_str(&segment);
+                out.push_str("</tspan>");
+            } else {
+                out.push_str(&segment);
+            }
+        }
+        cursor = e;
+    }
+    if cursor < line.len() {
+        out.push_str(&escape_xml(&line[cursor..].replace('\t', "    ")));
+    }
+    out
 }
 
 pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u32, u32) {
     let normalized = payload.code.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines: Vec<String> = normalized
-        .split('\n')
-        .map(|line| line.replace('\t', "    "))
-        .collect();
-    if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
-        lines.pop();
+    let mut line_slices: Vec<(usize, &str)> = Vec::new();
+    let mut offset = 0usize;
+    for raw_line in normalized.split('\n') {
+        line_slices.push((offset, raw_line));
+        offset += raw_line.len() + 1;
     }
-    if lines.is_empty() {
-        lines.push(String::new());
+    if line_slices.len() > 1 && line_slices.last().is_some_and(|(_, l)| l.is_empty()) {
+        line_slices.pop();
+    }
+    if line_slices.is_empty() {
+        line_slices.push((0, ""));
     }
 
     let start_line = payload.start_line.max(1);
@@ -98,13 +224,13 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
     let body_pad_y = 14.0_f32;
     let outer_pad = 24.0_f32;
 
-    let max_line_no = start_line.saturating_add(lines.len().saturating_sub(1));
+    let max_line_no = start_line.saturating_add(line_slices.len().saturating_sub(1));
     let max_digits = max_line_no.to_string().len().max(2);
     let gutter_w = max_digits as f32 * 8.5 + 22.0;
 
-    let max_code_cols = lines
+    let max_code_cols = line_slices
         .iter()
-        .map(|l| estimate_monospace_columns(l))
+        .map(|(_, l)| estimate_monospace_columns(l))
         .max()
         .unwrap_or(1)
         .max(20);
@@ -112,7 +238,7 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
     let content_w = gutter_w + (max_code_cols as f32 * char_width) + body_pad_x * 2.0;
     let title_w = (title_cols as f32 * 7.5) + 140.0;
     let card_w = content_w.max(title_w).clamp(420.0, 1200.0).ceil();
-    let card_h = (header_h + body_pad_y * 2.0 + lines.len() as f32 * line_height).ceil();
+    let card_h = (header_h + body_pad_y * 2.0 + line_slices.len() as f32 * line_height).ceil();
 
     let canvas_w = (card_w + outer_pad * 2.0).ceil() as u32;
     let canvas_h = (card_h + outer_pad * 2.0).ceil() as u32;
@@ -147,7 +273,7 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
     let ui_font =
         "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
 
-    let mut svg = String::with_capacity(1024 + lines.len() * 160);
+    let mut svg = String::with_capacity(1024 + line_slices.len() * 192);
     use std::fmt::Write as _;
     let _ = write!(
         svg,
@@ -184,7 +310,7 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
     let top_y = outer_pad + header_h + body_pad_y;
     let num_x = outer_pad + gutter_w - 14.0;
     let code_x = outer_pad + gutter_w;
-    for (idx, line) in lines.iter().enumerate() {
+    for (idx, (byte_start, line)) in line_slices.iter().enumerate() {
         let y = top_y + (idx as f32 + 1.0) * line_height - 5.0;
         let line_no = start_line + idx;
         let _ = writeln!(
@@ -192,10 +318,10 @@ pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u3
             r#"    <text x="{num_x}" y="{y}" fill="{num_fg}" font-family="{code_font}" font-size="{font_size}" text-anchor="end">{line_no}</text>"#
         );
         if !line.is_empty() {
+            let content = format_line_tspans(line, *byte_start, &payload.highlights);
             let _ = writeln!(
                 svg,
-                r#"    <text x="{code_x}" y="{y}" fill="{code_fg}" font-family="{code_font}" font-size="{font_size}" xml:space="preserve">{}</text>"#,
-                escape_xml(line)
+                r#"    <text x="{code_x}" y="{y}" fill="{code_fg}" font-family="{code_font}" font-size="{font_size}" xml:space="preserve">{content}</text>"#
             );
         }
     }
@@ -248,33 +374,48 @@ mod tests {
             code: "fn main() {}".to_owned(),
             start_line: 10,
             is_dark: true,
+            highlights: Vec::new(),
         };
         assert_eq!(payload.start_line, 10);
         assert!(payload.is_dark);
     }
 
     #[test]
-    fn build_code_snapshot_svg_escapes_xml_and_expands_tabs() {
+    fn build_code_snapshot_svg_escapes_xml_expands_tabs_and_emits_tspans() {
         let payload = CodeImagePayload {
             title: "src/<demo>&.rs".to_owned(),
             code: "\tif a < b && c > d { \"ok\" }".to_owned(),
             start_line: 5,
             is_dark: false,
+            highlights: vec![(
+                1..3,
+                SvgTokenStyle {
+                    color_hex: Some("#cc5500".to_owned()),
+                    bold: true,
+                    italic: false,
+                },
+            )],
         };
         let (svg, w, h) = build_code_snapshot_svg(&payload);
         assert!(w >= 468 && h > 80);
         assert!(svg.contains("src/&lt;demo&gt;&amp;.rs"));
-        assert!(svg.contains("    if a &lt; b &amp;&amp; c &gt; d { &quot;ok&quot; }"));
+        assert!(svg.contains(r##"<tspan fill="#cc5500" font-weight="bold">if</tspan>"##));
+        assert!(svg.contains(" a &lt; b &amp;&amp; c &gt; d { &quot;ok&quot; }"));
     }
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn render_code_snapshot_png_produces_valid_png_header() {
+        let theme = gpui_kit::component::highlighter::HighlightTheme::default_dark();
+        let code = "fn greet() {\n    println!(\"你好\");\n}";
+        let highlights = compute_code_image_highlights("crates/demo/lib.rs", code, theme.as_ref());
+        assert!(!highlights.is_empty(), "rust code should produce highlight spans");
         let payload = CodeImagePayload {
             title: "crates/demo/lib.rs".to_owned(),
-            code: "fn greet() {\n    println!(\"你好\");\n}".to_owned(),
+            code: code.to_owned(),
             start_line: 1,
             is_dark: true,
+            highlights,
         };
         let bytes = render_code_snapshot_png(&payload).expect("render png");
         assert!(bytes.len() > 100);

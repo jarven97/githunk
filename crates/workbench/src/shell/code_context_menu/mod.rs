@@ -437,11 +437,18 @@ impl AppShell {
                 PopupMenuItem::new(crate::t!("code_menu.copy_as_image").to_string()).on_click(
                     move |_, _, cx| {
                         let is_dark = cx.theme().mode.is_dark();
+                        let highlight_theme = cx.theme().highlight_theme.clone();
+                        let highlights = copy_image::compute_code_image_highlights(
+                            &title,
+                            &code_for_image,
+                            highlight_theme.as_ref(),
+                        );
                         let payload = copy_image::CodeImagePayload {
                             title: title.clone(),
                             code: code_for_image.clone(),
                             start_line,
                             is_dark,
+                            highlights,
                         };
                         app.update(cx, |app, cx| {
                             app.copy_code_as_image(payload, cx);
