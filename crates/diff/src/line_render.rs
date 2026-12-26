@@ -47,9 +47,7 @@ pub(crate) fn render_unified_line(
     let lookup_key = (file_ix, primary_side, primary_line);
     let syntax_spans = ctx
         .highlighters
-        .get(&(file_ix, primary_side))
-        .map(|hl| hl.styles_for_line(primary_line, text))
-        .unwrap_or_default();
+        .styles_for_line(file_ix, file, primary_side, primary_line, text);
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -289,9 +287,7 @@ fn render_split_cell(
     let lookup_key = (file_ix, side, cell.line_no);
     let syntax_spans = ctx
         .highlighters
-        .get(&(file_ix, side))
-        .map(|hl| hl.styles_for_line(cell.line_no, cell.text.as_ref()))
-        .unwrap_or_default();
+        .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)

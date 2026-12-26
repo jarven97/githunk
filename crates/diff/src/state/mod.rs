@@ -12,7 +12,9 @@ use crate::document::{
     ProjectedDiff, ProjectionOptions, project_document,
 };
 use crate::h_scrollbar::DiffHorizontalScrollHandle;
-use crate::highlight::PreparedDiffHighlighters;
+use crate::highlight::{
+    CustomHighlighterCache, PreparedDiffHighlighters, new_custom_highlighter_cache,
+};
 use crate::types::{
     DiffHunkHeaderMode, DiffInlineSlotAnchor, DiffInlineUnit, DiffLinePosition, DiffLineRange,
     DiffMode, DiffSide,
@@ -115,6 +117,7 @@ pub struct NativeDiffState {
     last_list_width: Pixels,
     doc_revision: u64,
     hl_cache: RefCell<Option<(u64, usize, PreparedDiffHighlighters)>>,
+    custom_hl_cache: CustomHighlighterCache,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     inline_anchors_key: Vec<DiffInlineSlotAnchor>,
     focus_handle: FocusHandle,
@@ -208,6 +211,7 @@ impl NativeDiffState {
             last_list_width: px(0.0),
             doc_revision: 1,
             hl_cache: RefCell::new(None),
+            custom_hl_cache: new_custom_highlighter_cache(),
             ongoing_scroll: Rc::new(RefCell::new(OngoingScroll::default())),
             inline_anchors_key: Vec::new(),
             focus_handle: cx.focus_handle(),
@@ -364,9 +368,11 @@ impl NativeDiffState {
     }
 
     fn reproject_preserving_scroll(&mut self, reset_to_top: bool) {
+        let anchor_item_ix = self.list_state.logical_scroll_top().item_ix;
         let anchor = (!reset_to_top).then(|| self.capture_scroll_anchor());
         let old_rows = self.projected.rows.clone();
         let projected = project_document(&self.document, &self.projection_options());
+        let mut needs_restore = !reset_to_top;
         if reset_to_top {
             self.list_state
                 .reset_with_uniform_height(projected.rows.len(), self.estimated_row_height);
@@ -387,18 +393,29 @@ impl NativeDiffState {
             let new_len = projected.rows.len();
             if prefix < old_len || prefix < new_len {
                 let inserted = new_len - prefix - suffix;
-                if inserted > LARGE_SPLICE_RESET_THRESHOLD {
+                // Only fall back to a full layout reset on complete replacement
+                // (prefix == 0 && suffix == 0) with many rows. For partial edits
+                // and progressive multi-file appends, `splice` preserves measured
+                // heights for existing rows and prevents scroll jitter.
+                if prefix == 0 && suffix == 0 && inserted > LARGE_SPLICE_RESET_THRESHOLD {
                     self.list_state
                         .reset_with_uniform_height(new_len, self.estimated_row_height);
                 } else {
                     self.list_state.splice(prefix..old_len - suffix, inserted);
                 }
+                // Pure appends strictly below the current scroll top need no
+                // `scroll_to` adjustment.
+                if prefix > anchor_item_ix {
+                    needs_restore = false;
+                }
+            } else {
+                needs_restore = false;
             }
         }
         self.projected = Arc::new(projected);
         self.files_snapshot = Arc::from(self.document.files().to_vec());
         self.doc_revision = self.doc_revision.wrapping_add(1);
-        if let Some(anchor) = anchor {
+        if needs_restore && let Some(anchor) = anchor {
             self.restore_scroll_anchor(&anchor);
         }
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
@@ -669,12 +686,14 @@ impl NativeDiffState {
         F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
     {
         self.custom_highlighter = Some(Rc::new(highlighter));
+        self.custom_hl_cache.borrow_mut().clear();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         cx.notify();
     }
 
     pub fn clear_syntax_highlighter(&mut self, cx: &mut Context<Self>) {
         if self.custom_highlighter.take().is_some() {
+            self.custom_hl_cache.borrow_mut().clear();
             self.doc_revision = self.doc_revision.wrapping_add(1);
             cx.notify();
         }

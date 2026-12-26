@@ -48,9 +48,9 @@ impl NativeDiffState {
             return Rc::clone(cached);
         }
         let prepared = prepare_diff_highlighters(
-            self.document.files(),
             hl_theme_arc,
-            self.custom_highlighter.as_ref(),
+            self.custom_highlighter.clone(),
+            Rc::clone(&self.custom_hl_cache),
         );
         *self.hl_cache.borrow_mut() = Some((self.doc_revision, theme_ptr, Rc::clone(&prepared)));
         prepared

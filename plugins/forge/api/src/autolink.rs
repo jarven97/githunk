@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
@@ -54,20 +54,41 @@ fn builtin_issue_regex() -> &'static Regex {
     })
 }
 
+struct RegexCache {
+    entries: HashMap<String, Option<Regex>>,
+    order: VecDeque<String>,
+}
+
 fn cached_custom_regex(pattern: &str) -> Option<Regex> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Regex>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
-        && let Some(compiled) = guard.get(pattern)
+    static CACHE: OnceLock<Mutex<RegexCache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(RegexCache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        })
+    });
+    if let Ok(mut guard) = cache.lock()
+        && let Some(compiled) = guard.entries.get(pattern).cloned()
     {
-        return compiled.clone();
+        if let Some(pos) = guard.order.iter().position(|k| k == pattern) {
+            guard.order.remove(pos);
+        }
+        guard.order.push_back(pattern.to_owned());
+        return compiled;
     }
     let compiled = Regex::new(pattern).ok();
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= MAX_CUSTOM_REGEX_CACHE {
-            guard.clear();
+        if !guard.entries.contains_key(pattern) {
+            while guard.entries.len() >= MAX_CUSTOM_REGEX_CACHE {
+                if let Some(oldest) = guard.order.pop_front() {
+                    guard.entries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            guard.order.push_back(pattern.to_owned());
         }
-        guard.insert(pattern.to_owned(), compiled.clone());
+        guard.entries.insert(pattern.to_owned(), compiled.clone());
     }
     compiled
 }

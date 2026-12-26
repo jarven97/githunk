@@ -15,7 +15,7 @@ use gpui_kit::component::{Rope, ThemeColor};
 use gpui_kit::{HighlightStyle, Hsla, SharedString, StyledText};
 use lru::LruCache;
 
-const MAX_CACHED_FILE_HIGHLIGHTERS: usize = 32;
+const MAX_CACHED_FILE_HIGHLIGHTERS: usize = 128;
 const MAX_HIGHLIGHT_BYTES: usize = 1024 * 1024;
 
 struct CachedFileHighlighter {
@@ -23,6 +23,21 @@ struct CachedFileHighlighter {
     hl_theme_ptr: usize,
     content_hash: u64,
     line_ranges: Arc<Vec<Range<usize>>>,
+}
+
+pub(crate) struct CachedCustomHighlighter {
+    custom_ptr: usize,
+    hl_theme_ptr: usize,
+    content_hash: u64,
+    spans_by_line: Arc<HashMap<usize, LineHighlightSpans>>,
+}
+
+pub(crate) type CustomHighlighterCache = Rc<RefCell<LruCache<String, CachedCustomHighlighter>>>;
+
+pub(crate) fn new_custom_highlighter_cache() -> CustomHighlighterCache {
+    Rc::new(RefCell::new(LruCache::new(
+        std::num::NonZeroUsize::new(MAX_CACHED_FILE_HIGHLIGHTERS).expect("non-zero"),
+    )))
 }
 
 type LineHighlightSpans = Vec<(Range<usize>, HighlightStyle)>;
@@ -80,123 +95,197 @@ impl PreparedSideHighlighter {
     }
 }
 
-pub(crate) type PreparedDiffHighlighters = Rc<HashMap<(usize, DiffSide), PreparedSideHighlighter>>;
+pub(crate) struct LazyDiffHighlighters {
+    hl_theme: Arc<HighlightTheme>,
+    custom_highlighter: Option<CustomSyntaxHighlighterFn>,
+    custom_cache: CustomHighlighterCache,
+    entries: RefCell<HashMap<(usize, DiffSide), Option<PreparedSideHighlighter>>>,
+}
 
-/// Builds lazy per-file/side highlighters once per document revision or theme
-/// change so render frames only query styles for visible rows.
-pub(crate) fn prepare_diff_highlighters(
-    files: &[DiffDocumentFile],
-    hl_theme_arc: &Arc<HighlightTheme>,
-    custom_highlighter: Option<&CustomSyntaxHighlighterFn>,
-) -> PreparedDiffHighlighters {
-    let mut out = HashMap::new();
-    let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
-    for (file_ix, file) in files.iter().enumerate() {
-        if file.is_binary || file.is_large || file.collapsed {
-            continue;
-        }
-        for side in [DiffSide::Original, DiffSide::Modified] {
-            let side_lines = file.side_source_lines(side);
-            if side_lines.is_empty() {
-                continue;
-            }
-            let total_bytes: usize = side_lines.iter().map(|(_, t)| t.len() + 1).sum();
-            if total_bytes > MAX_HIGHLIGHT_BYTES {
-                continue;
-            }
-            let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
-            if let Some(custom) = custom_highlighter {
-                let lang = file
-                    .language
-                    .clone()
-                    .or_else(|| crate::language::detect_language(Path::new(&file.path)))
-                    .unwrap_or_default();
-                let mut full = String::with_capacity(total_bytes);
-                let mut ranges = Vec::with_capacity(texts.len());
-                for t in &texts {
-                    let s = full.len();
-                    full.push_str(t);
-                    ranges.push(s..full.len());
-                    full.push('\n');
-                }
-                let raw = custom(&lang, &full);
-                let mut spans_by_line = HashMap::new();
-                for (((line_no, _), r), t) in side_lines.iter().zip(ranges).zip(texts.iter()) {
-                    let start = r.start;
-                    let len = t.len();
-                    let line_spans: Vec<(Range<usize>, HighlightStyle)> = raw
-                        .iter()
-                        .filter_map(|(sr, st)| {
-                            let lo = sr.start.saturating_sub(start);
-                            let hi = sr.end.saturating_sub(start);
-                            (sr.start < r.end
-                                && sr.end > start
-                                && lo < hi
-                                && hi <= len
-                                && t.is_char_boundary(lo)
-                                && t.is_char_boundary(hi))
-                            .then_some((lo..hi, *st))
-                        })
-                        .collect();
-                    if !line_spans.is_empty() {
-                        spans_by_line.insert(*line_no, line_spans);
-                    }
-                }
-                if !spans_by_line.is_empty() {
-                    out.insert(
-                        (file_ix, side),
-                        PreparedSideHighlighter::Custom {
-                            spans_by_line: Arc::new(spans_by_line),
-                        },
-                    );
-                }
-                continue;
-            }
-            let Some(lang) = crate::language::detect_language(Path::new(&file.path)) else {
-                continue;
-            };
-            let cache_key = format!("{}:{}", file.path, side.as_str());
-            let content_hash = hash_lines(&texts);
-            let (highlighter, ranges) = NATIVE_DIFF_HIGHLIGHTERS.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                if let Some(existing) = cache.get_mut(&cache_key)
-                    && existing.line_ranges.len() == texts.len()
-                    && existing.content_hash == content_hash
-                {
-                    existing.hl_theme_ptr = hl_theme_ptr;
-                    return (
-                        Arc::clone(&existing.highlighter),
-                        Arc::clone(&existing.line_ranges),
-                    );
-                }
-                let (hl, ranges) = build_highlighter(&lang, &texts);
-                let ranges = Arc::new(ranges);
-                cache.put(
-                    cache_key,
-                    CachedFileHighlighter {
-                        highlighter: Arc::clone(&hl),
-                        hl_theme_ptr,
-                        content_hash,
-                        line_ranges: Arc::clone(&ranges),
-                    },
-                );
-                (hl, ranges)
-            });
-            let mut line_ranges = HashMap::with_capacity(side_lines.len());
-            for ((line_no, _), range) in side_lines.into_iter().zip(ranges.iter().cloned()) {
-                line_ranges.insert(line_no, range);
-            }
-            out.insert(
-                (file_ix, side),
-                PreparedSideHighlighter::TreeSitter {
-                    highlighter,
-                    hl_theme: Arc::clone(hl_theme_arc),
-                    line_ranges: Arc::new(line_ranges),
-                },
-            );
+impl LazyDiffHighlighters {
+    pub(crate) fn new(
+        hl_theme: Arc<HighlightTheme>,
+        custom_highlighter: Option<CustomSyntaxHighlighterFn>,
+        custom_cache: CustomHighlighterCache,
+    ) -> Self {
+        Self {
+            hl_theme,
+            custom_highlighter,
+            custom_cache,
+            entries: RefCell::new(HashMap::new()),
         }
     }
-    Rc::new(out)
+
+    pub(crate) fn styles_for_line(
+        &self,
+        file_ix: usize,
+        file: &DiffDocumentFile,
+        side: DiffSide,
+        line_no: usize,
+        text: &str,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let key = (file_ix, side);
+        if let Some(entry) = self.entries.borrow().get(&key) {
+            return entry
+                .as_ref()
+                .map(|hl| hl.styles_for_line(line_no, text))
+                .unwrap_or_default();
+        }
+        let built = build_side_highlighter(
+            file,
+            side,
+            &self.hl_theme,
+            self.custom_highlighter.as_ref(),
+            &self.custom_cache,
+        );
+        let styles = built
+            .as_ref()
+            .map(|hl| hl.styles_for_line(line_no, text))
+            .unwrap_or_default();
+        self.entries.borrow_mut().insert(key, built);
+        styles
+    }
+}
+
+pub(crate) type PreparedDiffHighlighters = Rc<LazyDiffHighlighters>;
+
+/// Creates a lazy highlighter container that builds per-file/side highlighters
+/// on demand only for visible rows and reuses cached entries across document
+/// revisions and batch appends.
+pub(crate) fn prepare_diff_highlighters(
+    hl_theme_arc: &Arc<HighlightTheme>,
+    custom_highlighter: Option<CustomSyntaxHighlighterFn>,
+    custom_cache: CustomHighlighterCache,
+) -> PreparedDiffHighlighters {
+    Rc::new(LazyDiffHighlighters::new(
+        Arc::clone(hl_theme_arc),
+        custom_highlighter,
+        custom_cache,
+    ))
+}
+
+fn build_side_highlighter(
+    file: &DiffDocumentFile,
+    side: DiffSide,
+    hl_theme_arc: &Arc<HighlightTheme>,
+    custom_highlighter: Option<&CustomSyntaxHighlighterFn>,
+    custom_cache: &CustomHighlighterCache,
+) -> Option<PreparedSideHighlighter> {
+    if file.is_binary || file.is_large || file.collapsed {
+        return None;
+    }
+    let side_lines = file.side_source_lines(side);
+    if side_lines.is_empty() {
+        return None;
+    }
+    let total_bytes: usize = side_lines.iter().map(|(_, t)| t.len() + 1).sum();
+    if total_bytes > MAX_HIGHLIGHT_BYTES {
+        return None;
+    }
+    let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
+    let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
+    let cache_key = format!("{}:{}", file.path, side.as_str());
+    let content_hash = hash_lines(&texts);
+
+    if let Some(custom) = custom_highlighter {
+        let custom_ptr = Rc::as_ptr(custom) as *const () as usize;
+        if let Some(cached) = custom_cache.borrow_mut().get(&cache_key)
+            && cached.custom_ptr == custom_ptr
+            && cached.hl_theme_ptr == hl_theme_ptr
+            && cached.content_hash == content_hash
+        {
+            return Some(PreparedSideHighlighter::Custom {
+                spans_by_line: Arc::clone(&cached.spans_by_line),
+            });
+        }
+        let lang = file
+            .language
+            .clone()
+            .or_else(|| crate::language::detect_language(Path::new(&file.path)))
+            .unwrap_or_default();
+        let mut full = String::with_capacity(total_bytes);
+        let mut ranges = Vec::with_capacity(texts.len());
+        for t in &texts {
+            let s = full.len();
+            full.push_str(t);
+            ranges.push(s..full.len());
+            full.push('\n');
+        }
+        let raw = custom(&lang, &full);
+        let mut spans_by_line = HashMap::new();
+        for (((line_no, _), r), t) in side_lines.iter().zip(ranges).zip(texts.iter()) {
+            let start = r.start;
+            let len = t.len();
+            let line_spans: Vec<(Range<usize>, HighlightStyle)> = raw
+                .iter()
+                .filter_map(|(sr, st)| {
+                    let lo = sr.start.saturating_sub(start);
+                    let hi = sr.end.saturating_sub(start);
+                    (sr.start < r.end
+                        && sr.end > start
+                        && lo < hi
+                        && hi <= len
+                        && t.is_char_boundary(lo)
+                        && t.is_char_boundary(hi))
+                    .then_some((lo..hi, *st))
+                })
+                .collect();
+            if !line_spans.is_empty() {
+                spans_by_line.insert(*line_no, line_spans);
+            }
+        }
+        let spans_by_line = Arc::new(spans_by_line);
+        custom_cache.borrow_mut().put(
+            cache_key,
+            CachedCustomHighlighter {
+                custom_ptr,
+                hl_theme_ptr,
+                content_hash,
+                spans_by_line: Arc::clone(&spans_by_line),
+            },
+        );
+        return (!spans_by_line.is_empty())
+            .then_some(PreparedSideHighlighter::Custom { spans_by_line });
+    }
+
+    let lang = crate::language::detect_language(Path::new(&file.path))?;
+    let (highlighter, ranges) = NATIVE_DIFF_HIGHLIGHTERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(existing) = cache.get_mut(&cache_key)
+            && existing.line_ranges.len() == texts.len()
+            && existing.content_hash == content_hash
+        {
+            existing.hl_theme_ptr = hl_theme_ptr;
+            return (
+                Arc::clone(&existing.highlighter),
+                Arc::clone(&existing.line_ranges),
+            );
+        }
+        let (hl, ranges) = build_highlighter(&lang, &texts);
+        let ranges = Arc::new(ranges);
+        cache.put(
+            cache_key,
+            CachedFileHighlighter {
+                highlighter: Arc::clone(&hl),
+                hl_theme_ptr,
+                content_hash,
+                line_ranges: Arc::clone(&ranges),
+            },
+        );
+        (hl, ranges)
+    });
+    let mut line_ranges = HashMap::with_capacity(side_lines.len());
+    for ((line_no, _), range) in side_lines.into_iter().zip(ranges.iter().cloned()) {
+        line_ranges.insert(line_no, range);
+    }
+    Some(PreparedSideHighlighter::TreeSitter {
+        highlighter,
+        hl_theme: Arc::clone(hl_theme_arc),
+        line_ranges: Arc::new(line_ranges),
+    })
 }
 
 fn hash_lines(lines: &[&str]) -> u64 {
@@ -486,4 +575,84 @@ pub fn should_bypass_syntax_highlighting(files: &[crate::document::DiffDocumentF
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::DiffDocument;
+    use std::cell::Cell;
+
+    #[test]
+    fn lazy_highlighters_build_on_demand_and_reuse_custom_cache_across_revisions() {
+        let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,1 +1,1 @@
+-let a = 1;
++let a = 2;
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,1 +1,1 @@
+-let b = 1;
++let b = 2;
+";
+        let doc = DiffDocument::from_patch(patch);
+        let files = doc.files();
+        assert_eq!(files.len(), 2);
+
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_ref = Rc::clone(&calls);
+        let custom: CustomSyntaxHighlighterFn = Rc::new(move |_lang, text| {
+            calls_ref.set(calls_ref.get() + 1);
+            if text.len() >= 3 {
+                vec![(0..3, HighlightStyle::default())]
+            } else {
+                Vec::new()
+            }
+        });
+        let theme = Arc::new(HighlightTheme::default_light());
+        let custom_cache = new_custom_highlighter_cache();
+
+        // Revision 1: creating the container does no work until a visible line is queried.
+        let hl1 = prepare_diff_highlighters(
+            &theme,
+            Some(Rc::clone(&custom)),
+            Rc::clone(&custom_cache),
+        );
+        assert_eq!(calls.get(), 0);
+
+        // Querying file 0 builds only file 0's Modified side; file 1 stays unparsed.
+        let spans = hl1.styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(calls.get(), 1);
+
+        // Second query for the same file hits the per-frame entry map.
+        let spans_again = hl1.styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        assert_eq!(spans_again.len(), 1);
+        assert_eq!(calls.get(), 1);
+
+        // Revision 2 (simulating a batch append / reorder shifting file_ix to 1):
+        // reusing `custom_cache` avoids re-invoking the custom highlighter.
+        let hl2 = prepare_diff_highlighters(
+            &theme,
+            Some(Rc::clone(&custom)),
+            Rc::clone(&custom_cache),
+        );
+        assert_eq!(calls.get(), 1);
+        let spans_rev2 = hl2.styles_for_line(1, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        assert_eq!(spans_rev2.len(), 1);
+        assert_eq!(calls.get(), 1);
+
+        // Querying the previously unvisited file triggers highlighting for the first time.
+        let _ = hl2.styles_for_line(0, &files[1], DiffSide::Modified, 1, "let b = 2;");
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn highlighter_cache_capacity_covers_max_multi_file_diff_sides() {
+        assert!(MAX_CACHED_FILE_HIGHLIGHTERS >= 64 * 2);
+    }
 }
