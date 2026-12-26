@@ -216,6 +216,47 @@ pub fn plain_code_image_lines(code: &str, start_line: usize) -> Vec<CodeImageLin
         .collect()
 }
 
+fn highlight_style_to_svg(style: &gpui_kit::HighlightStyle) -> SvgTokenStyle {
+    let color_hex = style.color.map(hsla_to_hex);
+    let bold = style
+        .font_weight
+        .is_some_and(|w| w >= gpui_kit::FontWeight::SEMIBOLD);
+    let italic = style
+        .font_style
+        .is_some_and(|s| matches!(s, gpui_kit::FontStyle::Italic));
+    SvgTokenStyle {
+        color_hex,
+        bold,
+        italic,
+    }
+}
+
+/// Converts per-line `HighlightStyle` spans reused from `NativeDiffState`'s
+/// syntax highlighter cache into byte-offset SVG spans matching `lines`.
+pub fn highlight_styles_to_svg_spans(
+    lines: &[CodeImageLine],
+    per_line_styles: &[Vec<(Range<usize>, gpui_kit::HighlightStyle)>],
+) -> Vec<(Range<usize>, SvgTokenStyle)> {
+    let mut out = Vec::new();
+    let mut byte_cursor = 0usize;
+    for (line, styles) in lines.iter().zip(per_line_styles.iter()) {
+        for (range, style) in styles {
+            if range.start < range.end
+                && range.end <= line.text.len()
+                && line.text.is_char_boundary(range.start)
+                && line.text.is_char_boundary(range.end)
+            {
+                out.push((
+                    (byte_cursor + range.start)..(byte_cursor + range.end),
+                    highlight_style_to_svg(style),
+                ));
+            }
+        }
+        byte_cursor += line.text.len() + 1;
+    }
+    out
+}
+
 /// Computes Tree-sitter syntax highlight spans for `lines` joined with `\n`
 /// using the file path's detected language and the active GPUI `HighlightTheme`.
 pub fn compute_code_image_highlights(
@@ -239,23 +280,7 @@ pub fn compute_code_image_highlights(
     };
     githunk_ui::syntax::highlight_source_with_injections(&language, &joined, theme)
         .into_iter()
-        .map(|(range, style)| {
-            let color_hex = style.color.map(hsla_to_hex);
-            let bold = style
-                .font_weight
-                .is_some_and(|w| w >= gpui_kit::FontWeight::SEMIBOLD);
-            let italic = style
-                .font_style
-                .is_some_and(|s| matches!(s, gpui_kit::FontStyle::Italic));
-            (
-                range,
-                SvgTokenStyle {
-                    color_hex,
-                    bold,
-                    italic,
-                },
-            )
-        })
+        .map(|(range, style)| (range, highlight_style_to_svg(&style)))
         .collect()
 }
 
@@ -730,5 +755,53 @@ mod tests {
         let bytes = render_code_snapshot_png(&payload).expect("render png");
         assert!(bytes.len() > 100);
         assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn highlight_styles_to_svg_spans_offsets_lines_and_skips_invalid_ranges() {
+        let lines = vec![
+            CodeImageLine {
+                line_no: 1,
+                kind: LineKind::Context,
+                text: "let x = 1;".to_owned(),
+                word_highlights: Vec::new(),
+            },
+            CodeImageLine {
+                line_no: 2,
+                kind: LineKind::Added,
+                text: "你好 world".to_owned(),
+                word_highlights: Vec::new(),
+            },
+        ];
+        let keyword = gpui_kit::HighlightStyle {
+            color: Some(gpui_kit::rgb(0xff0000).into()),
+            font_weight: Some(gpui_kit::FontWeight::BOLD),
+            font_style: Some(gpui_kit::FontStyle::Italic),
+            ..Default::default()
+        };
+        let per_line = vec![
+            vec![
+                (0..3, keyword),
+                (5..5, keyword),   // empty range skipped
+                (0..999, keyword), // out-of-bounds skipped
+            ],
+            vec![
+                (1..4, keyword), // mid-char boundary skipped
+                (7..12, keyword),
+            ],
+        ];
+        let spans = highlight_styles_to_svg_spans(&lines, &per_line);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].0, 0..3);
+        assert_eq!(
+            spans[0].1,
+            SvgTokenStyle {
+                color_hex: Some("#ff0000".to_owned()),
+                bold: true,
+                italic: true,
+            }
+        );
+        // Line 1 is 10 bytes + 1 newline byte = offset 11; 11 + 7..11 + 12 = 18..23.
+        assert_eq!(spans[1].0, 18..23);
     }
 }

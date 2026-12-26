@@ -314,3 +314,50 @@ fn inline_pair_diff_distinguishes_words_characters_and_multiple_edits() {
     assert_eq!(&zh_old[zo[0].clone()], "词");
     assert_eq!(&zh_new[zn[0].clone()], "字符");
 }
+
+#[test]
+fn project_document_incremental_reuses_unchanged_files_and_matches_full() {
+    let doc = DiffDocument::from_patch(MULTI_FILE_PATCH);
+    let opts = ProjectionOptions {
+        mode: DiffMode::Split,
+        show_file_headers: true,
+        hunk_header_mode: DiffHunkHeaderMode::Hidden,
+        inline_anchors: vec![
+            DiffInlineSlotAnchor::file_top("top-a", "src/a.rs"),
+            DiffInlineSlotAnchor::file_bottom("bot-b", "src/b.rs"),
+        ],
+        bottom_spacer: true,
+        context_lines: Some(3),
+        min_collapsed_lines: 4,
+    };
+    let full = project_document(&doc, &opts);
+    let mut file_arcs: Vec<Arc<DiffDocumentFile>> =
+        doc.files().iter().cloned().map(Arc::new).collect();
+    let mut cache = std::collections::HashMap::new();
+
+    let first = project_document_incremental(&file_arcs, doc.files(), &opts, &mut cache);
+    assert_eq!(first.rows.len(), full.rows.len());
+    assert_eq!(first.file_header_rows, full.file_header_rows);
+    assert_eq!(first.hunk_rows, full.hunk_rows);
+    assert_eq!(first.max_line_number, full.max_line_number);
+    assert_eq!(cache.len(), 3);
+
+    // Replace only src/b.rs with a new Arc while keeping src/a.rs and logo.png intact.
+    let mut modified_files = doc.files().to_vec();
+    modified_files[1].collapsed = true;
+    file_arcs[1] = Arc::new(modified_files[1].clone());
+    let modified_doc = DiffDocument::new(modified_files);
+    let full_after = project_document(&modified_doc, &opts);
+    let second = project_document_incremental(&file_arcs, modified_doc.files(), &opts, &mut cache);
+    assert_eq!(second.rows.len(), full_after.rows.len());
+    assert_eq!(second.file_header_rows, full_after.file_header_rows);
+    assert_eq!(second.hunk_rows, full_after.hunk_rows);
+    assert!(second.rows.len() < first.rows.len());
+
+    // Dropping a file evicts its cache entry.
+    file_arcs.pop();
+    let shorter_files = modified_doc.files()[..2].to_vec();
+    let _third = project_document_incremental(&file_arcs, &shorter_files, &opts, &mut cache);
+    assert_eq!(cache.len(), 2);
+    assert!(!cache.contains_key("assets/logo.png"));
+}

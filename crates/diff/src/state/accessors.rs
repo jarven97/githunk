@@ -28,7 +28,7 @@ impl NativeDiffState {
         self.document.files()
     }
 
-    pub(crate) fn files_arc(&self) -> Arc<[DiffDocumentFile]> {
+    pub(crate) fn files_arc(&self) -> Arc<[Arc<DiffDocumentFile>]> {
         Arc::clone(&self.files_snapshot)
     }
 
@@ -54,6 +54,57 @@ impl NativeDiffState {
         );
         *self.hl_cache.borrow_mut() = Some((self.doc_revision, theme_ptr, Rc::clone(&prepared)));
         prepared
+    }
+
+    /// Returns cached syntax highlight spans for a single source line using the
+    /// diff view's active `HighlightTheme`, avoiding redundant Tree-sitter parses.
+    pub fn syntax_styles_for_line(
+        &self,
+        path: &str,
+        side: DiffSide,
+        line_no: usize,
+        text: &str,
+        hl_theme_arc: &Arc<HighlightTheme>,
+    ) -> Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)> {
+        let Some((file_ix, file)) = self
+            .document
+            .files()
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.path == path)
+        else {
+            return Vec::new();
+        };
+        self.prepared_highlighters(hl_theme_arc)
+            .styles_for_line(file_ix, file, side, line_no, text)
+    }
+
+    /// Batch variant of [`Self::syntax_styles_for_line`] that resolves the file
+    /// index and prepared highlighters once for all requested lines.
+    pub fn syntax_styles_for_lines(
+        &self,
+        path: &str,
+        side: DiffSide,
+        lines: &[(usize, &str)],
+        hl_theme_arc: &Arc<HighlightTheme>,
+    ) -> Vec<Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>> {
+        if lines.is_empty() {
+            return Vec::new();
+        }
+        let Some((file_ix, file)) = self
+            .document
+            .files()
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.path == path)
+        else {
+            return vec![Vec::new(); lines.len()];
+        };
+        let highlighters = self.prepared_highlighters(hl_theme_arc);
+        lines
+            .iter()
+            .map(|(line_no, text)| highlighters.styles_for_line(file_ix, file, side, *line_no, text))
+            .collect()
     }
 
     pub fn mode(&self) -> DiffMode {

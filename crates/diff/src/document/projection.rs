@@ -162,6 +162,7 @@ impl ProjectedDiff {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AnchorsByFile {
     top: Vec<DiffInlineSlotAnchor>,
     bottom: Vec<DiffInlineSlotAnchor>,
@@ -651,133 +652,173 @@ fn push_context_gap(
     }
 }
 
-/// Projects a [`DiffDocument`] into a flat list of [`DisplayRow`]s ready for
-/// virtualized variable-height rendering.
-pub fn project_document(doc: &DiffDocument, opts: &ProjectionOptions) -> ProjectedDiff {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileProjectionKey {
+    file_ix: usize,
+    mode: DiffMode,
+    show_file_headers: bool,
+    hunk_header_mode: DiffHunkHeaderMode,
+    context_lines: Option<usize>,
+    min_collapsed_lines: usize,
+    file_anchors: Option<AnchorsByFile>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CachedFileProjection {
+    key: FileProjectionKey,
+    file_snapshot: std::sync::Weak<DiffDocumentFile>,
+    slice: ProjectedDiff,
+    max_line_number: usize,
+}
+
+fn project_single_file_slice(
+    file_ix: usize,
+    file: &DiffDocumentFile,
+    opts: &ProjectionOptions,
+    file_anchors: Option<&AnchorsByFile>,
+    seen_inline_ids: &mut std::collections::HashSet<String>,
+) -> (ProjectedDiff, usize) {
     let mut out = ProjectedDiff::default();
-    let grouped = group_anchors(&opts.inline_anchors);
-    let mut seen_inline_ids = std::collections::HashSet::new();
+    let max_line_number = file.max_line_number();
 
-    for (file_ix, file) in doc.files().iter().enumerate() {
-        let file_anchors = grouped.get(&file.path);
-        if opts.show_file_headers {
-            let row_ix = out.rows.len();
-            out.file_header_rows.push((row_ix, file.path.clone()));
-            out.rows.push(DisplayRow {
-                key: format!("file-header:{file_ix}:{}", file.path),
-                file_ix,
-                kind: DisplayRowKind::FileHeader {
-                    path: file.path.clone(),
-                    old_path: file.old_path.clone(),
-                    status: file.status,
-                    added: file.added,
-                    removed: file.removed,
-                    viewed: file.viewed,
-                    collapsed: file.collapsed,
-                },
-            });
-        }
+    if opts.show_file_headers {
+        let row_ix = out.rows.len();
+        out.file_header_rows.push((row_ix, file.path.clone()));
+        out.rows.push(DisplayRow {
+            key: format!("file-header:{file_ix}:{}", file.path),
+            file_ix,
+            kind: DisplayRowKind::FileHeader {
+                path: file.path.clone(),
+                old_path: file.old_path.clone(),
+                status: file.status,
+                added: file.added,
+                removed: file.removed,
+                viewed: file.viewed,
+                collapsed: file.collapsed,
+            },
+        });
+    }
 
-        if file.collapsed {
-            continue;
-        }
+    if file.collapsed {
+        return (out, max_line_number);
+    }
 
-        if let Some(fa) = file_anchors {
-            for anchor in &fa.top {
-                if seen_inline_ids.insert(anchor.id().to_owned()) {
-                    out.rows.push(DisplayRow {
-                        key: format!("inline:{file_ix}:{}", anchor.id()),
-                        file_ix,
-                        kind: DisplayRowKind::InlineWidget {
-                            anchor: anchor.clone(),
-                        },
-                    });
-                }
-            }
-        }
-
-        if file.is_binary || file.is_large {
-            out.rows.push(DisplayRow {
-                key: format!("notice:{file_ix}:{}", file.path),
-                file_ix,
-                kind: DisplayRowKind::Notice {
-                    is_binary: file.is_binary,
-                    is_large: file.is_large,
-                    size_bytes: file.size_bytes,
-                },
-            });
-            continue;
-        }
-
-        for (hunk_ix, hunk) in file.hunks.iter().enumerate() {
-            push_context_gap(
-                &mut out,
-                file,
-                file_ix,
-                hunk_ix,
-                opts,
-                file_anchors,
-                &mut seen_inline_ids,
-            );
-            if opts.hunk_header_mode != DiffHunkHeaderMode::Hidden {
-                let hunk_row_ix = out.rows.len();
-                out.hunk_rows.push((hunk_row_ix, file_ix, hunk_ix));
+    if let Some(fa) = file_anchors {
+        for anchor in &fa.top {
+            if seen_inline_ids.insert(anchor.id().to_owned()) {
                 out.rows.push(DisplayRow {
-                    key: format!("hunk:{file_ix}:{hunk_ix}:{}", hunk.header),
+                    key: format!("inline:{file_ix}:{}", anchor.id()),
                     file_ix,
-                    kind: DisplayRowKind::HunkHeader {
-                        hunk_ix,
-                        header: hunk.header.clone(),
-                        old_start: hunk.old_start,
-                        old_count: hunk.old_count,
-                        new_start: hunk.new_start,
-                        new_count: hunk.new_count,
+                    kind: DisplayRowKind::InlineWidget {
+                        anchor: anchor.clone(),
                     },
                 });
-            }
-            push_hunk_with_folding(
-                &mut out,
-                file,
-                file_ix,
-                hunk_ix,
-                &hunk.lines,
-                opts,
-                file_anchors,
-                &mut seen_inline_ids,
-            );
-        }
-
-        if !file.hunks.is_empty() {
-            push_context_gap(
-                &mut out,
-                file,
-                file_ix,
-                file.hunks.len(),
-                opts,
-                file_anchors,
-                &mut seen_inline_ids,
-            );
-        }
-
-        if let Some(fa) = file_anchors {
-            for anchor in &fa.bottom {
-                if seen_inline_ids.insert(anchor.id().to_owned()) {
-                    out.rows.push(DisplayRow {
-                        key: format!("inline:{file_ix}:{}", anchor.id()),
-                        file_ix,
-                        kind: DisplayRowKind::InlineWidget {
-                            anchor: anchor.clone(),
-                        },
-                    });
-                }
             }
         }
     }
 
+    if file.is_binary || file.is_large {
+        out.rows.push(DisplayRow {
+            key: format!("notice:{file_ix}:{}", file.path),
+            file_ix,
+            kind: DisplayRowKind::Notice {
+                is_binary: file.is_binary,
+                is_large: file.is_large,
+                size_bytes: file.size_bytes,
+            },
+        });
+        return (out, max_line_number);
+    }
+
+    for (hunk_ix, hunk) in file.hunks.iter().enumerate() {
+        push_context_gap(
+            &mut out,
+            file,
+            file_ix,
+            hunk_ix,
+            opts,
+            file_anchors,
+            seen_inline_ids,
+        );
+        if opts.hunk_header_mode != DiffHunkHeaderMode::Hidden {
+            let hunk_row_ix = out.rows.len();
+            out.hunk_rows.push((hunk_row_ix, file_ix, hunk_ix));
+            out.rows.push(DisplayRow {
+                key: format!("hunk:{file_ix}:{hunk_ix}:{}", hunk.header),
+                file_ix,
+                kind: DisplayRowKind::HunkHeader {
+                    hunk_ix,
+                    header: hunk.header.clone(),
+                    old_start: hunk.old_start,
+                    old_count: hunk.old_count,
+                    new_start: hunk.new_start,
+                    new_count: hunk.new_count,
+                },
+            });
+        }
+        push_hunk_with_folding(
+            &mut out,
+            file,
+            file_ix,
+            hunk_ix,
+            &hunk.lines,
+            opts,
+            file_anchors,
+            seen_inline_ids,
+        );
+    }
+
+    if !file.hunks.is_empty() {
+        push_context_gap(
+            &mut out,
+            file,
+            file_ix,
+            file.hunks.len(),
+            opts,
+            file_anchors,
+            seen_inline_ids,
+        );
+    }
+
+    if let Some(fa) = file_anchors {
+        for anchor in &fa.bottom {
+            if seen_inline_ids.insert(anchor.id().to_owned()) {
+                out.rows.push(DisplayRow {
+                    key: format!("inline:{file_ix}:{}", anchor.id()),
+                    file_ix,
+                    kind: DisplayRowKind::InlineWidget {
+                        anchor: anchor.clone(),
+                    },
+                });
+            }
+        }
+    }
+
+    for side in [DiffSide::Original, DiffSide::Modified] {
+        let side_lines = file.side_source_lines(side);
+        if !side_lines.is_empty() {
+            out.side_indents.insert(
+                (file_ix, side),
+                Arc::new(crate::indent_guides::SideIndentMeta::from_numbered_lines(
+                    side_lines,
+                )),
+            );
+        }
+    }
+
+    (out, max_line_number)
+}
+
+fn finalize_projected_diff(
+    mut out: ProjectedDiff,
+    files: &[DiffDocumentFile],
+    opts: &ProjectionOptions,
+    max_line_number: usize,
+) -> ProjectedDiff {
     if opts.bottom_spacer && !out.rows.is_empty() {
         out.rows.push(DisplayRow {
             key: "bottom-spacer".to_owned(),
-            file_ix: doc.files().len().saturating_sub(1),
+            file_ix: files.len().saturating_sub(1),
             kind: DisplayRowKind::BottomSpacer,
         });
     }
@@ -794,34 +835,119 @@ pub fn project_document(doc: &DiffDocument, opts: &ProjectionOptions) -> Project
         }
     }
     out.seq_indices = seq_indices;
-    out.max_line_number = doc
-        .files()
-        .iter()
-        .map(DiffDocumentFile::max_line_number)
-        .max()
-        .unwrap_or(1);
+    out.max_line_number = max_line_number.max(1);
     let (overview_total_rows, overview_markers) =
-        crate::overview::extract_overview_markers(&out, doc.files());
+        crate::overview::extract_overview_markers(&out, files);
     out.overview_total_rows = overview_total_rows;
     out.overview_total_file_headers = out.file_header_rows.len();
     out.overview_markers = overview_markers;
+    out
+}
 
-    for (file_ix, file) in doc.files().iter().enumerate() {
-        if file.is_binary || file.is_large || file.collapsed {
-            continue;
+fn append_file_slice(out: &mut ProjectedDiff, slice: &ProjectedDiff) {
+    let row_offset = out.rows.len();
+    out.rows.extend(slice.rows.iter().cloned());
+    for (key, local_row) in &slice.line_to_row {
+        out.line_to_row
+            .entry(key.clone())
+            .or_insert(row_offset + *local_row);
+    }
+    for (local_row, path) in &slice.file_header_rows {
+        out.file_header_rows
+            .push((row_offset + *local_row, path.clone()));
+    }
+    for (local_row, file_ix, hunk_ix) in &slice.hunk_rows {
+        out.hunk_rows
+            .push((row_offset + *local_row, *file_ix, *hunk_ix));
+    }
+    for (k, v) in &slice.side_indents {
+        out.side_indents.insert(*k, Arc::clone(v));
+    }
+    out.max_code_chars = out.max_code_chars.max(slice.max_code_chars);
+    out.max_left_chars = out.max_left_chars.max(slice.max_left_chars);
+    out.max_right_chars = out.max_right_chars.max(slice.max_right_chars);
+}
+
+/// Projects a [`DiffDocument`] incrementally per file, reusing cached file
+/// slices whenever a file's `Weak<DiffDocumentFile>` still points to the same
+/// live allocation, index, and projection options.
+///
+/// Inline anchor IDs are deduplicated per file; callers are expected to keep
+/// anchor IDs unique across files within a document.
+pub(crate) fn project_document_incremental(
+    file_arcs: &[Arc<DiffDocumentFile>],
+    files_raw: &[DiffDocumentFile],
+    opts: &ProjectionOptions,
+    cache: &mut HashMap<String, CachedFileProjection>,
+) -> ProjectedDiff {
+    let grouped = group_anchors(&opts.inline_anchors);
+    let mut out = ProjectedDiff::default();
+    let mut max_line_number = 1usize;
+    let mut active_paths = std::collections::HashSet::with_capacity(file_arcs.len());
+
+    for (file_ix, file_arc) in file_arcs.iter().enumerate() {
+        active_paths.insert(file_arc.path.clone());
+        let file_anchors = grouped.get(&file_arc.path);
+        let key = FileProjectionKey {
+            file_ix,
+            mode: opts.mode,
+            show_file_headers: opts.show_file_headers,
+            hunk_header_mode: opts.hunk_header_mode,
+            context_lines: opts.context_lines,
+            min_collapsed_lines: opts.min_collapsed_lines,
+            file_anchors: file_anchors.cloned(),
+        };
+        let cache_hit = cache.get(&file_arc.path).is_some_and(|entry| {
+            entry.key == key
+                && entry
+                    .file_snapshot
+                    .upgrade()
+                    .is_some_and(|prev| Arc::ptr_eq(&prev, file_arc))
+        });
+        if !cache_hit {
+            let mut seen_inline_ids = std::collections::HashSet::new();
+            let (slice, file_max_line) = project_single_file_slice(
+                file_ix,
+                file_arc.as_ref(),
+                opts,
+                file_anchors,
+                &mut seen_inline_ids,
+            );
+            cache.insert(
+                file_arc.path.clone(),
+                CachedFileProjection {
+                    key,
+                    file_snapshot: Arc::downgrade(file_arc),
+                    slice,
+                    max_line_number: file_max_line,
+                },
+            );
         }
-        for side in [DiffSide::Original, DiffSide::Modified] {
-            let side_lines = file.side_source_lines(side);
-            if !side_lines.is_empty() {
-                out.side_indents.insert(
-                    (file_ix, side),
-                    Arc::new(crate::indent_guides::SideIndentMeta::from_numbered_lines(
-                        side_lines,
-                    )),
-                );
-            }
+        if let Some(entry) = cache.get(&file_arc.path) {
+            append_file_slice(&mut out, &entry.slice);
+            max_line_number = max_line_number.max(entry.max_line_number);
         }
     }
+    cache.retain(|path, _| active_paths.contains(path));
 
-    out
+    finalize_projected_diff(out, files_raw, opts, max_line_number)
+}
+
+/// Projects a [`DiffDocument`] into a flat list of [`DisplayRow`]s ready for
+/// virtualized variable-height rendering.
+pub fn project_document(doc: &DiffDocument, opts: &ProjectionOptions) -> ProjectedDiff {
+    let mut out = ProjectedDiff::default();
+    let grouped = group_anchors(&opts.inline_anchors);
+    let mut seen_inline_ids = std::collections::HashSet::new();
+    let mut max_line_number = 1usize;
+
+    for (file_ix, file) in doc.files().iter().enumerate() {
+        let file_anchors = grouped.get(&file.path);
+        let (slice, file_max_line) =
+            project_single_file_slice(file_ix, file, opts, file_anchors, &mut seen_inline_ids);
+        append_file_slice(&mut out, &slice);
+        max_line_number = max_line_number.max(file_max_line);
+    }
+
+    finalize_projected_diff(out, doc.files(), opts, max_line_number)
 }

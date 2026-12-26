@@ -118,6 +118,7 @@ pub struct DiffContextMenuSnapshot {
     pub copy_text: Option<String>,
     pub copy_is_selection: bool,
     pub image_lines: Vec<copy_image::CodeImageLine>,
+    pub image_highlights: Option<Vec<(std::ops::Range<usize>, copy_image::SvgTokenStyle)>>,
     pub line_ref: Option<String>,
     pub can_history: bool,
     pub can_blame: bool,
@@ -348,12 +349,27 @@ impl AppShell {
             diff_is_conflict: change_is_conflict,
             active_diff_target,
         };
-        let image_lines = match (active_diff_state.as_ref(), normalized_range.as_ref()) {
-            (Some(state), Some(range)) => {
-                copy_image::extract_diff_image_lines(state.read(cx).projected(), range)
-            }
-            _ => Vec::new(),
-        };
+        let hl_theme = cx.theme().highlight_theme.clone();
+        let (image_lines, image_highlights) =
+            match (active_diff_state.as_ref(), normalized_range.as_ref()) {
+                (Some(state), Some(range)) => {
+                    let s = state.read(cx);
+                    let lines = copy_image::extract_diff_image_lines(s.projected(), range);
+                    let highlights = if lines.is_empty() {
+                        None
+                    } else {
+                        let line_pairs: Vec<(usize, &str)> = lines
+                            .iter()
+                            .map(|line| (line.line_no, line.text.as_str()))
+                            .collect();
+                        let per_line =
+                            s.syntax_styles_for_lines(&path, range.side(), &line_pairs, &hl_theme);
+                        Some(copy_image::highlight_styles_to_svg_spans(&lines, &per_line))
+                    };
+                    (lines, highlights)
+                }
+                _ => (Vec::new(), None),
+            };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
         let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
         Some(DiffContextMenuSnapshot {
@@ -364,6 +380,7 @@ impl AppShell {
             copy_text,
             copy_is_selection,
             image_lines,
+            image_highlights,
             line_ref,
             can_history: caps.supports_file_history,
             can_blame: !change_is_conflict && caps.supports_blame,
@@ -441,22 +458,32 @@ impl AppShell {
                 .map(|r| r.start().min(r.end()).max(1))
                 .unwrap_or(1);
             let image_lines = snap.image_lines.clone();
+            let image_highlights = snap.image_highlights.clone();
             let app = app_weak.clone();
             menu = menu.item(
                 PopupMenuItem::new(crate::t!("code_menu.copy_as_image").to_string()).on_click(
                     move |_, _, cx| {
                         let theme = cx.theme();
                         let palette = copy_image::CodeImagePalette::from_theme(theme);
-                        let lines = if image_lines.is_empty() {
-                            copy_image::plain_code_image_lines(&code_for_image, start_line)
+                        let (lines, highlights) = if image_lines.is_empty() {
+                            let lines =
+                                copy_image::plain_code_image_lines(&code_for_image, start_line);
+                            let highlights = copy_image::compute_code_image_highlights(
+                                &title,
+                                &lines,
+                                theme.highlight_theme.as_ref(),
+                            );
+                            (lines, highlights)
                         } else {
-                            image_lines.clone()
+                            let highlights = image_highlights.clone().unwrap_or_else(|| {
+                                copy_image::compute_code_image_highlights(
+                                    &title,
+                                    &image_lines,
+                                    theme.highlight_theme.as_ref(),
+                                )
+                            });
+                            (image_lines.clone(), highlights)
                         };
-                        let highlights = copy_image::compute_code_image_highlights(
-                            &title,
-                            &lines,
-                            theme.highlight_theme.as_ref(),
-                        );
                         let payload = copy_image::CodeImagePayload {
                             title: title.clone(),
                             lines,

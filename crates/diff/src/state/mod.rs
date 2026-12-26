@@ -2,14 +2,15 @@ mod accessors;
 mod interaction;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::blink::DiffCaretBlink;
 use crate::document::{
-    DiffDocument, DiffDocumentFile, DiffSelection, DiffSourceLine, DiffTextAnchor, ExpandDirection,
-    ProjectedDiff, ProjectionOptions, project_document,
+    CachedFileProjection, DiffDocument, DiffDocumentFile, DiffSelection, DiffSourceLine,
+    DiffTextAnchor, ExpandDirection, ProjectedDiff, ProjectionOptions, project_document_incremental,
 };
 use crate::h_scrollbar::DiffHorizontalScrollHandle;
 use crate::highlight::{
@@ -112,7 +113,8 @@ pub struct NativeDiffState {
     last_sticky_path: Option<String>,
     full_context: bool,
     projected: Arc<ProjectedDiff>,
-    files_snapshot: Arc<[DiffDocumentFile]>,
+    files_snapshot: Arc<[Arc<DiffDocumentFile>]>,
+    projection_cache: HashMap<String, CachedFileProjection>,
     estimated_row_height: Pixels,
     last_list_width: Pixels,
     doc_revision: u64,
@@ -154,8 +156,19 @@ impl NativeDiffState {
             context_lines: Some(3),
             min_collapsed_lines: 4,
         };
-        let projected = Arc::new(project_document(&document, &opts));
-        let files_snapshot: Arc<[DiffDocumentFile]> = Arc::from(document.files().to_vec());
+        let files_snapshot: Arc<[Arc<DiffDocumentFile>]> = document
+            .files()
+            .iter()
+            .cloned()
+            .map(Arc::new)
+            .collect();
+        let mut projection_cache = HashMap::new();
+        let projected = Arc::new(project_document_incremental(
+            &files_snapshot,
+            document.files(),
+            &opts,
+            &mut projection_cache,
+        ));
         let list_state = ListState::new(projected.rows.len(), ListAlignment::Top, px(240.0))
             .with_uniform_item_height(DEFAULT_ESTIMATED_ROW_HEIGHT);
         let weak = cx.entity().downgrade();
@@ -207,6 +220,7 @@ impl NativeDiffState {
             full_context: false,
             projected,
             files_snapshot,
+            projection_cache,
             estimated_row_height: DEFAULT_ESTIMATED_ROW_HEIGHT,
             last_list_width: px(0.0),
             doc_revision: 1,
@@ -367,11 +381,53 @@ impl NativeDiffState {
         }
     }
 
+    fn sync_files_snapshot(&mut self, dirty_paths: Option<&[&str]>) {
+        let Some(dirty_paths) = dirty_paths else {
+            self.files_snapshot = self
+                .document
+                .files()
+                .iter()
+                .cloned()
+                .map(Arc::new)
+                .collect();
+            return;
+        };
+        let mut prev_by_path: HashMap<&str, &Arc<DiffDocumentFile>> =
+            HashMap::with_capacity(self.files_snapshot.len());
+        for arc in self.files_snapshot.iter() {
+            prev_by_path.insert(arc.path.as_str(), arc);
+        }
+        let next: Vec<Arc<DiffDocumentFile>> = self
+            .document
+            .files()
+            .iter()
+            .map(|file| {
+                let is_dirty = dirty_paths.contains(&file.path.as_str());
+                if !is_dirty && let Some(existing) = prev_by_path.get(file.path.as_str()) {
+                    Arc::clone(existing)
+                } else {
+                    Arc::new(file.clone())
+                }
+            })
+            .collect();
+        self.files_snapshot = Arc::from(next);
+    }
+
     fn reproject_preserving_scroll(&mut self, reset_to_top: bool) {
+        self.reproject_with_dirty(reset_to_top, None);
+    }
+
+    fn reproject_with_dirty(&mut self, reset_to_top: bool, dirty_paths: Option<&[&str]>) {
         let anchor_item_ix = self.list_state.logical_scroll_top().item_ix;
         let anchor = (!reset_to_top).then(|| self.capture_scroll_anchor());
         let old_rows = self.projected.rows.clone();
-        let projected = project_document(&self.document, &self.projection_options());
+        self.sync_files_snapshot(dirty_paths);
+        let projected = project_document_incremental(
+            &self.files_snapshot,
+            self.document.files(),
+            &self.projection_options(),
+            &mut self.projection_cache,
+        );
         let mut needs_restore = !reset_to_top;
         if reset_to_top {
             self.list_state
@@ -413,7 +469,6 @@ impl NativeDiffState {
             }
         }
         self.projected = Arc::new(projected);
-        self.files_snapshot = Arc::from(self.document.files().to_vec());
         self.doc_revision = self.doc_revision.wrapping_add(1);
         if needs_restore && let Some(anchor) = anchor {
             self.restore_scroll_anchor(&anchor);
@@ -508,7 +563,7 @@ impl NativeDiffState {
             return false;
         }
         self.inline_anchors_key = sorted;
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[]));
         true
     }
 
@@ -556,11 +611,13 @@ impl NativeDiffState {
         for file in &mut files {
             file.recompute_inline_highlights_with_limit(unit, max_len);
         }
+        let dirty: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        let dirty_refs: Vec<&str> = dirty.iter().map(String::as_str).collect();
         self.document.extend_files(files);
         if self.document.files().len() > 1 {
             self.show_file_headers = true;
         }
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&dirty_refs));
         cx.notify();
     }
 
@@ -580,12 +637,14 @@ impl NativeDiffState {
         for file in &mut files {
             file.recompute_inline_highlights_with_limit(unit, max_len);
         }
+        let dirty: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        let dirty_refs: Vec<&str> = dirty.iter().map(String::as_str).collect();
         self.document.extend_files(files);
         if self.document.files().len() > 1 {
             self.show_file_headers = true;
         }
         self.document.sort_files_by_order(canonical_order);
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&dirty_refs));
         cx.notify();
     }
 
@@ -596,7 +655,7 @@ impl NativeDiffState {
             return;
         }
         self.document.sort_files_by_order(canonical_order);
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[]));
         cx.notify();
     }
 
@@ -705,7 +764,7 @@ impl NativeDiffState {
             return false;
         }
         let scrolled_in_file = next_viewed && self.is_scrolled_inside_file(path);
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[path]));
         if scrolled_in_file {
             self.scroll_to_file_header_top(path);
         }
@@ -746,7 +805,7 @@ impl NativeDiffState {
         if !self.document.toggle_file_collapsed(path) {
             return false;
         }
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[path]));
         if scrolled_in_file {
             self.scroll_to_file_header_top(path);
         }
@@ -780,7 +839,7 @@ impl NativeDiffState {
         {
             f.collapsed = collapsed;
         }
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[path]));
         if scrolled_in_file {
             self.scroll_to_file_header_top(path);
         }
@@ -817,7 +876,7 @@ impl NativeDiffState {
             return false;
         };
         if self.document.expand_context_gap(file_ix, gap_ix, direction) {
-            self.reproject_preserving_scroll(false);
+            self.reproject_with_dirty(false, Some(&[path.as_str()]));
             cx.emit(NativeDiffEvent::ExpandContext {
                 path,
                 gap_ix,
@@ -843,6 +902,9 @@ impl NativeDiffState {
         direction: ExpandDirection,
         cx: &mut Context<Self>,
     ) -> bool {
+        let Some(path) = self.document.files().get(file_ix).map(|f| f.path.clone()) else {
+            return false;
+        };
         if self.document.expand_in_hunk_fold(
             file_ix,
             hunk_ix,
@@ -850,7 +912,7 @@ impl NativeDiffState {
             total_foldable,
             direction,
         ) {
-            self.reproject_preserving_scroll(false);
+            self.reproject_with_dirty(false, Some(&[path.as_str()]));
             cx.notify();
             return true;
         }
@@ -864,10 +926,13 @@ impl NativeDiffState {
         lines: Vec<DiffSourceLine>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let Some(path) = self.document.files().get(file_ix).map(|f| f.path.clone()) else {
+            return false;
+        };
         if !self.document.inject_expanded_gap(file_ix, gap_ix, lines) {
             return false;
         }
-        self.reproject_preserving_scroll(false);
+        self.reproject_with_dirty(false, Some(&[path.as_str()]));
         cx.notify();
         true
     }
