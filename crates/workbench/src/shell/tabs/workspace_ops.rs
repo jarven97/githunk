@@ -271,14 +271,14 @@ impl AppShell {
         } else {
             snapshot.clone()
         };
-        let json = match serde_json::to_string_pretty(&persisted) {
-            Ok(json) => json,
-            Err(error) => {
-                log::warn!("Could not serialize workspaces: {error}");
-                return false;
-            }
-        };
         let Some(path) = self.tab_state.workspaces_path.clone() else {
+            let json = match serde_json::to_string_pretty(&persisted) {
+                Ok(json) => json,
+                Err(error) => {
+                    log::warn!("Could not serialize workspaces: {error}");
+                    return false;
+                }
+            };
             self.tab_state.last_saved_workspaces = Some(snapshot);
             let persistence = self.services.persistence.clone();
             cx.spawn(async move |_, _| {
@@ -293,6 +293,13 @@ impl AppShell {
         #[cfg(any(test, feature = "test-support"))]
         {
             let _ = cx;
+            let json = match serde_json::to_string_pretty(&persisted) {
+                Ok(json) => json,
+                Err(error) => {
+                    log::warn!("Could not serialize workspaces: {error}");
+                    return false;
+                }
+            };
             if let Err(error) = self.host.write_exported_file(&path, json.as_bytes()) {
                 log::warn!("Could not save workspaces in {}: {error}", path.display());
             }
@@ -302,6 +309,13 @@ impl AppShell {
             let host = Arc::clone(&self.host);
             cx.background_executor()
                 .spawn(async move {
+                    let json = match serde_json::to_string_pretty(&persisted) {
+                        Ok(json) => json,
+                        Err(error) => {
+                            log::warn!("Could not serialize workspaces: {error}");
+                            return;
+                        }
+                    };
                     static SAVE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
                         std::sync::OnceLock::new();
                     let _guard = SAVE_LOCK

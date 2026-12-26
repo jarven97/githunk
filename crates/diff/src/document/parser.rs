@@ -183,6 +183,7 @@ pub fn parse_unified_patch(patch: &str) -> Vec<DiffDocumentFile> {
                 expanded_gaps: HashMap::new(),
                 expanded_hunk_folds: HashMap::new(),
                 language: None,
+                inline_highlights_key: None,
             });
             continue;
         }
@@ -203,6 +204,7 @@ pub fn parse_unified_patch(patch: &str) -> Vec<DiffDocumentFile> {
             expanded_gaps: HashMap::new(),
             expanded_hunk_folds: HashMap::new(),
             language: None,
+            inline_highlights_key: None,
         });
 
         if !in_hunk {
@@ -259,6 +261,7 @@ pub fn parse_unified_patch(patch: &str) -> Vec<DiffDocumentFile> {
                         expanded_gaps: HashMap::new(),
                         expanded_hunk_folds: HashMap::new(),
                         language: None,
+                        inline_highlights_key: None,
                     };
                     if next.path.is_empty() {
                         next.status = DiffFileStatus::Added;
@@ -376,6 +379,7 @@ pub fn parse_unified_patch(patch: &str) -> Vec<DiffDocumentFile> {
                     expanded_gaps: HashMap::new(),
                     expanded_hunk_folds: HashMap::new(),
                     language: None,
+                    inline_highlights_key: None,
                 };
                 if next.path.is_empty() {
                     next.status = DiffFileStatus::Added;

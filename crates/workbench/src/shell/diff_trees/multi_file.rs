@@ -302,6 +302,7 @@ impl AppShell {
             .multi_file_diff_generation
             .wrapping_add(1);
         let req_gen = self.file_tree_diff.multi_file_diff_generation;
+        let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let cancel = self.tab_cancel_token(id);
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
@@ -376,6 +377,21 @@ impl AppShell {
                     });
                     return;
                 }
+                let result = match result {
+                    Ok((diff, mut files)) if !files.is_empty() => {
+                        let files = cx
+                            .background_executor()
+                            .spawn(async move {
+                                for file in &mut files {
+                                    file.recompute_inline_highlights(inline_unit);
+                                }
+                                files
+                            })
+                            .await;
+                        Ok((diff, files))
+                    }
+                    other => other,
+                };
                 let batch_len = batch.len();
                 let mut should_stop = false;
                 let _ = app.update(cx, |app, cx| {

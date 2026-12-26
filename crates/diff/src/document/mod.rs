@@ -106,6 +106,7 @@ pub struct DiffDocumentFile {
     pub expanded_gaps: HashMap<usize, ExpandedGap>,
     pub expanded_hunk_folds: HashMap<(usize, usize), InHunkFoldState>,
     pub language: Option<String>,
+    pub(crate) inline_highlights_key: Option<(Option<DiffInlineUnit>, usize)>,
 }
 
 impl DiffDocumentFile {
@@ -177,6 +178,7 @@ impl DiffDocumentFile {
             expanded_gaps: HashMap::new(),
             expanded_hunk_folds: HashMap::new(),
             language: None,
+            inline_highlights_key: None,
         }
     }
 
@@ -289,6 +291,11 @@ impl DiffDocumentFile {
         unit: Option<DiffInlineUnit>,
         max_line_bytes: usize,
     ) {
+        let key = (unit, max_line_bytes);
+        if self.inline_highlights_key == Some(key) {
+            return;
+        }
+        self.inline_highlights_key = Some(key);
         for hunk in &mut self.hunks {
             for line in &mut hunk.lines {
                 line.word_highlights.clear();

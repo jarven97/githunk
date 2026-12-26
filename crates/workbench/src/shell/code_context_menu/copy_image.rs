@@ -263,22 +263,23 @@ impl AppShell {
     pub fn copy_code_as_image(&mut self, payload: CodeImagePayload, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
         {
-            match render_code_snapshot_png(&payload) {
-                Ok(png_bytes) => {
-                    let image = Image::from_bytes(ImageFormat::Png, png_bytes);
-                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                    self.notify_code_image_status(
-                        crate::t!("code_menu.copied_image").to_string(),
-                        cx,
-                    );
-                }
-                Err(err) => {
-                    log::warn!("failed to render code snapshot image: {err}");
-                    self.notify_code_image_status(
-                        crate::t!("code_menu.copy_as_image_failed").to_string(),
-                        cx,
-                    );
-                }
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.finish_copy_code_as_image(render_code_snapshot_png(&payload), cx);
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                let app = cx.weak_entity();
+                let render = cx
+                    .background_executor()
+                    .spawn(async move { render_code_snapshot_png(&payload) });
+                cx.spawn(async move |_, cx| {
+                    let result = render.await;
+                    let _ = app.update(cx, |app, cx| {
+                        app.finish_copy_code_as_image(result, cx);
+                    });
+                })
+                .detach();
             }
         }
         #[cfg(target_family = "wasm")]
@@ -288,6 +289,31 @@ impl AppShell {
                 crate::t!("code_menu.copy_as_image_failed").to_string(),
                 cx,
             );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn finish_copy_code_as_image(
+        &mut self,
+        result: Result<Vec<u8>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(png_bytes) => {
+                let image = Image::from_bytes(ImageFormat::Png, png_bytes);
+                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                self.notify_code_image_status(
+                    crate::t!("code_menu.copied_image").to_string(),
+                    cx,
+                );
+            }
+            Err(err) => {
+                log::warn!("failed to render code snapshot image: {err}");
+                self.notify_code_image_status(
+                    crate::t!("code_menu.copy_as_image_failed").to_string(),
+                    cx,
+                );
+            }
         }
     }
 
