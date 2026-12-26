@@ -324,7 +324,7 @@ pub fn build_file_entry_items(
 /// Returns the display-order index permutation for `paths` matching either
 /// [`FileTreeView::Tree`] (folders before files, depth-first via
 /// `sorted_children`) or [`FileTreeView::List`] (`compare_paths`).
-pub fn order_indices_for_file_tree_view<'a>(paths: &[&'a Path], view: FileTreeView) -> Vec<usize> {
+pub fn order_indices_for_file_tree_view(paths: &[&Path], view: FileTreeView) -> Vec<usize> {
     if paths.len() <= 1 {
         return (0..paths.len()).collect();
     }

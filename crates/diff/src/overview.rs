@@ -40,6 +40,15 @@ pub fn compute_overview_marker_fractions(
     (top_frac, height_frac)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct OverviewMarkerLayout {
+    pub total_rows: usize,
+    pub total_file_headers: usize,
+    pub row_height: Pixels,
+    pub file_header_height: Pixels,
+    pub bottom_spacer_rows: f32,
+}
+
 /// Computes `(top_frac, height_frac)` accounting for taller `FileHeader` rows
 /// so overview ruler markers stay aligned with the scrollbar thumb in multi-file
 /// diffs.
@@ -47,16 +56,12 @@ pub fn compute_overview_marker_fractions_weighted(
     start_row: usize,
     end_row: usize,
     file_headers_before: usize,
-    total_rows: usize,
-    total_file_headers: usize,
-    row_height: Pixels,
-    file_header_height: Pixels,
-    bottom_spacer_rows: f32,
+    layout: OverviewMarkerLayout,
 ) -> (f32, f32) {
-    let rh = f32::from(row_height).max(1.0);
-    let extra_per_header = f32::from(file_header_height) - rh;
-    let total_height =
-        (total_rows as f32 + bottom_spacer_rows.max(0.0)) * rh + total_file_headers as f32 * extra_per_header;
+    let rh = f32::from(layout.row_height).max(1.0);
+    let extra_per_header = f32::from(layout.file_header_height) - rh;
+    let total_height = (layout.total_rows as f32 + layout.bottom_spacer_rows.max(0.0)) * rh
+        + layout.total_file_headers as f32 * extra_per_header;
     if total_height <= 0.0 {
         return (0.0, 0.0);
     }
@@ -285,11 +290,13 @@ pub(crate) fn render_overview_strip(
                     marker.start_row,
                     marker.end_row,
                     marker.file_headers_before,
-                    total_rows,
-                    total_file_headers,
-                    row_height,
-                    crate::viewport::FILE_HEADER_ROW_HEIGHT,
-                    bottom_spacer_rows,
+                    OverviewMarkerLayout {
+                        total_rows,
+                        total_file_headers,
+                        row_height,
+                        file_header_height: crate::viewport::FILE_HEADER_ROW_HEIGHT,
+                        bottom_spacer_rows,
+                    },
                 );
                 let color = match marker.kind {
                     DiffOverviewKind::Added => colors.success,
@@ -397,13 +404,33 @@ diff --git a/src/a.rs b/src/a.rs
         let header_h = px(30.0); // +10px per file header
         // 2 file headers total: row 5 has 1 header before it -> start_y = 5*20 + 10 = 110
         // total_height = 10*20 + 2*10 = 220
-        let (top, height) =
-            compute_overview_marker_fractions_weighted(5, 6, 1, 10, 2, row_h, header_h, 0.0);
+        let (top, height) = compute_overview_marker_fractions_weighted(
+            5,
+            6,
+            1,
+            OverviewMarkerLayout {
+                total_rows: 10,
+                total_file_headers: 2,
+                row_height: row_h,
+                file_header_height: header_h,
+                bottom_spacer_rows: 0.0,
+            },
+        );
         assert!((top - 0.5).abs() < 1e-5);
         assert!((height - (20.0 / 220.0)).abs() < 1e-5);
         // 1 header before row 2 out of 10 rows total -> start_y = 50, total = 210
-        let (top_asym, _) =
-            compute_overview_marker_fractions_weighted(2, 3, 1, 10, 1, row_h, header_h, 0.0);
+        let (top_asym, _) = compute_overview_marker_fractions_weighted(
+            2,
+            3,
+            1,
+            OverviewMarkerLayout {
+                total_rows: 10,
+                total_file_headers: 1,
+                row_height: row_h,
+                file_header_height: header_h,
+                bottom_spacer_rows: 0.0,
+            },
+        );
         assert!((top_asym - (50.0 / 210.0)).abs() < 1e-5);
         assert!(top_asym > 0.2);
     }

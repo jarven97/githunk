@@ -123,7 +123,6 @@ fn commit_menu_deletes_the_branch_that_points_at_the_commit() {
             "the checked out branch is never offered"
         );
 
-        eprintln!("DEBUG menu bounds {:?}", cx.debug_bounds("popup-menu"));
         let bounds = cx.update(|window, _| window.find_by_label(&item).bounds());
         cx.simulate_mouse_move(bounds.center(), None, gpui_kit::Modifiers::default());
         cx.run_until_parked();

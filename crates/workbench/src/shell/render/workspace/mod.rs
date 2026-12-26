@@ -3,6 +3,11 @@ mod review_and_inspector;
 
 use super::*;
 
+type AuthorIdentityBinding = (
+    Rc<dyn githunk_plugin_api::AuthorIdentityProvider>,
+    Rc<Vec<(String, String)>>,
+);
+
 impl AppShell {
     pub fn render_workspace_center(
         &mut self,
@@ -233,10 +238,7 @@ impl AppShell {
         &self,
         tab: &Entity<RepoTab>,
         cx: &Context<Self>,
-    ) -> Option<(
-        Rc<dyn githunk_plugin_api::AuthorIdentityProvider>,
-        Rc<Vec<(String, String)>>,
-    )> {
+    ) -> Option<AuthorIdentityBinding> {
         let service = self
             .plugins
             .services()
