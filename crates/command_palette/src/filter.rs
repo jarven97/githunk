@@ -378,3 +378,69 @@ pub fn fuzzy_match_with_ranges(
     let normalized_score = (20 + raw_score / 4).clamp(18, 75);
     Some((normalized_score, ranges))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_entry(
+        label: &str,
+        category: &str,
+        detail: Option<&str>,
+        keywords: &[&str],
+    ) -> PaletteEntry<()> {
+        let mut entry = PaletteEntry::new(
+            "id",
+            PaletteEntryScope::Command,
+            category.to_owned(),
+            label.to_owned(),
+            gpui_kit::assets::IconName::Search,
+            (),
+        );
+        entry.detail = detail.map(|s| s.to_owned().into());
+        entry.search = Some(std::sync::Arc::new(PaletteEntrySearchIndex::new(
+            category,
+            label,
+            detail,
+            keywords,
+        )));
+        entry
+    }
+
+    #[test]
+    fn parse_query_distinguishes_commands_and_files() {
+        assert_eq!(parse_query(">commit"), (PaletteQueryMode::CommandsOnly, "commit"));
+        assert_eq!(parse_query("  >  stash push "), (PaletteQueryMode::CommandsOnly, "stash push"));
+        assert_eq!(parse_query("src/main.rs"), (PaletteQueryMode::FilesOnly, "src/main.rs"));
+        assert_eq!(parse_query(""), (PaletteQueryMode::FilesOnly, ""));
+    }
+
+    #[test]
+    fn score_entry_ranks_exact_over_prefix_over_boundary_over_substring() {
+        let exact = make_entry("Push", "Git", None, &[]);
+        let prefix = make_entry("Push Force", "Git", None, &[]);
+        let boundary = make_entry("Git: Push", "Git", None, &[]);
+        let substring = make_entry("RePush", "Git", None, &[]);
+
+        let tokens = vec!["push".to_owned()];
+        let s_exact = score_entry(&exact, &tokens).unwrap().0;
+        let s_prefix = score_entry(&prefix, &tokens).unwrap().0;
+        let s_boundary = score_entry(&boundary, &tokens).unwrap().0;
+        let s_sub = score_entry(&substring, &tokens).unwrap().0;
+
+        assert!(s_exact > s_prefix);
+        assert!(s_prefix > s_boundary);
+        assert!(s_boundary > s_sub);
+        assert!(score_entry(&exact, &["nonexistent".to_owned()]).is_none());
+    }
+
+    #[test]
+    fn fuzzy_match_rejects_single_char_and_merges_highlights() {
+        assert!(fuzzy_match_with_ranges("Switch Branch", "s").is_none());
+        let ranges = highlights_for_label("Git: Commit Changes", &["com".into(), "chg".into()]);
+        assert!(!ranges.is_empty());
+        assert!(is_word_separator('/'));
+        assert!(is_word_separator(':'));
+        assert!(!is_word_separator('a'));
+    }
+}

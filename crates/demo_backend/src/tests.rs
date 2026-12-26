@@ -129,3 +129,26 @@ fn demo_repo_supports_reset_commit_undo_and_redo() {
         Err(BackendError::NotFound(_))
     ));
 }
+
+#[test]
+fn demo_repo_handles_missing_diff_unknown_ref_and_empty_commit() {
+    let demo = DemoRepoBackend::new();
+
+    let fallback = demo
+        .file_diff(Path::new("does/not/exist.rs"), false)
+        .expect("demo fallback preview");
+    assert_eq!(fallback.path, "does/not/exist.rs");
+    assert!(fallback.old_content.is_none());
+    assert!(
+        fallback
+            .new_content
+            .as_deref()
+            .is_some_and(|s| s.contains("does/not/exist.rs"))
+    );
+    assert!(demo.checkout_ref("nonexistent/branch").is_err());
+
+    // Unstage everything staged so committing without staged files fails gracefully.
+    demo.unstage_file(Path::new("src/main.rs")).unwrap();
+    demo.unstage_file(Path::new("src/diff/renderer.rs")).unwrap();
+    assert!(demo.commit("should fail with nothing staged").is_err());
+}

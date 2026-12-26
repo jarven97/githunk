@@ -159,3 +159,49 @@ pub struct ActivityReportRendererServiceKey;
 impl ServiceKey for ActivityReportRendererServiceKey {
     type Service = dyn ActivityReportRendererService;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_report_date_formats_and_orders_chronologically() {
+        let d1 = ActivityReportDate {
+            year: 2026,
+            month: 1,
+            day: 5,
+        };
+        let d2 = ActivityReportDate {
+            year: 2026,
+            month: 12,
+            day: 26,
+        };
+        assert_eq!(d1.to_string(), "2026-01-05");
+        assert_eq!(d2.to_string(), "2026-12-26");
+        assert!(d1 < d2);
+        assert_eq!(ActivityReportDate::default().to_string(), "0000-00-00");
+    }
+
+    #[test]
+    fn activity_report_column_width_bounds_are_consistent() {
+        for i in 0..ACTIVITY_REPORT_COLUMN_COUNT {
+            assert!(
+                ACTIVITY_REPORT_COLUMN_MIN_WIDTHS[i] <= DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS[i],
+                "column {i} min exceeds default"
+            );
+            assert!(
+                DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS[i] <= ACTIVITY_REPORT_COLUMN_MAX_WIDTHS[i],
+                "column {i} default exceeds max"
+            );
+        }
+    }
+
+    #[test]
+    fn activity_output_report_default_is_empty() {
+        let report = ActivityOutputReport::default();
+        assert_eq!(report.revision, 0);
+        assert_eq!(report.invalidation_nonce, 0);
+        assert!(report.members.is_empty());
+        assert!(report.selected_repo_work_dirs.is_none());
+    }
+}
