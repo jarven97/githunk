@@ -462,7 +462,7 @@ impl AppShell {
                         Ok(
                             RefreshSnapshotSmartOutcome::Unchanged { .. }
                             | RefreshSnapshotSmartOutcome::Skipped,
-                        ) => unreachable!(),
+                        ) => return,
                         Err(error) => {
                             should_notify = true;
                             app_log::timed_level(

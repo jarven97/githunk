@@ -87,10 +87,15 @@ impl WorkerPool {
                 }
             }
         }
-        assert!(
-            !handles.is_empty(),
-            "failed to spawn any worker thread for pool '{name}'"
-        );
+        if handles.is_empty() {
+            githunk_logger::app_log::warn(
+                "executor",
+                "pool-empty",
+                format!(
+                    "failed to spawn any worker thread for pool '{name}'; tasks will fail fast"
+                ),
+            );
+        }
         Self {
             tx: Mutex::new(tx),
             name,

@@ -135,31 +135,25 @@ impl TerminalRuntimeController {
         dir: PathBuf,
         cx: &mut App,
     ) -> Entity<TerminalView> {
-        let needs_spawn = {
+        let existing = {
             let state = self.state.borrow();
-            match scope {
-                Some(key) => state
-                    .sessions
-                    .get(key)
-                    .is_none_or(|group| group.instances.is_empty()),
-                None => state.fallback.instances.is_empty(),
-            }
+            state
+                .group(scope.as_ref())
+                .and_then(TerminalSessionGroup::active_view)
         };
-        if needs_spawn {
-            let instance = self.spawn_instance(dir, cx);
-            let mut state = self.state.borrow_mut();
-            let group = match scope {
-                Some(key) => state.sessions.entry(key.clone()).or_default(),
-                None => &mut state.fallback,
-            };
-            group.instances.push(instance);
-            group.active_index = 0;
+        if let Some(view) = existing {
+            return view;
         }
-        let state = self.state.borrow();
-        state
-            .group(scope.as_ref())
-            .and_then(TerminalSessionGroup::active_view)
-            .expect("terminal group ensured")
+        let instance = self.spawn_instance(dir, cx);
+        let view = instance.view.clone();
+        let mut state = self.state.borrow_mut();
+        let group = match scope {
+            Some(key) => state.sessions.entry(key.clone()).or_default(),
+            None => &mut state.fallback,
+        };
+        group.instances.push(instance);
+        group.active_index = 0;
+        view
     }
 
     pub(crate) fn clear_all(&self) {
@@ -261,7 +255,9 @@ impl TerminalRuntimeService for TerminalRuntimeController {
     ) -> (Vec<LogPanelTerminalTab>, usize, AnyElement) {
         let view = self.ensure_group_active(&scope, dir, cx);
         let state = self.state.borrow();
-        let group = state.group(scope.as_ref()).expect("terminal group ensured");
+        let Some(group) = state.group(scope.as_ref()) else {
+            return (Vec::new(), 0, view.into_any_element());
+        };
         let items = group
             .instances
             .iter()

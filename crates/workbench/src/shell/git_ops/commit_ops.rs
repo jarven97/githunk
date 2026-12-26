@@ -418,7 +418,7 @@ impl AppShell {
                                 CommitHistoryAction::MoveDown => {
                                     t!("commit_menu.move_down").to_string()
                                 }
-                                _ => unreachable!(),
+                                _ => format!("{action:?}"),
                             };
                             Some(state::RepoUndoEntry {
                                 label,

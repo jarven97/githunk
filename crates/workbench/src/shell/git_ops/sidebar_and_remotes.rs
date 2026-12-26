@@ -134,7 +134,11 @@ impl AppShell {
                         SidebarGitAction::CheckoutBranch(name) => {
                             bundle.write.checkout_branch(context, name).await
                         }
-                        SidebarGitAction::CheckoutRemoteBranch(_) => unreachable!(),
+                        SidebarGitAction::CheckoutRemoteBranch(_) => {
+                            Err(githunk_backend::BackendError::Unsupported(
+                                "remote branch checkout handled before dispatch".to_owned(),
+                            ))
+                        }
                         SidebarGitAction::CheckoutTag(name) => {
                             bundle.write.checkout_tag(context, name).await
                         }
@@ -152,7 +156,11 @@ impl AppShell {
                                 bundle.write.stash_drop(context, reference).await
                             }
                         },
-                        SidebarGitAction::RemoveWorktree(_) => unreachable!(),
+                        SidebarGitAction::RemoveWorktree(_) => {
+                            Err(githunk_backend::BackendError::Unsupported(
+                                "worktree removal handled before dispatch".to_owned(),
+                            ))
+                        }
                         SidebarGitAction::InitSubmodule(path) => {
                             bundle.write.init_submodule(context, path).await
                         }

@@ -62,7 +62,10 @@ impl githunk_backend::AsyncTerminalExecutor for DemoTerminalExecutor {
                     let commits = backend.list_commits(15).unwrap_or_default();
                     let out = commits
                         .into_iter()
-                        .map(|c| format!("{} {}", &c.oid[..c.oid.len().min(7)], c.subject))
+                        .map(|c| {
+                            let short: String = c.oid.chars().take(7).collect();
+                            format!("{short} {}", c.subject)
+                        })
                         .collect::<Vec<_>>()
                         .join("\n");
                     (format!("{out}\n"), String::new(), 0)

@@ -682,7 +682,9 @@ pub fn render_collapsed(
                         ) = {
                             let view = flyout_view.read(cx);
                             let cached = &view.cache.groups[group.index()];
-                            let flyout_key = view.key.clone().expect("sidebar key");
+                            let Some(flyout_key) = view.key.clone() else {
+                                return div();
+                            };
                             let flyout_count = if flyout_key.search_query(group).trim().is_empty() {
                                 cached.leaf_count
                             } else {

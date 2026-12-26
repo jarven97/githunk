@@ -185,10 +185,15 @@ impl OriginBackendProvider for WebSocketOriginBackendProvider {
             return Box::pin(async move { Ok(existing) });
         }
 
-        let endpoint = match &origin {
-            RepoOrigin::RemoteWeb { endpoint } => endpoint.clone(),
-            _ => unreachable!(),
+        let RepoOrigin::RemoteWeb { endpoint } = &origin else {
+            return Box::pin(async move {
+                Err(BackendError::Unsupported(format!(
+                    "origin {} is not supported by remote-ws provider",
+                    origin.connection_key()
+                )))
+            });
         };
+        let endpoint = endpoint.clone();
         let token = self.tokens.borrow().get(&endpoint).cloned();
 
         let intentional = Arc::new(AtomicBool::new(false));
