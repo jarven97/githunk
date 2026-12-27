@@ -80,8 +80,8 @@ mod tests {
         let repo_a = std::env::temp_dir().join("githunk-unified-repo-a");
         let repo_b = std::env::temp_dir().join("githunk-unified-repo-b");
         let mut store = WorkspaceStore::default();
-        let id_a = store.record_repository(&repo_a, Some("repo-a"));
-        let id_b = store.record_repository(&repo_b, Some("repo-b"));
+        let id_a = store.record_repository(&repo_a, Some("r_repo_a"));
+        let id_b = store.record_repository(&repo_b, Some("r_repo_b"));
         let ws_id = store.create_workspace(
             "Main".into(),
             WorkspaceColor::Blue,
@@ -95,8 +95,8 @@ mod tests {
         save(&file, &store).expect("save unified store");
 
         let mut loaded = load(&file);
-        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "repo-a", "repo-b"]);
-        assert_eq!(loaded.active_tab_id(), Some("repo-b"));
+        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "r_repo_a", "r_repo_b"]);
+        assert_eq!(loaded.active_tab_id(), Some("r_repo_b"));
         assert_eq!(
             loaded.get(&ws_id).unwrap().repositories,
             vec![id_a.clone(), id_b.clone()]
@@ -105,7 +105,7 @@ mod tests {
         loaded.remove_repository(&repo_b);
         assert_eq!(loaded.repository_paths(), vec![repo_a]);
         assert_eq!(loaded.get(&ws_id).unwrap().repositories, vec![id_a]);
-        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "repo-a"]);
+        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "r_repo_a"]);
         assert_eq!(loaded.active_tab_id(), None);
         let _ = fs::remove_file(file);
     }
