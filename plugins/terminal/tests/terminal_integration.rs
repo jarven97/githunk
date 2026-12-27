@@ -158,7 +158,7 @@ fn new_test_terminal_app(
         cx,
     )
     .with_plugin(Rc::new(githunk_plugin_terminal::TerminalPlugin::new()))
-    .with_plugin(Rc::new(githunk_plugin_log_panel::LogPanelPlugin::new()));
+    .with_plugin(Rc::new(FakeBottomPanelTabsPlugin));
     app.mount_plugins(cx);
     app
 }
@@ -578,4 +578,55 @@ fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks(
         );
     });
     assert_eq!(cx.debug_bounds("log-panel"), None);
+}
+
+struct FakeBottomPanelTabsPlugin;
+
+impl githunk_plugin_api::WorkbenchPlugin for FakeBottomPanelTabsPlugin {
+    fn id(&self) -> &'static str {
+        "fake.bottom_tabs"
+    }
+
+    fn display_name(&self) -> String {
+        "Fake Bottom Tabs".to_owned()
+    }
+
+    fn manifest(&self) -> githunk_plugin_api::PluginManifest {
+        githunk_plugin_api::PluginManifest {
+            id: "fake.bottom_tabs",
+            display_name: "Fake Bottom Tabs",
+            version: "0.0.1",
+            dependencies: &[],
+            activation: githunk_plugin_api::ActivationPolicy::Startup,
+            toggleable: false,
+        }
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut githunk_plugin_api::ActivePluginRegistrar<'_>,
+        _cx: &mut gpui_kit::App,
+    ) -> Result<(), githunk_plugin_api::PluginError> {
+        use gpui_kit::IntoElement as _;
+        for (id, title, selector, repo_only, order) in [
+            ("repo_log", "Repo Log", "bottom-panel-tab-repo", true, 20),
+            ("reflog", "Reflog", "bottom-panel-tab-reflog", true, 30),
+            ("app_log", "App Log", "bottom-panel-tab-app", false, 40),
+        ] {
+            let mut view = githunk_plugin_api::ViewContribution::new(
+                id,
+                githunk_plugin_api::ViewSlot::BottomPanelTab,
+                title.to_owned(),
+                gpui_kit::assets::IconName::Clock,
+                Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+            )
+            .with_debug_selector(selector)
+            .with_order(order);
+            if repo_only {
+                view = view.with_visibility(|ctx| ctx.active_repo.is_some());
+            }
+            registrar.register_view(view);
+        }
+        Ok(())
+    }
 }

@@ -1,6 +1,3 @@
-use githunk_plugin_activity::{
-    ACTIVITY_PLUGIN_ID, ActivityControllerServiceKey, ActivityDimension, ActivityLaunchTarget,
-};
 use githunk_plugin_review_api::{
     REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID,
 };
@@ -8,7 +5,6 @@ use githunk_plugin_review_ui::{
     ReviewAddCommentCommand, ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand,
     ReviewStartBranchIncrementalCommand, ReviewToggleAnnotationsCommand,
 };
-use githunk_shell_services::BuiltinPanelNavigatorKey;
 use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
 
 use super::*;
@@ -55,10 +51,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     shell
                         .plugins
                         .services()
-                        .get::<ActivityControllerServiceKey>()
-                        .expect("activity controller mounted")
-                        .enabled_dimensions()
-                        .contains(&ActivityDimension::MonthlyReport)
+                        .has::<githunk_shell_services::ActivityReportRendererServiceKey>()
                 );
                 let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
                 let branch_ids: Vec<&str> = branch_items.iter().map(|i| i.id.as_str()).collect();
@@ -144,10 +137,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     !shell
                         .plugins
                         .services()
-                        .get::<ActivityControllerServiceKey>()
-                        .expect("activity controller mounted")
-                        .enabled_dimensions()
-                        .contains(&ActivityDimension::MonthlyReport)
+                        .has::<githunk_shell_services::ActivityReportRendererServiceKey>()
                 );
                 assert!(
                     shell
@@ -258,10 +248,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     shell
                         .plugins
                         .services()
-                        .get::<ActivityControllerServiceKey>()
-                        .expect("activity controller mounted")
-                        .enabled_dimensions()
-                        .contains(&ActivityDimension::MonthlyReport)
+                        .has::<githunk_shell_services::ActivityReportRendererServiceKey>()
                 );
                 let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
                 assert!(
@@ -283,112 +270,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 !restored_visible,
                 "review.* commands should work again after re-enabling"
             );
-        },
-    );
-}
-
-#[test]
-fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it() {
-    with_test_context(
-        "disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it",
-        |cx| {
-            rust_i18n::set_locale("en");
-            let repo = review_commit_repo();
-            let (app, cx) = mount_repo_with_root(cx, &repo);
-            cx.update(|window, cx| window.render_frame(cx));
-
-            // Open Hub -> Activity -> MonthlyReport.
-            cx.update(|window, cx| {
-                let (panel_nav, activity_ctrl) = app.update(cx, |app, cx| {
-                    app.open_hub(cx);
-                    (
-                        app.plugins
-                            .services()
-                            .get::<BuiltinPanelNavigatorKey>()
-                            .expect("panel navigator mounted"),
-                        app.plugins
-                            .services()
-                            .get::<ActivityControllerServiceKey>()
-                            .expect("activity controller mounted"),
-                    )
-                });
-                panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
-                activity_ctrl.open_target(
-                    Some(ActivityLaunchTarget::MonthlyReport {
-                        year: 2026,
-                        month: 12,
-                    }),
-                    window,
-                    cx,
-                );
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-
-            let dim_before = with_app(cx, |cx| {
-                app.read(cx)
-                    .plugins
-                    .services()
-                    .get::<ActivityControllerServiceKey>()
-                    .expect("activity controller mounted")
-                    .current_dimension(cx)
-                    .expect("activity view mounted")
-            });
-            assert_eq!(dim_before, ActivityDimension::MonthlyReport);
-
-            // Disable ReviewPlugin: exits MonthlyReport and removes its NavigationPage entry.
-            app.update(cx, |app, cx| {
-                app.set_plugin_enabled(REVIEW_PLUGIN_ID, false, cx);
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-
-            let dim_after_disable = with_app(cx, |cx| {
-                app.read(cx)
-                    .plugins
-                    .services()
-                    .get::<ActivityControllerServiceKey>()
-                    .expect("activity controller mounted")
-                    .current_dimension(cx)
-                    .expect("activity view mounted")
-            });
-            assert_ne!(
-                dim_after_disable,
-                ActivityDimension::MonthlyReport,
-                "disabling review plugin should exit MonthlyReport dimension"
-            );
-            with_app(cx, |cx| {
-                let shell = app.read(cx);
-                assert!(
-                    !shell
-                        .plugins
-                        .services()
-                        .get::<ActivityControllerServiceKey>()
-                        .expect("activity controller mounted")
-                        .enabled_dimensions()
-                        .contains(&ActivityDimension::MonthlyReport)
-                );
-            });
-
-            // Re-enable ReviewPlugin: NavigationPage entry is restored.
-            app.update(cx, |app, cx| {
-                app.set_plugin_enabled(REVIEW_PLUGIN_ID, true, cx);
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-
-            with_app(cx, |cx| {
-                let shell = app.read(cx);
-                assert!(
-                    shell
-                        .plugins
-                        .services()
-                        .get::<ActivityControllerServiceKey>()
-                        .expect("activity controller mounted")
-                        .enabled_dimensions()
-                        .contains(&ActivityDimension::MonthlyReport)
-                );
-            });
         },
     );
 }

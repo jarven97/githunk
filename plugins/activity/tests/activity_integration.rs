@@ -506,3 +506,146 @@ fn activity_view_idle_ttl_evicts_hidden_activity_view(cx: &mut gpui_kit::TestApp
         );
     });
 }
+
+struct FakeReportRenderer;
+
+impl githunk_shell_services::ActivityReportRendererService for FakeReportRenderer {
+    fn render_report(
+        &self,
+        _props: githunk_shell_services::ActivityReportProps<'_>,
+        _activity_callbacks: githunk_shell_services::ActivityReportHostCallbacks,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::App,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::IntoElement as _;
+        gpui_kit::div().into_any_element()
+    }
+}
+
+struct FakeReportRendererPlugin;
+
+impl githunk_plugin_api::WorkbenchPlugin for FakeReportRendererPlugin {
+    fn id(&self) -> &'static str {
+        "fake.report_renderer"
+    }
+
+    fn display_name(&self) -> String {
+        "Fake Report Renderer".to_owned()
+    }
+
+    fn manifest(&self) -> githunk_plugin_api::PluginManifest {
+        githunk_plugin_api::PluginManifest {
+            id: "fake.report_renderer",
+            display_name: "Fake Report Renderer",
+            version: "0.0.1",
+            dependencies: &[],
+            activation: githunk_plugin_api::ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut githunk_plugin_api::ActivePluginRegistrar<'_>,
+        _cx: &mut gpui_kit::App,
+    ) -> Result<(), githunk_plugin_api::PluginError> {
+        registrar.provide_service::<githunk_shell_services::ActivityReportRendererServiceKey>(
+            Rc::new(FakeReportRenderer)
+                as Rc<dyn githunk_shell_services::ActivityReportRendererService>,
+        );
+        Ok(())
+    }
+}
+
+#[gpui_kit::test]
+fn disabling_report_renderer_plugin_exits_and_hides_monthly_report_and_reenabling_restores_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    app.update(cx, |app, cx| {
+        app.plugins.register(Rc::new(FakeReportRendererPlugin));
+        let _ = app.plugins.mount_plugin("fake.report_renderer", cx);
+    });
+    draw_frames(cx);
+
+    cx.update(|window, cx| {
+        let (panel_nav, activity_ctrl) = app.update(cx, |app, cx| {
+            app.open_hub(cx);
+            (
+                app.plugins
+                    .services()
+                    .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+                    .expect("panel navigator mounted"),
+                app.plugins
+                    .services()
+                    .get::<githunk_plugin_activity::ActivityControllerServiceKey>()
+                    .expect("activity controller mounted"),
+            )
+        });
+        panel_nav
+            .0
+            .open_hub_plugin_section(githunk_plugin_activity::ACTIVITY_PLUGIN_ID, cx);
+        activity_ctrl.open_target(
+            Some(githunk_plugin_activity::ActivityLaunchTarget::MonthlyReport {
+                year: 2026,
+                month: 12,
+            }),
+            window,
+            cx,
+        );
+    });
+    draw_frames(cx);
+
+    let dim_before = app.read_with(cx, |app, cx| {
+        app.plugins
+            .services()
+            .get::<githunk_plugin_activity::ActivityControllerServiceKey>()
+            .expect("activity controller mounted")
+            .current_dimension(cx)
+            .expect("activity view mounted")
+    });
+    assert_eq!(
+        dim_before,
+        githunk_plugin_activity::ActivityDimension::MonthlyReport
+    );
+
+    app.update(cx, |app, cx| {
+        app.set_plugin_enabled("fake.report_renderer", false, cx);
+    });
+    draw_frames(cx);
+
+    app.read_with(cx, |app, cx| {
+        let ctrl = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_activity::ActivityControllerServiceKey>()
+            .expect("activity controller mounted");
+        assert_ne!(
+            ctrl.current_dimension(cx).expect("activity view mounted"),
+            githunk_plugin_activity::ActivityDimension::MonthlyReport
+        );
+        assert!(
+            !ctrl
+                .enabled_dimensions()
+                .contains(&githunk_plugin_activity::ActivityDimension::MonthlyReport)
+        );
+    });
+
+    app.update(cx, |app, cx| {
+        app.set_plugin_enabled("fake.report_renderer", true, cx);
+    });
+    draw_frames(cx);
+
+    app.read_with(cx, |app, _| {
+        let ctrl = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_activity::ActivityControllerServiceKey>()
+            .expect("activity controller mounted");
+        assert!(
+            ctrl.enabled_dimensions()
+                .contains(&githunk_plugin_activity::ActivityDimension::MonthlyReport)
+        );
+    });
+}

@@ -237,8 +237,7 @@ fn new_test_review_app(
         window,
         cx,
     )
-    .with_plugin(Rc::new(githunk_plugin_activity::ActivityPlugin::new()))
-    .with_plugin(Rc::new(githunk_plugin_terminal::TerminalPlugin::new()))
+    .with_plugin(Rc::new(FakeCloseBlockerPlugin(Rc::new(std::cell::RefCell::new(None)))))
     .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
         review_store,
     )));
@@ -352,5 +351,67 @@ fn make_annotation(id: &str, line: usize, end_line: usize, resolved: bool) -> Re
         resolved,
         body: format!("Comment {id}"),
         original_lines: Vec::new(),
+    }
+}
+
+struct FakeBlockerState(Rc<std::cell::RefCell<Option<String>>>);
+
+struct FakeBlockerStateKey;
+
+impl githunk_plugin_api::ServiceKey for FakeBlockerStateKey {
+    type Service = FakeBlockerState;
+}
+
+struct FakeCloseBlockerGuard(Rc<std::cell::RefCell<Option<String>>>);
+
+impl githunk_plugin_api::CloseGuard for FakeCloseBlockerGuard {
+    fn check(
+        &self,
+        _scope: &githunk_plugin_api::CloseGuardScope,
+        _cx: &gpui_kit::App,
+    ) -> Vec<githunk_plugin_api::CloseBlocker> {
+        self.0
+            .borrow()
+            .as_ref()
+            .map(|msg| {
+                vec![githunk_plugin_api::CloseBlocker {
+                    source_id: "fake.blocker".to_owned(),
+                    message: msg.clone(),
+                }]
+            })
+            .unwrap_or_default()
+    }
+}
+
+struct FakeCloseBlockerPlugin(Rc<std::cell::RefCell<Option<String>>>);
+
+impl githunk_plugin_api::WorkbenchPlugin for FakeCloseBlockerPlugin {
+    fn id(&self) -> &'static str {
+        "fake.blocker"
+    }
+
+    fn display_name(&self) -> String {
+        "Fake Blocker".to_owned()
+    }
+
+    fn manifest(&self) -> githunk_plugin_api::PluginManifest {
+        githunk_plugin_api::PluginManifest {
+            id: "fake.blocker",
+            display_name: "Fake Blocker",
+            version: "0.0.1",
+            dependencies: &[],
+            activation: githunk_plugin_api::ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut githunk_plugin_api::ActivePluginRegistrar<'_>,
+        _cx: &mut gpui_kit::App,
+    ) -> Result<(), githunk_plugin_api::PluginError> {
+        registrar.provide_service::<FakeBlockerStateKey>(Rc::new(FakeBlockerState(Rc::clone(&self.0))));
+        registrar.register_close_guard(Rc::new(FakeCloseBlockerGuard(Rc::clone(&self.0))));
+        Ok(())
     }
 }

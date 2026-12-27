@@ -24,10 +24,8 @@ web-time.workspace = true
 futures.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-githunk-plugin-activity.workspace = true
 githunk-git-core.workspace = true
 githunk-local-backend.workspace = true
-githunk-plugin-terminal = { workspace = true, features = ["test-support"] }
 githunk-ui.workspace = true
 githunk-workbench = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
