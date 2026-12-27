@@ -142,6 +142,20 @@ impl ServiceKey for ActivityReportRendererServiceKey {
     type Service = dyn ActivityReportRendererService;
 }
 
+/// Host surface provided by `githunk-activity` so report plugins (such as Code
+/// Review) can activate and render the monthly report page inside Activity's
+/// shared view without depending on `githunk-activity`.
+pub trait ActivityMonthlyReportHostService: 'static {
+    fn activate_monthly_report(&self, window: &mut Window, cx: &mut App);
+    fn render_monthly_report_page(&self, window: &mut Window, cx: &mut App) -> AnyElement;
+}
+
+pub struct ActivityMonthlyReportHostServiceKey;
+
+impl ServiceKey for ActivityMonthlyReportHostServiceKey {
+    type Service = dyn ActivityMonthlyReportHostService;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

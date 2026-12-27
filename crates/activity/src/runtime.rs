@@ -12,7 +12,7 @@ use githunk_plugin_api::{
     ServiceRegistryView, ShellNavigatorKey, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent,
     export_file_bytes_with_host, open_markdown_preview_dialog,
 };
-use githunk_shell_services::{ActivityReportRendererServiceKey, BuiltinPanelNavigatorKey};
+use githunk_shell_services::{ActivityMonthlyReportHostService, ActivityReportRendererServiceKey};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentElement as _, Styled as _,
     Task, Window, div,
@@ -28,10 +28,7 @@ use crate::settings::{
 };
 use crate::settings_view::ActivitySettingsPanelView;
 use crate::summary_cache::{ActivityHeaderCache, scan_activity_summary_with_cache_impl};
-use crate::{
-    ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityRepoSnapshotInput, ActivityView,
-    render_navigation_rail,
-};
+use crate::{ActivityHost, ActivityLaunchTarget, ActivityRepoSnapshotInput, ActivityView};
 
 pub const ACTIVITY_VIEW_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 
@@ -374,33 +371,6 @@ impl ActivityRuntimeController {
         view
     }
 
-    pub(crate) fn render_hub_navigation_rail(self: &Rc<Self>, cx: &App) -> AnyElement {
-        let enabled_dims = self.enabled_dimensions();
-        if enabled_dims.is_empty() {
-            return div().into_any_element();
-        }
-        let labels = ActivityLabels::localized();
-        let ctrl = Rc::clone(self);
-        let on_select = Rc::new(
-            move |dim: ActivityDimension, window: &mut Window, cx: &mut App| {
-                ctrl.select_dimension(dim, window, cx);
-                if let Some(panel_nav) = ctrl.services.get::<BuiltinPanelNavigatorKey>() {
-                    panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
-                }
-            },
-        );
-        render_navigation_rail(
-            true,
-            ActivityDimension::AllRepositories,
-            &enabled_dims,
-            false,
-            &labels,
-            Rc::new(|_, _| {}),
-            on_select,
-            cx,
-        )
-    }
-
     pub(crate) fn open_target(
         self: &Rc<Self>,
         target: Option<ActivityLaunchTarget>,
@@ -672,5 +642,16 @@ impl ActivitySummaryService for ActivityControllerHandle {
 impl MailmapPreferenceProvider for ActivityControllerHandle {
     fn use_mailmap(&self) -> bool {
         self.0.current_preferences().use_mailmap
+    }
+}
+
+impl ActivityMonthlyReportHostService for ActivityControllerHandle {
+    fn activate_monthly_report(&self, window: &mut Window, cx: &mut App) {
+        self.0
+            .select_dimension(ActivityDimension::MonthlyReport, window, cx);
+    }
+
+    fn render_monthly_report_page(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        self.0.ensure_view_element(window, cx)
     }
 }

@@ -297,27 +297,56 @@ impl Render for AppShell {
             .dock
             .standalone_tab_bar_side
             .is_right();
+        let is_hub_workspaces = matches!(active, None | Some(AppTabId::Hub))
+            && self.tab_state.hub_section == HubSection::Workspaces;
         let non_repo_title = match active {
             Some(AppTabId::Plugin(view_id)) => {
                 let locale = rust_i18n::locale();
-                self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx)
-                    .into_iter()
+                let views =
+                    self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+                views
+                    .iter()
                     .find(|v| v.id == view_id)
+                    .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
                     .map(|v| v.resolved_title(&locale).to_owned())
                     .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
                     .unwrap_or_else(|| view_id.to_owned())
             }
             Some(AppTabId::Settings) => t!("settings.title").to_string(),
-            _ => t!("hub.tab").to_string(),
+            _ => match self.tab_state.hub_section {
+                HubSection::Workspaces => t!("hub.title").to_string(),
+                HubSection::Plugin(view_id) => {
+                    let locale = rust_i18n::locale();
+                    let views = self
+                        .visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+                    views
+                        .iter()
+                        .find(|v| v.id == view_id)
+                        .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
+                        .map(|v| v.resolved_title(&locale).to_owned())
+                        .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
+                        .unwrap_or_else(|| t!("hub.tab").to_string())
+                }
+            },
         };
         let header_element = if tab_bar_placement.is_vertical() {
             if has_repository_tab {
                 self.render_command_toolbar(window, cx)
             } else {
+                let (subtitle, header_actions) = if is_hub_workspaces {
+                    (
+                        self.tab_state.open_busy.clone(),
+                        self.render_hub_header_actions(cx),
+                    )
+                } else {
+                    (None, Vec::new())
+                };
                 githunk_ui::ui::titlebar::render_unified_non_repo_header(
                     githunk_ui::ui::titlebar::UnifiedHeaderProps {
                         title: non_repo_title,
+                        subtitle,
                         leading_controls: Vec::new(),
+                        header_actions,
                         trailing_actions: self.render_header_global_actions(active, cx),
                         titlebar_leading_inset: self
                             .platform_callbacks

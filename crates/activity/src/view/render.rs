@@ -11,7 +11,6 @@ use super::*;
 impl Render for ActivityView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let view_dim = cx.weak_entity();
         let view_toggle_repo = cx.weak_entity();
         let view_all_repos = cx.weak_entity();
         let view_toggle_author = cx.weak_entity();
@@ -28,22 +27,9 @@ impl Render for ActivityView {
         let view_notify = cx.weak_entity();
         let view_commit_sidebar = cx.weak_entity();
         let view_search_options = cx.weak_entity();
-        let enabled_dimensions = self
-            .host
-            .enabled_nav_dimensions
-            .as_ref()
-            .map(|f| f(cx))
-            .unwrap_or_else(|| {
-                vec![
-                    ActivityDimension::AllRepositories,
-                    ActivityDimension::Author,
-                    ActivityDimension::MonthlyReport,
-                ]
-            });
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
-                enabled_dimensions: &enabled_dimensions,
                 sidebar_collapsed: self.sidebar_collapsed,
                 sidebar_expanded_width: self.sidebar_expanded_width,
                 drag: self.sidebar_drag.clone(),
@@ -62,21 +48,6 @@ impl Render for ActivityView {
                 labels: &self.labels,
             },
             SidebarCallbacks {
-                on_open_hub: Rc::clone(&self.host.on_open_hub),
-                on_select_dimension: Rc::new(move |dim, window, cx| {
-                    view_dim
-                        .update(cx, |v, cx| {
-                            if !v.sidebar_collapsed && v.dimension == dim {
-                                v.set_sidebar_collapsed(true, window, cx);
-                                return;
-                            }
-                            if v.sidebar_collapsed {
-                                v.prefs.sidebar_width = Some(f32::from(v.sidebar_expanded_width));
-                            }
-                            v.select_dimension(dim, window, cx);
-                        })
-                        .ok();
-                }),
                 on_notify: Rc::new(move |cx| {
                     view_notify.update(cx, |_, cx| cx.notify()).ok();
                 }),

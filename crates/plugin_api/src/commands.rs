@@ -247,10 +247,8 @@ impl UiItemContribution {
 /// Container slots where plugins may mount full GPUI views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ViewSlot {
-    /// Full-page navigation destination reachable from the left navigation rail (e.g. Activity).
+    /// Full-page navigation destination reachable from the Hub left navigation rail (e.g. Activity).
     NavigationPage,
-    /// Left-hand vertical navigation rail mounted alongside the Hub workspaces page.
-    HubNavigationRail,
     /// Collapsible section inside the repository sidebar (e.g. PRs, Issues).
     SidebarSection,
     /// Custom widget rendered on the right side of the status bar (e.g. Desktop Pet).

@@ -455,289 +455,222 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
     let on_create_ws_header = callbacks.on_create_workspace.clone();
     let on_refresh_statuses = callbacks.on_refresh_statuses.clone();
 
-    let header = h_flex()
-        .id("hub-header")
-        .h_11()
-        .flex_shrink_0()
-        .px_4()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .bg(colors.sidebar)
-        .border_b_1()
-        .border_color(colors.border)
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(
-                    Icon::new(IconName::LayoutDashboard)
-                        .size_4()
-                        .text_color(colors.primary),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(crate::t!("hub.title").to_string()),
-                )
-                .when_some(props.busy_message, |row, message| {
-                    row.child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .truncate()
-                            .child(message.to_owned()),
-                    )
-                }),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .flex_shrink_0()
-                .child({
-                    let open_btn = Button::new("hub-open")
-                        .small()
-                        .icon(Icon::new(IconName::FolderOpen))
-                        .label(crate::t!("hub.open").to_string())
-                        .primary()
-                        .disabled(busy)
-                        .on_click(move |e, w, cx| on_open_picker(e, w, cx));
-                    if props.open_repo_dropdown_items.is_empty() {
-                        open_btn.into_any_element()
-                    } else {
-                        let dropdown_items = props.open_repo_dropdown_items;
-                        let on_plugin_dropdown = on_plugin_action.clone();
-                        DropdownButton::new("hub-open-dropdown")
-                            .small()
-                            .primary()
-                            .disabled(busy)
-                            .button(open_btn)
-                            .dropdown_menu(move |mut menu, _, _| {
-                                for action in &dropdown_items {
-                                    let id = action.id.clone();
-                                    let label = action.label.clone();
-                                    let on_action = on_plugin_dropdown.clone();
-                                    let item = if let Some(path) = action.icon_path.clone() {
-                                        PopupMenuItem::new(label)
-                                            .icon(Icon::empty().path(SharedString::from(path)))
-                                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
-                                    } else {
-                                        PopupMenuItem::new(label)
-                                            .icon(action.icon)
-                                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
-                                    };
-                                    menu = menu.item(item);
-                                }
-                                menu
-                            })
-                            .into_any_element()
-                    }
-                })
-                .children(props.plugin_actions.into_iter().map(|action| {
-                    let id = action.id.clone();
-                    let on_plugin_action = on_plugin_action.clone();
-                    let icon = match action.icon_path {
-                        Some(path) => Icon::empty().path(SharedString::from(path)),
-                        None => Icon::new(action.icon),
-                    };
-                    Button::new(SharedString::from(format!(
-                        "hub-plugin-action:{}",
-                        action.id
-                    )))
-                    .small()
-                    .icon(icon)
-                    .label(action.label)
-                    .outline()
-                    .disabled(busy)
-                    .on_click(move |_, w, cx| on_plugin_action(id.clone(), w, cx))
-                }))
-                .child(
-                    Button::new("hub-new-workspace")
-                        .small()
-                        .icon(Icon::new(IconName::Plus))
-                        .label(crate::t!("workspace.new").to_string())
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |e, w, cx| on_create_workspace(e, w, cx)),
-                )
-                .child(
-                    Button::new("hub-clone")
-                        .small()
-                        .icon(Icon::new(IconName::Download))
-                        .label(crate::t!("hub.clone").to_string())
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |e, w, cx| on_clone_repo(e, w, cx)),
-                )
-                .child(
-                    Button::new("hub-init")
-                        .small()
-                        .icon(Icon::new(IconName::FolderPlus))
-                        .label(crate::t!("hub.init").to_string())
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |e, w, cx| on_init_repo(e, w, cx)),
-                ),
+    let header = props.show_header.then(|| {
+        let action_buttons = render_hub_action_buttons(
+            HubActionButtonsProps {
+                busy,
+                plugin_actions: props.plugin_actions,
+                open_repo_dropdown_items: props.open_repo_dropdown_items,
+            },
+            HubActionButtonsCallbacks {
+                on_open_picker,
+                on_plugin_action,
+                on_clone_repo,
+                on_init_repo,
+                on_create_workspace,
+            },
+            false,
         );
+        h_flex()
+            .id("hub-header")
+            .h_11()
+            .flex_shrink_0()
+            .px_4()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(colors.sidebar)
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        Icon::new(IconName::LayoutDashboard)
+                            .size_4()
+                            .text_color(colors.primary),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(crate::t!("hub.title").to_string()),
+                    )
+                    .when_some(props.busy_message, |row, message| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .truncate()
+                                .child(message.to_owned()),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .children(action_buttons),
+            )
+    });
 
-    let body = h_flex()
+    let body = v_flex()
+        .id("hub-scroll")
         .flex_1()
+        .min_w_0()
         .min_h_0()
         .w_full()
-        .child(props.navigation_rail)
+        .overflow_y_scrollbar()
         .child(
             v_flex()
-                .id("hub-scroll")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_y_scrollbar()
+                .id("hub-content")
+                .w_full()
+                .max_w(rems(68.0))
+                .mx_auto()
+                .px(rems(2.5))
+                .py(rems(1.75))
+                .gap(rems(1.25))
+                .when_some(props.open_error, |this, error| {
+                    this.child(Alert::error(
+                        "hub-open-error",
+                        crate::t!("hub.open_error", error = error).to_string(),
+                    ))
+                })
                 .child(
                     v_flex()
-                        .id("hub-content")
-                        .w_full()
-                        .max_w(rems(68.0))
-                        .mx_auto()
-                        .px(rems(2.5))
-                        .py(rems(1.75))
-                        .gap(rems(1.25))
-                        .when_some(props.open_error, |this, error| {
-                            this.child(Alert::error(
-                                "hub-open-error",
-                                crate::t!("hub.open_error", error = error).to_string(),
-                            ))
-                        })
+                        .id("hub-recent")
+                        .gap(rems(0.85))
                         .child(
-                            v_flex()
-                                .id("hub-recent")
-                                .gap(rems(0.85))
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child({
+                                    let origin_filter_bar = props.has_remote_repos.then(|| {
+                                        let total_count =
+                                            props.local_repo_count + props.remote_repo_count;
+                                        let on_filter = callbacks.on_origin_filter_change.clone();
+                                        let make_pill = |id: &'static str,
+                                                         filter: HubOriginFilter,
+                                                         label: String| {
+                                            let active = active_filter == filter;
+                                            let on_filter = on_filter.clone();
+                                            let btn = Button::new(id)
+                                                .xsmall()
+                                                .label(label)
+                                                .on_click(move |_, window, cx| {
+                                                    on_filter(filter, window, cx);
+                                                });
+                                            if active {
+                                                btn.secondary().selected(true)
+                                            } else {
+                                                btn.ghost()
+                                            }
+                                        };
+                                        h_flex()
+                                            .items_center()
+                                            .gap_0p5()
+                                            .p(px(2.0))
+                                            .rounded_md()
+                                            .bg(colors.group_box)
+                                            .border_1()
+                                            .border_color(colors.border.opacity(0.6))
+                                            .child(make_pill(
+                                                "hub-filter-all",
+                                                HubOriginFilter::All,
+                                                crate::t!("hub.filter_all", count = total_count)
+                                                    .to_string(),
+                                            ))
+                                            .child(make_pill(
+                                                "hub-filter-local",
+                                                HubOriginFilter::Local,
+                                                crate::t!(
+                                                    "hub.filter_local",
+                                                    count = props.local_repo_count
+                                                )
+                                                .to_string(),
+                                            ))
+                                            .child(make_pill(
+                                                "hub-filter-remote",
+                                                HubOriginFilter::Remote,
+                                                crate::t!(
+                                                    "hub.filter_remote",
+                                                    count = props.remote_repo_count
+                                                )
+                                                .to_string(),
+                                            ))
+                                    });
+                                    h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .child(crate::t!("hub.recent").to_string()),
+                                        )
+                                        .when_some(origin_filter_bar, |row, bar| row.child(bar))
+                                        .when_some(single_workspace_chip, |row, chip| {
+                                            row.child(chip)
+                                        })
+                                })
                                 .child(
                                     h_flex()
-                                        .w_full()
                                         .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .child({
-                                            let origin_filter_bar = props.has_remote_repos.then(|| {
-                                                let total_count = props.local_repo_count + props.remote_repo_count;
-                                                let on_filter = callbacks.on_origin_filter_change.clone();
-                                                let make_pill = |id: &'static str, filter: HubOriginFilter, label: String| {
-                                                    let active = active_filter == filter;
-                                                    let on_filter = on_filter.clone();
-                                                    let btn = Button::new(id)
-                                                        .xsmall()
-                                                        .label(label)
-                                                        .on_click(move |_, window, cx| {
-                                                            on_filter(filter, window, cx);
-                                                        });
-                                                    if active {
-                                                        btn.secondary().selected(true)
-                                                    } else {
-                                                        btn.ghost()
-                                                    }
-                                                };
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_0p5()
-                                                    .p(px(2.0))
-                                                    .rounded_md()
-                                                    .bg(colors.group_box)
-                                                    .border_1()
-                                                    .border_color(colors.border.opacity(0.6))
-                                                    .child(make_pill(
-                                                        "hub-filter-all",
-                                                        HubOriginFilter::All,
-                                                        crate::t!("hub.filter_all", count = total_count).to_string(),
-                                                    ))
-                                                    .child(make_pill(
-                                                        "hub-filter-local",
-                                                        HubOriginFilter::Local,
-                                                        crate::t!("hub.filter_local", count = props.local_repo_count).to_string(),
-                                                    ))
-                                                    .child(make_pill(
-                                                        "hub-filter-remote",
-                                                        HubOriginFilter::Remote,
-                                                        crate::t!("hub.filter_remote", count = props.remote_repo_count).to_string(),
-                                                    ))
-                                            });
-                                            h_flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_semibold()
-                                                        .child(crate::t!("hub.recent").to_string()),
-                                                )
-                                                .when_some(origin_filter_bar, |row, bar| row.child(bar))
-                                                .when_some(single_workspace_chip, |row, chip| {
-                                                    row.child(chip)
-                                                })
-                                        })
+                                        .gap_3()
                                         .child(
                                             h_flex()
                                                 .items_center()
-                                                .gap_3()
+                                                .gap_1p5()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
                                                 .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .text_xs()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(
-                                                            Icon::new(IconName::ArrowDownToLine)
-                                                                .size_3(),
-                                                        )
-                                                        .child(
-                                                            crate::t!("hub.drop_hint").to_string(),
-                                                        ),
+                                                    Icon::new(IconName::ArrowDownToLine).size_3(),
                                                 )
-                                                .child(
-                                                    Button::new("hub-refresh-statuses")
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .when(!props.refreshing_statuses, |b| {
-                                                            b.icon(Icon::new(IconName::RefreshCw))
-                                                        })
-                                                        .when(props.refreshing_statuses, |b| {
-                                                            b.loading(true).loading_icon(Icon::new(
-                                                                IconName::RefreshCw,
-                                                            ))
-                                                        })
-                                                        .tooltip(if props.has_pending_hub_batch {
-                                                            crate::t!("hub.cancel_queued_syncs")
-                                                                .to_string()
-                                                        } else {
-                                                            crate::t!("hub.refresh_statuses")
-                                                                .to_string()
-                                                        })
-                                                        .disabled(
-                                                            props.refreshing_statuses
-                                                                && !props.has_pending_hub_batch,
-                                                        )
-                                                        .on_click(move |e, w, cx| {
-                                                            on_refresh_statuses(e, w, cx)
-                                                        }),
+                                                .child(crate::t!("hub.drop_hint").to_string()),
+                                        )
+                                        .child(
+                                            Button::new("hub-refresh-statuses")
+                                                .ghost()
+                                                .xsmall()
+                                                .when(!props.refreshing_statuses, |b| {
+                                                    b.icon(Icon::new(IconName::RefreshCw))
+                                                })
+                                                .when(props.refreshing_statuses, |b| {
+                                                    b.loading(true).loading_icon(Icon::new(
+                                                        IconName::RefreshCw,
+                                                    ))
+                                                })
+                                                .tooltip(if props.has_pending_hub_batch {
+                                                    crate::t!("hub.cancel_queued_syncs").to_string()
+                                                } else {
+                                                    crate::t!("hub.refresh_statuses").to_string()
+                                                })
+                                                .disabled(
+                                                    props.refreshing_statuses
+                                                        && !props.has_pending_hub_batch,
                                                 )
-                                                .child(
-                                                    Button::new("hub-recent-new-workspace")
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .icon(Icon::new(IconName::Plus))
-                                                        .label(
-                                                            crate::t!("workspace.new").to_string(),
-                                                        )
-                                                        .on_click(move |e, w, cx| {
-                                                            on_create_ws_header(e, w, cx)
-                                                        }),
-                                                ),
+                                                .on_click(move |e, w, cx| {
+                                                    on_refresh_statuses(e, w, cx)
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("hub-recent-new-workspace")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(Icon::new(IconName::Plus))
+                                                .label(crate::t!("workspace.new").to_string())
+                                                .on_click(move |e, w, cx| {
+                                                    on_create_ws_header(e, w, cx)
+                                                }),
                                         ),
-                                )
-                                .child(repo_section),
-                        ),
+                                ),
+                        )
+                        .child(repo_section),
                 ),
         );
 
@@ -750,7 +683,125 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
         .overflow_hidden()
         .bg(colors.background)
         .text_color(colors.foreground)
-        .child(header)
+        .when_some(header, |this, header| this.child(header))
         .child(body)
         .into_any_element()
+}
+
+pub fn render_hub_action_buttons(
+    props: HubActionButtonsProps,
+    callbacks: HubActionButtonsCallbacks,
+    compact: bool,
+) -> Vec<AnyElement> {
+    let busy = props.busy;
+    let on_open_picker = callbacks.on_open_picker;
+    let on_plugin_action = callbacks.on_plugin_action;
+    let on_clone_repo = callbacks.on_clone_repo;
+    let on_init_repo = callbacks.on_init_repo;
+    let on_create_workspace = callbacks.on_create_workspace;
+
+    let mut actions = Vec::with_capacity(4 + props.plugin_actions.len());
+
+    let open_btn = Button::new("hub-open")
+        .when(compact, |b| b.xsmall())
+        .when(!compact, |b| b.small())
+        .icon(Icon::new(IconName::FolderOpen))
+        .label(crate::t!("hub.open").to_string())
+        .primary()
+        .disabled(busy)
+        .on_click(move |e, w, cx| on_open_picker(e, w, cx));
+
+    let open_el = if props.open_repo_dropdown_items.is_empty() {
+        open_btn.into_any_element()
+    } else {
+        let dropdown_items = props.open_repo_dropdown_items;
+        let on_plugin_dropdown = on_plugin_action.clone();
+        DropdownButton::new("hub-open-dropdown")
+            .when(compact, |b| b.xsmall())
+            .when(!compact, |b| b.small())
+            .primary()
+            .disabled(busy)
+            .button(open_btn)
+            .dropdown_menu(move |mut menu, _, _| {
+                for action in &dropdown_items {
+                    let id = action.id.clone();
+                    let label = action.label.clone();
+                    let on_action = on_plugin_dropdown.clone();
+                    let item = if let Some(path) = action.icon_path.clone() {
+                        PopupMenuItem::new(label)
+                            .icon(Icon::empty().path(SharedString::from(path)))
+                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
+                    } else {
+                        PopupMenuItem::new(label)
+                            .icon(action.icon)
+                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
+                    };
+                    menu = menu.item(item);
+                }
+                menu
+            })
+            .into_any_element()
+    };
+    actions.push(open_el);
+
+    for action in props.plugin_actions {
+        let id = action.id.clone();
+        let on_plugin_action = on_plugin_action.clone();
+        let icon = match action.icon_path {
+            Some(path) => Icon::empty().path(SharedString::from(path)),
+            None => Icon::new(action.icon),
+        };
+        actions.push(
+            Button::new(SharedString::from(format!(
+                "hub-plugin-action:{}",
+                action.id
+            )))
+            .when(compact, |b| b.xsmall())
+            .when(!compact, |b| b.small())
+            .icon(icon)
+            .label(action.label)
+            .outline()
+            .disabled(busy)
+            .on_click(move |_, w, cx| on_plugin_action(id.clone(), w, cx))
+            .into_any_element(),
+        );
+    }
+
+    actions.push(
+        Button::new("hub-new-workspace")
+            .when(compact, |b| b.xsmall())
+            .when(!compact, |b| b.small())
+            .icon(Icon::new(IconName::Plus))
+            .label(crate::t!("workspace.new").to_string())
+            .outline()
+            .disabled(busy)
+            .on_click(move |e, w, cx| on_create_workspace(e, w, cx))
+            .into_any_element(),
+    );
+
+    actions.push(
+        Button::new("hub-clone")
+            .when(compact, |b| b.xsmall())
+            .when(!compact, |b| b.small())
+            .icon(Icon::new(IconName::Download))
+            .label(crate::t!("hub.clone").to_string())
+            .outline()
+            .disabled(busy)
+            .on_click(move |e, w, cx| on_clone_repo(e, w, cx))
+            .into_any_element(),
+    );
+
+    actions.push(
+        Button::new("hub-init")
+            .when(compact, |b| b.xsmall())
+            .when(!compact, |b| b.small())
+            .icon(Icon::new(IconName::FolderPlus))
+            .label(crate::t!("hub.init").to_string())
+            .outline()
+            .disabled(busy)
+            .on_click(move |e, w, cx| on_init_repo(e, w, cx))
+            .into_any_element(),
+    );
+
+    actions
 }

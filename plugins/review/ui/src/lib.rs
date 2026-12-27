@@ -407,8 +407,25 @@ impl WorkbenchPlugin for ReviewPlugin {
                 ViewSlot::NavigationPage,
                 rust_i18n::t!("nav.report").into_owned(),
                 IconName::FileText,
-                Rc::new(|_, _, _| div().into_any_element()),
+                Rc::new(|ctx, window, cx| {
+                    ctx.services
+                        .get::<githunk_shell_services::ActivityMonthlyReportHostServiceKey>()
+                        .map(|host| host.render_monthly_report_page(window, cx))
+                        .unwrap_or_else(|| div().into_any_element())
+                }),
             )
+            .with_on_activate(Rc::new(|ctx, window, cx| {
+                if let Some(host) =
+                    ctx.services
+                        .get::<githunk_shell_services::ActivityMonthlyReportHostServiceKey>()
+                {
+                    host.activate_monthly_report(window, cx);
+                }
+            }))
+            .with_visibility(|ctx| {
+                ctx.services
+                    .has::<githunk_shell_services::ActivityMonthlyReportHostServiceKey>()
+            })
             .with_localized_title(localized("nav.report"))
             .with_order(30),
         );

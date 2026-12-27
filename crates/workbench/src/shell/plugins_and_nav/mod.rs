@@ -166,7 +166,10 @@ impl AppShell {
         } else {
             let deactivated = self.plugins.deactivate_plugin(plugin_id, cx);
             self.settings_form.settings.disabled_plugins = self.plugins.disabled_plugin_ids();
-            if self.tab_state.hub_section.is_plugin(plugin_id) {
+            if let HubSection::Plugin(view_id) = self.tab_state.hub_section
+                && (view_id == plugin_id
+                    || self.resolve_navigation_page_owner(view_id) == plugin_id)
+            {
                 self.tab_state.hub_section = HubSection::Workspaces;
             }
             if self.bottom_panel.bottom_panel_tab.is_plugin(plugin_id) {

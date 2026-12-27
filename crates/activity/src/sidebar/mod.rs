@@ -17,7 +17,7 @@ use githunk_backend::ActivityRepoEntry;
 use githunk_core::{CompiledSearchQuery, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{ElementExt as _, HandleEdge};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{
     Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
 };
@@ -28,7 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
     InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style, Window, div,
-    px, rems,
+    rems,
 };
 
 use crate::model::{ActivityDimension, CanonicalAuthorInfo};
@@ -59,7 +59,6 @@ impl Render for ActivitySidebarResizeDrag {
 
 pub struct SidebarProps<'a> {
     pub dimension: ActivityDimension,
-    pub enabled_dimensions: &'a [ActivityDimension],
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub drag: Rc<RefCell<ActivitySidebarDragState>>,
@@ -78,7 +77,6 @@ pub struct SidebarProps<'a> {
     pub labels: &'a ActivityLabels,
 }
 
-pub type SelectDimensionFn = Rc<dyn Fn(ActivityDimension, &mut Window, &mut App)>;
 pub type ToggleRepoFn = Rc<dyn Fn(PathBuf, bool, &mut Window, &mut App)>;
 pub type SelectAllReposFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type ToggleAuthorFn = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
@@ -89,8 +87,6 @@ pub type CommitSidebarWidthFn = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)
 pub type SetSearchOptionsFn = Rc<dyn Fn(SearchOptions, &mut Window, &mut App)>;
 
 pub struct SidebarCallbacks {
-    pub on_open_hub: crate::types::WindowActionFn,
-    pub on_select_dimension: SelectDimensionFn,
     pub on_notify: SidebarNotifyFn,
     pub on_commit_sidebar_width: CommitSidebarWidthFn,
     pub on_set_search_options: SetSearchOptionsFn,
@@ -136,17 +132,6 @@ pub fn render_sidebar(
     } else {
         props.sidebar_expanded_width.clamp(threshold, max_width)
     };
-
-    let activity_bar = render_navigation_rail(
-        false,
-        props.dimension,
-        props.enabled_dimensions,
-        sidebar_rail,
-        props.labels,
-        callbacks.on_open_hub.clone(),
-        callbacks.on_select_dimension.clone(),
-        cx,
-    );
 
     let drag_prepaint = props.drag.clone();
     let drag_handle = props.drag.clone();
@@ -368,7 +353,6 @@ pub fn render_sidebar(
         .flex_none()
         .h_full()
         .min_h_0()
-        .child(activity_bar)
         .child(sidebar_slot)
         .child(ActivitySidebarResizeTracker {
             on_notify: callbacks.on_notify,
@@ -376,132 +360,6 @@ pub fn render_sidebar(
             drag: props.drag,
         })
         .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn render_navigation_rail(
-    hub_active: bool,
-    active_dimension: ActivityDimension,
-    enabled_dimensions: &[ActivityDimension],
-    collapsed: bool,
-    labels: &ActivityLabels,
-    on_open_hub: crate::types::WindowActionFn,
-    on_select: SelectDimensionFn,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors;
-    let active_dimension = if active_dimension == ActivityDimension::Repository {
-        ActivityDimension::AllRepositories
-    } else {
-        active_dimension
-    };
-    let items = [
-        (
-            "activity-nav-all",
-            ActivityDimension::AllRepositories,
-            AssetIconName::FolderGit2,
-            labels.nav_all_repos.clone(),
-        ),
-        (
-            "activity-nav-author",
-            ActivityDimension::Author,
-            AssetIconName::Users,
-            labels.nav_author.clone(),
-        ),
-        (
-            "activity-nav-monthly",
-            ActivityDimension::MonthlyReport,
-            AssetIconName::FileText,
-            labels.nav_monthly.clone(),
-        ),
-    ];
-
-    let mut bar = div()
-        .id("activity-dimension-bar")
-        .flex_none()
-        .w(rems(2.5))
-        .h_full()
-        .bg(colors.sidebar)
-        .border_r_1()
-        .border_color(colors.sidebar_border)
-        .flex()
-        .flex_col()
-        .items_center()
-        .py_1()
-        .gap_1()
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h_9()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(hub_active, |slot| {
-                    slot.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_1p5()
-                            .bottom_1p5()
-                            .w(px(2.0))
-                            .bg(colors.primary),
-                    )
-                })
-                .child(
-                    Button::new("activity-nav-hub")
-                        .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
-                        .ghost()
-                        .tooltip(labels.nav_hub.clone())
-                        .accessibility_label(labels.nav_hub.clone())
-                        .when(hub_active, |btn| btn.text_color(colors.primary))
-                        .when(!hub_active, |btn| btn.text_color(colors.muted_foreground))
-                        .on_click(move |_, window, cx| on_open_hub(window, cx)),
-                ),
-        );
-
-    for (id, dim, icon, tooltip) in items {
-        if !enabled_dimensions.contains(&dim) {
-            continue;
-        }
-        let is_active = !hub_active && !collapsed && active_dimension == dim;
-        let on_select = on_select.clone();
-        bar = bar.child(
-            div()
-                .relative()
-                .w_full()
-                .h_9()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(is_active, |slot| {
-                    slot.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_1p5()
-                            .bottom_1p5()
-                            .w(px(2.0))
-                            .bg(colors.primary),
-                    )
-                })
-                .child(
-                    Button::new(id)
-                        .icon(Icon::new(icon).size_4())
-                        .ghost()
-                        .tooltip(tooltip.clone())
-                        .accessibility_label(tooltip)
-                        .text_color(if is_active {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        })
-                        .on_click(move |_, window, cx| on_select(dim, window, cx)),
-                ),
-        );
-    }
-
-    bar.into_any_element()
 }
 
 fn activity_sidebar_resize_handle(

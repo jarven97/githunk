@@ -118,8 +118,22 @@ pub struct PluginActionItem {
     pub icon_path: Option<String>,
 }
 
+pub struct HubActionButtonsProps {
+    pub busy: bool,
+    pub plugin_actions: Vec<PluginActionItem>,
+    pub open_repo_dropdown_items: Vec<PluginActionItem>,
+}
+
+pub struct HubActionButtonsCallbacks {
+    pub on_open_picker: HubClickFn,
+    pub on_plugin_action: HubStringWindowFn,
+    pub on_clone_repo: HubClickFn,
+    pub on_init_repo: HubClickFn,
+    pub on_create_workspace: HubClickFn,
+}
+
 pub struct HubProps<'a> {
-    pub navigation_rail: AnyElement,
+    pub show_header: bool,
     pub recent: Vec<PathBuf>,
     pub display_names: HashMap<PathBuf, String>,
     pub repo_statuses: HashMap<PathBuf, HubRepoBadgeState>,

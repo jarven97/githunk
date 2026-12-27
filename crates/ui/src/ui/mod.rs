@@ -100,9 +100,10 @@ pub use githunk_diff::{
     normalize_selection_term, render_diff_search_overlays, render_editor_search_overlay,
 };
 pub use hub::{
-    HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
-    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, PluginActionItem,
-    render as render_hub,
+    HubActionButtonsCallbacks, HubActionButtonsProps, HubBatchPullState, HubCallbacks,
+    HubExternalApp, HubOriginConnectionState, HubOriginFilter, HubProps, HubRepoBadgeState,
+    HubRepoOriginMeta, HubRepoSyncMeta, PluginActionItem, render as render_hub,
+    render_hub_action_buttons,
 };
 pub use layout_popover::{
     LayoutControlCallbacks, LayoutControlProps, render_layout_popover_button,

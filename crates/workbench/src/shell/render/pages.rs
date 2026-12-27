@@ -1,47 +1,206 @@
 use super::*;
 
 impl AppShell {
+    pub(crate) fn render_hub_header_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let app_handle = cx.weak_entity();
+        let app_open_picker = app_handle.clone();
+        let app_plugin_action = app_handle.clone();
+        let app_clone_repo = app_handle.clone();
+        let app_init_repo = app_handle.clone();
+        let app_create_workspace = app_handle;
+        ui::render_hub_action_buttons(
+            ui::HubActionButtonsProps {
+                busy: self.tab_state.open_busy.is_some(),
+                plugin_actions: self
+                    .plugins
+                    .collect_ui_items(
+                        crate::plugin::UiSlot::HubHeader,
+                        &self.plugin_read_context(cx),
+                    )
+                    .into_iter()
+                    .map(crate::plugin::ui_item_to_action_item)
+                    .collect(),
+                open_repo_dropdown_items: self
+                    .plugins
+                    .collect_ui_items(
+                        crate::plugin::UiSlot::HubOpenRepoDropdown,
+                        &self.plugin_read_context(cx),
+                    )
+                    .into_iter()
+                    .map(crate::plugin::ui_item_to_action_item)
+                    .collect(),
+            },
+            ui::HubActionButtonsCallbacks {
+                on_open_picker: std::rc::Rc::new(move |_, window, cx| {
+                    app_open_picker
+                        .update(cx, |app, cx| app.open_picker(window, cx))
+                        .ok();
+                }),
+                on_plugin_action: std::rc::Rc::new(move |id, window, cx| {
+                    app_plugin_action
+                        .update(cx, |app, cx| app.execute_plugin_command(&id, window, cx))
+                        .ok();
+                }),
+                on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
+                    app_clone_repo
+                        .update(cx, |app, cx| app.open_clone_dialog(window, cx))
+                        .ok();
+                }),
+                on_init_repo: std::rc::Rc::new(move |_, window, cx| {
+                    app_init_repo
+                        .update(cx, |app, cx| app.open_init_dialog(window, cx))
+                        .ok();
+                }),
+                on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
+                    app_create_workspace
+                        .update(cx, |app, cx| app.open_create_workspace_dialog(window, cx))
+                        .ok();
+                }),
+            },
+            true,
+        )
+    }
+
+    pub(crate) fn render_hub_navigation_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let views = self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+        if views.is_empty() && self.tab_state.hub_section == HubSection::Workspaces {
+            return gpui_kit::Empty.into_any_element();
+        }
+        let colors = cx.theme().colors;
+        let locale = rust_i18n::locale();
+        let hub_active = self.tab_state.hub_section == HubSection::Workspaces;
+        let active_view_id = match self.tab_state.hub_section {
+            HubSection::Workspaces => None,
+            HubSection::Plugin(raw_id) => views
+                .iter()
+                .find(|v| v.id == raw_id)
+                .or_else(|| views.iter().find(|v| v.plugin_id == raw_id))
+                .map(|v| v.id),
+        };
+        let app_open_hub = cx.weak_entity();
+        let hub_label = t!("hub.tab").to_string();
+
+        let mut bar = div()
+            .id("hub-navigation-rail")
+            .flex_none()
+            .w(rems(2.5))
+            .h_full()
+            .bg(colors.sidebar)
+            .border_r_1()
+            .border_color(colors.sidebar_border)
+            .flex()
+            .flex_col()
+            .items_center()
+            .py_1()
+            .gap_1()
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h_9()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(hub_active, |slot| {
+                        slot.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_1p5()
+                                .bottom_1p5()
+                                .w(px(2.0))
+                                .bg(colors.primary),
+                        )
+                    })
+                    .child(
+                        Button::new("hub-nav-workspaces")
+                            .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
+                            .ghost()
+                            .tooltip(hub_label.clone())
+                            .accessibility_label(hub_label)
+                            .when(hub_active, |btn| btn.text_color(colors.primary))
+                            .when(!hub_active, |btn| btn.text_color(colors.muted_foreground))
+                            .on_click(move |_, _, cx| {
+                                app_open_hub
+                                    .update(cx, |app, cx| app.open_hub_workspaces(cx))
+                                    .ok();
+                            }),
+                    ),
+            );
+
+        for view in views {
+            let is_active = active_view_id == Some(view.id);
+            let tooltip = view.resolved_title(&locale).to_owned();
+            let icon = view.icon;
+            let view_id = view.id;
+            let app_select = cx.weak_entity();
+            bar = bar.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h_9()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(is_active, |slot| {
+                        slot.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_1p5()
+                                .bottom_1p5()
+                                .w(px(2.0))
+                                .bg(colors.primary),
+                        )
+                    })
+                    .child(
+                        Button::new(SharedString::from(format!("hub-nav:{view_id}")))
+                            .icon(Icon::new(icon).size_4())
+                            .ghost()
+                            .tooltip(tooltip.clone())
+                            .accessibility_label(tooltip)
+                            .text_color(if is_active {
+                                colors.foreground
+                            } else {
+                                colors.muted_foreground
+                            })
+                            .on_click(move |_, window, cx| {
+                                app_select
+                                    .update(cx, |app, cx| {
+                                        app.activate_hub_navigation_view(view_id, window, cx)
+                                    })
+                                    .ok();
+                            }),
+                    ),
+            );
+        }
+
+        bar.into_any_element()
+    }
+
     #[inline(never)]
     pub(crate) fn render_hub_page(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let recent = self.tab_state.workspaces.repository_paths();
-        let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
-        let should_group = self.tab_state.workspaces.should_group();
-        let grouped = self.tab_state.workspaces.group_repositories(&recent);
-        let open_error = self.tab_state.open_error.clone();
-        let open_busy = self.tab_state.open_busy.clone();
-        if let HubSection::Plugin(plugin_id) = self.tab_state.hub_section {
-            return self.render_plugin_navigation_page(plugin_id, window, cx);
-        }
-        {
+        let navigation_rail = self.render_hub_navigation_rail(cx);
+        let content: AnyElement = if let HubSection::Plugin(view_id) = self.tab_state.hub_section {
+            self.render_plugin_navigation_page(view_id, window, cx)
+        } else {
+            let recent = self.tab_state.workspaces.repository_paths();
+            let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
+            let should_group = self.tab_state.workspaces.should_group();
+            let grouped = self.tab_state.workspaces.group_repositories(&recent);
+            let open_error = self.tab_state.open_error.clone();
+            let open_busy = self.tab_state.open_busy.clone();
+            let show_header = !self
+                .settings_form
+                .settings
+                .dock
+                .tab_bar_placement
+                .is_vertical();
             let app_handle = cx.weak_entity();
-            let navigation_rail = {
-                let views = self
-                    .visible_plugin_views_for_slot(crate::plugin::ViewSlot::HubNavigationRail, cx);
-                if views.is_empty() {
-                    gpui_kit::Empty.into_any_element()
-                } else {
-                    let mut rendered: Vec<AnyElement> = views
-                        .into_iter()
-                        .map(|view| {
-                            let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
-                            view.render_isolated(&read_ctx, window, cx)
-                        })
-                        .collect();
-                    if rendered.len() == 1 {
-                        rendered.remove(0)
-                    } else {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .children(rendered)
-                            .into_any_element()
-                    }
-                }
-            };
             let app_open_picker = app_handle.clone();
             let app_plugin_action = app_handle.clone();
             let app_clone_repo = app_handle.clone();
@@ -179,7 +338,7 @@ impl AppShell {
             let has_pending_hub_batch = self.sync_registry.has_pending_hub_batch();
             ui::render_hub(
                 ui::HubProps {
-                    navigation_rail,
+                    show_header,
                     recent,
                     display_names,
                     repo_statuses,
@@ -343,7 +502,26 @@ impl AppShell {
                 },
                 cx,
             )
-        }
+        };
+
+        div()
+            .id("hub-shell")
+            .flex()
+            .flex_row()
+            .flex_1()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(navigation_rail)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(content),
+            )
+            .into_any_element()
     }
 
     #[inline(never)]

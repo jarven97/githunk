@@ -11,10 +11,14 @@ use githunk_plugin_api::{
     PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec, UiItemContribution,
     UiSlot, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
+use githunk_shell_services::{
+    ActivityMonthlyReportHostService, ActivityMonthlyReportHostServiceKey,
+};
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, IntoElement as _, Window, div};
+use gpui_kit::{App, Window};
 
 use crate::ActivityLaunchTarget;
+use crate::model::ActivityDimension;
 use crate::runtime::{
     ActivityControllerHandle, ActivityControllerService, ActivityControllerServiceKey,
     ActivityRuntimeController,
@@ -23,7 +27,6 @@ use crate::runtime::{
 pub const ACTIVITY_PLUGIN_ID: &str = "activity";
 pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
 pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
-pub const ACTIVITY_HUB_NAV_RAIL_VIEW_ID: &str = "activity.hub_nav_rail";
 
 pub struct ActivityOpenCommand;
 impl CommandMarker for ActivityOpenCommand {
@@ -113,11 +116,15 @@ impl CommandProvider for ActivityCommandProvider {
     ) -> bool {
         match command_id {
             ActivityOpenCommand::ID | ActivityRefreshCommand::ID => {
+                self.controller
+                    .select_dimension(ActivityDimension::AllRepositories, window, cx);
                 if let Some(panel_nav) = ctx
                     .services
                     .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
                 {
-                    panel_nav.0.open_hub_plugin_section(ActivityPlugin::ID, cx);
+                    panel_nav
+                        .0
+                        .open_hub_plugin_section(ACTIVITY_ALL_REPOS_VIEW_ID, cx);
                 }
                 true
             }
@@ -139,7 +146,9 @@ impl CommandProvider for ActivityCommandProvider {
                     .services
                     .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
                 {
-                    panel_nav.0.open_hub_plugin_section(ActivityPlugin::ID, cx);
+                    panel_nav
+                        .0
+                        .open_hub_plugin_section(ACTIVITY_AUTHOR_VIEW_ID, cx);
                 }
                 true
             }
@@ -231,6 +240,9 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar.provide_service::<ActivitySummaryServiceKey>(
             Rc::clone(&handle) as Rc<dyn ActivitySummaryService>
         );
+        registrar.provide_service::<ActivityMonthlyReportHostServiceKey>(
+            Rc::clone(&handle) as Rc<dyn ActivityMonthlyReportHostService>
+        );
         registrar
             .provide_service::<MailmapPreferenceKey>(handle as Rc<dyn MailmapPreferenceProvider>);
         let panel_ctrl = Rc::clone(&controller);
@@ -241,48 +253,39 @@ impl WorkbenchPlugin for ActivityPlugin {
             IconName::Activity,
             Rc::new(move |_, window, cx| panel_ctrl.ensure_settings_panel_element(window, cx)),
         ));
-        let rail_ctrl = Rc::clone(&controller);
-        registrar.register_view(
-            ViewContribution::new(
-                ACTIVITY_HUB_NAV_RAIL_VIEW_ID,
-                ViewSlot::HubNavigationRail,
-                rust_i18n::t!("activity.title").into_owned(),
-                IconName::Activity,
-                Rc::new(move |_, _, cx| rail_ctrl.render_hub_navigation_rail(cx)),
-            )
-            .with_order(0),
-        );
-        let page_ctrl = Rc::clone(&controller);
-        registrar.register_view(
-            ViewContribution::new(
-                Self::ID,
-                ViewSlot::NavigationPage,
-                rust_i18n::t!("activity.title").into_owned(),
-                IconName::Activity,
-                Rc::new(move |_, window, cx| page_ctrl.ensure_view_element(window, cx)),
-            )
-            .with_localized_title(LocalizedText::bilingual("Activity", "活动统计"))
-            .with_order(0),
-        );
+        let all_repos_render_ctrl = Rc::clone(&controller);
+        let all_repos_activate_ctrl = Rc::clone(&controller);
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_ALL_REPOS_VIEW_ID,
                 ViewSlot::NavigationPage,
                 rust_i18n::t!("activity.nav.all_repos").into_owned(),
                 IconName::FolderGit2,
-                Rc::new(|_, _, _| div().into_any_element()),
+                Rc::new(move |_, window, cx| all_repos_render_ctrl.ensure_view_element(window, cx)),
             )
+            .with_on_activate(Rc::new(move |_, window, cx| {
+                all_repos_activate_ctrl.select_dimension(
+                    ActivityDimension::AllRepositories,
+                    window,
+                    cx,
+                );
+            }))
             .with_localized_title(LocalizedText::bilingual("Repositories", "仓库"))
             .with_order(10),
         );
+        let author_render_ctrl = Rc::clone(&controller);
+        let author_activate_ctrl = Rc::clone(&controller);
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_AUTHOR_VIEW_ID,
                 ViewSlot::NavigationPage,
                 rust_i18n::t!("activity.nav.author").into_owned(),
                 IconName::Users,
-                Rc::new(|_, _, _| div().into_any_element()),
+                Rc::new(move |_, window, cx| author_render_ctrl.ensure_view_element(window, cx)),
             )
+            .with_on_activate(Rc::new(move |_, window, cx| {
+                author_activate_ctrl.select_dimension(ActivityDimension::Author, window, cx);
+            }))
             .with_localized_title(LocalizedText::bilingual("Author", "按作者"))
             .with_order(20),
         );
@@ -441,5 +444,27 @@ mod tests {
 
         let branch_items = plugin.ui_items(UiSlot::ContextMenu(MenuTarget::BranchItem), &ctx);
         assert!(branch_items.is_empty());
+    }
+
+    #[test]
+    fn activity_plugin_registers_ordered_navigation_pages_and_monthly_report_host() {
+        let cx = gpui_kit::TestAppContext::single();
+        cx.update(|cx| {
+            let mut host = githunk_plugin_api::PluginHost::new();
+            host.register(Rc::new(ActivityPlugin::new()));
+            host.mount_all(cx).expect("mount activity plugin");
+
+            let nav_views = host.views_for_slot(ViewSlot::NavigationPage);
+            let ids: Vec<&str> = nav_views.iter().map(|v| v.id).collect();
+            assert_eq!(
+                ids,
+                vec![ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID]
+            );
+            assert!(nav_views.iter().all(|v| v.on_activate.is_some()));
+            assert!(
+                host.services().has::<ActivityMonthlyReportHostServiceKey>(),
+                "ActivityPlugin must expose ActivityMonthlyReportHostServiceKey for report plugins"
+            );
+        });
     }
 }

@@ -127,15 +127,84 @@ impl AppShell {
         self.open_settings(cx);
     }
 
+    pub fn resolve_navigation_page_owner(&self, view_id: &'static str) -> &'static str {
+        let views = self
+            .plugins
+            .views_for_slot(crate::plugin::ViewSlot::NavigationPage);
+        views
+            .iter()
+            .find(|v| v.id == view_id)
+            .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
+            .map(|v| v.plugin_id)
+            .unwrap_or(view_id)
+    }
+
     pub fn active_plugin_page_id(&self) -> Option<&'static str> {
-        match self.active_app_tab().map(|tab| tab.id) {
+        let raw_id = match self.active_app_tab().map(|tab| tab.id) {
             Some(AppTabId::Plugin(id)) => Some(id),
             Some(AppTabId::Hub) => match self.tab_state.hub_section {
                 HubSection::Plugin(id) => Some(id),
                 HubSection::Workspaces => None,
             },
             _ => None,
+        }?;
+        Some(self.resolve_navigation_page_owner(raw_id))
+    }
+
+    pub fn activate_hub_navigation_view(
+        &mut self,
+        view_id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let views = self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+        let Some(view) = views
+            .iter()
+            .find(|v| v.id == view_id)
+            .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
+            .cloned()
+        else {
+            return;
+        };
+        let prev_owner = self.active_plugin_page_id();
+        self.tab_state.hub_section = HubSection::Plugin(view.id);
+        let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
+        view.activate_isolated(&read_ctx, window, cx);
+        if prev_owner != Some(view.plugin_id) {
+            if let Some(prev_id) = prev_owner {
+                self.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::PluginPageVisibilityChanged {
+                        plugin_id: prev_id.to_owned(),
+                        visible: false,
+                    },
+                    cx,
+                );
+            }
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::PluginPageVisibilityChanged {
+                    plugin_id: view.plugin_id.to_owned(),
+                    visible: true,
+                },
+                cx,
+            );
         }
+        self.open_tool_tab(AppTabId::Hub, cx);
+    }
+
+    pub fn open_hub_workspaces(&mut self, cx: &mut Context<Self>) {
+        let prev_owner = self.active_plugin_page_id();
+        self.tab_state.hub_section = HubSection::Workspaces;
+        if let Some(prev_id) = prev_owner {
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::PluginPageVisibilityChanged {
+                    plugin_id: prev_id.to_owned(),
+                    visible: false,
+                },
+                cx,
+            );
+        }
+        self.ensure_hub_repo_statuses(false, cx);
+        self.open_hub(cx);
     }
 
     pub fn sync_workspace_catalog(&self, cx: &App) {
@@ -178,10 +247,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let view = self
-            .visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx)
-            .into_iter()
-            .find(|v| v.id == view_id);
+        let views = self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+        let view = views
+            .iter()
+            .find(|v| v.id == view_id)
+            .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
+            .cloned();
         if let Some(view) = view {
             let ctx = self.plugin_read_context_for(view.plugin_id, cx);
             view.render_isolated(&ctx, window, cx)

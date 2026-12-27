@@ -62,8 +62,9 @@ pub use file_tree::{
 };
 pub use githunk_diff::detect_language;
 pub use hub::{
-    HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
-    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
+    HubActionButtonsCallbacks, HubActionButtonsProps, HubBatchPullState, HubCallbacks,
+    HubExternalApp, HubOriginConnectionState, HubOriginFilter, HubProps, HubRepoBadgeState,
+    HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub, render_hub_action_buttons,
 };
 pub use pane_stack::{AccordionPane, AccordionPaneStackState, render_accordion_pane_stack};
 pub use rebase_dialog::open_interactive_rebase_dialog;

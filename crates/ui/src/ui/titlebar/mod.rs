@@ -438,7 +438,9 @@ pub fn render(
 
 pub struct UnifiedHeaderProps {
     pub title: String,
+    pub subtitle: Option<String>,
     pub leading_controls: Vec<AnyElement>,
+    pub header_actions: Vec<AnyElement>,
     pub trailing_actions: Vec<AnyElement>,
     pub titlebar_leading_inset: Option<Pixels>,
     pub window_chrome: WindowChromeOptions,
@@ -470,6 +472,22 @@ pub fn render_unified_non_repo_header(
         .when(cfg!(target_os = "windows"), |actions| {
             actions.pr(rems(10.5).to_pixels(window.rem_size()))
         });
+    let has_header_actions = !props.header_actions.is_empty();
+    let has_trailing_actions = !props.trailing_actions.is_empty();
+    if has_header_actions {
+        right_actions = right_actions.child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1p5()
+                .children(props.header_actions),
+        );
+        if has_trailing_actions {
+            right_actions =
+                right_actions.child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border));
+        }
+    }
     for (ix, action) in props.trailing_actions.into_iter().enumerate() {
         if ix > 0 {
             right_actions =
@@ -528,7 +546,17 @@ pub fn render_unified_non_repo_header(
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .text_color(colors.foreground)
                                 .child(props.title),
-                        ),
+                        )
+                        .when_some(props.subtitle, |row, subtitle| {
+                            row.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(subtitle),
+                            )
+                        }),
                 )
                 .child(right_actions),
         )
