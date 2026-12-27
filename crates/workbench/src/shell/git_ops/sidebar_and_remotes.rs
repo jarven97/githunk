@@ -366,7 +366,10 @@ impl AppShell {
     pub fn fetch_remote(&mut self, tab: Entity<RepoTab>, name: String, cx: &mut Context<Self>) {
         let log_detail = format!("git fetch --prune {name}");
         let op_name = name.clone();
-        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&name), cx);
+        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&name), cx)
+        else {
+            return;
+        };
         let op_auth = resolved_auth.clone();
         self.run_remote_operation_with_auth(
             tab,

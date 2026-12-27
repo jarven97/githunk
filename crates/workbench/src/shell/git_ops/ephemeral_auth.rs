@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use githunk_plugin_api::{GitHttpAuthProvider, GitHttpAuthServiceKey, ResolvedGitHttpAuth};
+use githunk_plugin_api::{
+    BlockedBoundRemoteAuth, BoundRemoteAuthResolution, GitHttpAuthProvider, GitHttpAuthServiceKey,
+    ResolvedGitHttpAuth,
+};
 
 use super::*;
 
@@ -133,22 +136,28 @@ impl AppShell {
         &self,
         remotes: &[(String, String)],
         preferred_remote: Option<&str>,
-    ) -> Option<ResolvedGitHttpAuth> {
-        let service = self.git_http_auth_service()?;
+    ) -> BoundRemoteAuthResolution {
+        let Some(service) = self.git_http_auth_service() else {
+            return BoundRemoteAuthResolution::UseSystemGit;
+        };
         if let Some(preferred) = preferred_remote
             && let Some((_, url)) = remotes.iter().find(|(name, _)| name == preferred)
         {
             return service.resolve_https_auth_for_bound_remote(url, self.host.as_ref());
         }
-        if let Some((_, url)) = remotes.iter().find(|(name, _)| name == "origin")
-            && let Some(resolved) =
-                service.resolve_https_auth_for_bound_remote(url, self.host.as_ref())
-        {
-            return Some(resolved);
+        if let Some((_, url)) = remotes.iter().find(|(name, _)| name == "origin") {
+            let res = service.resolve_https_auth_for_bound_remote(url, self.host.as_ref());
+            if !matches!(res, BoundRemoteAuthResolution::UseSystemGit) {
+                return res;
+            }
         }
-        remotes.iter().find_map(|(_, url)| {
-            service.resolve_https_auth_for_bound_remote(url, self.host.as_ref())
-        })
+        for (_, url) in remotes {
+            let res = service.resolve_https_auth_for_bound_remote(url, self.host.as_ref());
+            if !matches!(res, BoundRemoteAuthResolution::UseSystemGit) {
+                return res;
+            }
+        }
+        BoundRemoteAuthResolution::UseSystemGit
     }
 
     pub(crate) fn resolve_https_auth_for_tab_remote(
@@ -156,25 +165,67 @@ impl AppShell {
         tab: &Entity<RepoTab>,
         explicit_remote: Option<&str>,
         cx: &gpui_kit::App,
-    ) -> Option<ResolvedGitHttpAuth> {
+    ) -> BoundRemoteAuthResolution {
         let tab_ref = tab.read(cx);
-        let snapshot = tab_ref.snapshot.as_ref()?;
-        let preferred_remote = explicit_remote
-            .map(str::to_owned)
-            .or_else(|| {
-                let branch = snapshot.branch.as_str();
-                snapshot
-                    .branch_upstreams
-                    .iter()
-                    .find(|(local, _)| local.as_ref() == branch)
-                    .and_then(|(_, upstream)| upstream.split('/').next().map(str::to_owned))
-            });
+        let Some(snapshot) = tab_ref.snapshot.as_ref() else {
+            return BoundRemoteAuthResolution::UseSystemGit;
+        };
+        let preferred_remote = explicit_remote.map(str::to_owned).or_else(|| {
+            let branch = snapshot.branch.as_str();
+            snapshot
+                .branch_upstreams
+                .iter()
+                .find(|(local, _)| local.as_ref() == branch)
+                .and_then(|(_, upstream)| upstream.split('/').next().map(str::to_owned))
+        });
         let remotes: Vec<(String, String)> = snapshot
             .remotes
             .iter()
             .map(|r| (r.name.clone(), r.fetch_url.clone()))
             .collect();
         self.resolve_https_auth_for_remotes_list(&remotes, preferred_remote.as_deref())
+    }
+
+    /// Blocks an interactive Git operation locally when an explicitly bound
+    /// HTTPS remote's Forge account is `TokenExpired`, `SignedOut`, or missing
+    /// its Keychain token — preventing silent fallback to system GCM.
+    /// Returns `Some(auth)` to proceed, or `None` when blocked (dialog queued).
+    pub(crate) fn prepare_https_auth_for_tab_remote(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        explicit_remote: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<ResolvedGitHttpAuth>> {
+        match self.resolve_https_auth_for_tab_remote(tab, explicit_remote, cx) {
+            BoundRemoteAuthResolution::UseSystemGit => Some(None),
+            BoundRemoteAuthResolution::Inject(resolved) => Some(Some(resolved)),
+            BoundRemoteAuthResolution::Blocked(blocked) => {
+                self.queue_blocked_bound_remote_auth_dialog(Some(tab), blocked, cx);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn queue_blocked_bound_remote_auth_dialog(
+        &mut self,
+        tab: Option<&Entity<RepoTab>>,
+        blocked: BlockedBoundRemoteAuth,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = tab {
+            tab.update(cx, |tab, cx| {
+                tab.error = None;
+                cx.notify();
+            });
+        }
+        self.pending_ephemeral_auth_failure = Some(PendingEphemeralAuthFailure {
+            tab: tab.cloned(),
+            account_login: blocked.account_login,
+            host: blocked.host,
+            binding_key: blocked.binding_key,
+            is_explicit_binding: true,
+        });
+        cx.notify();
     }
 
     /// Handles HTTP 401/403 authentication failure when an ephemeral Forge token

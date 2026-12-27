@@ -36,8 +36,8 @@ pub use author_identity::{
     ResolvedAuthorIdentity,
 };
 pub use git_http_auth::{
-    CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
-    ResolvedGitHttpAuth,
+    BlockedBoundRemoteAuth, BoundRemoteAuthResolution, CommitEmailMismatchHint,
+    GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge, ResolvedGitHttpAuth,
 };
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,

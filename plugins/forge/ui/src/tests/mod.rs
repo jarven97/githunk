@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 mod auth_sidebar_and_plugin;
 mod remote_repo_and_pagination;
 
-struct MemorySecretHost {
+pub(crate) struct MemorySecretHost {
     secrets: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl MemorySecretHost {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             secrets: Mutex::new(std::collections::HashMap::new()),
         }
@@ -47,12 +47,12 @@ impl githunk_platform::AppHost for MemorySecretHost {
     }
 }
 
-struct DummyForgeProvider {
+pub(crate) struct DummyForgeProvider {
     tokens: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl DummyForgeProvider {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             tokens: Mutex::new(std::collections::HashMap::new()),
         }
@@ -77,14 +77,17 @@ impl ForgeProvider for DummyForgeProvider {
     }
 
     fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef> {
-        remote_url
+        let rest = remote_url
             .strip_prefix("git@dummy.example:")
-            .map(|rest| ForgeRepoRef {
-                provider_id: "dummy".into(),
-                host: "dummy.example".into(),
-                namespace: "org".into(),
-                name: rest.trim_end_matches(".git").to_owned(),
-            })
+            .or_else(|| remote_url.strip_prefix("https://dummy.example/"))?;
+        let clean = rest.trim_end_matches(".git");
+        let (namespace, name) = clean.split_once('/').unwrap_or(("org", clean));
+        Some(ForgeRepoRef {
+            provider_id: "dummy".into(),
+            host: "dummy.example".into(),
+            namespace: namespace.to_owned(),
+            name: name.to_owned(),
+        })
     }
 
     fn set_token(&self, host: &str, token: Option<String>) {

@@ -6,7 +6,9 @@ impl AppShell {
             return;
         };
         let mode = action.to_pull_mode();
-        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+            return;
+        };
         let op_auth = resolved_auth.clone();
         self.run_toolbar_git_operation_with_auth(
             tab,
@@ -28,7 +30,9 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+            return;
+        };
         let op_auth = resolved_auth.clone();
         self.run_toolbar_git_operation_with_auth(
             tab,
@@ -55,7 +59,11 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
-                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+                let Some(resolved_auth) =
+                    self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+                else {
+                    return;
+                };
                 let op_auth = resolved_auth.clone();
                 self.run_toolbar_git_operation_with_auth(
                     tab,
@@ -79,7 +87,10 @@ impl AppShell {
                 );
             }
             None => {
-                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+                let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                else {
+                    return;
+                };
                 let op_auth = resolved_auth.clone();
                 self.run_toolbar_git_operation_with_auth(
                     tab,
@@ -110,7 +121,11 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
-                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+                let Some(resolved_auth) =
+                    self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+                else {
+                    return;
+                };
                 let op_auth = resolved_auth.clone();
                 self.run_toolbar_git_operation_with_auth(
                     tab,
@@ -139,7 +154,10 @@ impl AppShell {
                     other => other,
                 };
                 let mode = action.to_pull_mode();
-                let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, None, cx);
+                let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                else {
+                    return;
+                };
                 let op_auth = resolved_auth.clone();
                 self.run_toolbar_git_operation_with_auth(
                     tab,
@@ -300,7 +318,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("pull {remote} {remote_branch}");
-        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        else {
+            return;
+        };
         let op_auth = resolved_auth.clone();
         self.run_toolbar_git_operation_with_auth(
             tab,
@@ -337,7 +358,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("push -u {remote} {local_branch}:{remote_branch}");
-        let resolved_auth = self.resolve_https_auth_for_tab_remote(&tab, Some(&remote), cx);
+        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        else {
+            return;
+        };
         let op_auth = resolved_auth.clone();
         self.run_toolbar_git_operation_with_auth(
             tab,

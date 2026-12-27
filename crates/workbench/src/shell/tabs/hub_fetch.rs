@@ -51,16 +51,27 @@ impl AppShell {
                     .finish(&req.repo_id, Some("backend unavailable".to_owned()));
                 continue;
             };
-            let resolved_auth = self
+            let auth_resolution = self
                 .repository_tabs()
                 .find_map(|tab| {
                     let t = tab.read(cx);
                     if t.session_id == req.repo_id || t.root_repo_path == req.repo_path {
-                        self.resolve_https_auth_for_tab_remote(&tab, None, cx)
+                        Some(self.resolve_https_auth_for_tab_remote(&tab, None, cx))
                     } else {
                         None
                     }
-                });
+                })
+                .unwrap_or(githunk_plugin_api::BoundRemoteAuthResolution::UseSystemGit);
+            let resolved_auth = match auth_resolution {
+                githunk_plugin_api::BoundRemoteAuthResolution::UseSystemGit => None,
+                githunk_plugin_api::BoundRemoteAuthResolution::Inject(resolved) => Some(resolved),
+                githunk_plugin_api::BoundRemoteAuthResolution::Blocked(_) => {
+                    // Explicitly bound HTTPS remote has an expired/signed-out account:
+                    // skip background fetch silently without falling back to system GCM or popping a dialog.
+                    self.sync_registry.finish(&req.repo_id, None);
+                    continue;
+                }
+            };
             let bg_write = super::git_ops::ephemeral_auth::write_service_for_ephemeral_auth(
                 &bundle,
                 resolved_auth.as_ref(),

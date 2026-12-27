@@ -16,6 +16,34 @@ pub struct ResolvedGitHttpAuth {
     pub is_explicit_binding: bool,
 }
 
+/// Metadata for an explicitly bound HTTPS remote whose Forge account cannot
+/// currently supply an active token (`TokenExpired`, `SignedOut`, or missing
+/// Keychain secret). Used to block the Git operation locally instead of
+/// silently falling back to the system credential manager (GCM).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedBoundRemoteAuth {
+    pub account_id: String,
+    pub account_login: String,
+    pub provider_id: String,
+    pub host: String,
+    pub binding_key: String,
+}
+
+/// Outcome of resolving ephemeral HTTPS credentials for an existing remote.
+#[derive(Clone, Debug)]
+pub enum BoundRemoteAuthResolution {
+    /// Remote is non-HTTPS or has no explicit Forge account binding:
+    /// delegate to system Git / GCM / SSH agent unchanged.
+    UseSystemGit,
+    /// Remote is HTTPS and explicitly bound to an active Forge account with a
+    /// Keychain token: inject single-shot `GIT_ASKPASS` credentials.
+    Inject(ResolvedGitHttpAuth),
+    /// Remote is HTTPS and explicitly bound to a Forge account that is
+    /// `TokenExpired`, `SignedOut`, or missing its Keychain token: block
+    /// locally instead of falling back to system GCM.
+    Blocked(BlockedBoundRemoteAuth),
+}
+
 /// Optional badge metadata for a remote group header in the branch sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteAccountBadge {
@@ -48,15 +76,16 @@ pub trait GitHttpAuthProvider {
     ) -> Option<ResolvedGitHttpAuth>;
 
     /// Resolves ephemeral HTTPS credentials for `fetch` / `pull` / `push` on an
-    /// existing repository remote. Returns `Some` ONLY when `remote_url` is
-    /// HTTPS and matches an explicit repository binding (`ExplicitRepoBinding`)
-    /// whose bound account is active with a Keychain token.
-    /// Unbound and SSH remotes return `None` so system Git / GCM / SSH agent runs unchanged.
+    /// existing repository remote.
+    /// - Non-HTTPS (SSH) or unbound remotes return `UseSystemGit`.
+    /// - Explicitly bound HTTPS remotes with an active Keychain token return `Inject`.
+    /// - Explicitly bound HTTPS remotes whose account is `TokenExpired`, `SignedOut`,
+    ///   or missing its Keychain token return `Blocked` to prevent GCM cross-account fallback.
     fn resolve_https_auth_for_bound_remote(
         &self,
         remote_url: &str,
         host: &dyn AppHost,
-    ) -> Option<ResolvedGitHttpAuth>;
+    ) -> BoundRemoteAuthResolution;
 
     /// Marks the bound account as `TokenExpired` (preserving all repo bindings)
     /// after an injected ephemeral token receives HTTP 401/403.
