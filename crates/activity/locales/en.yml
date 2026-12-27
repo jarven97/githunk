@@ -98,6 +98,9 @@ activity.commits_count: "%{count} commits"
 activity.streak_days: "%{days} d"
 activity.repos_count: "%{count} repos"
 common.remove: Remove
+common.copy: Copy
+common.export: Export
+common.close: Close
 settings.activity.aliases_title: Author Aliases
 settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
 settings.activity.aliases_empty: No alias groups configured.

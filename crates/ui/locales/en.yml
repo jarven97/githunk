@@ -677,6 +677,10 @@ commit_menu.format_patch_copied: format-patch copied to clipboard
 commit_menu.patch_copied: Parent-relative patch copied to clipboard
 log_panel.tooltip: Toggle Console
 log_panel.title: Console
+log_panel.minimize: Minimize Console
+log_panel.restore: Restore Console
+log_panel.close: Close Console
+common.close: Close
 common.dismiss: Dismiss
 worktree.main: Main worktree
 worktree.linked: Linked worktree

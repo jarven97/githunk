@@ -160,7 +160,7 @@ fn fetch_single_submodule_foreground(cli: &GitCli, sub_ctx: &RepoContext) -> Res
 
 /// Fetches all configured remotes and prunes deleted remote-tracking branches
 /// without pruning local tags, and also fetches all initialized submodules in
-/// the current worktree (up to [`MAX_PARALLEL_SUBMODULE_FETCHES`] in parallel).
+/// the current worktree (up to `MAX_PARALLEL_SUBMODULE_FETCHES` in parallel).
 pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,

@@ -677,6 +677,10 @@ commit_menu.format_patch_copied: format-patch 已复制到剪贴板
 commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板
 log_panel.tooltip: 切换控制台
 log_panel.title: 控制台
+log_panel.minimize: 最小化控制台
+log_panel.restore: 恢复控制台
+log_panel.close: 关闭控制台
+common.close: 关闭
 common.dismiss: 关闭
 worktree.main: 主工作树
 worktree.linked: 关联工作树

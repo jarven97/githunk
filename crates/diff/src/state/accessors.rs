@@ -277,9 +277,6 @@ impl NativeDiffState {
         self.projected.rows[..top].iter().rev().find_map(carried)
     }
 
-    pub fn selected_text_for_compat(&self, _cx: &gpui_kit::App) -> String {
-        self.selected_text()
-    }
 
     pub fn sticky_file(&self) -> Option<(usize, String)> {
         if !self.sticky_header || !self.show_file_headers || self.document.files().len() <= 1 {
@@ -352,7 +349,3 @@ pub(crate) fn sanitize_split_ratio(ratio: f32) -> f32 {
     }
 }
 
-#[allow(dead_code)]
-pub(crate) fn side_tag(side: DiffSide) -> &'static str {
-    side.as_str()
-}

@@ -161,7 +161,7 @@ pub(super) fn reject_unsafe_clone_flags(
     Ok(())
 }
 
-/// Clones a Git repository from `url` into `destination` with full [`CloneOptions`].
+/// Clones a Git repository from `url` into `destination` with full [`githunk_core::CloneOptions`].
 pub fn clone_repository_with_options(
     cli: &GitCli,
     url: &str,

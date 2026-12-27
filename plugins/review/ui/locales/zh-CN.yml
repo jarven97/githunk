@@ -81,6 +81,7 @@ report:
   copy_markdown: 复制 Markdown 摘要
   export_markdown: 导出 Markdown (.md)
   delete_review: 删除审阅记录
+  review_deleted: 已删除审阅记录
   export_csv: 导出 CSV (.csv)
   copied: 已复制报表 Markdown
   kpi_members: 参与人员

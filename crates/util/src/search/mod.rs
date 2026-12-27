@@ -3,7 +3,7 @@
 //! Two distinct semantics are intentionally separated:
 //! - [`fuzzy`] & [`query`]: whitespace-tokenized AND filtering / word-boundary
 //!   scoring for command palettes, sidebars, commit search, and list filters.
-//! - [`line`]: non-whitespace-splitting exact/whole-word/regex matching across
+//! - [`mod@line`]: non-whitespace-splitting exact/whole-word/regex matching across
 //!   single lines or file paths returning all non-overlapping UTF-8 byte spans.
 
 pub mod fuzzy;

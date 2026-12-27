@@ -81,6 +81,7 @@ report:
   copy_markdown: Copy Markdown
   export_markdown: Save Markdown (.md)
   delete_review: Delete Review Record
+  review_deleted: Review record deleted
   export_csv: Save CSV (.csv)
   copied: Report Markdown copied
   kpi_members: Active Members

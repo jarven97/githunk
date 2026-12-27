@@ -261,17 +261,15 @@ pub(super) fn build_vertical_group_rows(
                 let remote_icon = tab.remote_icon_path.clone();
                 let remote_badge = tab.remote_badge.clone();
 
-                let leading_visual = match id {
-                    AppTabId::Settings => Icon::new(AssetIconName::Settings)
+                let leading_visual = match (id, tab.icon) {
+                    (AppTabId::Settings, _) => Icon::new(AssetIconName::Settings)
                         .size_4()
                         .text_color(colors.muted_foreground)
                         .into_any_element(),
-                    AppTabId::Plugin(_) if tab.icon.is_some() => {
-                        Icon::new(tab.icon.unwrap())
-                            .size_4()
-                            .text_color(colors.muted_foreground)
-                            .into_any_element()
-                    }
+                    (AppTabId::Plugin(_), Some(icon)) => Icon::new(icon)
+                        .size_4()
+                        .text_color(colors.muted_foreground)
+                        .into_any_element(),
                     _ => {
                         if let Some(icon_path) = remote_icon {
                             Icon::empty()

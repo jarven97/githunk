@@ -750,9 +750,9 @@ struct ActivePluginKeymapGlobal {
 
 impl Global for ActivePluginKeymapGlobal {}
 
-/// Registers plugin-declared keybindings and customizable [`PluginShortcutSpec`]s
+/// Registers plugin-declared keybindings and customizable [`githunk_plugin_api::PluginShortcutSpec`]s
 /// (with user overrides/unbinds from [`KeymapStore`]) into GPUI's keymap using
-/// [`DispatchCommand`]. Previously applied plugin bindings are shadowed with
+/// [`crate::actions::DispatchCommand`]. Previously applied plugin bindings are shadowed with
 /// `NoAction` before applying the updated set so live rebinding/unbinding works.
 pub fn apply_plugin_keybindings(
     command_specs: &[(String, githunk_plugin_api::KeybindingSpec)],

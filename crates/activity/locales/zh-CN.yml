@@ -98,6 +98,9 @@ activity.commits_count: "%{count} 次提交"
 activity.streak_days: "%{days} 天"
 activity.repos_count: "%{count} 个仓库"
 common.remove: 移除
+common.copy: 复制
+common.export: 导出
+common.close: 关闭
 settings.activity.aliases_title: 作者邮箱别名
 settings.activity.aliases_description: 合并同一作者的多个邮箱；包含本人邮箱的分组自动计入「我」。
 settings.activity.aliases_empty: 暂无别名分组。
