@@ -731,3 +731,136 @@ fn restricted_fails_closed_on_unsafe_subsection_and_tracks_config_worktree() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn ephemeral_http_auth_debug_redacts_token_and_provider_usernames() {
+    let secret = "ghp_super_secret_token_987654321";
+    let gh = EphemeralHttpAuth::for_provider("github", secret, Some("gh.example"));
+    assert_eq!(gh.username, "x-access-token");
+    assert_eq!(gh.allowed_host.as_deref(), Some("gh.example"));
+    let debug = format!("{gh:?}");
+    assert!(!debug.contains(secret), "Debug output must redact token: {debug}");
+    assert!(debug.contains("REDACTED"));
+
+    let gl = EphemeralHttpAuth::for_provider("gitlab", secret, Some("gl.example"));
+    assert_eq!(gl.username, "oauth2");
+    assert_eq!(gl.allowed_host.as_deref(), Some("gl.example"));
+
+    assert!(is_https_remote_url("https://gh.example/org/repo.git"));
+    assert!(!is_https_remote_url("git@gh.example:org/repo.git"));
+    assert!(!is_https_remote_url("ssh://git@gh.example/org/repo.git"));
+
+    assert!(is_http_auth_failure_stderr(
+        "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://gh.example/org/repo.git/'"
+    ));
+    assert!(is_http_auth_failure_stderr(
+        "fatal: unable to access 'https://gh.example/org/repo.git/': The requested URL returned error: 403"
+    ));
+    assert!(!is_http_auth_failure_stderr(
+        "fatal: Could not resolve host: gh.example"
+    ));
+}
+
+#[test]
+fn ephemeral_http_auth_injects_credential_helper_only_on_auth_commands() {
+    let auth = EphemeralHttpAuth::for_provider("github", "tok_secret_xyz", Some("gh.example"));
+    let cli = GitCli::default().with_ephemeral_auth(Some(auth));
+
+    let fetch_cmd = cli.command(Path::new("/"), &["fetch", "origin"]);
+    let fetch_args: Vec<String> = fetch_cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        fetch_args.iter().any(|a| a == "credential.helper="),
+        "auth command with ephemeral auth must clear credential.helper: {fetch_args:?}"
+    );
+    let fetch_env = |name: &str| {
+        fetch_cmd
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .and_then(|(_, v)| v.map(|val| val.to_string_lossy().into_owned()))
+    };
+    assert_eq!(fetch_env("GIT_TERMINAL_PROMPT").as_deref(), Some("0"));
+    assert!(
+        !fetch_args.iter().any(|a| a.contains("tok_secret_xyz")),
+        "token must never appear in CLI arguments"
+    );
+
+    // Non-auth command does not clear credential.helper.
+    let status_args: Vec<String> = cli
+        .command(Path::new("/"), &["status"])
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(!status_args.iter().any(|a| a == "credential.helper="));
+
+    // Default GitCli (no ephemeral auth) does not clear credential.helper on fetch.
+    let plain_args: Vec<String> = GitCli::default()
+        .command(Path::new("/"), &["fetch", "origin"])
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert!(!plain_args.iter().any(|a| a == "credential.helper="));
+}
+
+#[cfg(unix)]
+#[test]
+fn askpass_guard_answers_matching_https_host_and_rejects_ssh_or_spoofed_host() {
+    let secret = "ghp_askpass_secret_42";
+    let auth = EphemeralHttpAuth::for_provider("github", secret, Some("gh.example"));
+    let guard = AskpassGuard::create().expect("create askpass guard");
+
+    let run_prompt = |prompt: &str| -> String {
+        let mut cmd = Command::new(&guard.script_path);
+        cmd.arg(prompt);
+        guard.configure(&mut cmd, Some(&auth));
+        let out = cmd.output().expect("run askpass script");
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    assert_eq!(
+        run_prompt("Username for 'https://gh.example': "),
+        "x-access-token"
+    );
+    assert_eq!(
+        run_prompt("Password for 'https://x-access-token@gh.example': "),
+        secret
+    );
+    assert_eq!(
+        run_prompt("Password for 'https://gh.example/org/repo.git': "),
+        secret
+    );
+
+    // Must ignore SSH prompts, mismatched hosts, and host suffix/path spoofing.
+    for rejected in [
+        "Enter passphrase for key '/Users/test/.ssh/id_ed25519': ",
+        "Password for 'https://other.example': ",
+        "Password for 'https://evil-gh.example': ",
+        "Password for 'https://evil.example/gh.example': ",
+    ] {
+        let answer = run_prompt(rejected);
+        assert!(
+            answer.is_empty(),
+            "askpass must not answer rejected prompt {rejected:?}, got {answer:?}"
+        );
+    }
+}
+
+#[test]
+fn ephemeral_http_auth_redacts_token_from_cli_helpers() {
+    let secret = "glpat_secret_998877";
+    let auth = EphemeralHttpAuth::for_provider("gitlab", secret, Some("gl.example"));
+    let cli = GitCli::default().with_ephemeral_auth(Some(auth));
+
+    let raw = format!("fatal: auth failed for https://oauth2:{secret}@gl.example/a/b.git");
+    let redacted = cli.redact_str(&raw);
+    assert!(!redacted.contains(secret));
+    assert!(redacted.contains("[REDACTED]"));
+
+    let redacted_bytes = cli.redact_bytes(raw.as_bytes());
+    let redacted_utf8 = String::from_utf8_lossy(&redacted_bytes);
+    assert!(!redacted_utf8.contains(secret));
+    assert!(redacted_utf8.contains("[REDACTED]"));
+}

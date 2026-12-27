@@ -49,7 +49,7 @@ if [ -n "${GITHUNK_ASKPASS_TOKEN:-}" ]; then
       allow=1
       if [ -n "${GITHUNK_ASKPASS_HOST:-}" ]; then
         case "$prompt" in
-          *"${GITHUNK_ASKPASS_HOST}"*) allow=1 ;;
+          *"://${GITHUNK_ASKPASS_HOST}/"*|*"://${GITHUNK_ASKPASS_HOST}'"*|*"://${GITHUNK_ASKPASS_HOST}:"*|*"@${GITHUNK_ASKPASS_HOST}/"*|*"@${GITHUNK_ASKPASS_HOST}'"*|*"@${GITHUNK_ASKPASS_HOST}:"*) allow=1 ;;
           *) allow=0 ;;
         esac
       fi

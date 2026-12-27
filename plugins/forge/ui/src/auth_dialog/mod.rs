@@ -1,4 +1,4 @@
-mod accounts_list;
+pub(crate) mod accounts_list;
 mod oauth_flows;
 
 use std::cell::Cell;

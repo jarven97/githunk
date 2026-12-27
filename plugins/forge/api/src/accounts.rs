@@ -628,4 +628,71 @@ mod tests {
         cfg.remove_account(&personal_id);
         assert!(cfg.repo_account_bindings.is_empty());
     }
+
+    #[test]
+    fn multi_remote_cross_provider_isolation_and_no_default_fallback() {
+        let mut cfg = ForgePluginConfig::default();
+        let gh_a = ForgeAccountRecord::make_id("github", "gh.example", "alice");
+        let gh_b = ForgeAccountRecord::make_id("github", "gh.example", "bob");
+        let gl_a = ForgeAccountRecord::make_id("gitlab", "gl.example", "carol");
+        cfg.accounts.push(ForgeAccountRecord {
+            id: gh_a.clone(),
+            provider: "github".into(),
+            host: "gh.example".into(),
+            login: "alice".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            is_default: false,
+            auth_status: AccountAuthStatus::Active,
+        });
+        cfg.accounts.push(ForgeAccountRecord {
+            id: gh_b.clone(),
+            provider: "github".into(),
+            host: "gh.example".into(),
+            login: "bob".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            is_default: false,
+            auth_status: AccountAuthStatus::Active,
+        });
+        cfg.accounts.push(ForgeAccountRecord {
+            id: gl_a.clone(),
+            provider: "gitlab".into(),
+            host: "gl.example".into(),
+            login: "carol".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            is_default: true,
+            auth_status: AccountAuthStatus::Active,
+        });
+
+        let gh_repo = sample_repo("github", "gh.example", "upstream-org", "app");
+        let gl_repo = sample_repo("gitlab", "gl.example", "corp-group", "app");
+        let gh_key = format!("{}:{}/{}", gh_repo.provider_id, gh_repo.host, gh_repo.full_name());
+        let gl_key = format!("{}:{}/{}", gl_repo.provider_id, gl_repo.host, gl_repo.full_name());
+
+        // No default set on gh.example -> falls back to first account (`alice`).
+        let resolved_no_default = resolve_account_for_repo(&cfg, &gh_repo, &[gh_key.as_str()]).unwrap();
+        assert_eq!(resolved_no_default.account.id, gh_a);
+        assert_eq!(resolved_no_default.reason, AccountMatchReason::HostDefault);
+
+        // Binding GitHub upstream to `bob` does not affect GitLab origin (`carol`).
+        cfg.bind_repo(gh_key.clone(), gh_b.clone());
+        let resolved_gh = resolve_account_for_repo(&cfg, &gh_repo, &[gh_key.as_str()]).unwrap();
+        let resolved_gl = resolve_account_for_repo(&cfg, &gl_repo, &[gl_key.as_str()]).unwrap();
+        assert_eq!(resolved_gh.account.id, gh_b);
+        assert_eq!(resolved_gh.reason, AccountMatchReason::ExplicitRepoBinding);
+        assert_eq!(resolved_gl.account.id, gl_a);
+        assert_eq!(resolved_gl.reason, AccountMatchReason::HostDefault);
+
+        // Unbinding GitHub upstream falls back cleanly to host default (`alice`).
+        cfg.unbind_repo(&gh_key);
+        assert!(cfg.bound_account_id(&gh_key).is_none());
+        let after_unbind = resolve_account_for_repo(&cfg, &gh_repo, &[gh_key.as_str()]).unwrap();
+        assert_eq!(after_unbind.account.id, gh_a);
+        assert_eq!(after_unbind.reason, AccountMatchReason::HostDefault);
+    }
 }
