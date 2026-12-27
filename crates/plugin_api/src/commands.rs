@@ -189,6 +189,8 @@ impl CommandSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuTarget {
     BranchItem,
+    Commit,
+    WorkspaceItem,
 }
 
 /// Named UI extension slots where plugins may contribute action items.
@@ -257,14 +259,35 @@ pub enum ViewSlot {
     SettingsPageHeader { page_id: &'static str },
     /// Dedicated section inside the commit/diff inspector header or panel (e.g. Review Bar).
     InspectorSection,
+    /// Tab mounted in the bottom drawer alongside RepoLog / Reflog / AppLog.
+    BottomPanelTab,
 }
 
 /// Callback rendering a plugin-contributed GPUI view inside a [`ViewSlot`].
 pub type ViewRenderFn = Rc<dyn Fn(&PluginReadContext<'_>, &mut Window, &mut App) -> AnyElement>;
 
+/// Optional callback invoked when the host activates or restores focus to a
+/// contributed view (for example, switching to a [`ViewSlot::BottomPanelTab`]).
+pub type ViewActivateFn = Rc<dyn Fn(&PluginReadContext<'_>, &mut Window, &mut App)>;
+
 /// Optional predicate controlling whether a [`ViewContribution`] is currently
 /// visible for the active read context. Defaults to always visible when `None`.
 pub type ViewVisibilityFn = Rc<dyn Fn(&PluginReadContext<'_>) -> bool>;
+
+/// Header + body pair returned by a collapsible pane view (such as a
+/// [`ViewSlot::InspectorSection`] plugin participating in the host's accordion
+/// pane stack).
+pub struct ViewPaneParts {
+    pub header: AnyElement,
+    pub body: AnyElement,
+    pub expanded: bool,
+    pub min_height: f32,
+}
+
+/// Callback rendering a [`ViewContribution`] as a collapsible accordion pane.
+/// Returning `None` hides the pane for the current context.
+pub type ViewPaneRenderFn =
+    Rc<dyn Fn(&PluginReadContext<'_>, &mut Window, &mut App) -> Option<ViewPaneParts>>;
 
 /// Full GPUI view contribution registered into a [`ViewSlot`].
 ///
@@ -280,6 +303,8 @@ pub struct ViewContribution {
     pub icon: IconName,
     pub order: i32,
     pub render: ViewRenderFn,
+    pub on_activate: Option<ViewActivateFn>,
+    pub pane_render: Option<ViewPaneRenderFn>,
     pub is_visible: Option<ViewVisibilityFn>,
 }
 
@@ -300,8 +325,20 @@ impl ViewContribution {
             icon,
             order: 0,
             render,
+            on_activate: None,
+            pane_render: None,
             is_visible: None,
         }
+    }
+
+    pub fn with_on_activate(mut self, on_activate: ViewActivateFn) -> Self {
+        self.on_activate = Some(on_activate);
+        self
+    }
+
+    pub fn with_pane_render(mut self, render: ViewPaneRenderFn) -> Self {
+        self.pane_render = Some(render);
+        self
     }
 
     pub fn with_localized_title(mut self, title: LocalizedText) -> Self {
@@ -329,6 +366,33 @@ impl ViewContribution {
             (self.render)(ctx, window, cx)
         })
         .unwrap_or_else(|_| gpui_kit::div().into_any_element())
+    }
+
+    pub fn activate_isolated(
+        &self,
+        ctx: &PluginReadContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(on_activate) = self.on_activate.as_ref() {
+            let _ = crate::host::run_isolated(self.plugin_id, "view.on_activate", || {
+                on_activate(ctx, window, cx)
+            });
+        }
+    }
+
+    pub fn render_pane_isolated(
+        &self,
+        ctx: &PluginReadContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<ViewPaneParts> {
+        let render = self.pane_render.as_ref()?;
+        crate::host::run_isolated(self.plugin_id, "view.pane_render", || {
+            render(ctx, window, cx)
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn with_order(mut self, order: i32) -> Self {

@@ -33,6 +33,41 @@ impl ForgeProvider for CustomHostGitLabProvider {
         "GitLab"
     }
 
+    fn uses_bang_mr_reference(&self) -> bool {
+        true
+    }
+
+    fn issue_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!("https://{}/{target_repo}/-/issues/{number}", repo.host)
+    }
+
+    fn pull_request_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!(
+            "https://{}/{target_repo}/-/merge_requests/{number}",
+            repo.host
+        )
+    }
+
+    fn commit_web_url(&self, repo: &ForgeRepoRef, oid_hex: &str) -> String {
+        format!(
+            "https://{}/{}/-/commit/{oid_hex}",
+            repo.host,
+            repo.full_name()
+        )
+    }
+
+    fn branch_web_url(&self, repo: &ForgeRepoRef, branch: &str) -> String {
+        format!(
+            "https://{}/{}/-/tree/{branch}",
+            repo.host,
+            repo.full_name()
+        )
+    }
+
+    fn tag_web_url(&self, repo: &ForgeRepoRef, tag: &str) -> String {
+        format!("https://{}/{}/-/tags/{tag}", repo.host, repo.full_name())
+    }
+
     fn capabilities(&self) -> ForgeCapabilities {
         ForgeCapabilities::default()
     }
@@ -219,4 +254,35 @@ fn decorate_text_applies_custom_rules_without_active_forge_repo() {
         decs[0].url.as_deref(),
         Some(format!("https://{tracker_host}/issue/ENG-101").as_str())
     );
+}
+
+#[test]
+fn remote_web_url_service_resolves_custom_gitlab_host_urls() {
+    use githunk_plugin_api::RemoteWebUrlProvider;
+
+    let mut registry = ForgeRegistry::new();
+    registry.register(Rc::new(CustomHostGitLabProvider::new()));
+    let store = Rc::new(PluginSettingsStore::default());
+    let scope = store.scoped(ForgePlugin::ID);
+    let custom_host = "gitlab.corp.local";
+    let mut config = ForgePluginConfig::default();
+    config.upsert_account(ForgeAccountRecord::new("gitlab", custom_host, "alice"));
+    crate::accounts::save_forge_config(&scope, &config);
+
+    let svc = crate::remote_web_url::ForgeRemoteWebUrlService::new(Rc::new(registry), scope);
+    let remote = format!("git@{custom_host}:team/service.git");
+    assert_eq!(
+        svc.commit_url(&remote, "deadbeef").as_deref(),
+        Some("https://gitlab.corp.local/team/service/-/commit/deadbeef")
+    );
+    assert_eq!(
+        svc.branch_url(&remote, "feat/auth").as_deref(),
+        Some("https://gitlab.corp.local/team/service/-/tree/feat/auth")
+    );
+    assert_eq!(
+        svc.tag_url(&remote, "v1.2.3").as_deref(),
+        Some("https://gitlab.corp.local/team/service/-/tags/v1.2.3")
+    );
+    assert!(svc.branch_url(&remote, "   ").is_none());
+    assert!(svc.commit_url("https://unknown.invalid/a/b.git", "deadbeef").is_none());
 }

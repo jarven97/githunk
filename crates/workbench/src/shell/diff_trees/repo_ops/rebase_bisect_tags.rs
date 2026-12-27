@@ -440,7 +440,7 @@ impl AppShell {
                 });
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
-                if app.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog
+                if app.bottom_panel.bottom_panel_tab == reflog_bottom_tab()
                     && !app.bottom_panel.log_panel_minimized
                 {
                     app.ensure_reflog_loaded(true, cx);

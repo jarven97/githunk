@@ -128,6 +128,9 @@ pub enum WorkbenchEvent {
         origin: RepoOrigin,
         worktree_path: PathBuf,
     },
+    RepoHistoryLoaded {
+        tab_id: u64,
+    },
     TabActivated {
         origin: RepoOrigin,
         worktree_path: PathBuf,

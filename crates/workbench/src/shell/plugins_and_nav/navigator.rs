@@ -284,34 +284,25 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
     }
 }
 
+fn parse_bottom_panel_tab_id(tab_id: &str) -> Option<BottomPanelTab> {
+    let trimmed = tab_id.trim();
+    (!trimmed.is_empty()).then(|| BottomPanelTab::from_owned(trimmed.to_owned()))
+}
+
 impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
-    fn open_activity(&self, cx: &mut App) {
+    fn open_hub_plugin_section(&self, plugin_id: &'static str, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
-            if let Some(win) = cx.active_window() {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| app.open_activity(None, window, cx));
-                });
-            } else {
-                let _ = app.update(cx, |app, cx| {
-                    app.tab_state.hub_section = HubSection::Activity;
-                    app.open_tool_tab(AppTabId::Hub, cx);
-                });
-            }
+            let _ = app.update(cx, |app, cx| {
+                app.tab_state.hub_section = HubSection::Plugin(plugin_id);
+                app.open_tool_tab(AppTabId::Hub, cx);
+            });
         });
     }
 
-    fn open_terminal(&self, cx: &mut App) {
-        self.open_bottom_panel_tab(githunk_shell_services::TERMINAL_PLUGIN_ID, cx);
-    }
-
     fn open_bottom_panel_tab(&self, tab_id: &str, cx: &mut App) {
-        let tab = match tab_id.trim() {
-            "" => return,
-            "app_log" => BottomPanelTab::AppLog,
-            "repo_log" => BottomPanelTab::RepoLog,
-            "reflog" => BottomPanelTab::Reflog,
-            other => BottomPanelTab::Plugin(other.to_owned().into()),
+        let Some(tab) = parse_bottom_panel_tab_id(tab_id) else {
+            return;
         };
         let app = self.app.clone();
         cx.defer(move |cx| {
@@ -329,7 +320,10 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
         });
     }
 
-    fn toggle_terminal(&self, cx: &mut App) {
+    fn toggle_bottom_panel_tab(&self, tab_id: &str, cx: &mut App) {
+        let Some(tab) = parse_bottom_panel_tab_id(tab_id) else {
+            return;
+        };
         let app = self.app.clone();
         cx.defer(move |cx| {
             if let Some(win) = cx
@@ -339,12 +333,12 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         if app.is_active_log_panel_open()
-                            && is_terminal_bottom_tab(&app.bottom_panel.bottom_panel_tab)
+                            && app.bottom_panel.bottom_panel_tab == tab
                         {
                             app.set_log_panel_open(false, window, cx);
                         } else {
                             app.set_log_panel_open(true, window, cx);
-                            app.set_bottom_panel_tab(terminal_bottom_tab(), window, cx);
+                            app.set_bottom_panel_tab(tab, window, cx);
                         }
                     });
                 });
@@ -352,41 +346,7 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
         });
     }
 
-    fn new_terminal_session(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx
-                .active_window()
-                .or_else(|| cx.windows().into_iter().next())
-            {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.set_log_panel_open(true, window, cx);
-                        app.set_bottom_panel_tab(terminal_bottom_tab(), window, cx);
-                        app.add_terminal_session(window, cx);
-                    });
-                });
-            }
-        });
-    }
-
-    fn close_terminal(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            if let Some(win) = cx
-                .active_window()
-                .or_else(|| cx.windows().into_iter().next())
-            {
-                let _ = win.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.close_active_terminal_or_panel(window, cx);
-                    });
-                });
-            }
-        });
-    }
-
-    fn toggle_log_panel(&self, cx: &mut App) {
+    fn toggle_bottom_panel(&self, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
             if let Some(win) = cx
@@ -397,6 +357,29 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
                     let _ = app.update(cx, |app, cx| {
                         let next = !app.is_active_log_panel_open();
                         app.set_log_panel_open(next, window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn close_bottom_panel_if_tab(&self, tab_id: &str, cx: &mut App) {
+        let Some(tab) = parse_bottom_panel_tab_id(tab_id) else {
+            return;
+        };
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.is_active_log_panel_open()
+                            && app.bottom_panel.bottom_panel_tab == tab
+                        {
+                            app.set_log_panel_open(false, window, cx);
+                        }
                     });
                 });
             }

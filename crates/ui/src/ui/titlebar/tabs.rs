@@ -239,13 +239,15 @@ pub(super) fn build_tab_groups(
                         cb(toggle_id.clone(), window, cx);
                     }
                 })
-                .context_menu(move |menu, _window, _cx| {
+                .context_menu(move |menu, window, cx| {
                     populate_workspace_group_menu(
                         menu,
                         menu_ws_id.clone(),
                         ws_color,
                         collapsed,
                         &ws_menu_callbacks,
+                        window,
+                        cx,
                     )
                 })
                 .occlude(true);

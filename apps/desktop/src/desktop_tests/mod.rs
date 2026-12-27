@@ -1,25 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-#[cfg(feature = "plugin-remote")]
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
+#[cfg(feature = "plugin-pet")]
 use gpui_kit::component::Theme;
-#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
+#[cfg(feature = "plugin-pet")]
 use gpui_kit::test::TestWindowExt as _;
-#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
+#[cfg(feature = "plugin-pet")]
 use gpui_kit::{AppContext as _, Entity};
 
-#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
+#[cfg(feature = "plugin-pet")]
 use crate::app::AppTabId;
 use crate::app::StartupConfig;
-
-#[cfg(feature = "plugin-remote")]
-fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit::App) -> R) -> R {
-    cx.update(|_, cx| read(cx))
-}
 
 static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
 
@@ -108,14 +101,4 @@ fn desktop_app_opens_and_renders_repository_with_configured_plugins() {
     );
 }
 
-#[cfg(all(
-    feature = "plugin-activity",
-    feature = "plugin-terminal",
-    feature = "plugin-log-panel"
-))]
-mod builtin_plugins;
-#[cfg(feature = "plugin-remote")]
-mod mixed_local_and_ssh;
-#[cfg(feature = "plugin-review")]
-mod review_annotations;
 mod window_and_pet;

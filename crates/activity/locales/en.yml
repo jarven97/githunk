@@ -115,3 +115,4 @@ command_palette.category.settings: Settings
 command_palette.action.open_activity: Activity & Review Stats
 command_palette.action.refresh_activity: Refresh Activity Statistics
 command_palette.action.open_settings_activity: Open Activity Settings
+activity.view_author_activity: View author activity

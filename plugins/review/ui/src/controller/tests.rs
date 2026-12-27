@@ -466,6 +466,7 @@ fn save_review_retains_draft_clears_dirty_and_clear_draft_resets(
     };
     let scope = CloseGuardScope {
         closing_all: false,
+        closing_tab_ids: Vec::new(),
         closing_active_tab: false,
         closing_repo_ids: vec!["repo-1".to_owned()],
     };

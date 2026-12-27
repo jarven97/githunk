@@ -690,8 +690,6 @@ dock.history: History
 dock.inspector: Inspector
 inspector.collapse: Collapse inspector
 inspector.expand: Expand inspector
-commit_menu.view_author_activity: View author activity
-activity.tab: Activity
 command_palette.title: Command Palette
 command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P) · File Search (Cmd/Ctrl+P)"
 command_palette.group.tabs: Open Tabs
@@ -780,7 +778,6 @@ settings.keymap.category.view: "View & Zoom"
 settings.keymap.action.open_repository: "Open Repository"
 settings.keymap.action.command_palette: "Open Command Palette"
 settings.keymap.action.file_palette: "Quick Open File"
-settings.keymap.action.open_activity: "Open Activity"
 settings.keymap.action.refresh: "Refresh Repository"
 settings.keymap.action.commit: "Commit Changes"
 settings.keymap.action.search_commits: "Search Commits / Diff"
@@ -908,9 +905,6 @@ repo_dialog.init_path_is_file: "%{path} is an existing file, not a directory."
 repo_dialog.initializing_status: "Initializing repository at %{target}…"
 repo_dialog.dir_required: Please choose or enter a directory path.
 repo_dialog.branch_invalid: Branch name cannot start with '-' or contain whitespace.
-terminal.close_running_title: Close Console and terminate running tasks?
-terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing Console will terminate them. Minimize Console instead to keep them running."
-terminal.close_running_confirm: Close & Terminate
 diff.hunk_counter: "Hunk %{current} / %{total}"
 diff.stage_hunk: Stage Hunk
 diff.unstage_hunk: Unstage Hunk

@@ -121,6 +121,18 @@ impl ForgeProvider for GitLabForgeProvider {
         "GitLab"
     }
 
+    fn default_host(&self) -> &'static str {
+        Self::DEFAULT_HOST
+    }
+
+    fn icon_path(&self) -> Option<&'static str> {
+        Some("icons/gitlab.svg")
+    }
+
+    fn brand_color(&self) -> githunk_plugin_forge_api::ForgeBrandColor {
+        githunk_plugin_forge_api::ForgeBrandColor::Orange
+    }
+
     fn capabilities(&self) -> ForgeCapabilities {
         ForgeCapabilities {
             supports_pull_requests: true,
@@ -129,6 +141,48 @@ impl ForgeProvider for GitLabForgeProvider {
             supports_ci_checks: true,
             supports_self_hosted: true,
         }
+    }
+
+    fn uses_bang_mr_reference(&self) -> bool {
+        true
+    }
+
+    fn issue_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!(
+            "{}/{target_repo}/-/issues/{number}",
+            Self::web_base_url(&repo.host)
+        )
+    }
+
+    fn pull_request_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!(
+            "{}/{target_repo}/-/merge_requests/{number}",
+            Self::web_base_url(&repo.host)
+        )
+    }
+
+    fn commit_web_url(&self, repo: &ForgeRepoRef, oid_hex: &str) -> String {
+        format!(
+            "{}/{}/-/commit/{oid_hex}",
+            Self::web_base_url(&repo.host),
+            repo.full_name()
+        )
+    }
+
+    fn branch_web_url(&self, repo: &ForgeRepoRef, branch: &str) -> String {
+        format!(
+            "{}/{}/-/tree/{branch}",
+            Self::web_base_url(&repo.host),
+            repo.full_name()
+        )
+    }
+
+    fn tag_web_url(&self, repo: &ForgeRepoRef, tag: &str) -> String {
+        format!(
+            "{}/{}/-/tags/{tag}",
+            Self::web_base_url(&repo.host),
+            repo.full_name()
+        )
     }
 
     fn auth_method(&self, host: &str) -> ForgeAuthMethod {

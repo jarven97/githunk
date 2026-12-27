@@ -501,12 +501,8 @@ impl AppShell {
         if let Some(tab_id) = self.active_tab().and_then(|tab| {
             let tab = tab.read(cx);
             tab.history().is_some().then_some(tab.id)
-        }) && let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
-        {
-            svc.on_repo_history_loaded(tab_id, cx);
+        }) {
+            self.emit_plugin_event(crate::plugin::WorkbenchEvent::RepoHistoryLoaded { tab_id }, cx);
         }
     }
 

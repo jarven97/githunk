@@ -13,8 +13,8 @@ use githunk_plugin_api::{
     WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
-    AutolinkSpan, ForgeContextProvider, ForgePluginConfig, ForgeProvider, ForgeRegistry,
-    ForgeRepoRef, ForgeRepositorySummary, parse_autolinks,
+    AutolinkSpan, ForgeBrandColor, ForgeContextProvider, ForgePluginConfig, ForgeProvider,
+    ForgeRegistry, ForgeRepoRef, ForgeRepositorySummary, parse_autolinks,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::{App, Entity, Window};
@@ -47,6 +47,7 @@ mod git_http_auth;
 pub mod pr_review;
 pub mod remote_repo_dialog;
 mod remote_repo_parser;
+mod remote_web_url;
 mod review_dialog;
 mod sidebar;
 use commands::{build_forge_commands, has_active_forge_target};
@@ -73,11 +74,18 @@ pub const GITLAB_ICON_PATH: &str = "icons/gitlab.svg";
 
 pub(crate) type AccountReposCache = Rc<RefCell<HashMap<String, Vec<ForgeRepositorySummary>>>>;
 
-pub(crate) fn provider_icon_path(provider_id: &str) -> Option<&'static str> {
-    match provider_id {
-        "github" => Some(GITHUB_ICON_PATH),
-        "gitlab" => Some(GITLAB_ICON_PATH),
-        _ => None,
+pub(crate) fn open_repo_command_id(provider_id: &str) -> String {
+    format!("forge.open_{provider_id}_repo")
+}
+
+fn brand_color_to_workspace_color(color: ForgeBrandColor) -> WorkspaceColor {
+    match color {
+        ForgeBrandColor::Purple => WorkspaceColor::Purple,
+        ForgeBrandColor::Orange => WorkspaceColor::Orange,
+        ForgeBrandColor::Blue => WorkspaceColor::Blue,
+        ForgeBrandColor::Green => WorkspaceColor::Green,
+        ForgeBrandColor::Teal => WorkspaceColor::Cyan,
+        ForgeBrandColor::Pink => WorkspaceColor::Pink,
     }
 }
 
@@ -258,15 +266,11 @@ impl OriginExtension for ForgeOriginExtension {
             return None;
         }
         let repo = githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
-        let icon_path = provider_icon_path(&repo.provider_id)?;
-        let provider_label = match repo.provider_id.as_str() {
-            "github" => "GitHub",
-            "gitlab" => "GitLab",
-            other => other,
-        };
+        let provider = self.registry.provider(&repo.provider_id)?;
+        let icon_path = provider.icon_path()?;
         Some((
             icon_path.to_owned(),
-            Some(format!("{provider_label} ({})", repo.host)),
+            Some(format!("{} ({})", provider.display_name(), repo.host)),
         ))
     }
 
@@ -287,11 +291,9 @@ impl OriginExtension for ForgeOriginExtension {
             return None;
         }
         let repo = githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
-        let (base_label, color) = match repo.provider_id.as_str() {
-            "github" => ("GitHub", WorkspaceColor::Purple),
-            "gitlab" => ("GitLab", WorkspaceColor::Orange),
-            _ => return None,
-        };
+        let provider = self.registry.provider(&repo.provider_id)?;
+        let base_label = provider.display_name();
+        let color = brand_color_to_workspace_color(provider.brand_color());
         let config = load_forge_config(settings);
         let provider_account_count = config
             .accounts
@@ -373,7 +375,7 @@ impl CommandProvider for ForgeCommandProvider {
             provider.display_name().to_owned(),
         ])
         .with_async_keep_open(true);
-        if let Some(icon_path) = provider_icon_path(provider.id()) {
+        if let Some(icon_path) = provider.icon_path() {
             spec = spec.with_icon_path(icon_path);
         }
         vec![spec]
@@ -429,23 +431,17 @@ impl CommandProvider for ForgeCommandProvider {
                 );
                 true
             }
-            ForgePlugin::CMD_OPEN_GITHUB_REPO => {
+            _ if command_id
+                .strip_prefix("forge.open_")
+                .and_then(|s| s.strip_suffix("_repo"))
+                .is_some_and(|pid| self.registry.provider(pid).is_some()) =>
+            {
+                let provider_id = command_id
+                    .strip_prefix("forge.open_")
+                    .and_then(|s| s.strip_suffix("_repo"))
+                    .unwrap_or_default();
                 open_forge_remote_repo_dialog(
-                    "github",
-                    &self.registry,
-                    &ctx.host,
-                    ctx.settings.clone(),
-                    Rc::clone(&self.account_repos_cache),
-                    Rc::clone(&ctx.router),
-                    Rc::clone(&ctx.open_repository),
-                    window,
-                    cx,
-                );
-                true
-            }
-            ForgePlugin::CMD_OPEN_GITLAB_REPO => {
-                open_forge_remote_repo_dialog(
-                    "gitlab",
+                    provider_id,
                     &self.registry,
                     &ctx.host,
                     ctx.settings.clone(),
@@ -500,7 +496,7 @@ struct ForgeDecoratorCache {
     config_raw: Option<serde_json::Value>,
     config: ForgePluginConfig,
     remotes: Vec<(String, String)>,
-    active_target: Option<(String, ForgeRepoRef)>,
+    active_target: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)>,
 }
 
 struct ForgeTextDecorator {
@@ -540,11 +536,9 @@ impl TextDecorator for ForgeTextDecorator {
             cache.active_target = ctx.active_repo.as_ref().and_then(|repo| {
                 self.registry
                     .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
-                    .map(|(provider, repo)| (provider.id().to_owned(), repo))
             });
         }
 
-        let scheme = "https";
         let spans = parse_autolinks(text, &cache.config.autolink_rules);
         spans
             .into_iter()
@@ -554,26 +548,19 @@ impl TextDecorator for ForgeTextDecorator {
                         number,
                         repo_override,
                     } => {
-                        let (_, repo) = cache.active_target.as_ref()?;
+                        let (provider, repo) = cache.active_target.as_ref()?;
                         let default_repo = repo.full_name();
                         let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
-                        format!(
-                            "{scheme}://{}/{target_repo}/-/merge_requests/{number}",
-                            repo.host
-                        )
+                        provider.pull_request_web_url(repo, target_repo, number)
                     }
                     githunk_plugin_forge_api::AutolinkTarget::IssueOrPr {
                         number,
                         repo_override,
                     } => {
-                        let (provider_id, repo) = cache.active_target.as_ref()?;
+                        let (provider, repo) = cache.active_target.as_ref()?;
                         let default_repo = repo.full_name();
                         let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
-                        if provider_id == "gitlab" {
-                            format!("{scheme}://{}/{target_repo}/-/issues/{number}", repo.host)
-                        } else {
-                            format!("{scheme}://{}/{target_repo}/issues/{number}", repo.host)
-                        }
+                        provider.issue_web_url(repo, target_repo, number)
                     }
                     githunk_plugin_forge_api::AutolinkTarget::Custom { url, .. } => url,
                 };
@@ -717,6 +704,12 @@ impl WorkbenchPlugin for ForgePlugin {
                 Rc::clone(&self.auth_revision),
             ),
         ));
+        registrar.provide_service::<githunk_plugin_api::RemoteWebUrlServiceKey>(Rc::new(
+            remote_web_url::ForgeRemoteWebUrlService::new(
+                Rc::clone(&self.registry),
+                registrar.settings(),
+            ),
+        ));
         registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(Rc::clone(
             &self.registry,
         ))));
@@ -742,7 +735,9 @@ impl WorkbenchPlugin for ForgePlugin {
                     localized_title: Some(LocalizedText::bilingual("Pull Requests", "拉取请求")),
                     icon: AssetIconName::GitMerge,
                     order: 100,
+                    pane_render: None,
                     is_visible: None,
+                    on_activate: None,
                     render: Rc::new(move |ctx, window, cx| {
                         render_or_create_sidebar_view(
                             &pr_slot,
@@ -775,7 +770,9 @@ impl WorkbenchPlugin for ForgePlugin {
                     localized_title: Some(LocalizedText::bilingual("Issues", "议题")),
                     icon: AssetIconName::MessageSquare,
                     order: 110,
+                    pane_render: None,
                     is_visible: None,
+                    on_activate: None,
                     render: Rc::new(move |ctx, window, cx| {
                         render_or_create_sidebar_view(
                             &issues_slot,
@@ -828,30 +825,26 @@ impl WorkbenchPlugin for ForgePlugin {
             return Vec::new();
         }
         match slot {
-            UiSlot::HubOpenRepoDropdown => {
-                let mut items = Vec::new();
-                if self.registry.provider("github").is_some() {
-                    let mut gh = UiItemContribution::new(
-                        Self::CMD_OPEN_GITHUB_REPO,
-                        t!("forge.hub.open_github").to_string(),
+            UiSlot::HubOpenRepoDropdown => self
+                .registry
+                .providers()
+                .iter()
+                .map(|provider| {
+                    let display_name = provider.display_name();
+                    let mut item = UiItemContribution::new(
+                        open_repo_command_id(provider.id()),
+                        t!("forge.cmd.open_provider_repo", provider = display_name).to_string(),
                         AssetIconName::GitBranch,
-                    )
-                    .with_icon_path(GITHUB_ICON_PATH);
-                    gh.tooltip = Some(t!("forge.hub.open_github_tooltip").to_string());
-                    items.push(gh);
-                }
-                if self.registry.provider("gitlab").is_some() {
-                    let mut gl = UiItemContribution::new(
-                        Self::CMD_OPEN_GITLAB_REPO,
-                        t!("forge.hub.open_gitlab").to_string(),
-                        AssetIconName::GitBranch,
-                    )
-                    .with_icon_path(GITLAB_ICON_PATH);
-                    gl.tooltip = Some(t!("forge.hub.open_gitlab_tooltip").to_string());
-                    items.push(gl);
-                }
-                items
-            }
+                    );
+                    if let Some(icon_path) = provider.icon_path() {
+                        item = item.with_icon_path(icon_path);
+                    }
+                    item.tooltip = Some(
+                        t!("forge.hub.open_provider_tooltip", provider = display_name).to_string(),
+                    );
+                    item
+                })
+                .collect(),
             UiSlot::HubHeader => {
                 let account_count = load_forge_config(&ctx.settings).accounts.len();
                 let label = if account_count > 0 {

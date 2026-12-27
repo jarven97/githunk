@@ -70,22 +70,6 @@ impl PluginHost {
             .unwrap_or_default()
     }
 
-    /// Returns `true` if any registered [`crate::CodeViewExtension`] currently
-    /// blocks keyboard code-cursor navigation (e.g. an open inline diff popover).
-    pub fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
-        self.services()
-            .get::<CodeViewExtensionServiceKey>()
-            .is_some_and(|reg| reg.blocks_code_cursor_navigation(cx))
-    }
-
-    /// Dismisses any active inline overlay owned by a registered
-    /// [`crate::CodeViewExtension`]. Returns `true` if handled.
-    pub fn dismiss_plugin_overlay(&self, cx: &mut App) -> bool {
-        self.services()
-            .get::<CodeViewExtensionServiceKey>()
-            .is_some_and(|reg| reg.dismiss_overlay(cx))
-    }
-
     /// Collects and merges [`DiffOverlayLayer`] contributions across all
     /// registered [`crate::CodeViewExtension`]s for the active Diff or Blame view.
     pub fn collect_diff_overlay(

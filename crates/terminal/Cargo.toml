@@ -18,5 +18,16 @@ rust-i18n.workspace = true
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+githunk-core.workspace = true
+githunk-git-core.workspace = true
+githunk-local-backend.workspace = true
+githunk-logger.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-log-panel.workspace = true
+githunk-terminal = { path = ".", features = ["test-support"] }
+githunk-ui.workspace = true
+githunk-workbench = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

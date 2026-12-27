@@ -27,13 +27,18 @@ impl ServiceKey for ActivitySummaryServiceKey {
     type Service = dyn ActivitySummaryService;
 }
 
-/// Scope describing which repository tabs are about to be closed when querying
-/// registered [`CloseGuard`]s.
+/// Scope describing which repository tabs or panels are about to be closed
+/// when querying registered [`CloseGuard`]s.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloseGuardScope {
     pub closing_all: bool,
+    pub closing_tab_ids: Vec<u64>,
     pub closing_repo_ids: Vec<String>,
     pub closing_active_tab: bool,
+    /// When `Some(has_repo)`, the user is closing the bottom panel rather than
+    /// repository tabs (`true` for repository-scoped panel, `false` for
+    /// non-repo/fallback scope).
+    pub closing_bottom_panel_has_repo: Option<bool>,
 }
 
 /// Human-readable blocker reported by a [`CloseGuard`] explaining why closing
@@ -44,10 +49,25 @@ pub struct CloseBlocker {
     pub message: String,
 }
 
+/// Background closure returned by [`CloseGuard::prepare_async_check`] for
+/// off-main-thread inspection (such as probing OS child processes).
+pub type CloseGuardBackgroundTask = Box<dyn FnOnce() -> Vec<CloseBlocker> + Send + 'static>;
+
 /// Guard registered with [`CloseGuardRegistry`] by any plugin or subsystem
 /// that owns unsaved work or running tasks and needs to intercept close events.
 pub trait CloseGuard: 'static {
     fn check(&self, scope: &CloseGuardScope, cx: &gpui_kit::App) -> Vec<CloseBlocker>;
+
+    /// Optional background check for guards that inspect external OS resources
+    /// without blocking the UI thread. Returning `Some(task)` schedules `task`
+    /// on a background executor instead of running [`Self::check`] synchronously.
+    fn prepare_async_check(
+        &self,
+        _scope: &CloseGuardScope,
+        _cx: &gpui_kit::App,
+    ) -> Option<CloseGuardBackgroundTask> {
+        None
+    }
 
     fn on_discard(&self, _scope: &CloseGuardScope, _cx: &mut gpui_kit::App) {}
 }
@@ -82,7 +102,7 @@ impl CloseGuardRegistry {
         before - guards.len()
     }
 
-    /// Collects all [`CloseBlocker`]s across registered guards for `scope`.
+    /// Collects all [`CloseBlocker`]s synchronously across registered guards for `scope`.
     pub fn check(&self, scope: &CloseGuardScope, cx: &gpui_kit::App) -> Vec<CloseBlocker> {
         let guards: Vec<(&'static str, Rc<dyn CloseGuard>)> = self
             .guards
@@ -99,6 +119,40 @@ impl CloseGuardRegistry {
             }
         }
         blockers
+    }
+
+    /// Runs synchronous checks for guards that do not require background work,
+    /// and collects background tasks for guards that implement
+    /// [`CloseGuard::prepare_async_check`].
+    pub fn check_or_prepare_async(
+        &self,
+        scope: &CloseGuardScope,
+        cx: &gpui_kit::App,
+    ) -> (Vec<CloseBlocker>, Vec<CloseGuardBackgroundTask>) {
+        let guards: Vec<(&'static str, Rc<dyn CloseGuard>)> = self
+            .guards
+            .borrow()
+            .iter()
+            .map(|(owner, guard)| (*owner, Rc::clone(guard)))
+            .collect();
+        let mut blockers = Vec::new();
+        let mut async_tasks = Vec::new();
+        for (owner, guard) in guards {
+            match crate::host::run_isolated(owner, "close_guard.prepare_async_check", || {
+                guard.prepare_async_check(scope, cx)
+            }) {
+                Ok(Some(task)) => async_tasks.push(task),
+                Ok(None) => {
+                    if let Ok(items) = crate::host::run_isolated(owner, "close_guard.check", || {
+                        guard.check(scope, cx)
+                    }) {
+                        blockers.extend(items);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        (blockers, async_tasks)
     }
 
     /// Notifies all registered guards that the user confirmed discarding
@@ -204,8 +258,10 @@ mod tests {
 
         let scope = CloseGuardScope {
             closing_all: false,
+            closing_tab_ids: vec![1],
             closing_repo_ids: vec!["repo-1".to_owned()],
             closing_active_tab: true,
+            closing_bottom_panel_has_repo: None,
         };
         cx.update(|cx| {
             let blockers = reg.check(&scope, cx);

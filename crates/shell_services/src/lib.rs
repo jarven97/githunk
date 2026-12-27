@@ -7,24 +7,23 @@
 
 pub mod activity_host;
 pub mod activity_report;
-pub mod inspector;
 pub mod log_panel;
 pub mod panel_navigator;
 pub mod terminal;
 
 pub use activity_host::*;
 pub use activity_report::*;
-pub use inspector::{InspectorRuntimeService, InspectorRuntimeServiceKey};
 pub use log_panel::{
-    LOG_PANEL_PLUGIN_ID, LogPanelAppLogFilter, LogPanelClearAppLogCallback,
+    LOG_PANEL_APP_LOG_TAB_ID, LOG_PANEL_PLUGIN_ID, LOG_PANEL_REFLOG_TAB_ID,
+    LOG_PANEL_REPO_LOG_TAB_ID, LogPanelAppLogFilter, LogPanelClearAppLogCallback,
     LogPanelClearRepoLogCallback, LogPanelDragSide, LogPanelHostCallbacks, LogPanelOpenDirCallback,
-    LogPanelReflogAction, LogPanelReflogActionCallback, LogPanelReflogRefreshCallback,
-    LogPanelRenderInput, LogPanelRuntimeService, LogPanelRuntimeServiceKey,
-    LogPanelSelectAppLogFilterCallback, LogPanelSelectTabCallback, LogPanelTabKind,
-    LogPanelTerminalDragAutoScrollCallback, LogPanelTerminalDragIndicatorCallback,
-    LogPanelTerminalDropCallback, LogPanelTerminalDropIndicatorCallback,
-    LogPanelTerminalIndexCallback, LogPanelTerminalTab, LogPanelToggleEntryCallback,
-    LogPanelToggleFilterCallback, LogPanelWindowCallback,
+    LogPanelPluginTab, LogPanelReflogAction, LogPanelReflogActionCallback,
+    LogPanelReflogRefreshCallback, LogPanelRenderInput, LogPanelRuntimeService,
+    LogPanelRuntimeServiceKey, LogPanelSelectAppLogFilterCallback, LogPanelSelectTabCallback,
+    LogPanelTabKind, LogPanelTerminalDragAutoScrollCallback,
+    LogPanelTerminalDragIndicatorCallback, LogPanelTerminalDropCallback,
+    LogPanelTerminalDropIndicatorCallback, LogPanelTerminalIndexCallback, LogPanelTerminalTab,
+    LogPanelToggleEntryCallback, LogPanelToggleFilterCallback, LogPanelWindowCallback,
 };
 pub use panel_navigator::{
     BuiltinPanelNavigator, BuiltinPanelNavigatorKey, SharedBuiltinPanelNavigator,

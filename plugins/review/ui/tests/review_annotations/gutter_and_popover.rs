@@ -89,11 +89,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 .origin
                 .y;
 
-            // Click bottom-line anchor bubble on line 4 to open the inline review card in View mode.
-            let marker4 = cx
-                .debug_bounds("review-gutter-marker-mod-4")
-                .expect("marker on line 4");
-            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
+            // Click centered midpoint anchor bubble on line 3 (for L2..=L4) to open the inline review card in View mode.
+            let marker3 = cx
+                .debug_bounds("review-gutter-marker-mod-3")
+                .expect("centered anchor marker on line 3");
+            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
@@ -173,11 +173,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            // Reopen bottom-line anchor marker and delete comment from View mode.
-            let marker4 = cx
-                .debug_bounds("review-gutter-marker-mod-4")
-                .expect("marker on line 4");
-            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
+            // Reopen centered midpoint anchor marker and delete comment from View mode.
+            let marker3 = cx
+                .debug_bounds("review-gutter-marker-mod-3")
+                .expect("centered anchor marker on line 3");
+            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             let delete_bounds = cx.update(|window, _| {
@@ -261,9 +261,8 @@ fn review_gutter_drag_preserves_selection_without_auto_popup_and_opens_via_conte
                 .center();
             right_click_point(cx, line2_pt);
 
-            let add_menu_label =
-                crate::t!("code_menu.add_comment_range", range = "L1–L3").to_string();
-            let item_bounds = cx.update(|window, _| window.find_by_label(&add_menu_label).bounds());
+            let add_menu_label = "Add comment (L1–L3)";
+            let item_bounds = cx.update(|window, _| window.find_by_label(add_menu_label).bounds());
             cx.simulate_mouse_move(item_bounds.center(), None, gpui_kit::Modifiers::default());
             cx.simulate_click(item_bounds.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
@@ -326,8 +325,8 @@ fn review_bar_omits_add_button_and_displays_comments_created_from_code_menu() {
                 .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
                 .center();
             right_click_point(cx, line3_pt);
-            let add_label = crate::t!("code_menu.add_comment_range", range = "L3").to_string();
-            let add_bounds = cx.update(|window, _| window.find_by_label(&add_label).bounds());
+            let add_label = "Add comment (L3)";
+            let add_bounds = cx.update(|window, _| window.find_by_label(add_label).bounds());
             cx.simulate_mouse_move(add_bounds.center(), None, gpui_kit::Modifiers::default());
             cx.simulate_click(add_bounds.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
@@ -445,7 +444,8 @@ fn review_blame_view_shows_gutter_markers_left_of_line_numbers() {
             );
             assert!(marker3.top() > marker2.top());
 
-            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
+            // For L2..=L3, the centered midpoint anchor bubble sits on line 2.
+            cx.simulate_click(marker2.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());

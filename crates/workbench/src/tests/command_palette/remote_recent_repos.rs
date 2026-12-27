@@ -289,13 +289,7 @@ fn command_palette_opens_already_added_remote_repository_with_origin(
             activity: None,
             terminal: None,
         };
-        let test_dir = std::env::temp_dir().join(format!(
-            "githunk-cmd-palette-remote-test-{}",
-            std::process::id()
-        ));
         let paths = crate::shell::AppBootstrapPaths {
-            activity_cache_dir: test_dir.join("activity"),
-            reviews_dir: test_dir.join("reviews"),
             settings_path: None,
             keymap_path: None,
             workspaces_path: None,

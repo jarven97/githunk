@@ -34,10 +34,10 @@ fn diff_context_menu_preserves_multiline_code_selection_and_creates_comment() {
 
             // Right-click inside L2..=L4 preserves the multi-line text selection.
             right_click_point(cx, l4_bounds.center());
-            let add_label = crate::t!("code_menu.add_comment_range", range = "L2–L4").to_string();
-            assert!(cx.update(|window, _| window.try_find_by_label(&add_label).is_some()));
+            let add_label = "Add comment (L2–L4)";
+            assert!(cx.update(|window, _| window.try_find_by_label(add_label).is_some()));
 
-            click_label(cx, &add_label);
+            click_label(cx, add_label);
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
@@ -90,12 +90,12 @@ fn blame_view_context_menu_opens_review_composer_and_exits_blame() {
                 with_app(cx, |cx| app.read(cx).active_code_cursor(cx)),
                 Some(DiffLinePosition::new("src/app.rs", DiffSide::Modified, 2))
             );
-            let add_label = crate::t!("code_menu.add_comment_range", range = "L2").to_string();
-            let exit_blame_label = crate::t!("code_menu.exit_blame").to_string();
-            assert!(cx.update(|window, _| window.try_find_by_label(&add_label).is_some()));
-            assert!(cx.update(|window, _| window.try_find_by_label(&exit_blame_label).is_some()));
+            let add_label = "Add comment (L2)";
+            let exit_blame_label = "Close Blame";
+            assert!(cx.update(|window, _| window.try_find_by_label(add_label).is_some()));
+            assert!(cx.update(|window, _| window.try_find_by_label(exit_blame_label).is_some()));
 
-            click_label(cx, &add_label);
+            click_label(cx, add_label);
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());
@@ -108,7 +108,7 @@ fn blame_view_context_menu_opens_review_composer_and_exits_blame() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             right_click_point(cx, row2_pt);
-            click_label(cx, &exit_blame_label);
+            click_label(cx, exit_blame_label);
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(!with_app(cx, |cx| app
@@ -157,8 +157,12 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     });
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     let findings = app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
-                    assert_eq!(findings.running_commands, vec!["cargo test".to_owned()]);
-                    assert!(findings.plugin_blockers.is_empty());
+                    assert_eq!(findings.blockers.len(), 1);
+                    assert_eq!(
+                        findings.blockers[0].source_id,
+                        githunk_shell_services::TERMINAL_PLUGIN_ID
+                    );
+                    assert!(findings.blockers[0].message.contains("cargo test"));
 
                     app.request_close_tab(tab_index, window, cx);
                     assert_eq!(
@@ -211,9 +215,9 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     app.inspect_close_guard_for_tabs(&[tab_index], false, cx)
                 });
-                assert_eq!(pending_findings.plugin_blockers.len(), 1);
+                assert_eq!(pending_findings.blockers.len(), 1);
                 assert_eq!(
-                    pending_findings.plugin_blockers[0].source_id,
+                    pending_findings.blockers[0].source_id,
                     githunk_plugin_review_api::REVIEW_PLUGIN_ID
                 );
 
@@ -229,12 +233,15 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                 app.update(cx, |app, cx| {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
                     let both = app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
-                    assert_eq!(both.running_commands, vec!["npm run dev".to_owned()]);
-                    assert_eq!(both.plugin_blockers.len(), 1);
-                    assert_eq!(
-                        both.plugin_blockers[0].source_id,
-                        githunk_plugin_review_api::REVIEW_PLUGIN_ID
-                    );
+                    assert_eq!(both.blockers.len(), 2);
+                    assert!(both.blockers.iter().any(|b| {
+                        b.source_id == githunk_shell_services::TERMINAL_PLUGIN_ID
+                            && b.message.contains("npm run dev")
+                    }));
+                    assert!(both
+                        .blockers
+                        .iter()
+                        .any(|b| b.source_id == githunk_plugin_review_api::REVIEW_PLUGIN_ID));
 
                     app.request_close_tab(tab_index, window, cx);
                     assert_eq!(

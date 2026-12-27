@@ -345,7 +345,7 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
 
         // Clicking opens the bottom console panel and falls back from RepoLog to AppLog.
         app.update(cx, |app, _| {
-            app.bottom_panel.bottom_panel_tab = githunk_ui::BottomPanelTab::RepoLog;
+            app.bottom_panel.bottom_panel_tab = githunk_ui::BottomPanelTab::new("repo_log");
         });
         cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
         draw_frames(cx);
@@ -356,7 +356,7 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
             assert!(app_ref.is_active_log_panel_open());
             assert_eq!(
                 app_ref.bottom_panel.bottom_panel_tab,
-                githunk_ui::BottomPanelTab::AppLog
+                githunk_ui::BottomPanelTab::new("app_log")
             );
         });
         assert!(

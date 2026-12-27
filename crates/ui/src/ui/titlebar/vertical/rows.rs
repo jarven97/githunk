@@ -111,6 +111,8 @@ pub(super) fn build_vertical_group_rows(
                         ws_color,
                         ws_collapsed,
                         &ws_callbacks,
+                        window,
+                        cx,
                     )
                 })
                 .child(if show_expanded_details {
@@ -264,8 +266,8 @@ pub(super) fn build_vertical_group_rows(
                         .size_4()
                         .text_color(colors.muted_foreground)
                         .into_any_element(),
-                    AppTabId::Plugin(pid) if pid == githunk_core::ACTIVITY_TAB_ID => {
-                        Icon::new(AssetIconName::ChartBar)
+                    AppTabId::Plugin(_) if tab.icon.is_some() => {
+                        Icon::new(tab.icon.unwrap())
                             .size_4()
                             .text_color(colors.muted_foreground)
                             .into_any_element()

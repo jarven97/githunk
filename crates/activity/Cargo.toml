@@ -27,5 +27,11 @@ sha2.workspace = true
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+githunk-git-core.workspace = true
+githunk-local-backend.workspace = true
+githunk-ui.workspace = true
+githunk-workbench = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

@@ -10,13 +10,12 @@ use crate::shell::{AppShell, AppTabId, RepoTab};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloseGuardFindings {
-    pub running_commands: Vec<String>,
-    pub plugin_blockers: Vec<crate::plugin::CloseBlocker>,
+    pub blockers: Vec<crate::plugin::CloseBlocker>,
 }
 
 impl CloseGuardFindings {
     pub fn has_blockers(&self) -> bool {
-        !self.running_commands.is_empty() || !self.plugin_blockers.is_empty()
+        !self.blockers.is_empty()
     }
 }
 
@@ -27,12 +26,13 @@ pub enum CloseTarget {
     TabsToRight(AppTabId),
     TabsToLeft(AppTabId),
     AllTabs,
+    BottomPanel,
     CloseWindow,
     QuitApp,
 }
 
 impl AppShell {
-    pub(crate) fn review_repo_id_for_tab(&self, tab: &Entity<RepoTab>, cx: &App) -> String {
+    pub(crate) fn repo_id_for_tab(&self, tab: &Entity<RepoTab>, cx: &App) -> String {
         let tab_ref = tab.read(cx);
         let root_path = Self::persisted_tab_path(tab_ref);
         self.tab_state
@@ -80,6 +80,7 @@ impl AppShell {
             CloseTarget::AllTabs | CloseTarget::CloseWindow | CloseTarget::QuitApp => {
                 (0..self.tab_state.tabs.len()).collect()
             }
+            CloseTarget::BottomPanel => Vec::new(),
         }
     }
 
@@ -97,7 +98,7 @@ impl AppShell {
             let Some(repo) = tab.repository.as_ref() else {
                 continue;
             };
-            let repo_id = self.review_repo_id_for_tab(repo, cx);
+            let repo_id = self.repo_id_for_tab(repo, cx);
             if closing_set.contains(&idx) {
                 closing_tab_ids.insert(repo.read(cx).id);
                 closing_repo_ids.insert(repo_id);
@@ -114,7 +115,7 @@ impl AppShell {
         closing_all: bool,
         cx: &App,
     ) -> crate::plugin::CloseGuardScope {
-        let (_, closing_repo_ids, remaining_repo_ids) =
+        let (closing_tab_ids, closing_repo_ids, remaining_repo_ids) =
             self.collect_tab_ids_and_repo_ids(closing_indices, cx);
         let exclusive_closing: Vec<String> = closing_repo_ids
             .into_iter()
@@ -127,9 +128,59 @@ impl AppShell {
                 .is_some_and(|active| closing_indices.contains(&active));
         crate::plugin::CloseGuardScope {
             closing_all,
+            closing_tab_ids: closing_tab_ids.into_iter().collect(),
             closing_repo_ids: exclusive_closing,
             closing_active_tab,
+            closing_bottom_panel_has_repo: None,
         }
+    }
+
+    fn close_guard_scope_for_target(
+        &self,
+        target: CloseTarget,
+        cx: &App,
+    ) -> crate::plugin::CloseGuardScope {
+        if matches!(target, CloseTarget::BottomPanel) {
+            return crate::plugin::CloseGuardScope {
+                closing_bottom_panel_has_repo: Some(self.active_tab().is_some()),
+                ..Default::default()
+            };
+        }
+        let closing_indices = self.closing_indices_for_target(target);
+        let is_app_wide = matches!(
+            target,
+            CloseTarget::AllTabs | CloseTarget::CloseWindow | CloseTarget::QuitApp
+        );
+        self.close_guard_scope_for_tabs(&closing_indices, is_app_wide, cx)
+    }
+
+    fn plugin_close_blockers_for_scope(
+        &self,
+        scope: &crate::plugin::CloseGuardScope,
+        cx: &App,
+    ) -> Vec<crate::plugin::CloseBlocker> {
+        let _diff_host_lease = self.lease_diff_host(cx);
+        self.plugins
+            .services()
+            .get::<crate::plugin::CloseGuardServiceKey>()
+            .map(|guards| guards.check(scope, cx))
+            .unwrap_or_default()
+    }
+
+    fn prepare_close_guard_for_scope(
+        &self,
+        scope: &crate::plugin::CloseGuardScope,
+        cx: &App,
+    ) -> (
+        Vec<crate::plugin::CloseBlocker>,
+        Vec<crate::plugin::CloseGuardBackgroundTask>,
+    ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
+        self.plugins
+            .services()
+            .get::<crate::plugin::CloseGuardServiceKey>()
+            .map(|guards| guards.check_or_prepare_async(scope, cx))
+            .unwrap_or_default()
     }
 
     pub fn plugin_close_blockers_for_tabs(
@@ -138,41 +189,21 @@ impl AppShell {
         closing_all: bool,
         cx: &App,
     ) -> Vec<crate::plugin::CloseBlocker> {
-        let _diff_host_lease = self.lease_diff_host(cx);
         let scope = self.close_guard_scope_for_tabs(closing_indices, closing_all, cx);
-        self.plugins
-            .services()
-            .get::<crate::plugin::CloseGuardServiceKey>()
-            .map(|guards| guards.check(&scope, cx))
-            .unwrap_or_default()
+        self.plugin_close_blockers_for_scope(&scope, cx)
     }
 
-    pub fn running_terminal_commands_for_tabs(
+    fn prepare_close_guard_for_tabs(
         &self,
         closing_indices: &[usize],
-        include_fallback: bool,
+        closing_all: bool,
         cx: &App,
-    ) -> Vec<String> {
-        let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-        self.plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .map(|svc| svc.running_commands_sync_for_tabs(&closing_tab_ids, include_fallback, cx))
-            .unwrap_or_default()
-    }
-
-    fn terminal_shell_pids_for_tabs(
-        &self,
-        closing_indices: &[usize],
-        include_fallback: bool,
-        cx: &App,
-    ) -> Vec<u32> {
-        let (closing_tab_ids, _, _) = self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-        self.plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .map(|svc| svc.shell_pids_for_tabs(&closing_tab_ids, include_fallback, cx))
-            .unwrap_or_default()
+    ) -> (
+        Vec<crate::plugin::CloseBlocker>,
+        Vec<crate::plugin::CloseGuardBackgroundTask>,
+    ) {
+        let scope = self.close_guard_scope_for_tabs(closing_indices, closing_all, cx);
+        self.prepare_close_guard_for_scope(&scope, cx)
     }
 
     pub fn inspect_close_guard_for_tabs(
@@ -181,19 +212,20 @@ impl AppShell {
         include_fallback: bool,
         cx: &App,
     ) -> CloseGuardFindings {
-        let running_commands =
-            self.running_terminal_commands_for_tabs(closing_indices, include_fallback, cx);
-        let plugin_blockers =
-            self.plugin_close_blockers_for_tabs(closing_indices, include_fallback, cx);
-        CloseGuardFindings {
-            running_commands,
-            plugin_blockers,
-        }
+        let blockers = self.plugin_close_blockers_for_tabs(closing_indices, include_fallback, cx);
+        CloseGuardFindings { blockers }
     }
 
     pub fn inspect_close_guard_for_app(&self, cx: &App) -> CloseGuardFindings {
         let all_indices: Vec<usize> = (0..self.tab_state.tabs.len()).collect();
         self.inspect_close_guard_for_tabs(&all_indices, true, cx)
+    }
+
+    pub fn inspect_close_guard_for_bottom_panel(&self, cx: &App) -> CloseGuardFindings {
+        let scope = self.close_guard_scope_for_target(CloseTarget::BottomPanel, cx);
+        CloseGuardFindings {
+            blockers: self.plugin_close_blockers_for_scope(&scope, cx),
+        }
     }
 
     pub fn request_close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,13 +299,11 @@ impl AppShell {
         }
 
         let all_indices: Vec<usize> = (0..self.tab_state.tabs.len()).collect();
-        let shell_pids = self.terminal_shell_pids_for_tabs(&all_indices, true, cx);
-        let plugin_blockers = self.plugin_close_blockers_for_tabs(&all_indices, true, cx);
+        let (sync_blockers, async_tasks) = self.prepare_close_guard_for_tabs(&all_indices, true, cx);
 
-        if shell_pids.is_empty() {
+        if async_tasks.is_empty() {
             let findings = CloseGuardFindings {
-                running_commands: Vec::new(),
-                plugin_blockers,
+                blockers: sync_blockers,
             };
             if !findings.has_blockers() {
                 return true;
@@ -291,15 +321,15 @@ impl AppShell {
 
         self.spawn_async_close_guard_check(
             CloseTarget::CloseWindow,
-            shell_pids,
-            plugin_blockers,
+            sync_blockers,
+            async_tasks,
             window,
             cx,
         );
         false
     }
 
-    fn request_close_target(
+    pub(crate) fn request_close_target(
         &mut self,
         target: CloseTarget,
         window: &mut Window,
@@ -309,33 +339,21 @@ impl AppShell {
             return;
         }
         let closing_indices = self.closing_indices_for_target(target);
-        let is_app_wide = matches!(
+        let allows_empty_tabs = matches!(
             target,
-            CloseTarget::AllTabs | CloseTarget::CloseWindow | CloseTarget::QuitApp
+            CloseTarget::AllTabs
+                | CloseTarget::BottomPanel
+                | CloseTarget::CloseWindow
+                | CloseTarget::QuitApp
         );
-        if closing_indices.is_empty() && !is_app_wide {
+        if closing_indices.is_empty() && !allows_empty_tabs {
             return;
         }
+        let scope = self.close_guard_scope_for_target(target, cx);
 
         if cfg!(any(test, feature = "test-support")) {
-            let findings = self.inspect_close_guard_for_tabs(&closing_indices, is_app_wide, cx);
-            if !findings.has_blockers() {
-                self.execute_close_target(target, window, cx);
-            } else {
-                self.tab_state.close_guard_in_flight = true;
-                Self::open_close_guard_dialog(cx.weak_entity(), target, findings, window, cx);
-            }
-            return;
-        }
-
-        let shell_pids = self.terminal_shell_pids_for_tabs(&closing_indices, is_app_wide, cx);
-        let plugin_blockers =
-            self.plugin_close_blockers_for_tabs(&closing_indices, is_app_wide, cx);
-
-        if shell_pids.is_empty() {
             let findings = CloseGuardFindings {
-                running_commands: Vec::new(),
-                plugin_blockers,
+                blockers: self.plugin_close_blockers_for_scope(&scope, cx),
             };
             if !findings.has_blockers() {
                 self.execute_close_target(target, window, cx);
@@ -346,36 +364,48 @@ impl AppShell {
             return;
         }
 
-        self.spawn_async_close_guard_check(target, shell_pids, plugin_blockers, window, cx);
+        let (sync_blockers, async_tasks) = self.prepare_close_guard_for_scope(&scope, cx);
+
+        if async_tasks.is_empty() {
+            let findings = CloseGuardFindings {
+                blockers: sync_blockers,
+            };
+            if !findings.has_blockers() {
+                self.execute_close_target(target, window, cx);
+            } else {
+                self.tab_state.close_guard_in_flight = true;
+                Self::open_close_guard_dialog(cx.weak_entity(), target, findings, window, cx);
+            }
+            return;
+        }
+
+        self.spawn_async_close_guard_check(target, sync_blockers, async_tasks, window, cx);
     }
 
     fn spawn_async_close_guard_check(
         &mut self,
         target: CloseTarget,
-        shell_pids: Vec<u32>,
-        plugin_blockers: Vec<crate::plugin::CloseBlocker>,
+        mut blockers: Vec<crate::plugin::CloseBlocker>,
+        async_tasks: Vec<crate::plugin::CloseGuardBackgroundTask>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.tab_state.close_guard_in_flight = true;
-        let pid_inspector = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .and_then(|svc| svc.pid_inspector());
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let running_commands = cx
+            let async_blockers = cx
                 .background_executor()
                 .spawn(async move {
-                    pid_inspector.map_or_else(Vec::new, |inspect| inspect(&shell_pids))
+                    let mut results = Vec::new();
+                    for task in async_tasks {
+                        results.extend(task());
+                    }
+                    results
                 })
                 .await;
-            let findings = CloseGuardFindings {
-                running_commands,
-                plugin_blockers,
-            };
+            blockers.extend(async_blockers);
+            let findings = CloseGuardFindings { blockers };
             let _ = window_handle.update(cx, |_, window, cx| {
                 if !findings.has_blockers() {
                     let _ = app_weak.update(cx, |app, cx| {
@@ -436,6 +466,9 @@ impl AppShell {
                 self.notify_close_guards_discarded(&closing_indices, true, cx);
                 self.close_all_tabs(cx);
             }
+            CloseTarget::BottomPanel => {
+                self.force_close_log_panel(window, cx);
+            }
             CloseTarget::CloseWindow => {
                 self.tab_state.close_window_confirmed = true;
                 window.remove_window();
@@ -458,15 +491,16 @@ impl AppShell {
             .to_ascii_lowercase()
             .starts_with("zh");
         let is_quit = matches!(target, CloseTarget::QuitApp);
-        let is_window = matches!(target, CloseTarget::CloseWindow);
 
-        let title = match (is_quit, is_window, is_zh) {
-            (true, _, true) => "退出应用前确认",
-            (true, _, false) => "Quit GitHunk?",
-            (_, true, true) => "关闭窗口前确认",
-            (_, true, false) => "Close Window?",
-            (_, _, true) => "关闭标签页前确认",
-            (_, _, false) => "Close Tab?",
+        let title = match (target, is_zh) {
+            (CloseTarget::QuitApp, true) => "退出应用前确认",
+            (CloseTarget::QuitApp, false) => "Quit GitHunk?",
+            (CloseTarget::CloseWindow, true) => "关闭窗口前确认",
+            (CloseTarget::CloseWindow, false) => "Close Window?",
+            (CloseTarget::BottomPanel, true) => "关闭底部面板前确认",
+            (CloseTarget::BottomPanel, false) => "Close Bottom Panel?",
+            (_, true) => "关闭标签页前确认",
+            (_, false) => "Close Tab?",
         };
         let ok_text = match (is_quit, is_zh) {
             (true, true) => "仍然退出",
@@ -477,16 +511,7 @@ impl AppShell {
         let cancel_text = if is_zh { "取消" } else { "Cancel" };
 
         let mut lines = Vec::new();
-        if !findings.running_commands.is_empty() {
-            let count = findings.running_commands.len();
-            let cmds = findings.running_commands.join(", ");
-            if is_zh {
-                lines.push(format!("• 有 {count} 个终端任务正在运行：{cmds}"));
-            } else {
-                lines.push(format!("• {count} terminal task(s) still running: {cmds}"));
-            }
-        }
-        for blocker in &findings.plugin_blockers {
+        for blocker in &findings.blockers {
             lines.push(format!("• {}", blocker.message));
         }
         if is_zh {

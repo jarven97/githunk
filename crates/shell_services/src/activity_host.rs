@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use githunk_backend::AsyncActivityBackend;
-use githunk_core::DiskCacheSummary;
 use githunk_plugin_api::{ActivitySummarySnapshot, ServiceKey};
 use gpui_kit::{AnyElement, App, Window};
 use web_time::Instant;
@@ -48,7 +47,7 @@ pub type ActivityHostFilterAuthorFn = Rc<dyn Fn(PathBuf, Vec<String>, &mut Windo
 pub type ActivityHostExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type ActivityHostPreviewMdFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type ActivityHostNotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type ActivityHostExtraCardFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+pub type ActivityHostExtraCardsFn = Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>;
 pub type ActivityHostSelectDimensionFn = Rc<dyn Fn(ActivityDimension, &mut Window, &mut App)>;
 pub type ActivityHostSummaryFn = Rc<dyn Fn(ActivitySummarySnapshot, &mut App)>;
 pub type ActivityHostEnabledDimsFn = Rc<dyn Fn(&App) -> Vec<ActivityDimension>>;
@@ -72,7 +71,7 @@ pub struct ActivityHostBridge {
     pub on_export_file: ActivityHostExportFileFn,
     pub on_preview_markdown: ActivityHostPreviewMdFn,
     pub on_notify_toast: ActivityHostNotifyToastFn,
-    pub extra_card_renderers: Vec<ActivityHostExtraCardFn>,
+    pub render_extra_cards: Option<ActivityHostExtraCardsFn>,
     pub on_activity_summary: Option<ActivityHostSummaryFn>,
     pub enabled_nav_dimensions: Option<ActivityHostEnabledDimsFn>,
     pub render_monthly_report: Option<ActivityHostRenderReportFn>,
@@ -81,7 +80,7 @@ pub struct ActivityHostBridge {
 /// Service provided by `ActivityPlugin` when active.
 pub trait ActivityRuntimeService: 'static {
     fn is_configured(&self) -> bool;
-    fn configure_host(&self, cache_dir: PathBuf, bridge: ActivityHostBridge);
+    fn configure_host(&self, bridge: ActivityHostBridge);
     fn reload_preferences(&self, cx: &mut App);
     fn ensure_view_element(&self, window: &mut Window, cx: &mut App) -> AnyElement;
     fn open_target(&self, target: Option<ActivityLaunchTarget>, window: &mut Window, cx: &mut App);
@@ -98,20 +97,12 @@ pub trait ActivityRuntimeService: 'static {
     fn refresh_if_needed(&self, cx: &mut App);
     fn refresh_locale(&self, window: &mut Window, cx: &mut App);
     fn invalidate_repo(&self, common_dir: &Path, is_visible: bool, cx: &mut App);
-    fn notify_data_invalidated(&self, cx: &mut App);
-    fn clear_caches(&self, cache_dir: &Path, cx: &mut App);
     fn clear_view(&self);
     fn evict_if_idle(&self, now: Instant, ttl: Duration) -> bool;
     fn has_mounted_view(&self) -> bool;
     fn has_summary_cache(&self) -> bool;
     fn current_dimension(&self, cx: &App) -> Option<ActivityDimension>;
-    fn dimension_for_navigation_view_id(&self, view_id: &str) -> Option<ActivityDimension>;
-    fn on_report_plugin_state_changed(
-        &self,
-        enabled: bool,
-        activity_enabled: bool,
-        cx: &mut App,
-    ) -> bool;
+    fn resolve_navigation_dimensions(&self, nav_view_ids: &[&str]) -> Vec<ActivityDimension>;
     fn render_navigation_rail(
         &self,
         active_dimension: ActivityDimension,
@@ -119,14 +110,10 @@ pub trait ActivityRuntimeService: 'static {
         on_select: ActivityHostSelectDimensionFn,
         cx: &App,
     ) -> AnyElement;
-    fn disk_cache_summary(&self, cache_dir: &Path) -> DiskCacheSummary;
-    fn disk_cache_summary_fn(&self) -> fn(&Path) -> DiskCacheSummary;
-    fn clear_disk_cache(&self, cache_dir: &Path) -> std::io::Result<usize>;
     #[allow(clippy::too_many_arguments)]
     fn request_summary_scan(
         &self,
         backend: Rc<dyn AsyncActivityBackend>,
-        cache_dir: Option<PathBuf>,
         resolve_open_paths: Box<dyn FnOnce() -> Vec<PathBuf> + Send>,
         recent_paths: Vec<PathBuf>,
         scope_repo: Option<PathBuf>,

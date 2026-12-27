@@ -138,10 +138,10 @@ impl ActivityView {
 
         let extra_cards: Vec<AnyElement> = self
             .host
-            .extra_card_renderers
-            .iter()
-            .filter_map(|renderer| renderer(window, cx))
-            .collect();
+            .render_extra_cards
+            .as_ref()
+            .map(|renderer| renderer(window, cx))
+            .unwrap_or_default();
         let kpi_strip = self.render_kpi_strip(&agg, cx);
         let heatmap_card = self.render_heatmap_card(&agg, grid_arc, cx);
         let analytics_card = render_analytics_charts(

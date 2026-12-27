@@ -1,8 +1,111 @@
 use super::*;
 
 #[test]
-fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
-    let plugin = ForgePlugin::new();
+fn origin_tab_icon_and_default_workspace_match_registered_providers() {
+    struct StyledStubProvider {
+        id: &'static str,
+        display_name: &'static str,
+        icon_path: &'static str,
+        brand_color: githunk_plugin_forge_api::ForgeBrandColor,
+    }
+    impl ForgeProvider for StyledStubProvider {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            self.display_name
+        }
+        fn icon_path(&self) -> Option<&'static str> {
+            Some(self.icon_path)
+        }
+        fn brand_color(&self) -> githunk_plugin_forge_api::ForgeBrandColor {
+            self.brand_color
+        }
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
+        }
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+        fn match_remote(&self, _url: &str) -> Option<ForgeRepoRef> {
+            None
+        }
+        fn set_token(&self, _host: &str, _token: Option<String>) {}
+        fn has_token(&self, _host: &str) -> bool {
+            false
+        }
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail>
+        {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+            _request: SubmitReviewRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+    }
+
+    let plugin = ForgePlugin::new()
+        .with_provider(Rc::new(StyledStubProvider {
+            id: "github",
+            display_name: "GitHub",
+            icon_path: GITHUB_ICON_PATH,
+            brand_color: githunk_plugin_forge_api::ForgeBrandColor::Purple,
+        }))
+        .with_provider(Rc::new(StyledStubProvider {
+            id: "gitlab",
+            display_name: "GitLab",
+            icon_path: GITLAB_ICON_PATH,
+            brand_color: githunk_plugin_forge_api::ForgeBrandColor::Orange,
+        }))
+        .with_provider(Rc::new(StyledStubProvider {
+            id: "gitea",
+            display_name: "Gitea",
+            icon_path: "icons/gitea.svg",
+            brand_color: githunk_plugin_forge_api::ForgeBrandColor::Green,
+        }));
     let gh_host = ["github", "com"].join(".");
     let gl_host = ["gitlab", "com"].join(".");
     let gh_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
@@ -23,6 +126,15 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         },
         None,
     );
+    let gitea_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+        &ForgeRepoRef {
+            provider_id: "gitea".into(),
+            host: "git.gitea.local".into(),
+            namespace: "team".into(),
+            name: "app".into(),
+        },
+        None,
+    );
 
     assert_eq!(
         plugin.origin_tab_icon(&gh_origin),
@@ -38,6 +150,13 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
             Some(format!("GitLab ({gl_host})"))
         ))
     );
+    assert_eq!(
+        plugin.origin_tab_icon(&gitea_origin),
+        Some((
+            "icons/gitea.svg".to_owned(),
+            Some("Gitea (git.gitea.local)".to_owned())
+        ))
+    );
     let settings_store = Rc::new(PluginSettingsStore::default());
     let settings_view = settings_store.read_view(ForgePlugin::ID);
     let settings_scope = settings_store.scoped(ForgePlugin::ID);
@@ -48,6 +167,10 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
     assert_eq!(
         plugin.origin_default_workspace(&gl_origin, &settings_view),
         Some(("GitLab".to_owned(), WorkspaceColor::Orange))
+    );
+    assert_eq!(
+        plugin.origin_default_workspace(&gitea_origin, &settings_view),
+        Some(("Gitea".to_owned(), WorkspaceColor::Green))
     );
     assert!(
         plugin

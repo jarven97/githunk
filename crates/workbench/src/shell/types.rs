@@ -5,14 +5,32 @@ pub use githunk_ui::types::{
     SIDEBAR_COLLAPSE_THRESHOLD, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SettingsSection,
 };
 
-pub(crate) const ACTIVITY_PLUGIN_TAB: AppTabId = AppTabId::plugin(githunk_core::ACTIVITY_TAB_ID);
-
-pub(crate) fn terminal_bottom_tab() -> BottomPanelTab {
-    BottomPanelTab::plugin(githunk_shell_services::TERMINAL_PLUGIN_ID)
-}
+pub(crate) const ACTIVITY_PLUGIN_TAB: AppTabId =
+    AppTabId::plugin(githunk_shell_services::ACTIVITY_PLUGIN_ID);
 
 pub(crate) fn is_terminal_bottom_tab(tab: &BottomPanelTab) -> bool {
-    tab.is_plugin(githunk_shell_services::TERMINAL_PLUGIN_ID)
+    tab.is(githunk_shell_services::TERMINAL_PLUGIN_ID)
+}
+
+pub(crate) fn repo_log_bottom_tab() -> BottomPanelTab {
+    BottomPanelTab::new(githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID)
+}
+
+pub(crate) fn reflog_bottom_tab() -> BottomPanelTab {
+    BottomPanelTab::new(githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID)
+}
+
+pub(crate) fn app_log_bottom_tab() -> BottomPanelTab {
+    BottomPanelTab::new(githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID)
+}
+
+pub(crate) fn is_log_panel_tab(tab: &BottomPanelTab) -> bool {
+    matches!(
+        tab.id(),
+        githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID
+            | githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID
+            | githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID
+    )
 }
 
 pub type CommitFileTreeRevision = (
@@ -73,9 +91,9 @@ impl AppTab {
         }
     }
 
-    pub fn activity() -> Self {
+    pub fn plugin(id: &'static str) -> Self {
         Self {
-            id: ACTIVITY_PLUGIN_TAB,
+            id: AppTabId::plugin(id),
             repository: None,
         }
     }

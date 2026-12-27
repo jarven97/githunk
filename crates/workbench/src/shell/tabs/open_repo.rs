@@ -691,47 +691,50 @@ impl AppShell {
                     self.tab_state.tabs.push(AppTab::settings());
                     self.tab_state.tabs.len() - 1
                 }
-                workspaces::ACTIVITY_TAB_ID => {
-                    if self.app_tab_index(ACTIVITY_PLUGIN_TAB).is_some() {
-                        continue;
-                    }
-                    self.tab_state.tabs.push(AppTab::activity());
-                    self.tab_state.tabs.len() - 1
-                }
                 _ => {
-                    let Some(entry) = self.tab_state.workspaces.repo_entry(&tab_id).cloned() else {
-                        continue;
-                    };
-                    if !self.services.router.supports(&entry.origin) {
-                        continue;
+                    if let Some(plugin) = self.plugins.get(tab_id.as_str()) {
+                        let plugin_tab_id = AppTabId::plugin(plugin.id());
+                        if self.app_tab_index(plugin_tab_id).is_some() {
+                            continue;
+                        }
+                        self.tab_state.tabs.push(AppTab::plugin(plugin.id()));
+                        self.tab_state.tabs.len() - 1
+                    } else {
+                        let Some(entry) = self.tab_state.workspaces.repo_entry(&tab_id).cloned()
+                        else {
+                            continue;
+                        };
+                        if !self.services.router.supports(&entry.origin) {
+                            continue;
+                        }
+                        // A recorded local tab whose directory is gone would only come back
+                        // as a strip entry that fails the moment it is clicked. Remote
+                        // entries cannot be probed via the local filesystem.
+                        if entry.origin.is_local() && !self.host.path_exists(&entry.path) {
+                            missing_paths.push(entry.path);
+                            continue;
+                        }
+                        if self.repository_tabs().any(|tab| {
+                            tab.read(cx)
+                                .owns_origin_and_worktree(&entry.origin, &entry.path)
+                        }) {
+                            continue;
+                        }
+                        let id = self.tab_state.next_tab_id;
+                        self.tab_state.next_tab_id += 1;
+                        let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+                        let session_id = tab_id.clone();
+                        let tab = cx.new(|_| {
+                            let mut tab = RepoTab::new_with_origin(id, entry.origin, entry.path);
+                            tab.set_session_id(session_id);
+                            tab.mark_session_confirmed();
+                            tab.set_sidebar_collapsed(sidebar_collapsed);
+                            tab
+                        });
+                        self.tab_state.tabs.push(AppTab::repository(id, tab));
+                        self.tab_state.restored_tabs.insert(id);
+                        self.tab_state.tabs.len() - 1
                     }
-                    // A recorded local tab whose directory is gone would only come back
-                    // as a strip entry that fails the moment it is clicked. Remote
-                    // entries cannot be probed via the local filesystem.
-                    if entry.origin.is_local() && !self.host.path_exists(&entry.path) {
-                        missing_paths.push(entry.path);
-                        continue;
-                    }
-                    if self.repository_tabs().any(|tab| {
-                        tab.read(cx)
-                            .owns_origin_and_worktree(&entry.origin, &entry.path)
-                    }) {
-                        continue;
-                    }
-                    let id = self.tab_state.next_tab_id;
-                    self.tab_state.next_tab_id += 1;
-                    let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-                    let session_id = tab_id.clone();
-                    let tab = cx.new(|_| {
-                        let mut tab = RepoTab::new_with_origin(id, entry.origin, entry.path);
-                        tab.set_session_id(session_id);
-                        tab.mark_session_confirmed();
-                        tab.set_sidebar_collapsed(sidebar_collapsed);
-                        tab
-                    });
-                    self.tab_state.tabs.push(AppTab::repository(id, tab));
-                    self.tab_state.restored_tabs.insert(id);
-                    self.tab_state.tabs.len() - 1
                 }
             };
             first_index.get_or_insert(pushed_index);

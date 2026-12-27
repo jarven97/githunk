@@ -11,7 +11,7 @@ use githunk_plugin_api::{
 };
 use githunk_shell_services::{
     ACTIVITY_PLUGIN_ID, ActivityDimension, ActivityHostBridge, ActivityLaunchTarget,
-    ActivityRuntimeService,
+    ActivityReportRendererServiceKey, ActivityRuntimeService,
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentElement as _, Styled as _,
@@ -27,33 +27,52 @@ use crate::settings_view::ActivitySettingsPanelView;
 use crate::summary_cache::{ActivityHeaderCache, scan_activity_summary_with_cache_impl};
 use crate::{ActivityHost, ActivityLabels, ActivityView, render_navigation_rail};
 
-struct ConfiguredHost {
-    cache_dir: PathBuf,
-    bridge: ActivityHostBridge,
-}
-
 #[derive(Default)]
 struct ActivityRuntimeState {
-    configured: Option<ConfiguredHost>,
+    configured: Option<ActivityHostBridge>,
     view: Option<Entity<ActivityView>>,
     settings_panel: Option<Entity<ActivitySettingsPanelView>>,
     last_active_at: Option<Instant>,
+    pending_target: Option<ActivityLaunchTarget>,
 }
 
 pub(crate) struct ActivityRuntimeController {
     settings: PluginSettingsScope,
     services: ServiceRegistryView,
+    cache_dir: PathBuf,
     state: RefCell<ActivityRuntimeState>,
     summary_cache: Rc<RefCell<ActivityHeaderCache>>,
 }
 
 impl ActivityRuntimeController {
-    pub(crate) fn new(settings: PluginSettingsScope, services: ServiceRegistryView) -> Self {
+    pub(crate) fn new(
+        settings: PluginSettingsScope,
+        services: ServiceRegistryView,
+        cache_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             settings,
             services,
+            cache_dir: cache_dir.unwrap_or_else(Self::fallback_cache_dir),
             state: RefCell::new(ActivityRuntimeState::default()),
             summary_cache: Rc::new(RefCell::new(ActivityHeaderCache::default())),
+        }
+    }
+
+    pub(crate) fn sync_report_renderer_state(&self, cx: &mut App) {
+        let has_report = self.services.has::<ActivityReportRendererServiceKey>();
+        let view = self.state.borrow().view.clone();
+        if let Some(view) = view {
+            view.update(cx, |view, cx| {
+                view.on_review_plugin_state_changed(has_report, cx);
+            });
+        }
+    }
+
+    pub(crate) fn notify_data_invalidated(&self, cx: &mut App) {
+        let view = self.state.borrow().view.clone();
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.notify_data_invalidated(cx));
         }
     }
 
@@ -73,25 +92,11 @@ impl ActivityRuntimeController {
     }
 
     pub(crate) fn current_disk_cache_summary(&self) -> DiskCacheSummary {
-        let cache_dir = self
-            .state
-            .borrow()
-            .configured
-            .as_ref()
-            .map(|c| c.cache_dir.clone())
-            .unwrap_or_else(Self::fallback_cache_dir);
-        crate::cache::line_stats_cache_summary(&cache_dir)
+        crate::cache::line_stats_cache_summary(&self.cache_dir)
     }
 
     pub(crate) fn clear_configured_caches(&self, cx: &mut App) {
-        let cache_dir = self
-            .state
-            .borrow()
-            .configured
-            .as_ref()
-            .map(|c| c.cache_dir.clone())
-            .unwrap_or_else(Self::fallback_cache_dir);
-        self.clear_caches(&cache_dir, cx);
+        self.clear_caches(&self.cache_dir, cx);
     }
 
     pub(crate) fn save_alias_groups(&self, groups: Vec<AuthorAliasGroupConfig>, cx: &mut App) {
@@ -174,7 +179,7 @@ impl ActivityRuntimeController {
             on_export_file: Rc::clone(&bridge.on_export_file),
             on_preview_markdown: Rc::clone(&bridge.on_preview_markdown),
             on_notify_toast: Rc::clone(&bridge.on_notify_toast),
-            extra_card_renderers: bridge.extra_card_renderers.clone(),
+            render_extra_cards: bridge.render_extra_cards.clone(),
             on_activity_summary: bridge.on_activity_summary.clone(),
             enabled_nav_dimensions: bridge.enabled_nav_dimensions.clone(),
             render_monthly_report: bridge.render_monthly_report.clone(),
@@ -194,17 +199,27 @@ impl ActivityRuntimeController {
         if let Some(view) = existing {
             return Some(view);
         }
-        let (cache_dir, host) = {
+        let host = {
             let state = self.state.borrow();
-            let cfg = state.configured.as_ref()?;
-            (cfg.cache_dir.clone(), self.build_activity_host(&cfg.bridge))
+            let bridge = state.configured.as_ref()?;
+            self.build_activity_host(bridge)
         };
         let prefs = self.current_preferences();
+        let cache_dir = self.cache_dir.clone();
         let view = cx.new(|cx| ActivityView::new(prefs, cache_dir, host, window, cx));
         view.update(cx, |view, cx| view.refresh(false, cx));
-        let mut state = self.state.borrow_mut();
-        state.view = Some(view.clone());
-        state.last_active_at = Some(Instant::now());
+        let pending_target = {
+            let mut state = self.state.borrow_mut();
+            state.view = Some(view.clone());
+            state.last_active_at = Some(Instant::now());
+            state.pending_target.take()
+        };
+        if let Some(target) = pending_target {
+            view.update(cx, |view, cx| {
+                view.set_visible(true, cx);
+                view.open_target(target, cx);
+            });
+        }
         Some(view)
     }
 
@@ -213,6 +228,7 @@ impl ActivityRuntimeController {
         state.view = None;
         state.settings_panel = None;
         state.last_active_at = None;
+        state.pending_target = None;
         *self.summary_cache.borrow_mut() = ActivityHeaderCache::default();
     }
 }
@@ -224,8 +240,8 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         self.0.state.borrow().configured.is_some()
     }
 
-    fn configure_host(&self, cache_dir: PathBuf, bridge: ActivityHostBridge) {
-        self.0.state.borrow_mut().configured = Some(ConfiguredHost { cache_dir, bridge });
+    fn configure_host(&self, bridge: ActivityHostBridge) {
+        self.0.state.borrow_mut().configured = Some(bridge);
     }
 
     fn reload_preferences(&self, cx: &mut App) {
@@ -253,6 +269,8 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
                     view.refresh_if_needed(cx);
                 }
             });
+        } else if let Some(target) = target {
+            self.0.state.borrow_mut().pending_target = Some(target);
         }
     }
 
@@ -334,16 +352,7 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         }
     }
 
-    fn notify_data_invalidated(&self, cx: &mut App) {
-        let view = self.0.state.borrow().view.clone();
-        if let Some(view) = view {
-            view.update(cx, |view, cx| view.notify_data_invalidated(cx));
-        }
-    }
 
-    fn clear_caches(&self, cache_dir: &Path, cx: &mut App) {
-        self.0.clear_caches(cache_dir, cx);
-    }
 
     fn clear_view(&self) {
         let mut state = self.0.state.borrow_mut();
@@ -379,30 +388,19 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         view.map(|v| v.read(cx).current_dimension())
     }
 
-    fn dimension_for_navigation_view_id(&self, view_id: &str) -> Option<ActivityDimension> {
-        match view_id {
-            crate::ACTIVITY_ALL_REPOS_VIEW_ID => Some(ActivityDimension::AllRepositories),
-            crate::ACTIVITY_AUTHOR_VIEW_ID => Some(ActivityDimension::Author),
-            _ => None,
+    fn resolve_navigation_dimensions(&self, nav_view_ids: &[&str]) -> Vec<ActivityDimension> {
+        let mut dims: Vec<ActivityDimension> = nav_view_ids
+            .iter()
+            .filter_map(|view_id| match *view_id {
+                crate::ACTIVITY_ALL_REPOS_VIEW_ID => Some(ActivityDimension::AllRepositories),
+                crate::ACTIVITY_AUTHOR_VIEW_ID => Some(ActivityDimension::Author),
+                _ => None,
+            })
+            .collect();
+        if self.0.services.has::<ActivityReportRendererServiceKey>() {
+            dims.push(ActivityDimension::MonthlyReport);
         }
-    }
-
-    fn on_report_plugin_state_changed(
-        &self,
-        enabled: bool,
-        activity_enabled: bool,
-        cx: &mut App,
-    ) -> bool {
-        let view = self.0.state.borrow().view.clone();
-        if let Some(view) = view {
-            let was_report = view.read(cx).current_dimension() == ActivityDimension::MonthlyReport;
-            view.update(cx, |view, cx| {
-                view.on_review_plugin_state_changed(enabled, cx);
-            });
-            !enabled && was_report && !activity_enabled
-        } else {
-            false
-        }
+        dims
     }
 
     fn render_navigation_rail(
@@ -425,22 +423,9 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         )
     }
 
-    fn disk_cache_summary(&self, cache_dir: &Path) -> DiskCacheSummary {
-        crate::cache::line_stats_cache_summary(cache_dir)
-    }
-
-    fn disk_cache_summary_fn(&self) -> fn(&Path) -> DiskCacheSummary {
-        crate::cache::line_stats_cache_summary
-    }
-
-    fn clear_disk_cache(&self, cache_dir: &Path) -> std::io::Result<usize> {
-        crate::cache::clear_line_stats_cache(cache_dir)
-    }
-
     fn request_summary_scan(
         &self,
         backend: Rc<dyn AsyncActivityBackend>,
-        cache_dir: Option<PathBuf>,
         resolve_open_paths: Box<dyn FnOnce() -> Vec<PathBuf> + Send>,
         recent_paths: Vec<PathBuf>,
         scope_repo: Option<PathBuf>,
@@ -449,6 +434,7 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         cx: &mut App,
     ) -> gpui_kit::Task<()> {
         let prefs = self.0.current_preferences();
+        let cache_dir = (!self.0.cache_dir.as_os_str().is_empty()).then(|| self.0.cache_dir.clone());
         let cache = self.0.summary_cache.borrow().clone();
         let cache_slot = Rc::clone(&self.0.summary_cache);
         cx.spawn(async move |cx| {

@@ -42,7 +42,6 @@ pub struct DiffCenterView {
     search_left_obs: Option<(gpui_kit::EntityId, Subscription)>,
     search_right_obs: Option<(gpui_kit::EntityId, Subscription)>,
     editor_search_obs: Option<(gpui_kit::EntityId, Subscription)>,
-    review_comment_obs: Option<(gpui_kit::EntityId, Subscription)>,
 }
 
 impl DiffCenterView {
@@ -55,7 +54,6 @@ impl DiffCenterView {
             search_left_obs: None,
             search_right_obs: None,
             editor_search_obs: None,
-            review_comment_obs: None,
         }
     }
 
@@ -68,7 +66,6 @@ impl DiffCenterView {
         search_left: Entity<InputState>,
         search_right: Entity<InputState>,
         editor_search: Entity<InputState>,
-        review_comment: Option<Entity<TextareaState>>,
         cx: &mut Context<Self>,
     ) {
         self.last_tab_id = Some(tab_id);
@@ -77,7 +74,6 @@ impl DiffCenterView {
         sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
         sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
         sync_cached_observer(&mut self.editor_search_obs, Some(editor_search), cx);
-        sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
     }
 
     pub fn clear(&mut self) {
@@ -87,7 +83,6 @@ impl DiffCenterView {
         self.search_left_obs = None;
         self.search_right_obs = None;
         self.editor_search_obs = None;
-        self.review_comment_obs = None;
     }
 
     pub fn clear_if_tab(&mut self, tab_id: u64) {
@@ -325,8 +320,15 @@ impl Render for AppShell {
             .standalone_tab_bar_side
             .is_right();
         let non_repo_title = match active {
-            Some(ACTIVITY_PLUGIN_TAB) => t!("activity.tab").to_string(),
-            Some(AppTabId::Plugin(view_id)) => view_id.to_owned(),
+            Some(AppTabId::Plugin(view_id)) => {
+                let locale = rust_i18n::locale();
+                self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx)
+                    .into_iter()
+                    .find(|v| v.id == view_id)
+                    .map(|v| v.resolved_title(&locale).to_owned())
+                    .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
+                    .unwrap_or_else(|| view_id.to_owned())
+            }
             Some(AppTabId::Settings) => t!("settings.title").to_string(),
             _ => t!("hub.tab").to_string(),
         };
@@ -514,11 +516,6 @@ impl Render for AppShell {
             .on_action(
                 cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
             )
-            .on_action(
-                cx.listener(|app, _: &OpenActivity, window, cx| {
-                    app.open_activity(None, window, cx)
-                }),
-            )
             .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
                 app.open_command_palette(window, cx)
             }))
@@ -566,9 +563,6 @@ impl Render for AppShell {
                     return;
                 }
                 if app.dismiss_vertical_tab_hover(cx) {
-                    return;
-                }
-                if app.plugins.dismiss_plugin_overlay(cx) {
                     return;
                 }
                 if app.is_showing_text_diff(cx) {

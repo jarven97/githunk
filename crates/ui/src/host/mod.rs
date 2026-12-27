@@ -259,15 +259,6 @@ pub trait WorkspaceHost: 'static {
         menu
     }
 
-    fn open_author_activity(
-        &self,
-        _name: String,
-        _email: String,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) {
-    }
-
     fn add_solo_targets(
         &self,
         tab: &Entity<RepoTab>,
@@ -295,6 +286,20 @@ pub trait WorkspaceHost: 'static {
         &self,
         _command_id: String,
         _branch: String,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn commit_context_menu_items(&self, _cx: &App) -> Vec<githunk_plugin_api::UiItemContribution> {
+        Vec::new()
+    }
+
+    fn run_commit_context_menu_item(
+        &self,
+        _command_id: String,
+        _author_email: String,
+        _author_name: String,
         _window: &mut Window,
         _cx: &mut App,
     ) {

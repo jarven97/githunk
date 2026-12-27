@@ -80,8 +80,8 @@ pub use workbench::{
     WorkbenchWorktreeEntry,
 };
 pub use workspace::{
-    ACTIVITY_TAB_ID, GroupedRepositories, HUB_TAB_ID, RepositoryEntry, SETTINGS_TAB_ID, Workspace,
-    WorkspaceColor, WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
+    GroupedRepositories, HUB_TAB_ID, RepositoryEntry, SETTINGS_TAB_ID, Workspace, WorkspaceColor,
+    WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
 };
 
 pub use diff_engine::{

@@ -134,6 +134,7 @@ impl AppShell {
                             index,
                             id: tab.id,
                             name,
+                            icon: None,
                             path: Some(root_path.to_path_buf()),
                             display_path,
                             can_open_external,
@@ -146,13 +147,22 @@ impl AppShell {
                         Some(session_id),
                     )
                 } else {
-                    let name = match tab.id {
-                        AppTabId::Hub => t!("hub.tab").to_string(),
-                        AppTabId::Settings => t!("settings.title").to_string(),
-                        AppTabId::Plugin(id) if id == githunk_core::ACTIVITY_TAB_ID => {
-                            t!("activity.tab").to_string()
+                    let (name, icon) = match tab.id {
+                        AppTabId::Hub => (t!("hub.tab").to_string(), None),
+                        AppTabId::Settings => (t!("settings.title").to_string(), None),
+                        AppTabId::Plugin(id) => {
+                            let name = self
+                                .plugins
+                                .get(id)
+                                .map(|p| p.display_name())
+                                .unwrap_or_else(|| id.to_owned());
+                            let icon = self
+                                .plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
+                                .into_iter()
+                                .find(|v| v.plugin_id == id)
+                                .map(|v| v.icon);
+                            (name, icon)
                         }
-                        AppTabId::Plugin(id) => id.to_owned(),
                         AppTabId::Repository(_) => unreachable!(),
                     };
                     (
@@ -160,6 +170,7 @@ impl AppShell {
                             index,
                             id: tab.id,
                             name,
+                            icon,
                             path: None,
                             display_path: None,
                             can_open_external: false,
@@ -449,15 +460,42 @@ impl AppShell {
                     .ok();
                 })
             }),
-            on_export_workspace_reviews: self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
-                .map(|svc| {
-                    Rc::new(move |ws_id, window: &mut Window, cx: &mut App| {
-                        svc.open_multi_repo_export_dialog(Some(ws_id), window, cx);
-                    }) as _
-                }),
+            on_append_workspace_menu: Some({
+                let app = app.clone();
+                Rc::new(move |mut menu, ws_id, _window, cx| {
+                    let items = app
+                        .upgrade()
+                        .map(|entity| {
+                            entity.read(cx).plugin_context_menu_items(
+                                crate::plugin::MenuTarget::WorkspaceItem,
+                                cx,
+                            )
+                        })
+                        .unwrap_or_default();
+                    for item in items {
+                        let app_cmd = app.clone();
+                        let command_id = item.id.clone();
+                        let target_ws_id = ws_id.clone();
+                        menu = menu.item(
+                            gpui_kit::component::menu::PopupMenuItem::new(item.label)
+                                .icon(item.icon)
+                                .on_click(move |_, window, cx| {
+                                    app_cmd
+                                        .update(cx, |app, cx| {
+                                            app.execute_workspace_plugin_command(
+                                                &command_id,
+                                                target_ws_id.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }),
+                        );
+                    }
+                    menu
+                })
+            }),
             on_close_workspace_tabs: Some({
                 let app = app.clone();
                 Rc::new(move |ws_id, _, cx| {

@@ -17,6 +17,7 @@ pub mod extensions;
 pub mod file_icon;
 pub mod git_http_auth;
 pub mod handle;
+pub mod remote_web_url;
 pub mod services;
 pub mod settings;
 
@@ -40,6 +41,7 @@ pub use git_http_auth::{
     CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
     ResolvedGitHttpAuth,
 };
+pub use remote_web_url::{RemoteWebUrlProvider, RemoteWebUrlServiceKey};
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
     CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
@@ -48,7 +50,8 @@ pub use cli::{
 pub use commands::{
     CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
     KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec, UiItemContribution, UiSlot,
-    ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn,
+    ViewActivateFn, ViewContribution, ViewPaneParts, ViewPaneRenderFn, ViewRenderFn, ViewSlot,
+    ViewVisibilityFn,
 };
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, DiffViewPreferences, ResolvedRepoInfo, WorkbenchDiffHost,
@@ -84,8 +87,8 @@ pub use githunk_diff::{
 pub use handle::PluginHandle;
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
-    CloseGuard, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, ServiceKey,
-    ServiceRegistry, ServiceRegistryView,
+    CloseGuard, CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope,
+    CloseGuardServiceKey, ServiceKey, ServiceRegistry, ServiceRegistryView,
 };
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
@@ -179,6 +182,12 @@ pub struct ActiveRepoInfo {
 pub struct PluginMenuContext {
     /// Target branch name when invoking a `MenuTarget::BranchItem` command.
     pub target_branch: Option<String>,
+    /// Target commit author email when invoking a `MenuTarget::Commit` command.
+    pub target_commit_author_email: Option<String>,
+    /// Target commit author name when invoking a `MenuTarget::Commit` command.
+    pub target_commit_author_name: Option<String>,
+    /// Target workspace ID when invoking a `MenuTarget::WorkspaceItem` command.
+    pub target_workspace_id: Option<String>,
 }
 
 /// Read-only context supplied to plugins during render/snapshot collection.

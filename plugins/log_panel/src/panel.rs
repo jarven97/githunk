@@ -93,10 +93,11 @@ pub(super) fn flatten_single_line(text: &str) -> String {
         .join(" ")
 }
 
-fn bottom_tab_item(selector: &'static str, icon: AssetIconName, label: String) -> Tab {
+fn bottom_tab_item(selector: impl Into<String>, icon: AssetIconName, label: String) -> Tab {
+    let selector = selector.into();
     Tab::new().aria_label(label.clone()).child(
         div()
-            .debug_selector(move || selector.into())
+            .debug_selector(move || selector.clone())
             .flex()
             .items_center()
             .gap_1p5()
@@ -637,24 +638,24 @@ pub fn render(
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let has_repo = props.has_repo;
-    let visible_tabs: Vec<BottomPanelTab> = if has_repo {
-        vec![
-            BottomPanelTab::Terminal,
-            BottomPanelTab::RepoLog,
-            BottomPanelTab::Reflog,
-            BottomPanelTab::AppLog,
-        ]
-    } else {
-        vec![BottomPanelTab::Terminal, BottomPanelTab::AppLog]
-    };
+    let mut visible_tabs: Vec<BottomPanelTab> = props
+        .plugin_tabs
+        .iter()
+        .map(|tab| BottomPanelTab::Plugin(tab.id.clone()))
+        .collect();
+    if has_repo {
+        visible_tabs.push(BottomPanelTab::RepoLog);
+        visible_tabs.push(BottomPanelTab::Reflog);
+    }
+    visible_tabs.push(BottomPanelTab::AppLog);
     let active_tab = if visible_tabs.contains(&props.active_tab) {
-        props.active_tab
+        props.active_tab.clone()
     } else {
         BottomPanelTab::AppLog
     };
     let selected_index = visible_tabs
         .iter()
-        .position(|&tab| tab == active_tab)
+        .position(|tab| tab == &active_tab)
         .unwrap_or(0);
     let minimized = props.minimized;
     let on_select_tab = callbacks.on_select_tab.clone();
@@ -668,16 +669,19 @@ pub fn render(
         .on_click(move |ix, window, cx| {
             let next = visible_tabs_for_click
                 .get(*ix)
-                .copied()
+                .cloned()
                 .unwrap_or(BottomPanelTab::AppLog);
             on_select_tab(next, window, cx);
         })
         .children(visible_tabs.into_iter().map(|tab| match tab {
-            BottomPanelTab::Terminal => bottom_tab_item(
-                "bottom-panel-tab-terminal",
-                AssetIconName::Terminal,
-                rust_i18n::t!("log_panel.tab_terminal").to_string(),
-            ),
+            BottomPanelTab::Plugin(id) => {
+                let meta = props.plugin_tabs.iter().find(|t| t.id == id);
+                let icon = meta.map(|t| t.icon).unwrap_or(AssetIconName::List);
+                let label = meta
+                    .map(|t| t.label.clone())
+                    .unwrap_or_else(|| id.to_string());
+                bottom_tab_item(format!("bottom-panel-tab-{id}"), icon, label)
+            }
             BottomPanelTab::RepoLog => bottom_tab_item(
                 "bottom-panel-tab-repo",
                 AssetIconName::FolderGit2,
@@ -750,8 +754,8 @@ pub fn render(
         );
 
     let panel_body = (!minimized).then(|| {
-        let body: AnyElement = match active_tab {
-            BottomPanelTab::Terminal => render_terminal_tab(
+        let body: AnyElement = match &active_tab {
+            BottomPanelTab::Plugin(_) if props.terminal.is_some() => render_terminal_tab(
                 props.terminal,
                 props.terminal_tabs,
                 props.active_terminal_index,
@@ -768,6 +772,9 @@ pub fn render(
                 callbacks.on_terminal_drop_indicator,
                 colors,
             ),
+            BottomPanelTab::Plugin(_) => props
+                .plugin_body
+                .unwrap_or_else(|| div().size_full().into_any_element()),
             _ => match props.cached_list_body {
                 Some(cached) => cached,
                 None => render_list_body(
@@ -857,7 +864,7 @@ pub fn render_list_body(
             callbacks.on_clear_app_log,
             callbacks.on_open_dir,
         ),
-        BottomPanelTab::Terminal => div().size_full().into_any_element(),
+        BottomPanelTab::Plugin(_) => div().size_full().into_any_element(),
     }
 }
 

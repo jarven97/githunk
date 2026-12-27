@@ -30,7 +30,7 @@ use crate::accounts::{
 pub use crate::remote_repo_parser::{
     filter_user_repositories, parse_remote_repo_input, parse_remote_repo_url_query,
 };
-use crate::{AccountReposCache, provider_icon_path};
+use crate::AccountReposCache;
 
 #[derive(Clone, Default)]
 struct RemoteRepoDialogState {
@@ -433,9 +433,10 @@ fn open_forge_remote_repo_dialog_with_initial(
         .or_else(|| provider_accounts.first())
         .cloned();
 
-    let placeholder = match provider_id_owned.as_str() {
-        "gitlab" => t!("forge.remote_repo.input_placeholder_gitlab").to_string(),
-        _ => t!("forge.remote_repo.input_placeholder_github").to_string(),
+    let placeholder = if provider.uses_bang_mr_reference() {
+        t!("forge.remote_repo.input_placeholder_gitlab").to_string()
+    } else {
+        t!("forge.remote_repo.input_placeholder_github").to_string()
     };
     let repo_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
     if let Some(url) = initial_url {
@@ -497,7 +498,7 @@ fn open_forge_remote_repo_dialog_with_initial(
             let colors = cx.theme().colors;
             let st = state.read(cx).clone();
             let current_query = repo_input.read(cx).value().to_string();
-            let default_host = default_host_for_provider(&provider_id_owned);
+            let default_host = default_host_for_provider(provider_rc.as_ref());
             let show_host_in_pill = accounts_rc.iter().any(|acc| acc.host != default_host);
 
             let selected_account = st
@@ -769,7 +770,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                 provider = provider_name.as_str()
             )
             .to_string();
-            let title_icon = provider_icon_path(&provider_id_owned);
+            let title_icon = provider_rc.icon_path();
 
             dialog
                 .width(px(540.0))

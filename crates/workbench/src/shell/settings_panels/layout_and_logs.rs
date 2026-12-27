@@ -243,18 +243,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn toggle_review_panel_collapsed(&mut self, cx: &mut Context<Self>) {
-        let _diff_host_lease = self.lease_diff_host(cx);
-        if let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
-        {
-            svc.toggle_panel_collapsed(cx);
-        }
-        cx.notify();
-    }
-
     pub fn reset_settings_to_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let defaults = AppSettings::default();
         self.settings_form.settings = defaults.clone();
@@ -511,15 +499,6 @@ impl AppShell {
         }
     }
 
-    pub fn running_terminal_commands_for_active_scope(&self, cx: &App) -> Vec<String> {
-        let has_repo = self.active_tab().is_some();
-        self.plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .map(|svc| svc.running_commands_for_scope(has_repo, cx))
-            .unwrap_or_default()
-    }
-
     pub fn close_all_terminal_sessions(&mut self) {
         if let Some(svc) = self
             .plugins
@@ -667,11 +646,12 @@ impl AppShell {
         if let Some(entry_id) = failed_entry_id {
             self.bottom_panel.log_panel_expanded_entry = Some(entry_id);
         }
-        self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
+        let repo_log = repo_log_bottom_tab();
+        self.bottom_panel.bottom_panel_tab = repo_log.clone();
         self.bottom_panel.log_panel_open = true;
         self.bottom_panel.log_panel_minimized = false;
-        if self.settings_form.settings.dock.bottom_tab != BottomPanelTab::RepoLog {
-            self.settings_form.settings.dock.bottom_tab = BottomPanelTab::RepoLog;
+        if self.settings_form.settings.dock.bottom_tab != repo_log {
+            self.settings_form.settings.dock.bottom_tab = repo_log;
             self.save_settings();
         }
         self.workspace_dock
@@ -679,84 +659,7 @@ impl AppShell {
     }
 
     pub fn request_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cfg!(any(test, feature = "test-support")) {
-            let running = self.running_terminal_commands_for_active_scope(cx);
-            if running.is_empty() {
-                self.force_close_log_panel(window, cx);
-            } else {
-                Self::open_close_running_terminal_dialog(cx.weak_entity(), running, window, cx);
-            }
-            return;
-        }
-        let has_repo = self.active_tab().is_some();
-        let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-        else {
-            self.force_close_log_panel(window, cx);
-            return;
-        };
-        let shell_pids = svc.shell_pids_for_scope(has_repo, cx);
-
-        if shell_pids.is_empty() {
-            self.force_close_log_panel(window, cx);
-            return;
-        }
-
-        let pid_inspector = svc.pid_inspector();
-        let window_handle = window.window_handle();
-        let app_weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            let running = cx
-                .background_executor()
-                .spawn(async move {
-                    pid_inspector.map_or_else(Vec::new, |inspect| inspect(&shell_pids))
-                })
-                .await;
-            let _ = window_handle.update(cx, |_, window, cx| {
-                if running.is_empty() {
-                    let _ = app_weak.update(cx, |app, cx| app.force_close_log_panel(window, cx));
-                } else {
-                    Self::open_close_running_terminal_dialog(app_weak.clone(), running, window, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn open_close_running_terminal_dialog(
-        app_weak: WeakEntity<Self>,
-        running: Vec<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let count = running.len();
-        let commands = running.join(", ");
-        let danger = cx.theme().colors.danger;
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let app = app_weak.clone();
-            alert
-                .title(t!("terminal.close_running_title").to_string())
-                .description(
-                    t!(
-                        "terminal.close_running_description",
-                        count = count,
-                        commands = commands.as_str()
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(t!("terminal.close_running_confirm").to_string())
-                .cancel_text(t!("common.cancel").to_string())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    app.update(cx, |app, cx| app.force_close_log_panel(window, cx))
-                        .ok();
-                    true
-                })
-        });
+        self.request_close_target(crate::shell::tabs::CloseTarget::BottomPanel, window, cx);
     }
 
     pub fn set_log_panel_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -766,12 +669,10 @@ impl AppShell {
         }
         let has_repo = self.active_tab().is_some();
         if !has_repo
-            && matches!(
-                self.bottom_panel.bottom_panel_tab,
-                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
-            )
+            && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
+                || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab())
         {
-            self.bottom_panel.bottom_panel_tab = BottomPanelTab::AppLog;
+            self.bottom_panel.bottom_panel_tab = app_log_bottom_tab();
         }
         if has_repo {
             self.bottom_panel.log_panel_open = true;
@@ -787,28 +688,21 @@ impl AppShell {
                 self.bottom_panel.bottom_panel_tab.clone();
             self.save_settings();
         }
-        match &self.bottom_panel.bottom_panel_tab {
-            BottomPanelTab::Plugin(id)
-                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
-            {
-                let (scope, dir) = self.active_terminal_scope(cx);
-                if let Some(svc) = self.terminal_runtime(cx) {
-                    svc.focus_active(scope, dir, window, cx);
-                }
-            }
-            BottomPanelTab::Plugin(_) => {}
-            BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
-            BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
-            BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
-        }
         self.sync_terminal_visibility(cx);
+        let active_tab = self.bottom_panel.bottom_panel_tab.clone();
+        match active_tab.id() {
+            githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => self.ensure_reflog_loaded(false, cx),
+            githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => self.ensure_repo_log_loaded(cx),
+            githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => self.ensure_app_log_loaded(cx),
+            other => self.activate_bottom_panel_plugin_tab(other, window, cx),
+        }
         cx.notify();
     }
 
     pub fn ensure_repo_log_loaded(&mut self, cx: &mut Context<Self>) {
         if !self.bottom_panel.log_panel_open
             || self.bottom_panel.log_panel_minimized
-            || self.bottom_panel.bottom_panel_tab != BottomPanelTab::RepoLog
+            || self.bottom_panel.bottom_panel_tab != repo_log_bottom_tab()
             || self.active_tab().is_none()
         {
             return;
@@ -834,12 +728,10 @@ impl AppShell {
     }
 
     pub fn ensure_app_log_loaded(&mut self, cx: &mut Context<Self>) {
-        let is_app_log = self.bottom_panel.bottom_panel_tab == BottomPanelTab::AppLog
+        let is_app_log = self.bottom_panel.bottom_panel_tab == app_log_bottom_tab()
             || (self.active_tab().is_none()
-                && matches!(
-                    self.bottom_panel.bottom_panel_tab,
-                    BottomPanelTab::RepoLog | BottomPanelTab::Reflog
-                ));
+                && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
+                    || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab()));
         if !self.is_active_log_panel_open() || self.is_active_log_panel_minimized() || !is_app_log {
             return;
         }
@@ -877,25 +769,22 @@ impl AppShell {
         } else {
             self.bottom_panel.non_repo_log_panel_minimized = minimized;
         }
+        self.sync_terminal_visibility(cx);
         if minimized {
             self.release_hidden_log_caches();
         } else {
-            match &self.bottom_panel.bottom_panel_tab {
-                BottomPanelTab::Plugin(id)
-                    if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
-                {
-                    let (scope, dir) = self.active_terminal_scope(cx);
-                    if let Some(svc) = self.terminal_runtime(cx) {
-                        svc.focus_active(scope, dir, window, cx);
-                    }
+            let active_tab = self.bottom_panel.bottom_panel_tab.clone();
+            match active_tab.id() {
+                githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => {
+                    self.ensure_reflog_loaded(false, cx)
                 }
-                BottomPanelTab::Plugin(_) => {}
-                BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
-                BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
-                BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
+                githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => {
+                    self.ensure_repo_log_loaded(cx)
+                }
+                githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => self.ensure_app_log_loaded(cx),
+                other => self.activate_bottom_panel_plugin_tab(other, window, cx),
             }
         }
-        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 

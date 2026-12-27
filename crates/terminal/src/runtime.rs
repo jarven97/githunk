@@ -45,6 +45,7 @@ struct TerminalRuntimeState {
     sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
     fallback: TerminalSessionGroup,
     next_id: u64,
+    last_scope: TerminalScope,
     last_visible_id: Option<EntityId>,
     visibility_dirty: bool,
     executor: Option<Rc<dyn AsyncTerminalExecutor>>,
@@ -156,11 +157,54 @@ impl TerminalRuntimeController {
         view
     }
 
+    pub(crate) fn focus_last_scope(&self, dir: PathBuf, window: &mut Window, cx: &mut App) {
+        let scope = self.state.borrow().last_scope.clone();
+        self.focus_active(scope, dir, window, cx);
+    }
+
+    pub(crate) fn add_session_in_last_scope(
+        &self,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scope = self.state.borrow().last_scope.clone();
+        let _ = self.add_session(scope.clone(), dir, window, cx);
+        self.sync_visibility(true, scope, cx);
+        if let Some(on_notify) = self.state.borrow().on_notify.clone() {
+            on_notify(cx);
+        }
+    }
+
+    pub(crate) fn close_active_session_if_multiple(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let (scope, count, active_index) = {
+            let state = self.state.borrow();
+            let scope = state.last_scope.clone();
+            let count = state.group(scope.as_ref()).map_or(0, |g| g.instances.len());
+            let active_index = state.group(scope.as_ref()).map_or(0, |g| g.active_index);
+            (scope, count, active_index)
+        };
+        if count <= 1 {
+            return false;
+        }
+        self.close_session(scope.clone(), active_index, window, cx);
+        self.sync_visibility(true, scope, cx);
+        if let Some(on_notify) = self.state.borrow().on_notify.clone() {
+            on_notify(cx);
+        }
+        true
+    }
+
     pub(crate) fn clear_all(&self) {
         let mut state = self.state.borrow_mut();
         state.sessions.clear();
         state.fallback.instances.clear();
         state.fallback.active_index = 0;
+        state.last_scope = None;
         state.last_visible_id = None;
         state.visibility_dirty = false;
     }
@@ -224,6 +268,7 @@ impl TerminalRuntimeService for TerminalRuntimeController {
     fn sync_visibility(&self, visible: bool, scope: TerminalScope, cx: &mut App) {
         let (visible_id, views) = {
             let mut state = self.state.borrow_mut();
+            state.last_scope = scope.clone();
             let visible_id = if visible {
                 state
                     .group(scope.as_ref())

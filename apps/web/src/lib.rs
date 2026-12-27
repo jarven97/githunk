@@ -73,8 +73,6 @@ pub(crate) fn browser_is_macos() -> bool {
 
 pub(crate) fn web_bootstrap_paths() -> AppBootstrapPaths {
     AppBootstrapPaths {
-        activity_cache_dir: PathBuf::from("/virtual/activity-cache"),
-        reviews_dir: PathBuf::from("/virtual/reviews"),
         settings_path: None,
         keymap_path: None,
         workspaces_path: None,

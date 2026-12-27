@@ -10,11 +10,12 @@ use githunk_plugin_forge_api::{
 
 use crate::ForgePlugin;
 
-pub(crate) fn default_host_for_provider(provider_id: &str) -> String {
-    match provider_id {
-        "github" => "github.com".to_owned(),
-        "gitlab" => "gitlab.com".to_owned(),
-        other => format!("{other}.com"),
+pub(crate) fn default_host_for_provider(provider: &dyn ForgeProvider) -> String {
+    let host = provider.default_host().trim();
+    if !host.is_empty() {
+        host.to_owned()
+    } else {
+        format!("{}.com", provider.id())
     }
 }
 

@@ -201,6 +201,14 @@ impl ForgeProvider for RateLimitedThenAuthedProvider {
         "GitHub"
     }
 
+    fn default_host(&self) -> &'static str {
+        "github.com"
+    }
+
+    fn icon_path(&self) -> Option<&'static str> {
+        Some(GITHUB_ICON_PATH)
+    }
+
     fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
         githunk_plugin_forge_api::ForgeCapabilities::default()
     }

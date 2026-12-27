@@ -320,8 +320,6 @@ fn build_general_page(
                     "graph".to_owned(),
                     "commit".to_owned(),
                     "author".to_owned(),
-                    "github".to_owned(),
-                    "gitlab".to_owned(),
                     "头像".to_owned(),
                     "图谱".to_owned(),
                     "作者".to_owned(),

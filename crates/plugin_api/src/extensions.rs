@@ -55,18 +55,6 @@ pub trait CodeViewExtension: 'static {
     ) -> bool {
         false
     }
-
-    /// Returns `true` when this extension displays an inline overlay that
-    /// should suspend keyboard line-cursor navigation.
-    fn blocks_code_cursor_navigation(&self, _cx: &App) -> bool {
-        false
-    }
-
-    /// Dismisses any active inline overlay owned by this extension (e.g. on Escape).
-    /// Returns `true` if an overlay was dismissed and the key should be consumed.
-    fn dismiss_overlay(&self, _cx: &mut App) -> bool {
-        false
-    }
 }
 
 /// Host-provided 1-to-many registry of [`CodeViewExtension`]s, exposed through
@@ -188,42 +176,6 @@ impl CodeViewExtensionRegistry {
                     window,
                     cx,
                 )
-            })
-            .unwrap_or(false)
-            {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Returns `true` if any registered extension currently blocks code-cursor navigation.
-    pub fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
-        let exts: Vec<(&'static str, Rc<dyn CodeViewExtension>)> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|(owner, ext)| (*owner, Rc::clone(ext)))
-            .collect();
-        exts.into_iter().any(|(owner, ext)| {
-            crate::host::run_isolated(owner, "code_view.blocks_code_cursor_navigation", || {
-                ext.blocks_code_cursor_navigation(cx)
-            })
-            .unwrap_or(false)
-        })
-    }
-
-    /// Dismisses any active inline overlay owned by a registered extension.
-    pub fn dismiss_overlay(&self, cx: &mut App) -> bool {
-        let exts: Vec<(&'static str, Rc<dyn CodeViewExtension>)> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|(owner, ext)| (*owner, Rc::clone(ext)))
-            .collect();
-        for (owner, ext) in exts {
-            if crate::host::run_isolated(owner, "code_view.dismiss_overlay", || {
-                ext.dismiss_overlay(cx)
             })
             .unwrap_or(false)
             {

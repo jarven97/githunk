@@ -13,7 +13,11 @@ impl AppShell {
         let grouped = self.tab_state.workspaces.group_repositories(&recent);
         let open_error = self.tab_state.open_error.clone();
         let open_busy = self.tab_state.open_busy.clone();
-        if self.tab_state.hub_section == HubSection::Activity {
+        if self
+            .tab_state
+            .hub_section
+            .is_plugin(githunk_shell_services::ACTIVITY_PLUGIN_ID)
+        {
             self.render_activity_page(window, cx)
         } else {
             let app_handle = cx.weak_entity();
@@ -30,7 +34,9 @@ impl AppShell {
                         std::rc::Rc::new(move |dim, window, cx| {
                             app_nav_activity
                                 .update(cx, |app, cx| {
-                                    app.tab_state.hub_section = HubSection::Activity;
+                                    app.tab_state.hub_section = HubSection::Plugin(
+                                        githunk_shell_services::ACTIVITY_PLUGIN_ID,
+                                    );
                                     if let Some(svc) = app.ensure_activity_configured(cx) {
                                         svc.select_dimension(dim, window, cx);
                                     }
@@ -740,13 +746,9 @@ mod tests {
     }
 
     #[test]
-    pub(crate) fn icon_only_plugin_and_forge_buttons_carry_accessibility_labels() {
-        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("resolve workspace root");
+    pub(crate) fn icon_only_status_bar_buttons_carry_accessibility_labels() {
         let status_bar = std::fs::read_to_string(
-            workspace_root.join("crates/workbench/src/shell/render/status_bar.rs"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/render/status_bar.rs"),
         )
         .expect("read status_bar.rs");
         assert!(
@@ -758,20 +760,5 @@ mod tests {
                 && status_bar.contains(".accessibility_label(t!(\"zoom.in\").to_string())"),
             "status_bar icon-only buttons must set accessibility_label"
         );
-
-        let forge_sidebar =
-            std::fs::read_to_string(workspace_root.join("plugins/forge/ui/src/sidebar/render.rs"))
-                .expect("read forge sidebar render.rs");
-        for expected in [
-            ".accessibility_label(auth_tooltip)",
-            ".accessibility_label(create_label)",
-            ".aria_expanded(self.creating)",
-            ".accessibility_label(refresh_label)",
-        ] {
-            assert!(
-                forge_sidebar.contains(expected),
-                "Forge sidebar render.rs is missing `{expected}`"
-            );
-        }
     }
 }

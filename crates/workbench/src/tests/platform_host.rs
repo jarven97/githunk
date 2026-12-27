@@ -85,16 +85,14 @@ pub(crate) fn new_desktop_app(
     let id = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
     let base = std::env::temp_dir().join(format!("githunk-app-test-{}-{id}", std::process::id()));
     let paths = crate::shell::AppBootstrapPaths {
-        activity_cache_dir: base.join("activity-cache"),
-        reviews_dir: base.join("reviews"),
         settings_path: None,
         keymap_path: None,
         workspaces_path: None,
     };
 
-    let settings_store_path = paths.activity_cache_dir.with_file_name("settings.json");
-    let keymap_store_path = paths.activity_cache_dir.with_file_name("keymap.json");
-    let workspaces_store_path = settings_store_path.with_file_name("workspaces.json");
+    let settings_store_path = base.join("settings.json");
+    let keymap_store_path = base.join("keymap.json");
+    let workspaces_store_path = base.join("workspaces.json");
 
     let bg = cx.background_executor().clone();
     let runner: AsyncDeliveryRunner = Arc::new(move |deliver| {

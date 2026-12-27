@@ -46,6 +46,9 @@ impl ReviewController {
                 cx,
             )
         {
+            if jump.mode == DiffPopoverMode::View {
+                self.pending_focus_inline_card = true;
+            }
             self.active_popover = Some(jump);
             self.pending_jump_popover = None;
         }
@@ -55,12 +58,18 @@ impl ReviewController {
         &mut self,
         anchor: DiffLinePosition,
         mode: DiffPopoverMode,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if mode == DiffPopoverMode::View {
             self.pending = None;
             self.editing_comment_id = None;
+            self.pending_focus_inline_card = true;
+            if let Some(card) = self.inline_card_view.clone() {
+                card.read(cx).focus_handle().clone().focus(window, cx);
+            }
+        } else {
+            self.pending_focus_inline_card = false;
         }
         self.active_popover = Some(ActiveDiffPopover { anchor, mode });
         self.notify_all(cx);
@@ -70,9 +79,13 @@ impl ReviewController {
         self.active_popover = None;
         self.pending = None;
         self.editing_comment_id = None;
+        self.pending_focus_inline_card = false;
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
         self.pending_jump_popover = None;
+        if let Some(card) = self.inline_card_view.clone() {
+            card.update(cx, |view, cx| view.clear(cx));
+        }
         if let Some(host) = self.diff_host.as_ref() {
             host.clear_diff_selection(cx);
         }
@@ -263,6 +276,7 @@ impl ReviewController {
             self.pending_jump_popover = Some(popover);
         } else {
             self.active_popover = Some(popover);
+            self.pending_focus_inline_card = true;
             if let Some(host) = self.diff_host.as_ref() {
                 host.scroll_and_focus_code_line(anchor.path(), anchor.side(), anchor.line(), cx);
             }
@@ -391,8 +405,12 @@ impl ReviewController {
         self.pending = None;
         self.editing_comment_id = None;
         self.active_popover = None;
+        self.pending_focus_inline_card = false;
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
+        if let Some(card) = self.inline_card_view.clone() {
+            card.update(cx, |view, cx| view.clear(cx));
+        }
         if let Some(host) = self.diff_host.as_ref() {
             host.clear_diff_selection(cx);
         }

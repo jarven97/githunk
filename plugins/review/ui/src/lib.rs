@@ -38,17 +38,14 @@ use githunk_plugin_api::{
     DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError,
     PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsScope, PluginShortcutSpec,
     SettingFieldKind, SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
-    ShellNavigatorKey, UiItemContribution, UiSlot, ViewContribution, ViewSlot,
+    ShellNavigatorKey, UiItemContribution, UiSlot, ViewContribution, ViewPaneParts, ViewSlot,
     WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
     REVIEW_REPORT_VIEW_ID, ReviewStoreServiceKey,
 };
-use githunk_shell_services::{
-    ActivityReportRendererService, ActivityReportRendererServiceKey, InspectorRuntimeService,
-    InspectorRuntimeServiceKey,
-};
+use githunk_shell_services::{ActivityReportRendererService, ActivityReportRendererServiceKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, AppContext as _, Entity, IntoElement as _, Window, div};
 
@@ -224,12 +221,14 @@ impl CommandProvider for ReviewCommandProvider {
                 true
             }
             ReviewExportMultiRepoCommand::ID => {
+                let target_ws_id = ctx.menu_context.target_workspace_id;
                 self.controller.update(cx, |ctrl, cx| {
-                    let ws_id = ctrl
-                        .diff_host
-                        .as_ref()
-                        .and_then(|host| host.active_workspace_info(cx))
-                        .map(|(id, _)| id);
+                    let ws_id = target_ws_id.or_else(|| {
+                        ctrl.diff_host
+                            .as_ref()
+                            .and_then(|host| host.active_workspace_info(cx))
+                            .map(|(id, _)| id)
+                    });
                     ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
                 });
                 true
@@ -265,24 +264,6 @@ impl CodeViewExtension for ReviewCodeViewExtension {
     fn diff_overlay(&self, window: &mut Window, cx: &mut App) -> Option<DiffOverlayLayer> {
         self.controller
             .update(cx, |ctrl, cx| ctrl.build_diff_overlay(window, cx))
-    }
-
-    fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
-        self.controller.read(cx).active_popover.is_some()
-    }
-
-    fn dismiss_overlay(&self, cx: &mut App) -> bool {
-        let has_overlay = {
-            let state = self.controller.read(cx);
-            state.active_popover.is_some() || state.pending.is_some()
-        };
-        if has_overlay {
-            self.controller
-                .update(cx, |ctrl, cx| ctrl.close_popover(cx));
-            true
-        } else {
-            false
-        }
     }
 
     fn context_menu_items(
@@ -386,10 +367,7 @@ impl WorkbenchPlugin for ReviewPlugin {
         let runtime_service = Rc::new(controller::PluginReviewRuntimeService::new(ctrl.clone()));
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
         registrar.provide_service::<ReviewRuntimeServiceKey>(
-            Rc::clone(&runtime_service) as Rc<dyn ReviewRuntimeService>
-        );
-        registrar.provide_service::<InspectorRuntimeServiceKey>(
-            runtime_service as Rc<dyn InspectorRuntimeService>,
+            runtime_service as Rc<dyn ReviewRuntimeService>,
         );
         self.monthly_report_renderer
             .configure(Rc::clone(&self.store), settings, ctrl.clone());
@@ -397,6 +375,7 @@ impl WorkbenchPlugin for ReviewPlugin {
             &self.monthly_report_renderer,
         )
             as Rc<dyn ActivityReportRendererService>);
+        let inspector_ctrl = ctrl.clone();
         registrar.register_view(
             ViewContribution::new(
                 REVIEW_INSPECTOR_VIEW_ID,
@@ -405,7 +384,18 @@ impl WorkbenchPlugin for ReviewPlugin {
                 IconName::FileText,
                 Rc::new(|_, _, _| div().into_any_element()),
             )
-            .with_localized_title(localized("page.title")),
+            .with_localized_title(localized("page.title"))
+            .with_pane_render(Rc::new(move |_ctx, window, cx| {
+                let expanded = !inspector_ctrl.read(cx).panel_collapsed;
+                let (header, body) = inspector_ctrl
+                    .update(cx, |ctrl, cx| ctrl.render_inspector_pane_parts(window, cx))?;
+                Some(ViewPaneParts {
+                    header,
+                    body,
+                    expanded,
+                    min_height: 160.0,
+                })
+            })),
         );
         registrar.register_view(
             ViewContribution::new(
@@ -465,6 +455,9 @@ impl WorkbenchPlugin for ReviewPlugin {
             WorkbenchEvent::DiffViewCleared => {
                 ctrl.update(cx, |ctrl, cx| ctrl.on_diff_view_cleared(cx));
             }
+            WorkbenchEvent::RepoHistoryLoaded { tab_id } => {
+                ctrl.update(cx, |ctrl, cx| ctrl.on_repo_history_loaded(*tab_id, cx));
+            }
             _ => {}
         }
     }
@@ -491,6 +484,11 @@ impl WorkbenchPlugin for ReviewPlugin {
                     IconName::X,
                 ),
             ],
+            UiSlot::ContextMenu(MenuTarget::WorkspaceItem) => vec![UiItemContribution::new(
+                ReviewExportMultiRepoCommand::ID,
+                rust_i18n::t!("command.export_multi_repo").into_owned(),
+                IconName::Download,
+            )],
             _ => Vec::new(),
         }
     }
@@ -605,7 +603,9 @@ impl WorkbenchPlugin for ReviewPlugin {
                     cx,
                 )
             }),
+            pane_render: None,
             is_visible: None,
+            on_activate: None,
         });
 
         Ok(())
@@ -651,7 +651,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<InspectorRuntimeServiceKey>());
         assert!(host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
@@ -668,7 +667,7 @@ mod tests {
         assert!(
             host.views_for_slot(ViewSlot::InspectorSection)
                 .iter()
-                .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID)
+                .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID && v.pane_render.is_some())
         );
         assert!(
             host.views_for_slot(ViewSlot::NavigationPage)
@@ -722,7 +721,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Disabled));
         assert!(!host.services().has::<ReviewStoreServiceKey>());
         assert!(!host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(!host.services().has::<InspectorRuntimeServiceKey>());
         assert!(!host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
@@ -748,7 +746,6 @@ mod tests {
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
-        assert!(host.services().has::<InspectorRuntimeServiceKey>());
         assert!(host.services().has::<ActivityReportRendererServiceKey>());
         assert_eq!(
             host.services()
@@ -765,7 +762,7 @@ mod tests {
         assert!(
             host.views_for_slot(ViewSlot::InspectorSection)
                 .iter()
-                .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID)
+                .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID && v.pane_render.is_some())
         );
         assert!(
             host.views_for_slot(ViewSlot::NavigationPage)

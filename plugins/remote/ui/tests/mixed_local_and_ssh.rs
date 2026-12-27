@@ -1,35 +1,126 @@
-use super::*;
+#![cfg(not(target_family = "wasm"))]
 
-#[cfg(feature = "plugin-remote")]
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+use githunk_backend::{AsyncDeliveryRunner, BackendRouter, GitBackendCapabilities};
+use githunk_core::{
+    ChangeKind, FileChange, LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus,
+    RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
+    SnapshotRefreshTimings, compute_snapshot_refs_fingerprint, sidebar_fingerprint,
+};
+use githunk_git_core::GitCli;
+use githunk_local_backend::LocalAsyncGitService;
+use githunk_platform::{AppHost, HostCapabilities, PlatformError};
+use githunk_plugin_remote_client::proto::messages::{
+    WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
+    WireRefKind, WireWorktreeInfo,
+};
+use githunk_plugin_remote_client::proto::{
+    MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest,
+    RpcResponse, WireChangeKind, WireFileChange, WireRepoContext, decode_payload, encode_payload,
+};
+use githunk_plugin_remote_client::{
+    RemoteAsyncGitService, RemoteClient, RpcTransport, ServerCapabilities,
+};
+use githunk_ui::AppTabId;
+use githunk_ui::ui::status_bar::{RemoteConnectionBadge, RemoteStatusKind};
+use githunk_workbench::AppShell;
+use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig};
+
+static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TestDesktopAppHost;
+
+impl AppHost for TestDesktopAppHost {
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::desktop()
+    }
+
+    fn normalize_path(&self, path: &Path) -> PathBuf {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    fn path_exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn read_workspace_file(&self, root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+        githunk_platform::read_workspace_file_native(root, rel_path)
+    }
+
+    fn write_workspace_file(
+        &self,
+        root: &Path,
+        rel_path: &Path,
+        contents: &[u8],
+    ) -> Result<(), PlatformError> {
+        githunk_platform::write_workspace_file_native(root, rel_path, contents)
+    }
+}
+
+struct TestRepo {
+    path: PathBuf,
+}
+
+impl Drop for TestRepo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn run_git(path: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(path)
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn test_repo() -> TestRepo {
+    let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "githunk-remote-ssh-test-{}-{id}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("create test repo dir");
+    run_git(&path, &["init", "-b", "main"]);
+    run_git(&path, &["config", "user.name", "Test User"]);
+    run_git(&path, &["config", "user.email", "test@example.com"]);
+    fs::write(path.join("README.md"), "# Test\n").expect("write README");
+    run_git(&path, &["add", "README.md"]);
+    run_git(&path, &["commit", "-m", "initial commit"]);
+    TestRepo { path }
+}
+
+fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit::App) -> R) -> R {
+    cx.update(|_, cx| read(cx))
+}
+
 #[gpui_kit::test]
 fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routing(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-    use githunk_backend::{AsyncDeliveryRunner, BackendRouter, GitBackendCapabilities};
-    use githunk_core::{
-        ChangeKind, FileChange, LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus,
-        RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
-        SnapshotRefreshTimings, compute_snapshot_refs_fingerprint, sidebar_fingerprint,
-    };
-    use githunk_git_core::GitCli;
-    use githunk_local_backend::LocalAsyncGitService;
-    use githunk_plugin_remote_client::proto::messages::{
-        WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
-        WireRefKind, WireWorktreeInfo,
-    };
-    use githunk_plugin_remote_client::proto::{
-        MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
-        RpcRequest, RpcResponse, WireChangeKind, WireFileChange, WireRepoContext, decode_payload,
-        encode_payload,
-    };
-    use githunk_plugin_remote_client::{
-        RemoteAsyncGitService, RemoteClient, RpcTransport, ServerCapabilities,
-    };
-    use githunk_ui::ui::status_bar::{RemoteConnectionBadge, RemoteStatusKind};
-
     struct MockSshRpcTransport {
         stage_calls: Arc<AtomicUsize>,
         commit_calls: Arc<AtomicUsize>,
@@ -244,7 +335,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
     let local_canonical =
         fs::canonicalize(&local_repo.path).unwrap_or_else(|_| local_repo.path.clone());
     let rev_count = |dir: &Path| {
-        let out = std::process::Command::new("git")
+        let out = Command::new("git")
             .args(["-C", &dir.to_string_lossy(), "rev-list", "--count", "HEAD"])
             .output()
             .expect("git rev-list");
@@ -333,9 +424,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
         );
         let temp_base =
             std::env::temp_dir().join(format!("githunk-mixed-origin-test-{}", std::process::id()));
-        let paths = crate::app::AppBootstrapPaths {
-            activity_cache_dir: temp_base.join("activity"),
-            reviews_dir: temp_base.join("reviews"),
+        let paths = AppBootstrapPaths {
             settings_path: None,
             keymap_path: None,
             workspaces_path: None,
@@ -364,10 +453,13 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             Arc::clone(&commit_calls),
             Arc::clone(&staged),
         );
-        let host: Arc<dyn githunk_platform::AppHost> =
-            Arc::new(crate::platform_host::DesktopAppHost);
-        crate::GitHunk::new_with_services(
-            crate::platform_host::load_startup_config(),
+        let host: Arc<dyn AppHost> = Arc::new(TestDesktopAppHost);
+        AppShell::new_with_services(
+            StartupConfig {
+                settings: githunk_ui::settings::AppSettings::default(),
+                workspaces: githunk_core::WorkspaceStore::default(),
+                keymap: githunk_ui::keymap::KeymapStore::default(),
+            },
             paths,
             services,
             host,
@@ -500,12 +592,13 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             Arc::clone(&commit_calls),
             Arc::clone(&staged),
         );
-        let mut startup = crate::platform_host::load_startup_config();
-        startup.workspaces = restore_store;
-        let host: Arc<dyn githunk_platform::AppHost> =
-            Arc::new(crate::platform_host::DesktopAppHost);
-        crate::GitHunk::new_with_services(
-            startup,
+        let host: Arc<dyn AppHost> = Arc::new(TestDesktopAppHost);
+        AppShell::new_with_services(
+            StartupConfig {
+                settings: githunk_ui::settings::AppSettings::default(),
+                workspaces: restore_store,
+                keymap: githunk_ui::keymap::KeymapStore::default(),
+            },
             paths,
             services,
             host,

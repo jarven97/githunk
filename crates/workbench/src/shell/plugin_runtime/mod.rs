@@ -144,7 +144,6 @@ impl AppShell {
             }),
             ActivitySummaryScope::AllRepositories => None,
         };
-        let cache_dir = self.activity_cache_dir.clone();
         let host = Arc::clone(&self.host);
         self.activity_summary_scan_gen = self.activity_summary_scan_gen.wrapping_add(1);
         let scan_gen = self.activity_summary_scan_gen;
@@ -171,7 +170,6 @@ impl AppShell {
             });
         self.activity_summary_scan_task = Some(svc.request_summary_scan(
             activity_backend,
-            Some(cache_dir),
             resolve_open_paths,
             recent_paths,
             scope_repo,

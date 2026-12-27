@@ -114,7 +114,7 @@ where
 }
 
 fn compute_has_more(
-    provider_id: &str,
+    issues_endpoint_includes_prs: bool,
     mode: ForgeSidebarMode,
     page: u32,
     fetched_len: usize,
@@ -126,10 +126,10 @@ fn compute_has_more(
     if page > 1 && added == 0 {
         return false;
     }
-    // GitHub's `/issues` endpoint includes PRs in its `per_page` window and we
-    // filter PRs out client-side, so a non-empty page with `< PAGE_SIZE` issues
-    // can still have additional pages.
-    if provider_id == "github" && mode == ForgeSidebarMode::Issues {
+    // Providers whose `/issues` endpoint includes PRs in its `per_page` window
+    // and filters PRs out client-side (e.g. GitHub REST v3) can still have more
+    // pages even when a non-empty page returns `< PAGE_SIZE` issues.
+    if issues_endpoint_includes_prs && mode == ForgeSidebarMode::Issues {
         true
     } else {
         fetched_len >= PAGE_SIZE as usize

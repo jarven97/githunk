@@ -114,7 +114,7 @@ pub struct DiffContextMenuSnapshot {
     pub path: Option<String>,
     pub target: Option<DiffLineRange>,
     pub range_label: Option<String>,
-    pub can_review: bool,
+    pub has_primary_plugin_item: bool,
     pub copy_text: Option<String>,
     pub copy_is_selection: bool,
     pub image_lines: Vec<copy_image::CodeImageLine>,
@@ -143,7 +143,7 @@ pub struct BlameContextMenuSnapshot {
     pub path: String,
     pub line_no: usize,
     pub range_label: String,
-    pub can_review: bool,
+    pub has_primary_plugin_item: bool,
     pub line_text: String,
     pub line_ref: String,
     pub oid: Option<[u8; 20]>,
@@ -371,12 +371,12 @@ impl AppShell {
                 _ => (Vec::new(), None),
             };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
-        let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
+        let has_primary_plugin_item = plugin_items.iter().any(|item| item.primary_in_code_menu);
         Some(DiffContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
             range_label,
-            can_review,
+            has_primary_plugin_item,
             copy_text,
             copy_is_selection,
             image_lines,

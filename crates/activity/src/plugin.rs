@@ -1,17 +1,18 @@
 //! Microkernel [`WorkbenchPlugin`] adapter for the Activity statistics module.
 
 use std::cell::RefCell;
-#[cfg(test)]
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
-    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, PluginShortcutSpec, ViewContribution, ViewSlot,
-    WorkbenchEvent, WorkbenchPlugin,
+    KeybindingContext, KeybindingSpec, LocalizedText, MenuTarget, PluginContext, PluginError,
+    PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec, UiItemContribution,
+    UiSlot, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
-use githunk_shell_services::{ACTIVITY_PLUGIN_ID, ActivityRuntimeServiceKey};
+use githunk_shell_services::{
+    ACTIVITY_PLUGIN_ID, ActivityLaunchTarget, ActivityRuntimeServiceKey,
+};
 
 pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
 pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
@@ -31,6 +32,11 @@ impl CommandMarker for ActivityRefreshCommand {
 pub struct ActivitySettingsCommand;
 impl CommandMarker for ActivitySettingsCommand {
     const ID: &'static str = "activity.settings";
+}
+
+pub struct ActivityViewAuthorCommand;
+impl CommandMarker for ActivityViewAuthorCommand {
+    const ID: &'static str = "activity.view_author";
 }
 
 struct ActivityCommandProvider;
@@ -94,7 +100,7 @@ impl CommandProvider for ActivityCommandProvider {
         &self,
         command_id: &str,
         ctx: PluginContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> bool {
         match command_id {
@@ -103,7 +109,31 @@ impl CommandProvider for ActivityCommandProvider {
                     .services
                     .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
                 {
-                    panel_nav.0.open_activity(cx);
+                    panel_nav.0.open_hub_plugin_section(ActivityPlugin::ID, cx);
+                }
+                true
+            }
+            ActivityViewAuthorCommand::ID => {
+                let email = ctx
+                    .menu_context
+                    .target_commit_author_email
+                    .unwrap_or_default();
+                let name = ctx
+                    .menu_context
+                    .target_commit_author_name
+                    .unwrap_or_default();
+                if let Some(svc) = ctx.services.get::<ActivityRuntimeServiceKey>() {
+                    svc.open_target(
+                        Some(ActivityLaunchTarget::Author { email, name }),
+                        window,
+                        cx,
+                    );
+                }
+                if let Some(panel_nav) = ctx
+                    .services
+                    .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+                {
+                    panel_nav.0.open_hub_plugin_section(ActivityPlugin::ID, cx);
                 }
                 true
             }
@@ -120,6 +150,7 @@ impl CommandProvider for ActivityCommandProvider {
 /// cache invalidation listener.
 #[derive(Default)]
 pub struct ActivityPlugin {
+    cache_dir: Option<PathBuf>,
     runtime: RefCell<Option<Rc<crate::runtime::ActivityRuntimeController>>>,
     #[cfg(test)]
     invalidated_repos: RefCell<Vec<PathBuf>>,
@@ -130,6 +161,11 @@ impl ActivityPlugin {
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_cache_dir(mut self, dir: PathBuf) -> Self {
+        self.cache_dir = Some(dir);
+        self
     }
 
     #[cfg(test)]
@@ -179,6 +215,7 @@ impl WorkbenchPlugin for ActivityPlugin {
         let controller = Rc::new(crate::runtime::ActivityRuntimeController::new(
             registrar.settings(),
             registrar.services(),
+            self.cache_dir.clone(),
         ));
         *self.runtime.borrow_mut() = Some(Rc::clone(&controller));
         registrar.provide_service::<ActivityRuntimeServiceKey>(Rc::new(
@@ -243,6 +280,16 @@ impl WorkbenchPlugin for ActivityPlugin {
                     ctrl.reload_preferences(cx);
                 }
             }
+            WorkbenchEvent::PluginActivated { .. } | WorkbenchEvent::PluginDeactivated { .. } => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.sync_report_renderer_state(cx);
+                }
+            }
+            WorkbenchEvent::ActivityDataInvalidated { .. } => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.notify_data_invalidated(cx);
+                }
+            }
             #[cfg(test)]
             WorkbenchEvent::Committed { worktree_path, .. } => {
                 self.invalidated_repos
@@ -252,11 +299,27 @@ impl WorkbenchPlugin for ActivityPlugin {
             _ => {}
         }
     }
+
+    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
+        match slot {
+            UiSlot::ContextMenu(MenuTarget::Commit) => vec![UiItemContribution::new(
+                ActivityViewAuthorCommand::ID,
+                rust_i18n::t!("activity.view_author_activity").into_owned(),
+                IconName::Activity,
+            )],
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use githunk_backend::{BackendRouter, CompositeBackendRouter};
+    use githunk_core::RepoOrigin;
+    use githunk_platform::{AppHost, NoopAppHost};
+    use githunk_plugin_api::{PluginMenuContext, PluginSettingsStore, ServiceRegistry};
+    use std::sync::Arc;
 
     #[test]
     fn activity_plugin_manifest_and_command_markers_are_well_formed() {
@@ -264,6 +327,31 @@ mod tests {
         assert_eq!(plugin.id(), ActivityPlugin::ID);
         assert_eq!(ActivityOpenCommand::ID, "activity.open");
         assert_eq!(ActivityRefreshCommand::ID, "activity.refresh");
+        assert_eq!(ActivityViewAuthorCommand::ID, "activity.view_author");
         assert!(plugin.take_invalidated_repos().is_empty());
+    }
+
+    #[test]
+    fn activity_plugin_contributes_commit_context_menu_item() {
+        let plugin = ActivityPlugin::new();
+        let store = Rc::new(PluginSettingsStore::default());
+        let host: Arc<dyn AppHost> = Arc::new(NoopAppHost);
+        let router: Rc<dyn BackendRouter> = Rc::new(CompositeBackendRouter::new(RepoOrigin::Local));
+        let services = Rc::new(ServiceRegistry::new());
+        let ctx = PluginReadContext {
+            active_repo: None,
+            host: &host,
+            router: &router,
+            services: services.read_view(),
+            settings: store.read_view(ActivityPlugin::ID),
+            menu_context: PluginMenuContext::default(),
+        };
+
+        let commit_items = plugin.ui_items(UiSlot::ContextMenu(MenuTarget::Commit), &ctx);
+        assert_eq!(commit_items.len(), 1);
+        assert_eq!(commit_items[0].id, ActivityViewAuthorCommand::ID);
+
+        let branch_items = plugin.ui_items(UiSlot::ContextMenu(MenuTarget::BranchItem), &ctx);
+        assert!(branch_items.is_empty());
     }
 }

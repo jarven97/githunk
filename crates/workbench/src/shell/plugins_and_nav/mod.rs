@@ -141,10 +141,6 @@ impl AppShell {
 
     pub fn set_plugin_enabled(&mut self, plugin_id: &str, enabled: bool, cx: &mut Context<Self>) {
         let _diff_host_lease = self.lease_diff_host(cx);
-        let had_report = self
-            .plugins
-            .services()
-            .has::<githunk_shell_services::ActivityReportRendererServiceKey>();
         if enabled {
             match self.plugins.activate_plugin(plugin_id, cx) {
                 Ok(transitioned) => {
@@ -170,15 +166,11 @@ impl AppShell {
         } else {
             let deactivated = self.plugins.deactivate_plugin(plugin_id, cx);
             self.settings_form.settings.disabled_plugins = self.plugins.disabled_plugin_ids();
-            if plugin_id == githunk_shell_services::ACTIVITY_PLUGIN_ID
-                && self.tab_state.hub_section == HubSection::Activity
-            {
+            if self.tab_state.hub_section.is_plugin(plugin_id) {
                 self.tab_state.hub_section = HubSection::Workspaces;
             }
-            if plugin_id == githunk_shell_services::TERMINAL_PLUGIN_ID
-                && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
-            {
-                self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
+            if self.bottom_panel.bottom_panel_tab.is_plugin(plugin_id) {
+                self.bottom_panel.bottom_panel_tab = repo_log_bottom_tab();
                 self.bottom_panel.log_panel_open = false;
                 self.bottom_panel.non_repo_log_panel_open = false;
             }
@@ -194,31 +186,6 @@ impl AppShell {
             }
         }
         self.sync_activity_host_state(cx);
-        let has_report = self
-            .plugins
-            .services()
-            .has::<githunk_shell_services::ActivityReportRendererServiceKey>();
-        if had_report != has_report {
-            let activity_enabled =
-                self.is_plugin_active_or_lazy(githunk_shell_services::ACTIVITY_PLUGIN_ID);
-            let left_report_without_activity = self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                .is_some_and(|svc| {
-                    svc.on_report_plugin_state_changed(has_report, activity_enabled, cx)
-                });
-            if left_report_without_activity && self.tab_state.hub_section == HubSection::Activity {
-                self.tab_state.hub_section = HubSection::Workspaces;
-                if let Some(svc) = self
-                    .plugins
-                    .services()
-                    .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                {
-                    svc.set_visible(false, cx);
-                }
-            }
-        }
         ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.reapply_all_keybindings(cx);
         self.save_settings();
@@ -450,6 +417,34 @@ impl AppShell {
         let _diff_host_lease = self.lease_diff_host(cx);
         let mut ctx = self.build_plugin_context(cx);
         ctx.menu_context.target_branch = Some(branch);
+        self.plugins.dispatch_command(command_id, ctx, window, cx);
+    }
+
+    pub fn execute_commit_plugin_command(
+        &mut self,
+        command_id: &str,
+        author_email: String,
+        author_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
+        let mut ctx = self.build_plugin_context(cx);
+        ctx.menu_context.target_commit_author_email = Some(author_email);
+        ctx.menu_context.target_commit_author_name = Some(author_name);
+        self.plugins.dispatch_command(command_id, ctx, window, cx);
+    }
+
+    pub fn execute_workspace_plugin_command(
+        &mut self,
+        command_id: &str,
+        workspace_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
+        let mut ctx = self.build_plugin_context(cx);
+        ctx.menu_context.target_workspace_id = Some(workspace_id);
         self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 

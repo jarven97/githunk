@@ -308,28 +308,13 @@ impl AppShell {
     pub(crate) fn to_log_panel_tab(
         tab: &BottomPanelTab,
     ) -> githunk_shell_services::LogPanelTabKind {
-        match tab {
-            BottomPanelTab::Plugin(id)
-                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
-            {
-                githunk_shell_services::LogPanelTabKind::Terminal
-            }
-            BottomPanelTab::Plugin(_) => githunk_shell_services::LogPanelTabKind::AppLog,
-            BottomPanelTab::RepoLog => githunk_shell_services::LogPanelTabKind::RepoLog,
-            BottomPanelTab::Reflog => githunk_shell_services::LogPanelTabKind::Reflog,
-            BottomPanelTab::AppLog => githunk_shell_services::LogPanelTabKind::AppLog,
-        }
+        githunk_shell_services::LogPanelTabKind::from_tab_id(tab.id())
     }
 
     pub(crate) fn from_log_panel_tab(
         tab: githunk_shell_services::LogPanelTabKind,
     ) -> BottomPanelTab {
-        match tab {
-            githunk_shell_services::LogPanelTabKind::Terminal => terminal_bottom_tab(),
-            githunk_shell_services::LogPanelTabKind::RepoLog => BottomPanelTab::RepoLog,
-            githunk_shell_services::LogPanelTabKind::Reflog => BottomPanelTab::Reflog,
-            githunk_shell_services::LogPanelTabKind::AppLog => BottomPanelTab::AppLog,
-        }
+        BottomPanelTab::from_owned(tab.tab_id())
     }
 
     pub(crate) fn to_log_panel_drag_side(
@@ -545,15 +530,14 @@ impl AppShell {
     pub fn render_log_panel_list_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let repo_tab = self.active_tab();
         let active_tab = if repo_tab.is_none()
-            && matches!(
-                self.bottom_panel.bottom_panel_tab,
-                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
-            ) {
-            BottomPanelTab::AppLog
+            && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
+                || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab())
+        {
+            app_log_bottom_tab()
         } else {
             self.bottom_panel.bottom_panel_tab.clone()
         };
-        let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
+        let repo_log_directories = if active_tab == repo_log_bottom_tab() {
             self.active_tab_log_directories(cx)
         } else {
             Vec::new()
@@ -575,6 +559,8 @@ impl AppShell {
                 active_tab: Self::to_log_panel_tab(&active_tab),
                 minimized: false,
                 has_repo: repo_tab.is_some(),
+                plugin_tabs: Vec::new(),
+                plugin_body: None,
                 terminal: None,
                 terminal_tabs: Vec::new(),
                 active_terminal_index: 0,
@@ -599,40 +585,63 @@ impl AppShell {
 
     pub fn render_workspace_log_panel(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let repo_tab = self.active_tab();
         let active_tab = if repo_tab.is_none()
-            && matches!(
-                self.bottom_panel.bottom_panel_tab,
-                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
-            ) {
-            BottomPanelTab::AppLog
+            && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
+                || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab())
+        {
+            app_log_bottom_tab()
         } else {
             self.bottom_panel.bottom_panel_tab.clone()
         };
         let minimized = self.is_active_log_panel_minimized();
         if !minimized {
-            match &active_tab {
-                BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
-                BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
-                BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
-                BottomPanelTab::Plugin(_) => {}
+            match active_tab.id() {
+                githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => {
+                    self.ensure_reflog_loaded(false, cx)
+                }
+                githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => self.ensure_repo_log_loaded(cx),
+                githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => self.ensure_app_log_loaded(cx),
+                _ => {}
             }
         }
+        let locale = rust_i18n::locale();
+        let plugin_views =
+            self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::BottomPanelTab, cx);
+        let plugin_tabs: Vec<githunk_shell_services::LogPanelPluginTab> = plugin_views
+            .iter()
+            .map(|view| githunk_shell_services::LogPanelPluginTab {
+                id: SharedString::from(view.id),
+                label: view.resolved_title(&locale).to_owned(),
+                icon: view.icon,
+            })
+            .collect();
         let (terminal_tabs, active_terminal_index, terminal) =
             if !minimized && is_terminal_bottom_tab(&active_tab) {
                 self.active_terminal_tabs(cx)
             } else {
                 (Vec::new(), 0, None)
             };
-        let repo_log_directories = if !minimized && active_tab == BottomPanelTab::RepoLog {
+        let plugin_body = if !minimized && terminal.is_none() && !is_log_panel_tab(&active_tab) {
+            plugin_views
+                .iter()
+                .find(|view| view.id == active_tab.id())
+                .map(|view| {
+                    let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
+                    view.render_isolated(&read_ctx, window, cx)
+                })
+        } else {
+            None
+        };
+        let repo_log_directories = if !minimized && active_tab == repo_log_bottom_tab() {
             self.active_tab_log_directories(cx)
         } else {
             Vec::new()
         };
-        let cached_list_body = if !minimized && !is_terminal_bottom_tab(&active_tab) {
+        let cached_list_body = if !minimized && is_log_panel_tab(&active_tab) {
             self.bottom_panel
                 .log_body_view
                 .clone()
@@ -665,6 +674,8 @@ impl AppShell {
                         active_tab: Self::to_log_panel_tab(&active_tab),
                         minimized,
                         has_repo: repo_tab.is_some(),
+                        plugin_tabs,
+                        plugin_body,
                         terminal: terminal
                             .map(|view| div().size_full().child(view).into_any_element()),
                         terminal_tabs,

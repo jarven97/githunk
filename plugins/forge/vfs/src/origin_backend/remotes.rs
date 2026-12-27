@@ -294,7 +294,7 @@ impl ForgeVirtualBackendService {
                     // 2. On GitHub-compatible hosts, try cross-fork `base...head_owner:head_sha`
                     //    against the base repository.
                     let same_host = base_src.repo.host.eq_ignore_ascii_case(&head_src.repo.host);
-                    if same_host && base_src.provider.id() == "github" {
+                    if same_host && base_src.provider.supports_cross_fork_owner_ref() {
                         let cross_head = format!("{}:{}", head_src.repo.namespace, head_hex);
                         if let Ok(files) = base_src
                             .provider

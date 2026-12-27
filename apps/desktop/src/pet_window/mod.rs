@@ -6,9 +6,14 @@
 //! open inside the main window via [`PetContextMenuHost`] so menus and submenus
 //! are never clipped by the small floating pet window.
 
+mod overlay;
 mod sync;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use overlay::PetWindowOverlay;
+pub(crate) use overlay::{DesktopPetHost, create_initial_overlay};
 
 use std::collections::HashMap;
 use std::rc::Rc;

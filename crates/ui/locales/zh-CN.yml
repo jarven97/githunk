@@ -690,8 +690,6 @@ dock.history: 提交历史
 dock.inspector: 检查器
 inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
-commit_menu.view_author_activity: 查看作者活跃度
-activity.tab: 活跃度
 command_palette.title: 命令面板
 command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P）· 文件搜索（Cmd/Ctrl+P）"
 command_palette.group.tabs: 已打开标签页
@@ -780,7 +778,6 @@ settings.keymap.category.view: "视图与缩放"
 settings.keymap.action.open_repository: "打开仓库"
 settings.keymap.action.command_palette: "打开命令面板"
 settings.keymap.action.file_palette: "快速打开文件"
-settings.keymap.action.open_activity: "打开活跃度"
 settings.keymap.action.refresh: "刷新仓库"
 settings.keymap.action.commit: "提交更改"
 settings.keymap.action.search_commits: "搜索提交 / Diff"
@@ -908,9 +905,6 @@ repo_dialog.init_path_is_file: "%{path} 是已存在的文件，不是目录。"
 repo_dialog.initializing_status: "正在初始化仓库 %{target}…"
 repo_dialog.dir_required: 请选择或输入目录路径。
 repo_dialog.branch_invalid: "分支名不能以 '-' 开头或包含空白字符。"
-terminal.close_running_title: 终端仍有运行中的任务，确认关闭控制台？
-terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭控制台会同时终止终端任务；如需保留任务运行，可将控制台最小化到底部头部。"
-terminal.close_running_confirm: 关闭并终止任务
 diff.hunk_counter: "变更块 %{current} / %{total}"
 diff.stage_hunk: 暂存此块
 diff.unstage_hunk: 取消暂存此块

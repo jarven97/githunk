@@ -115,3 +115,4 @@ command_palette.category.settings: 设置
 command_palette.action.open_activity: 活跃度与 Review 统计
 command_palette.action.refresh_activity: 刷新活跃度统计
 command_palette.action.open_settings_activity: 打开活跃度设置
+activity.view_author_activity: 查看作者活跃度

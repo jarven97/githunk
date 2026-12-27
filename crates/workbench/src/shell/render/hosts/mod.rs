@@ -1,4 +1,5 @@
 mod callbacks;
+mod context_menus;
 
 use super::*;
 
@@ -554,15 +555,6 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         app.update(cx, |app, cx| app.commit_compare_menu(tab, commit, menu, cx))
     }
 
-    fn open_author_activity(&self, email: String, name: String, window: &mut Window, cx: &mut App) {
-        let target = githunk_shell_services::ActivityLaunchTarget::Author { email, name };
-        self.app
-            .update(cx, |app, cx| {
-                app.open_activity(Some(target), window, cx);
-            })
-            .ok();
-    }
-
     fn add_solo_targets(
         &self,
         tab: &Entity<RepoTab>,
@@ -581,13 +573,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn branch_context_menu_items(&self, cx: &App) -> Vec<githunk_plugin_api::UiItemContribution> {
-        self.app
-            .upgrade()
-            .map(|app| {
-                app.read(cx)
-                    .plugin_context_menu_items(crate::plugin::MenuTarget::BranchItem, cx)
-            })
-            .unwrap_or_default()
+        self.collect_plugin_menu_items(crate::plugin::MenuTarget::BranchItem, cx)
     }
 
     fn run_branch_context_menu_item(
@@ -597,11 +583,22 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| {
-                app.execute_branch_plugin_command(&command_id, branch, window, cx);
-            })
-            .ok();
+        self.dispatch_branch_menu_item(command_id, branch, window, cx);
+    }
+
+    fn commit_context_menu_items(&self, cx: &App) -> Vec<githunk_plugin_api::UiItemContribution> {
+        self.collect_plugin_menu_items(crate::plugin::MenuTarget::Commit, cx)
+    }
+
+    fn run_commit_context_menu_item(
+        &self,
+        command_id: String,
+        author_email: String,
+        author_name: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.dispatch_commit_menu_item(command_id, author_email, author_name, window, cx);
     }
 
     fn select_commit_path(&self, path: PathBuf, _window: &mut Window, cx: &mut App) {

@@ -92,7 +92,7 @@ pub fn parse_remote_repo_input(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_else(|| default_host_for_provider(provider.id()));
+        .unwrap_or_else(|| default_host_for_provider(provider.as_ref()));
     provider.register_custom_host(&host);
     Ok((
         Rc::clone(&provider),

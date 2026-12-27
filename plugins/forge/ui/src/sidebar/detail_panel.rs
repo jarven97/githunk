@@ -95,7 +95,7 @@ impl ForgeSidebarPanelView {
             }
             let mono_font = cx.theme().mono_font_family.clone();
             let composer_labels = CommentComposerLabels::default();
-            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let is_gitlab = provider.uses_bang_mr_reference();
             let autocomplete = self.build_composer_autocomplete(provider, repo);
             let repo_preview = repo.clone();
             let preview_transform =
@@ -542,7 +542,7 @@ impl ForgeSidebarPanelView {
                 colors,
                 cx,
             );
-            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let is_gitlab = provider.uses_bang_mr_reference();
             let quote_body_btn = (!detail.body.trim().is_empty()).then(|| {
                 let raw = detail.body.clone();
                 render_quote_reply_button(
@@ -756,7 +756,7 @@ impl ForgeSidebarPanelView {
                 colors,
                 cx,
             );
-            let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+            let is_gitlab = provider.uses_bang_mr_reference();
             let quote_body_btn = (!detail.body.trim().is_empty()).then(|| {
                 let raw = detail.body.clone();
                 render_quote_reply_button(

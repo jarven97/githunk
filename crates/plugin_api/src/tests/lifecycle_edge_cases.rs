@@ -863,8 +863,7 @@ fn secondary_hooks_extensions_cli_and_namespace_isolation(cx: &mut gpui_kit::Tes
     );
     let scope = CloseGuardScope {
         closing_all: true,
-        closing_repo_ids: Vec::new(),
-        closing_active_tab: false,
+        ..Default::default()
     };
     cx.update(|cx| {
         assert!(

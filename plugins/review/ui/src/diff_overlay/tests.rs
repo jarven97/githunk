@@ -229,3 +229,93 @@ fn popover_header_label_formats_shared_range_or_clicked_line() {
         "L3"
     );
 }
+
+#[gpui_kit::test]
+fn inline_card_view_owns_focus_and_dismisses_on_escape(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use crate::ReviewOverlayContext;
+    use gpui_kit::VisualTestContext;
+
+    let toggled_closed = Rc::new(Cell::new(false));
+    let canceled = Rc::new(Cell::new(false));
+    let toggled_closed_cb = Rc::clone(&toggled_closed);
+    let canceled_cb = Rc::clone(&canceled);
+
+    let overlay_ctx = Rc::new(ReviewOverlayContext {
+        review_comments: vec![make_item("c1", 3, 3, false)],
+        composer: None,
+        can_apply_suggestion: false,
+        on_toggle_popover: Rc::new(move |_pos, open, _window, _cx| {
+            if !open {
+                toggled_closed_cb.set(true);
+            }
+        }),
+        on_begin_line_comment: Rc::new(|_, _, _| {}),
+        on_copy: Rc::new(|_, _, _| {}),
+        on_edit: Rc::new(|_, _, _| {}),
+        on_toggle_resolved: Rc::new(|_, _, _| {}),
+        on_delete: Rc::new(|_, _, _| {}),
+        on_apply_suggestion: None,
+        on_save_comment: Rc::new(|_, _| {}),
+        on_cancel_comment: Rc::new(move |_window, _cx| {
+            canceled_cb.set(true);
+        }),
+    });
+
+    cx.update(gpui_kit::component::init);
+    let (card_view, cx) = cx.add_window_view(|_window, cx| ReviewInlineCardView::new(cx));
+    let cx: &mut VisualTestContext = cx;
+    let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+
+    // 1. View mode: focusing the card and pressing Escape calls on_toggle_popover(..., false).
+    cx.update(|window, cx| {
+        card_view.update(cx, |view, cx| {
+            view.sync(
+                ReviewInlineCardState {
+                    pos: pos.clone(),
+                    comments: vec![make_item("c1", 3, 3, false)],
+                    mode: DiffPopoverMode::View,
+                    overlay_ctx: Rc::clone(&overlay_ctx),
+                },
+                None,
+                cx,
+            );
+        });
+        card_view.read(cx).focus_handle().clone().focus(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| card_view.read(cx).focus_handle().is_focused(window)));
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        toggled_closed.get(),
+        "Escape on focused View-mode ReviewInlineCardView should dismiss via on_toggle_popover"
+    );
+
+    // 2. Compose mode with focus on the card wrapper itself: Escape calls on_cancel_comment.
+    cx.update(|window, cx| {
+        card_view.update(cx, |view, cx| {
+            view.sync(
+                ReviewInlineCardState {
+                    pos: pos.clone(),
+                    comments: Vec::new(),
+                    mode: DiffPopoverMode::Compose,
+                    overlay_ctx: Rc::clone(&overlay_ctx),
+                },
+                None,
+                cx,
+            );
+        });
+        card_view.read(cx).focus_handle().clone().focus(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(
+        canceled.get(),
+        "Escape on focused Compose-mode ReviewInlineCardView should dismiss via on_cancel_comment"
+    );
+}

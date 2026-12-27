@@ -6,19 +6,51 @@ use std::rc::Rc;
 
 use githunk_core::ReflogEntry;
 use githunk_plugin_api::ServiceKey;
+use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Bounds, Pixels, Point, ScrollHandle, UniformListScrollHandle, Window,
+    AnyElement, App, Bounds, Pixels, Point, ScrollHandle, SharedString, UniformListScrollHandle,
+    Window,
 };
 
 pub const LOG_PANEL_PLUGIN_ID: &str = "log_panel";
+pub const LOG_PANEL_REPO_LOG_TAB_ID: &str = "repo_log";
+pub const LOG_PANEL_REFLOG_TAB_ID: &str = "reflog";
+pub const LOG_PANEL_APP_LOG_TAB_ID: &str = "app_log";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LogPanelTabKind {
-    Terminal,
+    Plugin(SharedString),
     #[default]
     RepoLog,
     Reflog,
     AppLog,
+}
+
+impl LogPanelTabKind {
+    pub fn from_tab_id(id: &str) -> Self {
+        match id {
+            LOG_PANEL_REPO_LOG_TAB_ID => Self::RepoLog,
+            LOG_PANEL_REFLOG_TAB_ID => Self::Reflog,
+            LOG_PANEL_APP_LOG_TAB_ID => Self::AppLog,
+            other => Self::Plugin(SharedString::from(other.to_owned())),
+        }
+    }
+
+    pub fn tab_id(&self) -> SharedString {
+        match self {
+            Self::RepoLog => SharedString::new_static(LOG_PANEL_REPO_LOG_TAB_ID),
+            Self::Reflog => SharedString::new_static(LOG_PANEL_REFLOG_TAB_ID),
+            Self::AppLog => SharedString::new_static(LOG_PANEL_APP_LOG_TAB_ID),
+            Self::Plugin(id) => id.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPanelPluginTab {
+    pub id: SharedString,
+    pub label: String,
+    pub icon: IconName,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +102,8 @@ pub struct LogPanelRenderInput<'a> {
     pub active_tab: LogPanelTabKind,
     pub minimized: bool,
     pub has_repo: bool,
+    pub plugin_tabs: Vec<LogPanelPluginTab>,
+    pub plugin_body: Option<AnyElement>,
     pub terminal: Option<AnyElement>,
     pub terminal_tabs: Vec<LogPanelTerminalTab>,
     pub active_terminal_index: usize,

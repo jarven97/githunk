@@ -31,7 +31,7 @@ pub use model::{
 };
 pub use sidebar::render_navigation_rail;
 pub use types::{
-    ActivityExtraCardRendererFn, ActivityHost, ActivityLabels, ActivityLaunchTarget,
+    ActivityExtraCardsFn, ActivityHost, ActivityLabels, ActivityLaunchTarget,
     ActivityPreferences, ActivityRepoSnapshotInput, ActivitySummaryFn, AsyncActivityBackend,
     BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS, EnabledNavDimensionsFn, REPORT_COLUMN_COUNT,
     REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, RenderActivityReportFn, format_bytes_human,

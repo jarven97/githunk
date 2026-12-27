@@ -25,6 +25,20 @@ impl ForgeRepoRef {
     }
 }
 
+/// Brand accent color hint advertised by a [`crate::ForgeProvider`] for
+/// default virtual workspace badges without hardcoding provider IDs in UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeBrandColor {
+    #[default]
+    Purple,
+    Orange,
+    Blue,
+    Green,
+    Teal,
+    Pink,
+}
+
 /// Feature flags advertised by a [`crate::ForgeProvider`] so UI layers can
 /// adapt gracefully to platform differences without hardcoding provider names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

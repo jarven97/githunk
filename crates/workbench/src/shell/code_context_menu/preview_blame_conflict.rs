@@ -302,13 +302,13 @@ impl AppShell {
             active_diff_target,
         };
         let plugin_items = self.code_context_menu_items(&menu_context, cx);
-        let can_review = plugin_items.iter().any(|item| item.primary_in_code_menu);
+        let has_primary_plugin_item = plugin_items.iter().any(|item| item.primary_in_code_menu);
 
         Some(BlameContextMenuSnapshot {
             path: path.clone(),
             line_no,
             range_label,
-            can_review,
+            has_primary_plugin_item,
             line_text: line.content.clone(),
             line_ref: format_line_reference(&path, line_no, line_no),
             oid: line.oid,

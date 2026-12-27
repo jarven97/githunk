@@ -259,7 +259,7 @@ impl ForgeSidebarPanelView {
         provider: &Rc<dyn ForgeProvider>,
         repo: &ForgeRepoRef,
     ) -> CommentComposerAutocomplete {
-        let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+        let is_gitlab = provider.uses_bang_mr_reference();
         let mut seen_users = HashSet::<String>::new();
         let mut mentions = Vec::<ComposerMentionItem>::new();
 
@@ -486,7 +486,7 @@ impl ForgeSidebarPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_gitlab = provider.id().eq_ignore_ascii_case("gitlab");
+        let is_gitlab = provider.uses_bang_mr_reference();
         let mut section = div().flex().flex_col().gap_2();
 
         if !comments.is_empty() {

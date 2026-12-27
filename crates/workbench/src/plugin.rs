@@ -8,7 +8,8 @@ pub use githunk_plugin_api::{
     ActivationPolicy, ActiveDiffTarget, ActiveRepoInfo, ActivitySummaryScope,
     ActivitySummaryService, ActivitySummaryServiceKey, CliCommandHandler, CliCommandRegistry,
     CliCommandServiceKey, CliCommandSpec, CliInvocation, CliOutcome, CloseBlocker, CloseGuard,
-    CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey, CodeMenuContext, CodeViewExtension,
+    CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey,
+    CodeMenuContext, CodeViewExtension,
     CodeViewExtensionRegistry, CodeViewExtensionServiceKey, CommandBus, CommandMarker,
     CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec, DiffAnchor, DiffOverlayLayer,
     DiffSide, EventBus, FileIconProvider, FileIconQuery, FileIconRegistry, GutterMarkerRenderFn,
@@ -19,8 +20,9 @@ pub use githunk_plugin_api::{
     PluginSettingsView, PluginShortcutSpec, PluginStatus, ResolvedFileIcon, ServiceKey,
     ServiceRegistry, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, ShellNavigator, TextDecoration, TextDecorationRegistry,
-    TextDecorationServiceKey, TextDecorator, UiItemContribution, UiSlot, ViewContribution,
-    ViewRenderFn, ViewSlot, ViewVisibilityFn, WorkbenchDiffHost, WorkbenchDiffHostKey,
+    TextDecorationServiceKey, TextDecorator, UiItemContribution, UiSlot, ViewActivateFn,
+    ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn, WorkbenchDiffHost,
+    WorkbenchDiffHostKey,
     WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary, plugin_secret_key,
 };
 

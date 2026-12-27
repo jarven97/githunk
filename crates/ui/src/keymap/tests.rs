@@ -8,14 +8,14 @@ fn keymap_store_round_trips_override_and_unbound() {
 
     let mut store = KeymapStore::default();
     assert!(store.set_keystroke("git.refresh", "Shift-Cmd-R"));
-    assert!(store.unbind("view.activity"));
+    assert!(store.unbind("view.file_palette"));
     assert!(store.is_customized("git.refresh"));
-    assert!(store.is_unbound("view.activity"));
+    assert!(store.is_unbound("view.file_palette"));
     assert_eq!(
         store.effective_keystrokes("git.refresh"),
         vec!["shift-cmd-r"]
     );
-    assert!(store.effective_keystrokes("view.activity").is_empty());
+    assert!(store.effective_keystrokes("view.file_palette").is_empty());
 
     store.save(&path).expect("save keymap.json");
     let loaded = KeymapStore::load(&path);

@@ -62,7 +62,7 @@ impl CommandProvider for LogPanelCommandProvider {
             return false;
         };
         if command_id == LogTogglePanelCommand::ID {
-            panel_nav.0.toggle_log_panel(cx);
+            panel_nav.0.toggle_bottom_panel(cx);
             return true;
         }
         let tab = match command_id {

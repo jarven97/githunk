@@ -1,11 +1,14 @@
+#![cfg(not(target_family = "wasm"))]
+
 mod context_menu_and_close_guard;
 mod gutter_and_popover;
 mod plugin_lifecycle;
 mod selection_and_export;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,19 +16,61 @@ use githunk_core::layout_graph;
 use githunk_git_core::{
     CommitHistory, FileChange, GitCli, RepoSnapshot, load_commit_files, load_history, load_snapshot,
 };
+use githunk_platform::{AppHost, HostCapabilities, PlatformError};
 use githunk_plugin_api::{DiffLinePosition, DiffSide};
 use githunk_plugin_review_ui::{
     ReviewAnnotationData, ReviewRuntimeService, ReviewRuntimeServiceKey,
 };
 use githunk_ui::state::repo_tab::RepoTab;
+use githunk_workbench::AppShell;
 use gpui_kit::component::Theme;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Entity};
 
 static NEXT_REVIEW_REPO: AtomicU64 = AtomicU64::new(0);
+static NEXT_TEST_APP_DIR: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TestDesktopAppHost;
+
+impl AppHost for TestDesktopAppHost {
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::desktop()
+    }
+
+    fn normalize_path(&self, path: &Path) -> PathBuf {
+        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    fn path_exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn read_workspace_file(&self, root: &Path, rel_path: &Path) -> Result<Vec<u8>, PlatformError> {
+        githunk_platform::read_workspace_file_native(root, rel_path)
+    }
+
+    fn write_workspace_file(
+        &self,
+        root: &Path,
+        rel_path: &Path,
+        contents: &[u8],
+    ) -> Result<(), PlatformError> {
+        githunk_platform::write_workspace_file_native(root, rel_path, contents)
+    }
+}
 
 struct ReviewTestRepo {
     path: PathBuf,
+    reviews_dir: PathBuf,
     snapshot: RepoSnapshot,
     history: CommitHistory,
     graph: githunk_core::GraphLayout,
@@ -35,6 +80,7 @@ struct ReviewTestRepo {
 impl Drop for ReviewTestRepo {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
+        let _ = fs::remove_dir_all(&self.reviews_dir);
     }
 }
 
@@ -45,7 +91,7 @@ fn review_commit_repo() -> ReviewTestRepo {
         .expect("system clock is after the Unix epoch")
         .as_nanos();
     let path = std::env::temp_dir().join(format!(
-        "githunk-review-desktop-{}-{timestamp}-{nonce}",
+        "githunk-review-plugin-test-{}-{timestamp}-{nonce}",
         std::process::id()
     ));
     fs::create_dir(&path).expect("create test repository");
@@ -85,8 +131,13 @@ fn review_commit_repo() -> ReviewTestRepo {
     );
     let oid = history.head.expect("head oid");
     let commit_files = load_commit_files(&context, &cli, oid).expect("load commit files");
+    let reviews_dir = std::env::temp_dir().join(format!(
+        "githunk-review-store-test-{}-{timestamp}-{nonce}",
+        std::process::id()
+    ));
     ReviewTestRepo {
         path,
+        reviews_dir,
         snapshot,
         history,
         graph,
@@ -107,6 +158,92 @@ fn reload_review_repo(repo: &mut ReviewTestRepo) {
     );
     let oid = repo.history.head.expect("head oid");
     repo.commit_files = load_commit_files(&context, &cli, oid).expect("reload commit files");
+}
+
+fn new_test_review_app(
+    reviews_dir: PathBuf,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::Context<AppShell>,
+) -> AppShell {
+    let id = NEXT_TEST_APP_DIR.fetch_add(1, Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!(
+        "githunk-review-app-test-{}-{id}",
+        std::process::id()
+    ));
+    let paths = githunk_workbench::shell::AppBootstrapPaths {
+        settings_path: None,
+        keymap_path: None,
+        workspaces_path: None,
+    };
+
+    let settings_store_path = base.join("settings.json");
+    let keymap_store_path = base.join("keymap.json");
+    let workspaces_store_path = base.join("workspaces.json");
+    let review_ledger_store = githunk_plugin_review_api::LocalReviewStore::new(reviews_dir);
+
+    let bg = cx.background_executor().clone();
+    let runner: githunk_backend::AsyncDeliveryRunner = Arc::new(move |deliver| {
+        bg.spawn(async move {
+            deliver();
+        })
+        .detach();
+    });
+    let local_git_service = Rc::new(githunk_local_backend::LocalAsyncGitService::with_runner(
+        GitCli::default(),
+        Arc::clone(&runner),
+    ));
+    let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> = Rc::new(
+        githunk_plugin_review_api::LocalAsyncReviewStore::with_runner(
+            review_ledger_store,
+            Arc::clone(&runner),
+        ),
+    );
+    let persistence_store: Rc<dyn githunk_backend::AsyncPersistenceStore> = Rc::new(
+        githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+            settings_store_path,
+            keymap_store_path,
+            workspaces_store_path,
+            runner,
+        ),
+    );
+
+    let activity: Option<Rc<dyn githunk_backend::AsyncActivityBackend>> =
+        Some(local_git_service.activity_backend());
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local)
+            .with_provider(Rc::new(githunk_backend::StaticOriginBackendProvider::new(
+                "local",
+                Rc::clone(&local_git_service).into_bundle(),
+                githunk_backend::OriginConnectionState::Local,
+            ))),
+    );
+    let services = githunk_backend::AppServices {
+        router,
+        persistence: persistence_store,
+        activity,
+        terminal: None,
+    };
+    let host: Arc<dyn AppHost> = Arc::new(TestDesktopAppHost);
+    let mut app = AppShell::new_with_services(
+        githunk_workbench::shell::StartupConfig {
+            settings: githunk_ui::settings::AppSettings::default(),
+            workspaces: githunk_core::WorkspaceStore::default(),
+            keymap: githunk_ui::keymap::KeymapStore::default(),
+        },
+        paths,
+        services,
+        host,
+        githunk_ui::ShellPlatformCallbacks::default(),
+        window,
+        cx,
+    )
+    .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
+    .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()))
+    .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
+        review_store,
+    )));
+    app.mount_plugins(cx);
+    app
 }
 
 fn with_test_context(name: &'static str, test: fn(&mut gpui_kit::TestAppContext)) {
@@ -131,12 +268,13 @@ fn with_test_context(name: &'static str, test: fn(&mut gpui_kit::TestAppContext)
 fn mount_repo_with_root<'a>(
     cx: &'a mut gpui_kit::TestAppContext,
     repo: &ReviewTestRepo,
-) -> (Entity<crate::GitHunk>, &'a mut gpui_kit::VisualTestContext) {
+) -> (Entity<AppShell>, &'a mut gpui_kit::VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
     let path = repo.path.clone();
+    let reviews_dir = repo.reviews_dir.clone();
     let snapshot = repo.snapshot.clone();
     let history = repo.history.clone();
     let graph = repo.graph.clone();
@@ -144,7 +282,7 @@ fn mount_repo_with_root<'a>(
     let oid = history.head;
     let mut built = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let app = cx.new(|cx| super::new_test_desktop_app(window, cx));
+        let app = cx.new(|cx| new_test_review_app(reviews_dir, window, cx));
         let tab = cx.new(|_| RepoTab::new(1, path));
         tab.update(cx, |tab, cx| {
             tab.apply_snapshot(snapshot);
@@ -176,10 +314,7 @@ fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit
     cx.update(|_, cx| read(cx))
 }
 
-fn review_runtime(
-    app: &Entity<crate::GitHunk>,
-    cx: &gpui_kit::App,
-) -> Rc<dyn ReviewRuntimeService> {
+fn review_runtime(app: &Entity<AppShell>, cx: &gpui_kit::App) -> Rc<dyn ReviewRuntimeService> {
     app.read(cx)
         .plugins
         .services()

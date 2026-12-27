@@ -58,7 +58,7 @@ impl ActivityHostState {
             .map(str::to_owned)
     }
 
-    pub(crate) fn resolve_review_root_path(&self, repo_id: &str) -> Option<PathBuf> {
+    pub(crate) fn resolve_repo_root_path(&self, repo_id: &str) -> Option<PathBuf> {
         self.workspaces.repo_path(repo_id).cloned().or_else(|| {
             self.open_repo_tabs
                 .iter()
@@ -66,7 +66,7 @@ impl ActivityHostState {
         })
     }
 
-    pub(crate) fn resolve_review_origin(&self, repo_id: &str) -> githunk_core::RepoOrigin {
+    pub(crate) fn resolve_repo_origin(&self, repo_id: &str) -> githunk_core::RepoOrigin {
         if let Some(entry) = self.workspaces.repo_entry(repo_id) {
             return entry.origin.clone();
         }
@@ -91,34 +91,34 @@ impl ActivityHostState {
             })
     }
 
-    pub fn resolve_review_repo_display_name(
+    pub fn resolve_repo_display_name(
         &self,
         repo_id: &str,
         submodule_path: Option<&str>,
     ) -> String {
         let root_name = self
-            .resolve_review_root_path(repo_id)
+            .resolve_repo_root_path(repo_id)
             .map(|path| self.display_name_for_root_path(&path))
             .unwrap_or_else(|| repo_id.to_owned());
         export_preview::format_repo_breadcrumb(&root_name, submodule_path)
     }
 
-    pub(crate) fn resolve_review_work_dir(
+    pub(crate) fn resolve_repo_work_dir(
         &self,
         repo_id: &str,
         submodule_path: Option<&str>,
     ) -> Option<PathBuf> {
-        let root = self.resolve_review_root_path(repo_id)?;
+        let root = self.resolve_repo_root_path(repo_id)?;
         export_preview::join_safe_submodule_dir(&root, submodule_path)
     }
 
-    pub(crate) fn resolve_review_work_dir_and_bundle(
+    pub(crate) fn resolve_repo_work_dir_and_bundle(
         &self,
         repo_id: &str,
         submodule_path: Option<&str>,
     ) -> Option<(PathBuf, std::rc::Rc<githunk_backend::RepoServiceBundle>)> {
-        let work_dir = self.resolve_review_work_dir(repo_id, submodule_path)?;
-        let origin = self.resolve_review_origin(repo_id);
+        let work_dir = self.resolve_repo_work_dir(repo_id, submodule_path)?;
+        let origin = self.resolve_repo_origin(repo_id);
         let bundle = self.services.router.resolve(&origin)?;
         Some((work_dir, bundle))
     }

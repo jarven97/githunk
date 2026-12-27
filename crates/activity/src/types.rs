@@ -30,7 +30,7 @@ pub type UpdatePreferencesFn = Rc<dyn Fn(ActivityPreferences, &mut Window, &mut 
 pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type ActivityExtraCardRendererFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+pub type ActivityExtraCardsFn = Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>;
 pub type ActivitySummaryFn = Rc<dyn Fn(githunk_plugin_api::ActivitySummarySnapshot, &mut App)>;
 pub type EnabledNavDimensionsFn = Rc<dyn Fn(&App) -> Vec<crate::model::ActivityDimension>>;
 
@@ -49,7 +49,7 @@ pub struct ActivityHost {
     pub on_export_file: ExportFileFn,
     pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
-    pub extra_card_renderers: Vec<ActivityExtraCardRendererFn>,
+    pub render_extra_cards: Option<ActivityExtraCardsFn>,
     pub on_activity_summary: Option<ActivitySummaryFn>,
     pub enabled_nav_dimensions: Option<EnabledNavDimensionsFn>,
     pub render_monthly_report: Option<RenderActivityReportFn>,

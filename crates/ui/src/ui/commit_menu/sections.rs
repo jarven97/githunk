@@ -633,18 +633,31 @@ pub(crate) fn build(
                     }
                 }
                 if let Some(commit) = compare_commit.as_ref() {
-                    let author_email = commit.author_email().to_owned();
-                    let author_name = commit.author_name().to_owned();
-                    let open_activity = compare_target.host.open_author_activity.clone();
-                    submenu = submenu.separator().item(
-                        PopupMenuItem::new(
-                            crate::t!("commit_menu.view_author_activity").to_string(),
-                        )
-                        .icon(Icon::new(IconName::Activity))
-                        .on_click(move |_, window, cx| {
-                            open_activity(author_email.clone(), author_name.clone(), window, cx);
-                        }),
-                    );
+                    let commit_items = (compare_target.host.commit_plugin_items)(cx);
+                    if !commit_items.is_empty() {
+                        let author_email = commit.author_email().to_owned();
+                        let author_name = commit.author_name().to_owned();
+                        submenu = submenu.separator();
+                        for item in commit_items {
+                            let on_run = compare_target.host.run_commit_plugin_item.clone();
+                            let command_id = item.id;
+                            let email = author_email.clone();
+                            let name = author_name.clone();
+                            submenu = submenu.item(
+                                PopupMenuItem::new(item.label)
+                                    .icon(Icon::new(item.icon))
+                                    .on_click(move |_, window, cx| {
+                                        on_run(
+                                            command_id.clone(),
+                                            email.clone(),
+                                            name.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            );
+                        }
+                    }
                 }
                 submenu
             },

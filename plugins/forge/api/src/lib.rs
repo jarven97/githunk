@@ -40,8 +40,71 @@ pub trait ForgeProvider: 'static {
     /// Human-readable display name (e.g. `"GitHub"`, `"GitLab"`).
     fn display_name(&self) -> &'static str;
 
+    /// Canonical public host name for this provider (e.g. `"github.com"`, `"gitlab.com"`).
+    /// Returns `""` for providers without a single public SaaS host.
+    fn default_host(&self) -> &'static str {
+        ""
+    }
+
+    /// Optional SVG icon asset path representing this provider (e.g. `"icons/github.svg"`).
+    fn icon_path(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Brand accent color hint used for default virtual workspace labels.
+    fn brand_color(&self) -> ForgeBrandColor {
+        ForgeBrandColor::Purple
+    }
+
     /// Feature flags describing what this forge supports.
     fn capabilities(&self) -> ForgeCapabilities;
+
+    /// Returns `true` when Merge Requests use `!123` reference syntax (GitLab-style)
+    /// rather than sharing `#123` with Issues (GitHub-style).
+    fn uses_bang_mr_reference(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when the provider's issues list endpoint includes pull requests
+    /// in its `per_page` window and filters them out client-side (GitHub REST v3).
+    fn issues_endpoint_includes_prs(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when `compare_commits` supports cross-fork `owner:sha` head
+    /// specifiers against the base repository (GitHub-compatible hosts).
+    fn supports_cross_fork_owner_ref(&self) -> bool {
+        false
+    }
+
+    /// Builds the browser URL for an issue reference on `target_repo` (defaults to `repo.full_name()`).
+    fn issue_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!("https://{}/{target_repo}/issues/{number}", repo.host)
+    }
+
+    /// Builds the browser URL for a pull/merge request reference on `target_repo`.
+    fn pull_request_web_url(&self, repo: &ForgeRepoRef, target_repo: &str, number: u64) -> String {
+        format!("https://{}/{target_repo}/pull/{number}", repo.host)
+    }
+
+    /// Builds the browser URL for viewing a commit SHA on `repo`.
+    fn commit_web_url(&self, repo: &ForgeRepoRef, oid_hex: &str) -> String {
+        format!("https://{}/{}/commit/{oid_hex}", repo.host, repo.full_name())
+    }
+
+    /// Builds the browser URL for viewing a branch on `repo`.
+    fn branch_web_url(&self, repo: &ForgeRepoRef, branch: &str) -> String {
+        format!("https://{}/{}/tree/{branch}", repo.host, repo.full_name())
+    }
+
+    /// Builds the browser URL for viewing a tag on `repo`.
+    fn tag_web_url(&self, repo: &ForgeRepoRef, tag: &str) -> String {
+        format!(
+            "https://{}/{}/releases/tag/{tag}",
+            repo.host,
+            repo.full_name()
+        )
+    }
 
     /// Preferred authentication flow for `host`.
     fn auth_method(&self, host: &str) -> ForgeAuthMethod;

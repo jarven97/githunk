@@ -35,18 +35,9 @@ fn default_activity_cache_dir() -> PathBuf {
     }
 }
 
+#[cfg(feature = "plugin-review")]
 fn default_reviews_dir() -> PathBuf {
-    #[cfg(feature = "plugin-review")]
-    {
-        githunk_plugin_review_api::default_reviews_dir()
-    }
-    #[cfg(not(feature = "plugin-review"))]
-    {
-        crate::settings::default_path()
-            .parent()
-            .map(|dir| dir.join("reviews"))
-            .unwrap_or_else(|| std::env::temp_dir().join("githunk-reviews"))
-    }
+    githunk_plugin_review_api::default_reviews_dir()
 }
 
 pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
@@ -163,43 +154,56 @@ pub(crate) fn new_desktop_app(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::GitHunk>,
 ) -> crate::GitHunk {
-    let paths = if cfg!(test) {
+    let (paths, activity_cache_dir, review_dir, fallback_store_dir) = if cfg!(test) {
         static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let base =
             std::env::temp_dir().join(format!("githunk-app-test-{}-{id}", std::process::id()));
-        crate::app::AppBootstrapPaths {
-            activity_cache_dir: base.join("activity-cache"),
-            reviews_dir: base.join("reviews"),
-            settings_path: None,
-            keymap_path: None,
-            workspaces_path: None,
-        }
+        (
+            crate::app::AppBootstrapPaths {
+                settings_path: None,
+                keymap_path: None,
+                workspaces_path: None,
+            },
+            base.join("activity-cache"),
+            base.join("reviews"),
+            base,
+        )
     } else {
-        crate::app::AppBootstrapPaths {
-            activity_cache_dir: default_activity_cache_dir(),
-            reviews_dir: default_reviews_dir(),
-            settings_path: Some(crate::settings::default_path()),
-            keymap_path: Some(crate::keymap::default_path()),
-            workspaces_path: Some(crate::workspaces::default_path()),
-        }
+        (
+            crate::app::AppBootstrapPaths {
+                settings_path: Some(crate::settings::default_path()),
+                keymap_path: Some(crate::keymap::default_path()),
+                workspaces_path: Some(crate::workspaces::default_path()),
+            },
+            default_activity_cache_dir(),
+            #[cfg(feature = "plugin-review")]
+            default_reviews_dir(),
+            #[cfg(not(feature = "plugin-review"))]
+            PathBuf::new(),
+            crate::settings::default_path()
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(std::env::temp_dir),
+        )
     };
 
     let settings_store_path = paths
         .settings_path
         .clone()
-        .unwrap_or_else(|| paths.activity_cache_dir.with_file_name("settings.json"));
+        .unwrap_or_else(|| fallback_store_dir.join("settings.json"));
     let keymap_store_path = paths
         .keymap_path
         .clone()
-        .unwrap_or_else(|| paths.activity_cache_dir.with_file_name("keymap.json"));
+        .unwrap_or_else(|| fallback_store_dir.join("keymap.json"));
     let workspaces_store_path = paths
         .workspaces_path
         .clone()
         .unwrap_or_else(|| settings_store_path.with_file_name("workspaces.json"));
     #[cfg(feature = "plugin-review")]
-    let review_ledger_store =
-        githunk_plugin_review_api::LocalReviewStore::new(paths.reviews_dir.clone());
+    let review_ledger_store = githunk_plugin_review_api::LocalReviewStore::new(review_dir);
+    #[cfg(not(feature = "plugin-review"))]
+    let _ = review_dir;
 
     struct DesktopBackendParts {
         delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
@@ -292,7 +296,11 @@ pub(crate) fn new_desktop_app(
     let app = app.with_plugin(Rc::new(githunk_pet::PetPlugin::new()));
 
     #[cfg(feature = "plugin-activity")]
-    let app = app.with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()));
+    let app = app.with_plugin(Rc::new(
+        githunk_activity::ActivityPlugin::new().with_cache_dir(activity_cache_dir),
+    ));
+    #[cfg(not(feature = "plugin-activity"))]
+    let _ = activity_cache_dir;
 
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(Rc::new(

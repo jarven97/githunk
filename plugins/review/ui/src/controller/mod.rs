@@ -108,6 +108,8 @@ pub struct ReviewController {
     pub(crate) active_summary_key: Option<String>,
     pub(crate) pending: Option<CommentSelection>,
     pub(crate) active_popover: Option<ActiveDiffPopover>,
+    pub(crate) inline_card_view: Option<Entity<crate::diff_overlay::ReviewInlineCardView>>,
+    pub(crate) pending_focus_inline_card: bool,
     pub(crate) pending_clear_comment_input: bool,
     pub(crate) pending_set_comment_input: Option<String>,
     pub(crate) pending_jump_popover: Option<ActiveDiffPopover>,
@@ -200,6 +202,8 @@ impl ReviewController {
             active_summary_key: None,
             pending: None,
             active_popover: None,
+            inline_card_view: None,
+            pending_focus_inline_card: false,
             pending_clear_comment_input: false,
             pending_set_comment_input: None,
             pending_jump_popover: None,
@@ -361,6 +365,10 @@ impl ReviewController {
         self.pending = None;
         self.editing_comment_id = None;
         self.active_popover = None;
+        self.pending_focus_inline_card = false;
+        if let Some(card) = self.inline_card_view.clone() {
+            card.update(cx, |view, cx| view.clear(cx));
+        }
         if self.active_summary_key.as_deref() == Some(key.as_str())
             && let Some(input) = self.summary_input.clone()
         {
@@ -375,8 +383,12 @@ impl ReviewController {
         self.editing_comment_id = None;
         self.finish_popover_open = false;
         self.pending_jump_popover = None;
+        self.pending_focus_inline_card = false;
         self.pending_clear_comment_input = false;
         self.pending_set_comment_input = None;
+        if let Some(card) = self.inline_card_view.clone() {
+            card.update(cx, |view, cx| view.clear(cx));
+        }
         self.notify_all(cx);
     }
 
@@ -384,6 +396,10 @@ impl ReviewController {
         if self.active_popover.is_some() || self.pending_jump_popover.is_some() {
             self.active_popover = None;
             self.pending_jump_popover = None;
+            self.pending_focus_inline_card = false;
+            if let Some(card) = self.inline_card_view.clone() {
+                card.update(cx, |view, cx| view.clear(cx));
+            }
             self.notify_all(cx);
         }
     }

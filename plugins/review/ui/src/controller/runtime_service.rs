@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use crate::{ActiveDiffPopover, DiffPopoverMode, ReviewRuntimeService};
 use githunk_plugin_api::{DiffLinePosition, DiffOverlayLayer};
 use githunk_plugin_review_api::{ReviewComment, ReviewRecord, ReviewVerdict};
-use githunk_shell_services::InspectorRuntimeService;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, Entity, Window};
 
@@ -186,38 +185,4 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
     }
 }
 
-impl InspectorRuntimeService for PluginReviewRuntimeService {
-    fn render_inspector_pane_parts(
-        &self,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<(AnyElement, AnyElement)> {
-        ReviewRuntimeService::render_inspector_pane_parts(self, window, cx)
-    }
 
-    fn is_panel_collapsed(&self, cx: &App) -> bool {
-        ReviewRuntimeService::is_panel_collapsed(self, cx)
-    }
-
-    fn toggle_panel_collapsed(&self, cx: &mut App) {
-        ReviewRuntimeService::toggle_panel_collapsed(self, cx);
-    }
-
-    fn comment_input_entity(&self, cx: &App) -> Option<Entity<TextareaState>> {
-        ReviewRuntimeService::comment_input_entity(self, cx)
-    }
-
-    fn open_multi_repo_export_dialog(
-        &self,
-        workspace_id: Option<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        ReviewRuntimeService::open_multi_repo_export_dialog(self, workspace_id, window, cx);
-    }
-
-    fn on_repo_history_loaded(&self, tab_id: u64, cx: &mut App) {
-        self.controller
-            .update(cx, |ctrl, cx| ctrl.on_repo_history_loaded(tab_id, cx));
-    }
-}

@@ -74,7 +74,7 @@ fn test_host(
         on_export_file: Rc::new(|_, _, _, _| {}),
         on_preview_markdown: Rc::new(|_, _, _, _, _| {}),
         on_notify_toast: Rc::new(|_, _, _| {}),
-        extra_card_renderers: Vec::new(),
+        render_extra_cards: None,
         on_activity_summary: None,
         enabled_nav_dimensions: None,
         render_monthly_report: None,

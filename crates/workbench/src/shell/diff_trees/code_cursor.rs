@@ -390,9 +390,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.plugins.blocks_code_cursor_navigation(cx) {
-            return false;
-        }
         if self.file_tree_diff.diff_blame_enabled
             && self.file_tree_diff.blame_focus_handle.is_focused(window)
         {

@@ -70,7 +70,7 @@ use githunk_ui::actions::{
     CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
     DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
     FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, NextWorkspaceGroup,
-    OpenActivity, OpenCommandPalette, OpenFilePalette, OpenRepository, PrevWorkspaceGroup,
+    OpenCommandPalette, OpenFilePalette, OpenRepository, PrevWorkspaceGroup,
     PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -115,7 +115,13 @@ const IDLE_PARK_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 pub enum HubSection {
     #[default]
     Workspaces,
-    Activity,
+    Plugin(&'static str),
+}
+
+impl HubSection {
+    pub fn is_plugin(self, plugin_id: &str) -> bool {
+        matches!(self, Self::Plugin(id) if id == plugin_id)
+    }
 }
 
 pub struct TabState {
@@ -184,8 +190,6 @@ pub struct StartupConfig {
 
 #[derive(Clone, Debug)]
 pub struct AppBootstrapPaths {
-    pub activity_cache_dir: PathBuf,
-    pub reviews_dir: PathBuf,
     pub settings_path: Option<PathBuf>,
     pub keymap_path: Option<PathBuf>,
     pub workspaces_path: Option<PathBuf>,
@@ -534,7 +538,7 @@ impl Default for BottomPanelState {
             log_panel_minimized: false,
             non_repo_log_panel_open: false,
             non_repo_log_panel_minimized: false,
-            bottom_panel_tab: BottomPanelTab::RepoLog,
+            bottom_panel_tab: repo_log_bottom_tab(),
             log_panel_errors_only: false,
             log_panel_expanded_entry: None,
             log_panel_scroll: UniformListScrollHandle::new(),
@@ -696,8 +700,6 @@ pub struct AppShell {
     pub inspector_collapsed: bool,
     pub commit_box_collapsed: bool,
     pub activity_host_state: Entity<tabs::ActivityHostState>,
-    pub activity_cache_dir: PathBuf,
-    pub reviews_dir: PathBuf,
     pub remote_connection_badge: Option<githunk_ui::ui::status_bar::RemoteConnectionBadge>,
     pub command_palette_open: bool,
     pub command_palette_dialog_id: Option<gpui_kit::component::dialog::DialogId>,

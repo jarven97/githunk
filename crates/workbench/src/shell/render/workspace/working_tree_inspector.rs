@@ -20,19 +20,6 @@ impl AppShell {
         self.plugins.collect_diff_overlay(window, cx)
     }
 
-    pub(crate) fn render_review_bar_pane_parts(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, AnyElement)> {
-        let _diff_host_lease = self.lease_diff_host(cx);
-        let runtime = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::InspectorRuntimeServiceKey>()?;
-        runtime.render_inspector_pane_parts(window, cx)
-    }
-
     pub(crate) fn render_working_tree_inspector(
         &self,
         window: &mut Window,

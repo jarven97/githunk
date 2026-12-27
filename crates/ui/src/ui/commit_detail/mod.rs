@@ -65,9 +65,8 @@ pub struct CommitDetailProps {
     pub all_expanded: bool,
     pub commits_collapsed: bool,
     pub files_collapsed: bool,
-    pub plugin_section_collapsed: bool,
     pub pane_stack: Entity<AccordionPaneStackState>,
-    pub plugin_section: Option<(AnyElement, AnyElement)>,
+    pub plugin_panes: Vec<AccordionPane>,
     pub extra_plugin_sections: Vec<(gpui_kit::SharedString, AnyElement)>,
     pub files_body_override: Option<AnyElement>,
 }
@@ -168,16 +167,7 @@ pub fn render(
 
     let content: AnyElement = match panes {
         Some(mut panes) => {
-            if let Some((section_header, section_body)) = props.plugin_section {
-                panes.push(AccordionPane {
-                    id: "cd-plugin-section",
-                    header: section_header,
-                    body: Some(section_body),
-                    expanded: !props.plugin_section_collapsed,
-                    min_height: 160.0,
-                    max_height: None,
-                });
-            }
+            panes.extend(props.plugin_panes);
             render_accordion_pane_stack(
                 "commit-detail-pane-stack",
                 props.pane_stack,

@@ -290,10 +290,28 @@ impl AppShell {
                 .remotes
                 .iter()
                 .find(|remote| remote.name == remote_name)?;
-            let url = githunk_core::branch_url_from_remote(&info.fetch_url, &remote_branch_name)?;
+            let web_url_service = self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::RemoteWebUrlServiceKey>();
+            let url = web_url_service
+                .as_ref()
+                .and_then(|svc| svc.branch_url(&info.fetch_url, &remote_branch_name))
+                .or_else(|| {
+                    githunk_core::branch_url_from_remote(&info.fetch_url, &remote_branch_name)
+                })?;
             Some((info.name.clone(), url))
         });
-        let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
+        let web_url_service = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::RemoteWebUrlServiceKey>();
+        let remote_url = remote.and_then(|remote| {
+            web_url_service
+                .as_ref()
+                .and_then(|svc| svc.commit_url(&remote, &full_oid))
+                .or_else(|| commit_url_from_remote(&remote, &commit.oid))
+        });
         let app = cx.weak_entity();
         let mut menu = menu;
 

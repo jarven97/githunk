@@ -22,7 +22,6 @@ use rust_i18n::t;
 use crate::accounts::{
     default_host_for_provider, load_forge_config, sync_custom_hosts_from_config,
 };
-use crate::provider_icon_path;
 
 pub(crate) type OnAuthChanged = Rc<dyn Fn(&mut App)>;
 
@@ -73,7 +72,7 @@ pub(crate) fn open_forge_auth_dialog(
     let initial_host = active_target
         .as_ref()
         .map(|(_, repo)| repo.host.clone())
-        .unwrap_or_else(|| default_host_for_provider(providers[initial_provider_idx].id()));
+        .unwrap_or_else(|| default_host_for_provider(providers[initial_provider_idx].as_ref()));
 
     let host_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx).placeholder("github.com / gitlab.com");
@@ -107,7 +106,7 @@ pub(crate) fn open_forge_auth_dialog(
             let current_host = {
                 let raw = host_input.read(cx).value().trim().to_owned();
                 if raw.is_empty() {
-                    default_host_for_provider(provider.id())
+                    default_host_for_provider(provider.as_ref())
                 } else {
                     raw
                 }
@@ -132,7 +131,7 @@ pub(crate) fn open_forge_auth_dialog(
                             .small()
                             .label(label)
                             .aria_selected(selected);
-                    if let Some(icon_path) = provider_icon_path(prov_id) {
+                    if let Some(icon_path) = p.icon_path() {
                         btn =
                             btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
                     }
@@ -142,7 +141,7 @@ pub(crate) fn open_forge_auth_dialog(
                         btn.ghost()
                     };
                     btn.on_click(move |_, window, cx| {
-                        let next_host = default_host_for_provider(providers_rc[idx].id());
+                        let next_host = default_host_for_provider(providers_rc[idx].as_ref());
                         host_input.update(cx, |input, cx| {
                             input.set_value(next_host, window, cx);
                         });

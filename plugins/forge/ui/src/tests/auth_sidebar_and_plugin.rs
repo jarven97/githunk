@@ -70,23 +70,26 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
     assert!(plugin.origin_backend().is_some());
 
     let cmds_without_repo = plugin.commands(&no_repo_ctx);
-    assert_eq!(cmds_without_repo.len(), 4);
+    assert_eq!(cmds_without_repo.len(), 5);
     assert_eq!(cmds_without_repo[0].id, ForgePlugin::CMD_AUTH);
-    assert_eq!(cmds_without_repo[1].id, ForgePlugin::CMD_OPEN_GITHUB_REPO);
+    assert_eq!(cmds_without_repo[1].id, "forge.open_dummy_repo");
+    assert_eq!(cmds_without_repo[2].id, ForgePlugin::CMD_OPEN_GITHUB_REPO);
     assert_eq!(
-        cmds_without_repo[1].icon_path.as_deref(),
+        cmds_without_repo[2].icon_path.as_deref(),
         Some(GITHUB_ICON_PATH)
     );
     assert!(!cmds_without_repo[0].disabled);
     assert!(!cmds_without_repo[1].disabled);
-    assert!(cmds_without_repo[2].disabled);
+    assert!(!cmds_without_repo[2].disabled);
     assert!(cmds_without_repo[3].disabled);
+    assert!(cmds_without_repo[4].disabled);
 
     let dropdown_items = plugin.ui_items(UiSlot::HubOpenRepoDropdown, &no_repo_ctx);
-    assert_eq!(dropdown_items.len(), 1);
-    assert_eq!(dropdown_items[0].id, ForgePlugin::CMD_OPEN_GITHUB_REPO);
+    assert_eq!(dropdown_items.len(), 2);
+    assert_eq!(dropdown_items[0].id, "forge.open_dummy_repo");
+    assert_eq!(dropdown_items[1].id, ForgePlugin::CMD_OPEN_GITHUB_REPO);
     assert_eq!(
-        dropdown_items[0].icon_path.as_deref(),
+        dropdown_items[1].icon_path.as_deref(),
         Some(GITHUB_ICON_PATH)
     );
 
@@ -111,6 +114,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
     assert!(!cmds_with_repo[1].disabled);
     assert!(!cmds_with_repo[2].disabled);
     assert!(!cmds_with_repo[3].disabled);
+    assert!(!cmds_with_repo[4].disabled);
 
     let toolbar_items = plugin.ui_items(UiSlot::RepoToolbar, &with_repo_ctx);
     assert!(toolbar_items.is_empty());
@@ -129,7 +133,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         decs[1]
             .url
             .as_deref()
-            .is_some_and(|u| u.ends_with("/-/merge_requests/45"))
+            .is_some_and(|u| u.ends_with("/pull/45"))
     );
 }
 

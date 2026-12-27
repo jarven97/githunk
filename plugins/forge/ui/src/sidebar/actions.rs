@@ -170,7 +170,7 @@ impl ForgeSidebarPanelView {
         let load_gen = self.load_gen;
         let filter = self.filter;
         let mode = self.mode;
-        let provider_id = provider.id().to_owned();
+        let issues_endpoint_includes_prs = provider.issues_endpoint_includes_prs();
         if append {
             self.loading_more = true;
         } else {
@@ -215,8 +215,13 @@ impl ForgeSidebarPanelView {
                             };
                             view.page = page;
                             view.refresh_search_suggestion_catalog();
-                            view.has_more =
-                                compute_has_more(&provider_id, mode, page, fetched_len, added);
+                            view.has_more = compute_has_more(
+                                issues_endpoint_includes_prs,
+                                mode,
+                                page,
+                                fetched_len,
+                                added,
+                            );
                             view.error = None;
                             view.error_needs_auth = false;
                             view.error_is_access_denied = false;
@@ -268,8 +273,13 @@ impl ForgeSidebarPanelView {
                             };
                             view.page = page;
                             view.refresh_search_suggestion_catalog();
-                            view.has_more =
-                                compute_has_more(&provider_id, mode, page, fetched_len, added);
+                            view.has_more = compute_has_more(
+                                issues_endpoint_includes_prs,
+                                mode,
+                                page,
+                                fetched_len,
+                                added,
+                            );
                             view.error = None;
                             view.error_needs_auth = false;
                             view.error_is_access_denied = false;

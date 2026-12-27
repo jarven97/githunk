@@ -5,7 +5,8 @@ use githunk_plugin_api::{
     InlineWidgetRenderFn,
 };
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AnyElement, Context, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, Window, div};
 
 use crate::{
     ApplySuggestionCallback, DiffPopoverMode, ReviewAnnotationData, ReviewBarCallbacks,
@@ -329,25 +330,42 @@ impl ReviewController {
                 card_pos.line()
             );
             let slot_anchor = DiffInlineSlotAnchor::line(anchor_id, card_pos.clone());
-            let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, window, cx| {
+            let comments = groups_for_inline
+                .get(&active.anchor)
+                .cloned()
+                .unwrap_or_default();
+            let card_view = self
+                .inline_card_view
+                .get_or_insert_with(|| cx.new(crate::diff_overlay::ReviewInlineCardView::new))
+                .clone();
+            let comment_input = (active.mode == DiffPopoverMode::Compose)
+                .then(|| self.comment_input.clone())
+                .flatten();
+            let card_state = crate::diff_overlay::ReviewInlineCardState {
+                pos: active.anchor.clone(),
+                comments,
+                mode: active.mode,
+                overlay_ctx: overlay_ctx_for_inline,
+            };
+            card_view.update(cx, |view, cx| view.sync(card_state, comment_input, cx));
+            if std::mem::take(&mut self.pending_focus_inline_card)
+                && active.mode == DiffPopoverMode::View
+            {
+                card_view.read(cx).focus_handle().clone().focus(window, cx);
+            }
+            let renderer: InlineWidgetRenderFn = Rc::new(move |anchor, _window, _cx| {
                 let pos = anchor.position()?;
                 if pos != &card_pos {
                     return None;
                 }
-                let comments = groups_for_inline
-                    .get(&active.anchor)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                Some(crate::diff_overlay::render_review_inline_card(
-                    &active.anchor,
-                    comments,
-                    active.mode,
-                    &overlay_ctx_for_inline,
-                    window,
-                    cx,
-                ))
+                Some(div().w_full().child(card_view.clone()).into_any_element())
             });
             layer = layer.with_inline_widgets(vec![slot_anchor], renderer);
+        } else {
+            self.pending_focus_inline_card = false;
+            if let Some(card) = self.inline_card_view.clone() {
+                card.update(cx, |view, cx| view.clear(cx));
+            }
         }
 
         Some(layer)

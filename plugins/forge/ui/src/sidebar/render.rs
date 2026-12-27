@@ -1,5 +1,4 @@
 use crate::accounts::{account_auth_status_label, account_badge_label, ci_badge_label};
-use crate::provider_icon_path;
 use githunk_plugin_forge_api::{AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
@@ -388,7 +387,7 @@ impl Render for ForgeSidebarPanelView {
                     .label(label)
                     .tooltip(tooltip)
                     .aria_selected(is_selected);
-                    if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
+                    if let Some(icon_path) = remote.provider.icon_path() {
                         btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
                     }
                     let btn = if is_selected {
@@ -426,7 +425,7 @@ impl Render for ForgeSidebarPanelView {
                     .gap_1()
                     .text_xs()
                     .text_color(colors.muted_foreground);
-                if let Some(icon_path) = provider_icon_path(provider.id()) {
+                if let Some(icon_path) = provider.icon_path() {
                     label_row = label_row.child(
                         Icon::empty()
                             .path(SharedString::from(icon_path))
@@ -786,5 +785,28 @@ impl Render for ForgeSidebarPanelView {
                     )
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn icon_only_forge_sidebar_buttons_carry_accessibility_labels() {
+        let forge_sidebar = include_str!("render.rs");
+        let prod_part = forge_sidebar
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or(forge_sidebar);
+        for expected in [
+            ".accessibility_label(auth_tooltip)",
+            ".accessibility_label(create_label)",
+            ".aria_expanded(self.creating)",
+            ".accessibility_label(refresh_label)",
+        ] {
+            assert!(
+                prod_part.contains(expected),
+                "Forge sidebar render.rs is missing `{expected}`"
+            );
+        }
     }
 }

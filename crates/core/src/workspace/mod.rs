@@ -13,7 +13,6 @@ use crate::origin::RepoOrigin;
 
 pub const HUB_TAB_ID: &str = "hub";
 pub const SETTINGS_TAB_ID: &str = "settings";
-pub const ACTIVITY_TAB_ID: &str = "activity";
 
 static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_REPO_ID: AtomicU64 = AtomicU64::new(0);
@@ -44,7 +43,7 @@ pub fn new_repo_id() -> String {
 }
 
 pub fn is_tool_tab_id(id: &str) -> bool {
-    matches!(id, HUB_TAB_ID | SETTINGS_TAB_ID | ACTIVITY_TAB_ID)
+    !id.is_empty() && !id.starts_with("r_")
 }
 
 /// Chrome-inspired tab group & workspace color tag palette, supporting both

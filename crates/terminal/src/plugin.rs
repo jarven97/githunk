@@ -7,18 +7,21 @@
 //! `ServiceRegistry`.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
-    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginShortcutSpec, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardBackgroundTask,
+    CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, KeybindingContext,
+    KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext,
+    PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 use githunk_shell_services::{
     TERMINAL_PLUGIN_ID, TerminalRuntimeService, TerminalRuntimeServiceKey,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, Window};
+use gpui_kit::{App, IntoElement as _, Window, div};
 
 use crate::backend::{TerminalBackendFactory, TerminalBackendKey};
 use crate::runtime::TerminalRuntimeController;
@@ -38,7 +41,9 @@ impl CommandMarker for TerminalCloseCommand {
     const ID: &'static str = "terminal.close";
 }
 
-struct TerminalCommandProvider;
+struct TerminalCommandProvider {
+    runtime: Rc<TerminalRuntimeController>,
+}
 
 impl CommandProvider for TerminalCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
@@ -100,7 +105,7 @@ impl CommandProvider for TerminalCommandProvider {
         &self,
         command_id: &str,
         ctx: PluginContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> bool {
         let Some(panel_nav) = ctx
@@ -111,23 +116,96 @@ impl CommandProvider for TerminalCommandProvider {
         };
         match command_id {
             "terminal.open" => {
-                panel_nav.0.open_terminal(cx);
+                panel_nav.0.open_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
                 true
             }
             TerminalToggleCommand::ID => {
-                panel_nav.0.toggle_terminal(cx);
+                panel_nav.0.toggle_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
                 true
             }
             TerminalNewSessionCommand::ID => {
-                panel_nav.0.new_terminal_session(cx);
+                let dir = ctx
+                    .active_repo
+                    .as_ref()
+                    .map(|repo| repo.worktree_path.clone())
+                    .or_else(|| ctx.host.home_dir())
+                    .or_else(|| ctx.host.default_export_dir())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                panel_nav.0.open_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
+                let runtime = Rc::clone(&self.runtime);
+                let win_handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        runtime.add_session_in_last_scope(dir, window, cx);
+                    });
+                });
                 true
             }
             TerminalCloseCommand::ID => {
-                panel_nav.0.close_terminal(cx);
+                if !self.runtime.close_active_session_if_multiple(window, cx) {
+                    panel_nav.0.close_bottom_panel_if_tab(TERMINAL_PLUGIN_ID, cx);
+                }
                 true
             }
             _ => false,
         }
+    }
+}
+
+fn format_terminal_close_blocker(commands: Vec<String>) -> Option<CloseBlocker> {
+    if commands.is_empty() {
+        return None;
+    }
+    let count = commands.len();
+    let cmds = commands.join(", ");
+    let is_zh = rust_i18n::locale().to_ascii_lowercase().starts_with("zh");
+    let message = if is_zh {
+        format!("有 {count} 个终端任务正在运行：{cmds}")
+    } else {
+        format!("{count} terminal task(s) still running: {cmds}")
+    };
+    Some(CloseBlocker {
+        source_id: TERMINAL_PLUGIN_ID.to_owned(),
+        message,
+    })
+}
+
+struct TerminalCloseGuard {
+    runtime: Rc<TerminalRuntimeController>,
+}
+
+impl CloseGuard for TerminalCloseGuard {
+    fn check(&self, scope: &CloseGuardScope, cx: &App) -> Vec<CloseBlocker> {
+        let commands = if let Some(has_repo) = scope.closing_bottom_panel_has_repo {
+            self.runtime.running_commands_for_scope(has_repo, cx)
+        } else {
+            let tab_ids: HashSet<u64> = scope.closing_tab_ids.iter().copied().collect();
+            self.runtime
+                .running_commands_sync_for_tabs(&tab_ids, scope.closing_all, cx)
+        };
+        format_terminal_close_blocker(commands).into_iter().collect()
+    }
+
+    fn prepare_async_check(
+        &self,
+        scope: &CloseGuardScope,
+        cx: &App,
+    ) -> Option<CloseGuardBackgroundTask> {
+        let shell_pids = if let Some(has_repo) = scope.closing_bottom_panel_has_repo {
+            self.runtime.shell_pids_for_scope(has_repo, cx)
+        } else {
+            let tab_ids: HashSet<u64> = scope.closing_tab_ids.iter().copied().collect();
+            self.runtime
+                .shell_pids_for_tabs(&tab_ids, scope.closing_all, cx)
+        };
+        if shell_pids.is_empty() {
+            return None;
+        }
+        let pid_inspector = self.runtime.pid_inspector()?;
+        Some(Box::new(move || {
+            let commands = pid_inspector(&shell_pids);
+            format_terminal_close_blocker(commands).into_iter().collect()
+        }))
     }
 }
 
@@ -193,12 +271,40 @@ impl WorkbenchPlugin for TerminalPlugin {
         registrar.provide_service::<TerminalRuntimeServiceKey>(
             Rc::clone(&runtime) as Rc<dyn TerminalRuntimeService>
         );
+        registrar.register_close_guard(Rc::new(TerminalCloseGuard {
+            runtime: Rc::clone(&runtime),
+        }));
+        let runtime_for_activate = Rc::clone(&runtime);
+        let runtime_for_commands = Rc::clone(&runtime);
         #[cfg(any(test, feature = "test-support"))]
         registrar.provide_service::<crate::runtime::TerminalTestServiceKey>(
             runtime as Rc<dyn crate::runtime::TerminalTestService>,
         );
+        registrar.register_view(
+            ViewContribution::new(
+                Self::ID,
+                ViewSlot::BottomPanelTab,
+                rust_i18n::t!("log_panel.tab_terminal").into_owned(),
+                IconName::Terminal,
+                Rc::new(|_, _, _| div().into_any_element()),
+            )
+            .with_on_activate(Rc::new(move |ctx, window, cx| {
+                let dir = ctx
+                    .active_repo
+                    .as_ref()
+                    .map(|repo| repo.worktree_path.clone())
+                    .or_else(|| ctx.host.home_dir())
+                    .or_else(|| ctx.host.default_export_dir())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                runtime_for_activate.focus_last_scope(dir, window, cx);
+            }))
+            .with_localized_title(LocalizedText::bilingual("Terminal", "终端"))
+            .with_order(10),
+        );
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
-        registrar.register_command_provider(Rc::new(TerminalCommandProvider));
+        registrar.register_command_provider(Rc::new(TerminalCommandProvider {
+            runtime: runtime_for_commands,
+        }));
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<TerminalToggleCommand>(
                 LocalizedText::bilingual("Terminal", "终端"),

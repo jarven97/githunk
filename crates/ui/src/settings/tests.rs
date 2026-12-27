@@ -52,51 +52,6 @@ fn reorder_activity_bar_ids_moves_before_and_after_target() {
     );
 }
 
-#[test]
-fn legacy_top_level_activity_migrates_into_plugins_namespace_and_omits_top_level_on_save() {
-    let legacy_json = r#"{
-        "version": 1,
-        "activity": {
-            "branch_scope": "all_refs",
-            "include_merges": true,
-            "week_start": "monday",
-            "date_basis": "committer_date",
-            "use_mailmap": false,
-            "large_commit_threshold": 1000,
-            "author_alias_groups": [
-                {
-                    "id": "alias-1",
-                    "display_name": "Jarven",
-                    "emails": ["a@corp.com", "b@dev.io"]
-                }
-            ]
-        }
-    }"#;
-    let parsed: super::AppSettings =
-        serde_json::from_str(legacy_json).expect("legacy settings deserialize");
-    let migrated = parsed
-        .plugins
-        .get("activity")
-        .expect("activity migrated into plugins[\"activity\"]");
-    assert_eq!(migrated["branch_scope"], "all_refs");
-    assert_eq!(migrated["include_merges"], true);
-    assert_eq!(migrated["week_start"], "monday");
-    assert_eq!(migrated["date_basis"], "committer_date");
-    assert_eq!(migrated["use_mailmap"], false);
-    assert_eq!(migrated["large_commit_threshold"], 1000);
-    assert_eq!(migrated["author_alias_groups"][0]["display_name"], "Jarven");
-
-    let serialized: serde_json::Value =
-        serde_json::to_value(&parsed).expect("settings re-serialize");
-    assert!(
-        serialized.get("activity").is_none(),
-        "top-level activity field must not be written back on save"
-    );
-    assert_eq!(
-        serialized["plugins"]["activity"]["branch_scope"],
-        "all_refs"
-    );
-}
 
 #[test]
 fn branch_view_mode_and_sort_order_default_and_round_trip() {
@@ -117,32 +72,6 @@ fn branch_view_mode_and_sort_order_default_and_round_trip() {
     );
 }
 
-#[test]
-fn existing_plugins_activity_takes_precedence_over_legacy_top_level_activity() {
-    let json = r#"{
-        "version": 1,
-        "activity": {
-            "branch_scope": "head_only"
-        },
-        "plugins": {
-            "activity": {
-                "branch_scope": "all_refs"
-            }
-        }
-    }"#;
-    let parsed: super::AppSettings = serde_json::from_str(json).expect("settings deserialize");
-    assert_eq!(
-        parsed.plugins["activity"]["branch_scope"],
-        serde_json::json!("all_refs")
-    );
-}
-
-#[test]
-fn null_or_missing_legacy_activity_does_not_populate_plugins() {
-    let json = r#"{ "version": 1, "activity": null }"#;
-    let parsed: super::AppSettings = serde_json::from_str(json).expect("settings deserialize");
-    assert!(!parsed.plugins.contains_key("activity"));
-}
 
 #[test]
 fn bottom_panel_tab_round_trips_terminal_and_custom_plugin_ids() {
@@ -151,9 +80,9 @@ fn bottom_panel_tab_round_trips_terminal_and_custom_plugin_ids() {
     for tab in [
         BottomPanelTab::plugin("terminal"),
         BottomPanelTab::plugin("custom.console"),
-        BottomPanelTab::RepoLog,
-        BottomPanelTab::Reflog,
-        BottomPanelTab::AppLog,
+        BottomPanelTab::new("repo_log"),
+        BottomPanelTab::new("reflog"),
+        BottomPanelTab::new("app_log"),
     ] {
         let mut settings = super::AppSettings::default();
         settings.dock.bottom_tab = tab.clone();

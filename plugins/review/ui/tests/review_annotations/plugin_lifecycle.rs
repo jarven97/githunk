@@ -5,7 +5,6 @@ use githunk_plugin_review_ui::{
     ReviewAddCommentCommand, ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand,
     ReviewStartBranchIncrementalCommand, ReviewToggleAnnotationsCommand,
 };
-#[cfg(feature = "plugin-activity")]
 use githunk_shell_services::{ActivityDimension, ActivityLaunchTarget, ActivityRuntimeServiceKey};
 use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
 
@@ -49,7 +48,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
-                #[cfg(feature = "plugin-activity")]
                 assert!(
                     shell
                         .enabled_hub_navigation_dimensions()
@@ -73,12 +71,12 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 .update(|window, _| window.within(("new", 1usize)).find("source").bounds())
                 .center();
             right_click_point(cx, l2_pt);
-            let add_label = crate::t!("code_menu.add_comment_range", range = "L2").to_string();
+            let add_label = "Add comment (L2)";
             assert!(
-                cx.update(|window, _| window.try_find_by_label(&add_label).is_some()),
+                cx.update(|window, _| window.try_find_by_label(add_label).is_some()),
                 "diff context menu should show review item when active"
             );
-            click_label(cx, &add_label);
+            click_label(cx, add_label);
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(
@@ -135,7 +133,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
-                #[cfg(feature = "plugin-activity")]
                 assert!(
                     !shell
                         .enabled_hub_navigation_dimensions()
@@ -162,7 +159,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
                 })
                 .expect("diff context menu snapshot");
-            assert!(!diff_snap.can_review);
+            assert!(!diff_snap.has_primary_plugin_item);
             assert!(
                 diff_snap
                     .plugin_items
@@ -171,7 +168,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             );
             right_click_point(cx, l2_pt);
             assert!(
-                cx.update(|window, _| window.try_find_by_label(&add_label).is_none()),
+                cx.update(|window, _| window.try_find_by_label(add_label).is_none()),
                 "diff right-click menu should not render Add comment when disabled"
             );
 
@@ -184,7 +181,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     app.update(cx, |app, cx| app.prepare_blame_context_menu(2, window, cx))
                 })
                 .expect("blame context menu snapshot");
-            assert!(!blame_snap.can_review);
+            assert!(!blame_snap.has_primary_plugin_item);
             assert!(
                 blame_snap
                     .plugin_items
@@ -231,7 +228,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                     app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
                 })
                 .expect("restored diff context menu snapshot");
-            assert!(restored_diff_snap.can_review);
+            assert!(restored_diff_snap.has_primary_plugin_item);
             assert!(
                 restored_diff_snap
                     .plugin_items
@@ -246,7 +243,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
-                #[cfg(feature = "plugin-activity")]
                 assert!(
                     shell
                         .enabled_hub_navigation_dimensions()
@@ -276,7 +272,6 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
     );
 }
 
-#[cfg(feature = "plugin-activity")]
 #[test]
 fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it() {
     with_test_context(

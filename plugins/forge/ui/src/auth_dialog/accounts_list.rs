@@ -18,7 +18,6 @@ use crate::accounts::{
     account_auth_status_label, clear_account_token_from_host, load_forge_config,
     match_reason_label, repo_binding_key, save_forge_config,
 };
-use crate::provider_icon_path;
 
 use super::{ForgeAuthDialogState, UpdatingAccountTarget};
 
@@ -189,11 +188,9 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
             state: state.clone(),
             notify_auth_changed: Rc::clone(notify_auth_changed),
         };
-        let icon_path = provider_icon_path(&acc.provider);
-
-        let provider_label = providers_rc
-            .iter()
-            .find(|p| p.id() == acc.provider)
+        let matched_provider = providers_rc.iter().find(|p| p.id() == acc.provider);
+        let icon_path = matched_provider.and_then(|p| p.icon_path());
+        let provider_label = matched_provider
             .map(|p| p.display_name())
             .unwrap_or(acc.provider.as_str());
         let mut subtitle = format!("{provider_label} · {}", acc.host);

@@ -174,29 +174,42 @@ impl SettingsSection {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum BottomPanelTab {
-    Plugin(gpui_kit::SharedString),
-    #[default]
-    RepoLog,
-    Reflog,
-    AppLog,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BottomPanelTab(pub gpui_kit::SharedString);
+
+impl Default for BottomPanelTab {
+    fn default() -> Self {
+        Self::new("repo_log")
+    }
 }
 
 impl BottomPanelTab {
+    pub const fn new(id: &'static str) -> Self {
+        Self(gpui_kit::SharedString::new_static(id))
+    }
+
     pub const fn plugin(id: &'static str) -> Self {
-        Self::Plugin(gpui_kit::SharedString::new_static(id))
+        Self::new(id)
+    }
+
+    pub fn from_owned(id: impl Into<gpui_kit::SharedString>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn id(&self) -> &str {
+        self.0.as_ref()
+    }
+
+    pub fn is(&self, id: &str) -> bool {
+        self.0.as_ref() == id
     }
 
     pub fn is_plugin(&self, id: &str) -> bool {
-        matches!(self, Self::Plugin(tab_id) if tab_id.as_ref() == id)
+        self.is(id)
     }
 
     pub fn plugin_id(&self) -> Option<&str> {
-        match self {
-            Self::Plugin(id) => Some(id.as_ref()),
-            _ => None,
-        }
+        Some(self.id())
     }
 }
 

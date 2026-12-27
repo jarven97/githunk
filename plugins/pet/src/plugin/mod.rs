@@ -213,6 +213,8 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::House,
             order: 0,
             is_visible: None,
+            pane_render: None,
+            on_activate: None,
             render: Rc::new(move |ctx, _, cx| {
                 let runtime = ctx.service::<PetRuntimeServiceKey>();
                 let (current_species, stage, mood, preview_stage) = if let Some(rt) = runtime {
@@ -414,6 +416,8 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::House,
             order: 0,
             is_visible: None,
+            pane_render: None,
+            on_activate: None,
             render: Rc::new(move |_, _, _| sb.clone().into_any_element()),
         });
 
@@ -428,6 +432,8 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::Sparkles,
             order: 0,
             is_visible: None,
+            pane_render: None,
+            on_activate: None,
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),
         });
 

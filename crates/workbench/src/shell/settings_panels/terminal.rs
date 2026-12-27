@@ -45,22 +45,13 @@ impl AppShell {
             self.set_log_panel_minimized(false, window, cx);
             return;
         }
-        match &tab {
-            BottomPanelTab::Plugin(id)
-                if id.as_ref() == githunk_shell_services::TERMINAL_PLUGIN_ID =>
-            {
-                self.release_hidden_log_caches();
-                let (scope, dir) = self.active_terminal_scope(cx);
-                if let Some(svc) = self.terminal_runtime(cx) {
-                    svc.focus_active(scope, dir, window, cx);
-                }
-            }
-            BottomPanelTab::Plugin(_) => {}
-            BottomPanelTab::Reflog => {
+        self.sync_terminal_visibility(cx);
+        match tab.id() {
+            githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => {
                 self.release_hidden_log_caches();
                 self.ensure_reflog_loaded(false, cx);
             }
-            BottomPanelTab::RepoLog => {
+            githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => {
                 if let Some(svc) = self
                     .plugins
                     .services()
@@ -70,7 +61,7 @@ impl AppShell {
                 }
                 self.ensure_repo_log_loaded(cx);
             }
-            BottomPanelTab::AppLog => {
+            githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => {
                 if let Some(svc) = self
                     .plugins
                     .services()
@@ -80,9 +71,25 @@ impl AppShell {
                 }
                 self.ensure_app_log_loaded(cx);
             }
+            other => {
+                self.release_hidden_log_caches();
+                self.activate_bottom_panel_plugin_tab(other, window, cx);
+            }
         }
-        self.sync_terminal_visibility(cx);
         cx.notify();
+    }
+
+    pub(crate) fn activate_bottom_panel_plugin_tab(
+        &mut self,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let views = self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::BottomPanelTab, cx);
+        if let Some(view) = views.into_iter().find(|v| v.id == tab_id) {
+            let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
+            view.activate_isolated(&read_ctx, window, cx);
+        }
     }
 
     pub(crate) fn default_terminal_dir(&self) -> PathBuf {
@@ -103,12 +110,13 @@ impl AppShell {
     }
 
     pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
-        let terminal_visible = self.is_active_log_panel_open()
-            && !self.is_active_log_panel_minimized()
-            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab);
-        if terminal_visible {
-            self.notify_plugin_view_opened(githunk_shell_services::TERMINAL_PLUGIN_ID, cx);
+        let panel_visible = self.is_active_log_panel_open() && !self.is_active_log_panel_minimized();
+        if panel_visible && !is_log_panel_tab(&self.bottom_panel.bottom_panel_tab) {
+            let plugin_tab_id = self.bottom_panel.bottom_panel_tab.0.clone();
+            self.notify_plugin_view_opened(plugin_tab_id.as_ref(), cx);
         }
+        let terminal_visible =
+            panel_visible && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab);
         let (scope, _) = self.active_terminal_scope(cx);
         if let Some(svc) = self.terminal_runtime(cx) {
             svc.sync_visibility(terminal_visible, scope, cx);

@@ -5,7 +5,6 @@ gpui_kit::actions!(
         OpenSettings,
         CheckUpdates,
         QuitApp,
-        OpenActivity,
         OpenCommandPalette,
         OpenFilePalette,
         Refresh,

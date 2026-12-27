@@ -42,6 +42,8 @@ pub type TitleBarOpenWithMenuCallback =
     Rc<dyn Fn(PopupMenu, PathBuf, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 pub type TitleBarAssignWorkspaceCallback = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
 pub type TitleBarWorkspaceIdCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type TitleBarWorkspaceMenuCallback =
+    Rc<dyn Fn(PopupMenu, String, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 pub type TitleBarWorkspaceColorCallback = Rc<dyn Fn(String, WorkspaceColor, &mut App)>;
 pub type TitleBarWorkspaceCollapsedCallback = Rc<dyn Fn(String, bool, Option<AppTabId>, &mut App)>;
 
@@ -72,6 +74,7 @@ pub struct TitleBarTabItem {
     pub index: usize,
     pub id: AppTabId,
     pub name: String,
+    pub icon: Option<AssetIconName>,
     pub path: Option<PathBuf>,
     pub display_path: Option<String>,
     pub can_open_external: bool,
@@ -130,7 +133,7 @@ pub struct TitleBarCallbacks {
     pub on_set_workspace_collapsed: Option<TitleBarWorkspaceCollapsedCallback>,
     pub on_edit_workspace: Option<TitleBarWorkspaceIdCallback>,
     pub on_set_workspace_color: Option<TitleBarWorkspaceColorCallback>,
-    pub on_export_workspace_reviews: Option<TitleBarWorkspaceIdCallback>,
+    pub on_append_workspace_menu: Option<TitleBarWorkspaceMenuCallback>,
     pub on_close_workspace_tabs: Option<TitleBarWorkspaceIdCallback>,
     pub on_delete_workspace: Option<TitleBarWorkspaceIdCallback>,
 }

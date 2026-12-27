@@ -90,10 +90,6 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |tab, commit, menu, cx| h.append_compare_menu(tab, commit, menu, cx)
             }),
-            open_author_activity: Rc::new({
-                let h = Rc::clone(h);
-                move |name, email, window, cx| h.open_author_activity(name, email, window, cx)
-            }),
             add_solo_targets: Rc::new({
                 let h = Rc::clone(h);
                 move |tab, targets, cx| h.add_solo_targets(tab, targets, cx)
@@ -118,6 +114,22 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |command_id, branch, window, cx| {
                     h.run_branch_context_menu_item(command_id, branch, window, cx)
+                }
+            }),
+            commit_plugin_items: Rc::new({
+                let h = Rc::clone(h);
+                move |cx| h.commit_context_menu_items(cx)
+            }),
+            run_commit_plugin_item: Rc::new({
+                let h = Rc::clone(h);
+                move |command_id, author_email, author_name, window, cx| {
+                    h.run_commit_context_menu_item(
+                        command_id,
+                        author_email,
+                        author_name,
+                        window,
+                        cx,
+                    )
                 }
             }),
         }

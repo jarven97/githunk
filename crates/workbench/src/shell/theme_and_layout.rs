@@ -248,8 +248,6 @@ impl AppShell {
             keymap,
         } = startup;
         let AppBootstrapPaths {
-            activity_cache_dir,
-            reviews_dir,
             settings_path,
             keymap_path,
             workspaces_path,
@@ -492,8 +490,6 @@ impl AppShell {
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
             activity_host_state,
-            activity_cache_dir,
-            reviews_dir,
             remote_connection_badge: None,
             command_palette_open: false,
             command_palette_dialog_id: None,

@@ -389,31 +389,6 @@ impl AppShell {
         }
     }
 
-    pub fn close_active_terminal_or_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active_terminal = {
-            let (scope, _) = self.active_terminal_scope(cx);
-            self.plugins
-                .services()
-                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-                .map(|svc| {
-                    (
-                        svc.session_count(scope.as_ref()),
-                        svc.active_index(scope.as_ref()),
-                    )
-                })
-        };
-
-        if let Some((count, active_index)) = active_terminal
-            && count > 1
-        {
-            self.close_terminal_session(active_index, window, cx);
-        } else if self.is_active_log_panel_open()
-            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
-        {
-            self.set_log_panel_open(false, window, cx);
-        }
-    }
-
     pub fn execute_command_palette_action(
         &mut self,
         action: ui::CommandPaletteAction,

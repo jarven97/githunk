@@ -1,4 +1,4 @@
-//! Window-wide drops of external repository folders.
+//! Window-wide drops of external repository folders and generic overlay hosting.
 //!
 //! GPUI already registers the native macOS `NSWindow` and Windows `IDropTarget`
 //! handlers. Mount [`install`] inside the window's `Root` to consume the resulting
@@ -10,42 +10,54 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, div,
-};
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::{
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement, Subscription,
+    AnyElement, App, AppContext, Context, Entity, EntityId, ExternalPaths, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    StyleRefinement, Styled, Subscription, Window, div,
 };
 
 type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
+pub(crate) type OverlayActiveCallback = Box<dyn Fn(bool, &mut App)>;
+
+/// Desktop-local contract for a window-level sibling overlay (such as the
+/// free-roam desktop pet) hosted by [`DropTarget`] without coupling `drag_drop`
+/// to any specific plugin crate.
+pub(crate) trait DesktopWindowOverlay: 'static {
+    fn overlay_id(&self) -> EntityId;
+    fn is_active_in_main_window(&self, cx: &App) -> bool;
+    fn observe_active_state(
+        &self,
+        on_change: OverlayActiveCallback,
+        cx: &mut App,
+    ) -> Subscription;
+    fn handle_mouse_move(
+        &self,
+        position: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
+        window: &Window,
+        cx: &mut App,
+    );
+    fn handle_mouse_up(&self, position: Point<Pixels>, window: &Window, cx: &mut App);
+    fn render_layers(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
+}
 
 /// A full-window drop target that owns the application content it wraps.
 ///
-/// Construct it with [`install_with_pet_overlay`] and mount it as the `Root`'s
-/// only child. The main application view is wrapped in `.cached(size_full())`
-/// **only** while the sibling in-window pet overlay is actively animating in
-/// the main window. When the pet is disabled, docked, or rendered inside the
-/// independent floating window, `content` is rendered uncached so GPUI's
-/// `window.refreshing` flag does not invalidate all inner `.cached()` views
-/// inside `AppShell` on every shell update.
+/// Construct it with [`install`] and mount it as the `Root`'s only child. The
+/// main application view is wrapped in `cached_unless_a11y` **only** while an
+/// attached sibling overlay is actively animating in the main window. When no
+/// overlay is active (or it is rendered inside an independent floating window),
+/// `content` is rendered uncached so GPUI's `window.refreshing` flag does not
+/// invalidate inner `.cached()` views inside `AppShell` on every shell update.
 pub(crate) struct DropTarget<V: Render> {
     content: Entity<V>,
-    #[cfg(feature = "plugin-pet")]
-    pet_controller: Option<Entity<githunk_pet::PetController>>,
-    #[cfg(feature = "plugin-pet")]
-    pet_overlay: Option<Entity<githunk_pet::PetRoamOverlayView>>,
-    #[cfg(feature = "plugin-pet")]
-    pet_context_menu_host: Option<Entity<crate::pet_window::PetContextMenuHost>>,
-    #[cfg(feature = "plugin-pet")]
+    overlay: Option<Rc<dyn DesktopWindowOverlay>>,
     cache_content: bool,
-    #[cfg(feature = "plugin-pet")]
-    _pet_overlay_sub: Option<Subscription>,
+    _overlay_sub: Option<Subscription>,
     on_drop: DropCallback,
 }
 
 /// Wraps `content` in a window-wide external-folder drop target and optionally
-/// mounts the free-roam pet overlay as a sibling of `content`.
+/// mounts a [`DesktopWindowOverlay`] as a sibling of `content`.
 ///
 /// GPUI performs native drag registration when the window opens, including on
 /// macOS and Windows; no platform-specific setup or extra dependencies are needed.
@@ -54,35 +66,20 @@ pub(crate) struct DropTarget<V: Render> {
 ///
 /// Keep the returned entity alive as the window's root content. Install it before
 /// rendering the window, rather than from a later `update` or a render pass.
-#[cfg(feature = "plugin-pet")]
-pub(crate) fn install_with_optional_pet_overlay<V: Render>(
+pub(crate) fn install<V: Render>(
     content: Entity<V>,
-    pet: Option<(
-        Entity<githunk_pet::PetController>,
-        Entity<githunk_pet::PetRoamOverlayView>,
-        Entity<crate::pet_window::PetContextMenuHost>,
-    )>,
+    overlay: Option<Rc<dyn DesktopWindowOverlay>>,
     _window: &mut Window,
     cx: &mut App,
     on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
 ) -> Entity<DropTarget<V>> {
     cx.new(|cx| {
         let mut target = DropTarget::new(content, on_drop);
-        if let Some((pet_controller, pet_overlay, pet_context_menu_host)) = pet {
-            target.attach_pet(pet_controller, pet_overlay, pet_context_menu_host, cx);
+        if let Some(overlay) = overlay {
+            target.attach_overlay(overlay, cx);
         }
         target
     })
-}
-
-#[cfg(not(feature = "plugin-pet"))]
-pub(crate) fn install<V: Render>(
-    content: Entity<V>,
-    _window: &mut Window,
-    cx: &mut App,
-    on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
-) -> Entity<DropTarget<V>> {
-    cx.new(|_| DropTarget::new(content, on_drop))
 }
 
 impl<V: Render> DropTarget<V> {
@@ -92,105 +89,70 @@ impl<V: Render> DropTarget<V> {
     ) -> Self {
         Self {
             content,
-            #[cfg(feature = "plugin-pet")]
-            pet_controller: None,
-            #[cfg(feature = "plugin-pet")]
-            pet_overlay: None,
-            #[cfg(feature = "plugin-pet")]
-            pet_context_menu_host: None,
-            #[cfg(feature = "plugin-pet")]
+            overlay: None,
             cache_content: false,
-            #[cfg(feature = "plugin-pet")]
-            _pet_overlay_sub: None,
+            _overlay_sub: None,
             on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
         }
     }
 
-    #[cfg(all(test, feature = "plugin-pet"))]
-    pub(crate) fn new_with_pet_overlay(
+    #[cfg(test)]
+    pub(crate) fn new_with_overlay(
         content: Entity<V>,
-        pet_controller: Entity<githunk_pet::PetController>,
-        pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+        overlay: Rc<dyn DesktopWindowOverlay>,
         on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let cache_content = pet_overlay.read(cx).is_active_in_main_window();
-        let pet_overlay_sub = cx.observe(&pet_overlay, |this, overlay, cx| {
-            let active = overlay.read(cx).is_active_in_main_window();
-            if this.cache_content != active {
-                this.cache_content = active;
-                cx.notify();
-            }
-        });
-        Self {
-            content,
-            pet_controller: Some(pet_controller),
-            pet_overlay: Some(pet_overlay),
-            pet_context_menu_host: None,
-            cache_content,
-            _pet_overlay_sub: Some(pet_overlay_sub),
-            on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
-        }
+        let mut target = Self::new(content, on_drop);
+        target.attach_overlay(overlay, cx);
+        target
     }
 
-    #[cfg(feature = "plugin-pet")]
-    pub(crate) fn pet_controller_id(&self) -> Option<gpui_kit::EntityId> {
-        self.pet_controller.as_ref().map(|c| c.entity_id())
+    #[cfg_attr(not(any(test, feature = "plugin-pet")), allow(dead_code))]
+    pub(crate) fn overlay_id(&self) -> Option<EntityId> {
+        self.overlay.as_ref().map(|overlay| overlay.overlay_id())
     }
 
-    #[cfg(feature = "plugin-pet")]
-    pub(crate) fn attach_pet(
+    pub(crate) fn attach_overlay(
         &mut self,
-        pet_controller: Entity<githunk_pet::PetController>,
-        pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
-        pet_context_menu_host: Entity<crate::pet_window::PetContextMenuHost>,
+        overlay: Rc<dyn DesktopWindowOverlay>,
         cx: &mut Context<Self>,
     ) {
-        let cache_content = pet_overlay.read(cx).is_active_in_main_window();
-        let pet_overlay_sub = cx.observe(&pet_overlay, |this, overlay, cx| {
-            let active = overlay.read(cx).is_active_in_main_window();
-            if this.cache_content != active {
-                this.cache_content = active;
-                cx.notify();
-            }
-        });
-        self.pet_controller = Some(pet_controller);
-        self.pet_overlay = Some(pet_overlay);
-        self.pet_context_menu_host = Some(pet_context_menu_host);
+        let cache_content = overlay.is_active_in_main_window(cx);
+        let weak = cx.weak_entity();
+        let overlay_sub = overlay.observe_active_state(
+            Box::new(move |active, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.cache_content != active {
+                        this.cache_content = active;
+                        cx.notify();
+                    }
+                });
+            }),
+            cx,
+        );
+        self.overlay = Some(overlay);
         self.cache_content = cache_content;
-        self._pet_overlay_sub = Some(pet_overlay_sub);
+        self._overlay_sub = Some(overlay_sub);
         cx.notify();
     }
 
-    #[cfg(feature = "plugin-pet")]
-    pub(crate) fn detach_pet(&mut self, cx: &mut Context<Self>) {
-        if self.pet_controller.is_none()
-            && self.pet_overlay.is_none()
-            && self.pet_context_menu_host.is_none()
-        {
+    #[cfg_attr(not(any(test, feature = "plugin-pet")), allow(dead_code))]
+    pub(crate) fn detach_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.is_none() {
             return;
         }
-        self.pet_controller = None;
-        self.pet_overlay = None;
-        self.pet_context_menu_host = None;
+        self.overlay = None;
         self.cache_content = false;
-        self._pet_overlay_sub = None;
+        self._overlay_sub = None;
         cx.notify();
     }
 
-    #[cfg(all(test, feature = "plugin-pet"))]
+    #[cfg(test)]
     pub(crate) fn is_caching_content(&self) -> bool {
         self.cache_content
     }
 
-    #[cfg(all(test, feature = "plugin-pet"))]
-    pub(crate) fn with_pet_context_menu_host(
-        mut self,
-        host: Entity<crate::pet_window::PetContextMenuHost>,
-    ) -> Self {
-        self.pet_context_menu_host = Some(host);
-        self
-    }
     fn handle_drop(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
         let paths = paths.paths().to_vec();
         let on_drop = self.on_drop.clone();
@@ -213,47 +175,32 @@ impl<V: Render> DropTarget<V> {
         .detach();
     }
 
-    #[cfg(feature = "plugin-pet")]
-    fn handle_pet_mouse_move(
+    fn handle_overlay_mouse_move(
         &mut self,
         position: Point<Pixels>,
         pressed_button: Option<MouseButton>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pet_controller) = self.pet_controller.clone() {
-            githunk_pet::PetController::dispatch_host_mouse_move(
-                &pet_controller,
-                position,
-                pressed_button,
-                true,
-                window,
-                cx,
-            );
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.handle_mouse_move(position, pressed_button, window, cx);
         }
     }
 
-    #[cfg(feature = "plugin-pet")]
-    fn handle_pet_mouse_up(
+    fn handle_overlay_mouse_up(
         &mut self,
         position: Point<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pet_controller) = self.pet_controller.clone() {
-            githunk_pet::PetController::dispatch_host_mouse_up(
-                &pet_controller,
-                position,
-                window,
-                cx,
-            );
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.handle_mouse_up(position, window, cx);
         }
     }
 }
 
 impl<V: Render> Render for DropTarget<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "plugin-pet")]
         let content = if self.cache_content {
             gpui_kit::base::cached_unless_a11y(
                 self.content.clone().into(),
@@ -263,42 +210,28 @@ impl<V: Render> Render for DropTarget<V> {
         } else {
             self.content.clone().into_any_element()
         };
-        #[cfg(not(feature = "plugin-pet"))]
-        let content = {
-            let _ = window;
-            self.content.clone().into_any_element()
-        };
-        #[cfg_attr(not(feature = "plugin-pet"), allow(unused_mut))]
         let mut root = div()
             .size_full()
             .relative()
             .on_drop(cx.listener(Self::handle_drop))
             .child(content);
-        #[cfg(feature = "plugin-pet")]
-        {
-            if self.pet_controller.is_some() {
-                root = root
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.handle_pet_mouse_move(
-                            event.position,
-                            event.pressed_button,
-                            window,
-                            cx,
-                        );
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                            this.handle_pet_mouse_up(event.position, window, cx);
-                        }),
+        if let Some(overlay) = self.overlay.clone() {
+            root = root
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    this.handle_overlay_mouse_move(
+                        event.position,
+                        event.pressed_button,
+                        window,
+                        cx,
                     );
-            }
-            if let Some(overlay) = self.pet_overlay.clone() {
-                root = root.child(overlay);
-            }
-            if let Some(menu_host) = self.pet_context_menu_host.clone() {
-                root = root.child(menu_host);
-            }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                        this.handle_overlay_mouse_up(event.position, window, cx);
+                    }),
+                )
+                .children(overlay.render_layers(window, cx));
         }
         root
     }
@@ -356,7 +289,7 @@ fn insert_shallowest(directories: &mut Vec<PathBuf>, path: PathBuf) {
 
 #[cfg(test)]
 mod tests {
-    use super::{insert_shallowest, normalize_directories_with};
+    use super::{DesktopWindowOverlay, DropTarget, insert_shallowest, normalize_directories_with};
     use std::path::{Path, PathBuf};
 
     fn paths(paths: &[&str]) -> Vec<PathBuf> {
@@ -435,24 +368,66 @@ mod tests {
         assert_eq!(directories, paths(&["/repo", "/other"]));
     }
 
-    #[cfg(feature = "plugin-pet")]
     #[gpui_kit::test]
-    fn drop_target_preserves_inner_view_cache_when_pet_overlay_is_inactive(
+    fn drop_target_preserves_inner_view_cache_when_overlay_is_inactive(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use std::cell::Cell;
         use std::rc::Rc;
 
-        use githunk_pet::{
-            PetController, PetGrowthSnapshot, PetHabitatMode, PetRoamOverlayView, PetSettings,
-            PetSpecies,
-        };
         use gpui_kit::{
-            AppContext, Context, Entity, IntoElement, ParentElement, Render, StyleRefinement,
-            Styled, Window, div,
+            AnyElement, App, AppContext, Context, Entity, EntityId, IntoElement, MouseButton,
+            ParentElement, Pixels, Point, Render, StyleRefinement, Styled, Subscription, Window,
+            div,
         };
 
-        use super::DropTarget;
+        struct FakeOverlayState {
+            active_in_main_window: bool,
+            ticks: usize,
+        }
+
+        impl Render for FakeOverlayState {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        struct FakeWindowOverlay(Entity<FakeOverlayState>);
+
+        impl DesktopWindowOverlay for FakeWindowOverlay {
+            fn overlay_id(&self) -> EntityId {
+                self.0.entity_id()
+            }
+
+            fn is_active_in_main_window(&self, cx: &App) -> bool {
+                self.0.read(cx).active_in_main_window
+            }
+
+            fn observe_active_state(
+                &self,
+                on_change: super::OverlayActiveCallback,
+                cx: &mut App,
+            ) -> Subscription {
+                cx.observe(&self.0, move |overlay, cx| {
+                    on_change(overlay.read(cx).active_in_main_window, cx);
+                })
+            }
+
+            fn handle_mouse_move(
+                &self,
+                _position: Point<Pixels>,
+                _pressed_button: Option<MouseButton>,
+                _window: &Window,
+                _cx: &mut App,
+            ) {
+            }
+
+            fn handle_mouse_up(&self, _position: Point<Pixels>, _window: &Window, _cx: &mut App) {}
+
+            fn render_layers(&self, _: &mut Window, _: &mut App) -> Vec<AnyElement> {
+                vec![self.0.clone().into_any_element()]
+            }
+        }
 
         struct InnerCachedChild {
             renders: Rc<Cell<usize>>,
@@ -491,15 +466,12 @@ mod tests {
         let mut parts = None;
 
         let (drop_target, cx) = cx.add_window_view(|_, cx| {
-            let settings = PetSettings {
-                species: PetSpecies::None,
-                habitat: PetHabitatMode::FreeRoam,
-                ..Default::default()
-            };
-            let pet_controller =
-                cx.new(|_| PetController::new(settings, PetGrowthSnapshot::default()));
-            pet_controller.update(cx, |ctrl, cx| ctrl.set_window_visible(true, cx));
-            let pet_overlay = cx.new(|cx| PetRoamOverlayView::new(pet_controller.clone(), cx));
+            let overlay_entity = cx.new(|_| FakeOverlayState {
+                active_in_main_window: false,
+                ticks: 0,
+            });
+            let overlay: Rc<dyn DesktopWindowOverlay> =
+                Rc::new(FakeWindowOverlay(overlay_entity.clone()));
 
             let child = cx.new(|_| InnerCachedChild {
                 renders: Rc::clone(&inner_renders),
@@ -508,17 +480,11 @@ mod tests {
                 child,
                 renders: Rc::clone(&outer_renders),
             });
-            let dt = DropTarget::new_with_pet_overlay(
-                outer.clone(),
-                pet_controller.clone(),
-                pet_overlay.clone(),
-                |_, _| {},
-                cx,
-            );
-            parts = Some((pet_controller, pet_overlay, outer));
+            let dt = DropTarget::new_with_overlay(outer.clone(), overlay, |_, _| {}, cx);
+            parts = Some((overlay_entity, outer));
             dt
         });
-        let (pet_controller, pet_overlay, outer) = parts.expect("test parts initialized");
+        let (overlay_entity, outer) = parts.expect("test parts initialized");
         let _sub = {
             let notifies = Rc::clone(&drop_target_notifies);
             cx.update(|_, cx| {
@@ -530,7 +496,7 @@ mod tests {
 
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // Pet is disabled: DropTarget does NOT wrap `outer` in `.cached(...)`.
+        // Overlay is inactive: DropTarget does NOT wrap `outer` in `.cached(...)`.
         cx.update(|_, cx| assert!(!drop_target.read(cx).is_caching_content()));
         let outer_before = outer_renders.get();
         let inner_before = inner_renders.get();
@@ -548,12 +514,12 @@ mod tests {
             "inner .cached() child must reuse its cache when DropTarget leaves content uncached"
         );
 
-        // Enabling in-window FreeRoam pet (without floating window) switches
-        // DropTarget to cache `outer`, and subsequent 60fps pet ticks must NOT
-        // notify DropTarget or re-render `outer`.
+        // Activating the in-window overlay switches DropTarget to cache `outer`,
+        // and subsequent steady-state overlay ticks must NOT notify DropTarget
+        // or re-render `outer`.
         let notifies_before_enable = drop_target_notifies.get();
-        pet_controller.update(cx, |ctrl, cx| {
-            ctrl.settings.species = PetSpecies::Cat;
+        overlay_entity.update(cx, |ov, cx| {
+            ov.active_in_main_window = true;
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -563,23 +529,29 @@ mod tests {
         let outer_before_ticks = outer_renders.get();
         let notifies_before_ticks = drop_target_notifies.get();
         for _ in 0..3 {
-            pet_controller.update(cx, |_, cx| cx.notify());
+            overlay_entity.update(cx, |ov, cx| {
+                ov.ticks += 1;
+                cx.notify();
+            });
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         assert_eq!(
             drop_target_notifies.get(),
             notifies_before_ticks,
-            "steady-state pet ticks must not re-notify DropTarget"
+            "steady-state overlay ticks must not re-notify DropTarget"
         );
         assert_eq!(
             outer_renders.get(),
             outer_before_ticks,
-            "cached outer shell must not re-render on in-window pet ticks"
+            "cached outer shell must not re-render on steady-state overlay ticks"
         );
 
-        // Offloading the pet to the native floating window turns outer caching
-        // back off so inner `.cached()` views work again.
-        pet_overlay.update(cx, |ov, cx| ov.set_floating_window_active(true, cx));
+        // Deactivating the in-window overlay turns outer caching back off so
+        // inner `.cached()` views work again.
+        overlay_entity.update(cx, |ov, cx| {
+            ov.active_in_main_window = false;
+            cx.notify();
+        });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|_, cx| assert!(!drop_target.read(cx).is_caching_content()));
 
@@ -591,7 +563,7 @@ mod tests {
         assert_eq!(
             inner_renders.get(),
             inner_before_redraw,
-            "inner .cached() child must resume reusing its cache once floating pet window is active"
+            "inner .cached() child must resume reusing its cache once overlay is inactive"
         );
     }
 }

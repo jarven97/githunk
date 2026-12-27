@@ -1,7 +1,7 @@
 use crate::actions::{
     CloseDiff, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
     DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
-    FocusCommitSearch, NextWorkspaceGroup, OpenActivity, OpenCommandPalette, OpenFilePalette,
+    FocusCommitSearch, NextWorkspaceGroup, OpenCommandPalette, OpenFilePalette,
     OpenRepository, PrevWorkspaceGroup, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
 };
 
@@ -34,15 +34,6 @@ pub static ACTION_REGISTRY: &[ActionSpec] = &[
         default_macos: &["cmd-p"],
         default_other: &["ctrl-p"],
         build_action: || Box::new(OpenFilePalette),
-    },
-    ActionSpec {
-        id: "view.activity",
-        category: ActionCategory::Navigation,
-        label_key: "settings.keymap.action.open_activity",
-        context: Some("GitHunk"),
-        default_macos: &["cmd-shift-a"],
-        default_other: &["ctrl-shift-a"],
-        build_action: || Box::new(OpenActivity),
     },
     ActionSpec {
         id: "workspace.prev_group",

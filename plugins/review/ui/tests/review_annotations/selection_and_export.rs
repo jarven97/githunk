@@ -52,8 +52,8 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             // Open compose popover via right-click context menu while code-text selection is active.
             rust_i18n::set_locale("en");
             right_click_point(cx, end_pt);
-            let add_label = crate::t!("code_menu.add_comment_range", range = "L2–L4").to_string();
-            let add_bounds = cx.update(|window, _| window.find_by_label(&add_label).bounds());
+            let add_label = "Add comment (L2–L4)";
+            let add_bounds = cx.update(|window, _| window.find_by_label(add_label).bounds());
             cx.simulate_mouse_move(add_bounds.center(), None, gpui_kit::Modifiers::default());
             cx.simulate_click(add_bounds.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
@@ -80,18 +80,18 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                 assert_eq!(saved.end_line, Some(4));
             });
 
-            // Open View popover from bottom-line anchor bubble L4 -> header displays full L2–L4 target range.
-            let marker4 = cx
-                .debug_bounds("review-gutter-marker-mod-4")
-                .expect("marker on L4");
-            cx.simulate_click(marker4.center(), gpui_kit::Modifiers::default());
+            // Open View popover from centered midpoint anchor bubble L3 (for L2..=L4) -> header displays full L2–L4 target range.
+            let marker3 = cx
+                .debug_bounds("review-gutter-marker-mod-3")
+                .expect("centered anchor marker on L3");
+            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());
             assert!(cx.debug_bounds("review-popover-header-range").is_some());
             assert!(cx.debug_bounds("review-popover-input").is_none());
             with_app(cx, |cx| {
-                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 4);
+                let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
                 let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 let ann: Vec<_> = comments
                     .iter()
@@ -126,7 +126,7 @@ fn review_panel_and_commit_box_collapse_independently() {
         });
 
         // Collapsing review panel must not collapse commit box.
-        app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
+        cx.update(|_, cx| review_runtime(&app, cx).toggle_panel_collapsed(cx));
         with_app(cx, |cx| {
             assert!(review_runtime(&app, cx).is_panel_collapsed(cx));
             assert!(!app.read(cx).commit_box_collapsed);
@@ -140,7 +140,7 @@ fn review_panel_and_commit_box_collapse_independently() {
         });
 
         // Expanding review panel leaves commit box collapsed.
-        app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
+        cx.update(|_, cx| review_runtime(&app, cx).toggle_panel_collapsed(cx));
         with_app(cx, |cx| {
             assert!(!review_runtime(&app, cx).is_panel_collapsed(cx));
             assert!(app.read(cx).commit_box_collapsed);
@@ -267,7 +267,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             let (first_id, first_created_at, record, bundle) = with_app(cx, |cx| {
                 let app = app.read(cx);
                 let store =
-                    githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
+                    githunk_plugin_review_api::LocalReviewStore::new(repo.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
                 let record = records[0].clone();
@@ -351,10 +351,9 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             });
             cx.run_until_parked();
 
-            with_app(cx, |cx| {
-                let app = app.read(cx);
+            with_app(cx, |_cx| {
                 let store =
-                    githunk_plugin_review_api::LocalReviewStore::new(app.reviews_dir.clone());
+                    githunk_plugin_review_api::LocalReviewStore::new(repo.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(
                     records.len(),

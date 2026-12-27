@@ -899,7 +899,7 @@ impl AppShell {
                 if succeeded {
                     app.bottom_panel.reflog_loaded_scope = None;
                     if app.bottom_panel.log_panel_open
-                        && matches!(app.bottom_panel.bottom_panel_tab, BottomPanelTab::Reflog)
+                        && app.bottom_panel.bottom_panel_tab == reflog_bottom_tab()
                     {
                         app.ensure_reflog_loaded(true, cx);
                     }

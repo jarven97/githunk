@@ -20,13 +20,14 @@ pub type CommitCopyPatchMenuFn = Rc<
 >;
 pub type CommitCompareMenuFn =
     Rc<dyn Fn(&Entity<RepoTab>, githunk_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
-pub type CommitOpenAuthorActivityFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 pub type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
 pub type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub type CommitToggleVisFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
 pub type CommitBranchPluginItemsFn =
     Rc<dyn Fn(&App) -> Vec<githunk_plugin_api::UiItemContribution>>;
 pub type CommitRunBranchPluginItemFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
+pub type CommitPluginItemsFn = Rc<dyn Fn(&App) -> Vec<githunk_plugin_api::UiItemContribution>>;
+pub type CommitRunPluginItemFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct CommitMenuHost {
@@ -43,13 +44,14 @@ pub struct CommitMenuHost {
     pub delete_tag_everywhere: CommitDeleteRemoteTagFn,
     pub append_copy_patch_menu: CommitCopyPatchMenuFn,
     pub append_compare_menu: CommitCompareMenuFn,
-    pub open_author_activity: CommitOpenAuthorActivityFn,
     pub add_solo_targets: CommitAddSoloFn,
     pub clear_history_visibility: CommitClearVisFn,
     pub toggle_solo: CommitToggleVisFn,
     pub toggle_hide: CommitToggleVisFn,
     pub branch_plugin_items: CommitBranchPluginItemsFn,
     pub run_branch_plugin_item: CommitRunBranchPluginItemFn,
+    pub commit_plugin_items: CommitPluginItemsFn,
+    pub run_commit_plugin_item: CommitRunPluginItemFn,
 }
 
 #[derive(Clone)]

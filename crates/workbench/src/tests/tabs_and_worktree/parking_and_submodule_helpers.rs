@@ -628,14 +628,7 @@ pub(super) fn new_test_web_app(
         activity: None,
         terminal: None,
     };
-    let test_dir = std::env::temp_dir().join(format!(
-        "githunk-web-test-{}-{}",
-        std::process::id(),
-        NEXT_REPO.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
     let paths = crate::shell::AppBootstrapPaths {
-        activity_cache_dir: test_dir.join("activity"),
-        reviews_dir: test_dir.join("reviews"),
         settings_path: None,
         keymap_path: None,
         workspaces_path: None,

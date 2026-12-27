@@ -1,5 +1,5 @@
 mod diff_center;
-mod review_and_inspector;
+mod working_tree_inspector;
 
 use super::*;
 
@@ -170,11 +170,6 @@ impl AppShell {
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let editor_search = self.search_inputs.editor_search_input.clone();
-                let review_comment = self
-                    .plugins
-                    .services()
-                    .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
-                    .and_then(|svc| svc.comment_input_entity(cx));
                 let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
@@ -185,7 +180,6 @@ impl AppShell {
                         search_left,
                         search_right,
                         editor_search,
-                        review_comment,
                         cx,
                     );
                 });
@@ -210,7 +204,6 @@ impl AppShell {
                         search_left,
                         search_right,
                         editor_search,
-                        None,
                         cx,
                     );
                 });
@@ -428,26 +421,31 @@ impl AppShell {
         }
         let inspector_views =
             self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx);
-        let has_review_inspector = inspector_views.iter().any(|v| v.plugin_id == "review");
-        let plugin_section = has_review_inspector
-            .then(|| self.render_review_bar_pane_parts(window, cx))
-            .flatten();
-        let extra_plugin_sections: Vec<(gpui_kit::SharedString, AnyElement)> =
-            if inspector_views.iter().any(|v| v.plugin_id != "review") {
-                let read_ctx = self.plugin_read_context(cx);
-                inspector_views
-                    .into_iter()
-                    .filter(|v| v.plugin_id != "review")
-                    .map(|v| {
-                        (
-                            gpui_kit::SharedString::from(v.id),
-                            (v.render)(&read_ctx, window, cx),
-                        )
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        let mut plugin_panes: Vec<ui::AccordionPane> = Vec::new();
+        let mut extra_plugin_sections: Vec<(gpui_kit::SharedString, AnyElement)> = Vec::new();
+        if !inspector_views.is_empty() {
+            let _diff_host_lease = self.lease_diff_host(cx);
+            let read_ctx = self.plugin_read_context(cx);
+            for view in inspector_views {
+                if view.pane_render.is_some() {
+                    if let Some(parts) = view.render_pane_isolated(&read_ctx, window, cx) {
+                        plugin_panes.push(ui::AccordionPane {
+                            id: view.id,
+                            header: parts.header,
+                            body: Some(parts.body),
+                            expanded: parts.expanded,
+                            min_height: parts.min_height,
+                            max_height: None,
+                        });
+                    }
+                } else {
+                    extra_plugin_sections.push((
+                        gpui_kit::SharedString::from(view.id),
+                        view.render_isolated(&read_ctx, window, cx),
+                    ));
+                }
+            }
+        }
         ui::render_commit_detail(
             ui::CommitDetailProps {
                 tab,
@@ -458,13 +456,8 @@ impl AppShell {
                 all_expanded: self.file_tree_diff.commit_files_all_expanded,
                 commits_collapsed: self.file_tree_diff.cd_commits_collapsed,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
-                plugin_section_collapsed: self
-                    .plugins
-                    .services()
-                    .get::<githunk_shell_services::InspectorRuntimeServiceKey>()
-                    .is_some_and(|svc| svc.is_panel_collapsed(cx)),
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
-                plugin_section,
+                plugin_panes,
                 extra_plugin_sections,
                 files_body_override: Some(files_body),
             },

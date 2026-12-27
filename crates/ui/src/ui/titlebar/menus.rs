@@ -16,6 +16,8 @@ pub(super) fn populate_workspace_group_menu(
     ws_color: WorkspaceColor,
     collapsed: bool,
     callbacks: &TitleBarCallbacks,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
     if let Some(cb) = callbacks.on_edit_workspace.clone() {
         let id_edit = ws_id.clone();
@@ -38,13 +40,8 @@ pub(super) fn populate_workspace_group_menu(
         }
     }
     menu = menu.separator();
-    if let Some(cb) = callbacks.on_export_workspace_reviews.clone() {
-        let id_export = ws_id.clone();
-        menu = menu.item(
-            PopupMenuItem::new(t!("workspace.export_reviews").to_string())
-                .icon(AssetIconName::Download)
-                .on_click(move |_, window, cx| cb(id_export.clone(), window, cx)),
-        );
+    if let Some(cb) = &callbacks.on_append_workspace_menu {
+        menu = cb(menu, ws_id.clone(), window, cx);
     }
     if let Some(cb) = callbacks.on_toggle_workspace_collapsed.clone() {
         let id_toggle = ws_id.clone();

@@ -336,8 +336,6 @@ pub(super) struct AppSettingsWire {
     #[serde(default)]
     global_hotkey: Option<String>,
     #[serde(default)]
-    activity: Option<serde_json::Value>,
-    #[serde(default)]
     command_palette_mru: Vec<String>,
     #[serde(default)]
     log_retention_days: Option<u32>,
@@ -373,13 +371,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             .branch_grouping_rules
             .map(BranchGroupingRules::from_rules)
             .unwrap_or_default();
-        let mut plugins = wire.plugins;
-        if let Some(legacy_activity) = wire.activity
-            && legacy_activity.is_object()
-            && !plugins.contains_key("activity")
-        {
-            plugins.insert("activity".to_owned(), legacy_activity);
-        }
+        let plugins = wire.plugins;
         Ok(Self {
             version: wire.version,
             theme: wire.theme,
@@ -659,12 +651,7 @@ pub(super) fn serialize_bottom_panel_tab<S>(
 where
     S: Serializer,
 {
-    serializer.serialize_str(match tab {
-        BottomPanelTab::Plugin(id) => id.as_ref(),
-        BottomPanelTab::RepoLog => "repo_log",
-        BottomPanelTab::Reflog => "reflog",
-        BottomPanelTab::AppLog => "app_log",
-    })
+    serializer.serialize_str(tab.id())
 }
 
 pub(super) fn deserialize_bottom_panel_tab<'de, D>(
@@ -675,15 +662,10 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(match value.as_str().map(str::trim) {
-        Some("reflog") => BottomPanelTab::Reflog,
-        Some("app_log") => BottomPanelTab::AppLog,
-        Some("repo_log") => BottomPanelTab::RepoLog,
-        Some(other) if !other.is_empty() => {
-            BottomPanelTab::Plugin(gpui_kit::SharedString::from(other.to_owned()))
-        }
+        Some(other) if !other.is_empty() => BottomPanelTab::from_owned(other.to_owned()),
         _ => {
-            log::warn!("Unknown bottom panel tab {value}; using repo_log");
-            BottomPanelTab::RepoLog
+            log::warn!("Unknown bottom panel tab {value}; using default");
+            BottomPanelTab::default()
         }
     })
 }
