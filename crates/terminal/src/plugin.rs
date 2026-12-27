@@ -141,7 +141,9 @@ impl CommandProvider for TerminalCommandProvider {
             }
             TerminalCloseCommand::ID => {
                 if !self.runtime.close_active_session_if_multiple(window, cx) {
-                    panel_nav.0.close_bottom_panel_if_tab(TerminalPlugin::ID, cx);
+                    panel_nav
+                        .0
+                        .close_bottom_panel_if_tab(TerminalPlugin::ID, cx);
                 }
                 true
             }
@@ -181,7 +183,9 @@ impl CloseGuard for TerminalCloseGuard {
             self.runtime
                 .running_commands_sync_for_tabs(&tab_ids, scope.closing_all, cx)
         };
-        format_terminal_close_blocker(commands).into_iter().collect()
+        format_terminal_close_blocker(commands)
+            .into_iter()
+            .collect()
     }
 
     fn prepare_async_check(
@@ -202,7 +206,9 @@ impl CloseGuard for TerminalCloseGuard {
         let pid_inspector = self.runtime.pid_inspector()?;
         Some(Box::new(move || {
             let commands = pid_inspector(&shell_pids);
-            format_terminal_close_blocker(commands).into_iter().collect()
+            format_terminal_close_blocker(commands)
+                .into_iter()
+                .collect()
         }))
     }
 }
@@ -348,8 +354,7 @@ impl WorkbenchPlugin for TerminalPlugin {
                 }
             }
             WorkbenchEvent::RepositoryTabClosed {
-                remaining_tab_ids,
-                ..
+                remaining_tab_ids, ..
             } => {
                 let open: HashSet<u64> = remaining_tab_ids.iter().copied().collect();
                 runtime.retain_open_tabs(&open);

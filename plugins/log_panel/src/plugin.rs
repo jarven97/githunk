@@ -255,9 +255,7 @@ fn ensure_reflog_loaded(
     let scope = (repo.origin.clone(), repo.worktree_path.clone());
     {
         let mut state = state_ref.borrow_mut();
-        if !force
-            && (state.reflog_loading || state.reflog_loaded_scope.as_ref() == Some(&scope))
-        {
+        if !force && (state.reflog_loading || state.reflog_loaded_scope.as_ref() == Some(&scope)) {
             return;
         }
         state.reflog_loading = true;
@@ -573,7 +571,13 @@ impl WorkbenchPlugin for LogPanelPlugin {
                 rust_i18n::t!("reflog.button").into_owned(),
                 IconName::Clock,
                 Rc::new(move |ctx, _window, cx| {
-                    ensure_reflog_loaded(&state_reflog, ctx.active_repo.as_ref(), ctx.router, false, cx);
+                    ensure_reflog_loaded(
+                        &state_reflog,
+                        ctx.active_repo.as_ref(),
+                        ctx.router,
+                        false,
+                        cx,
+                    );
                     let colors = cx.theme().colors;
                     let mono_font_family = cx.theme().mono_font_family.clone();
                     let active_repo = ctx.active_repo.clone();
@@ -771,11 +775,13 @@ impl WorkbenchPlugin for LogPanelPlugin {
                     if let Some(entry_id) = failed_entry_id {
                         self.state.borrow_mut().repo_log_expanded_entry = Some(entry_id);
                     }
-                    if let Some(panel_nav) = ctx
-                        .services
-                        .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+                    if let Some(panel_nav) =
+                        ctx.services
+                            .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
                     {
-                        panel_nav.0.open_bottom_panel_tab(LOG_PANEL_REPO_LOG_TAB_ID, cx);
+                        panel_nav
+                            .0
+                            .open_bottom_panel_tab(LOG_PANEL_REPO_LOG_TAB_ID, cx);
                     }
                 }
                 let reload_reflog = {

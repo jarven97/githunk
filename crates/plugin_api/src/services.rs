@@ -271,7 +271,12 @@ pub trait HostWorkspaceCatalog: 'static {
 
     /// Returns `(open_local_roots_and_extra_worktrees, recent_local_paths)` for
     /// background local repository scanning.
-    fn local_repo_sources(&self) -> (Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>, Vec<std::path::PathBuf>);
+    fn local_repo_sources(
+        &self,
+    ) -> (
+        Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>,
+        Vec<std::path::PathBuf>,
+    );
 
     /// Returns the active local repository's `common_dir`, if the active tab is
     /// a local repository.

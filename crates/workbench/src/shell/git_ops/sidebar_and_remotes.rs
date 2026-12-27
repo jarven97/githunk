@@ -366,7 +366,8 @@ impl AppShell {
     pub fn fetch_remote(&mut self, tab: Entity<RepoTab>, name: String, cx: &mut Context<Self>) {
         let log_detail = format!("git fetch --prune {name}");
         let op_name = name.clone();
-        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&name), cx)
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+            self.prepare_https_auth_for_tab_remote(&tab, Some(&name), cx)
         else {
             return;
         };
@@ -378,7 +379,8 @@ impl AppShell {
             log_detail,
             resolved_auth,
             move |bundle, context| {
-                let write = remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                let write =
+                    remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move { write.fetch_remote(context, op_name).await })
             },
             |_| {},

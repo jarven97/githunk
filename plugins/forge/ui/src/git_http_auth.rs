@@ -68,10 +68,7 @@ impl ForgeGitHttpAuthService {
         })
     }
 
-    fn build_resolved_auth(
-        matched: &MatchedHttpsAccount,
-        token: String,
-    ) -> ResolvedGitHttpAuth {
+    fn build_resolved_auth(matched: &MatchedHttpsAccount, token: String) -> ResolvedGitHttpAuth {
         let auth = EphemeralHttpAuth::new(matched.provider.http_git_username(), token)
             .with_allowed_host(&matched.repo_ref.host);
         ResolvedGitHttpAuth {
@@ -262,7 +259,7 @@ mod tests {
 
     #[test]
     fn bound_remote_resolution_blocks_expired_signed_out_and_missing_token_without_blocking_ssh_or_unbound()
-    {
+     {
         let host = MemorySecretHost::new();
         let provider = Rc::new(DummyForgeProvider::new());
         let mut registry = ForgeRegistry::new();
@@ -325,7 +322,8 @@ mod tests {
         ));
 
         // Batched badge lookup resolves in one pass.
-        let badges = service.resolve_remote_account_badges(&[https_url, "https://other.invalid/a/b"]);
+        let badges =
+            service.resolve_remote_account_badges(&[https_url, "https://other.invalid/a/b"]);
         assert_eq!(badges.len(), 2);
         assert_eq!(
             badges[0].as_ref().map(|b| b.account_login.as_str()),

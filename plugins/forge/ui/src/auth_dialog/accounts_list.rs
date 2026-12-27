@@ -154,8 +154,7 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
             .into_any_element();
     }
 
-    let active_repo_state =
-        active_repo.map(|repo| resolve_dialog_active_repo_state(config, repo));
+    let active_repo_state = active_repo.map(|repo| resolve_dialog_active_repo_state(config, repo));
 
     let mut rows = div().flex().flex_col().gap_1p5();
     for acc in &config.accounts {
@@ -343,9 +342,8 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                         apply_unbind_repo(&act.settings, &binding_key);
                                         act.state.update(cx, |s, cx| {
                                             s.error = None;
-                                            s.status = Some(
-                                                t!("forge.auth.unbind_repo_done").to_string(),
-                                            );
+                                            s.status =
+                                                Some(t!("forge.auth.unbind_repo_done").to_string());
                                             cx.notify();
                                         });
                                     } else {
@@ -413,10 +411,8 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                             .xsmall()
                             .label(t!("forge.auth.update_token").to_string())
                             .on_click(move |_, window, cx| {
-                                let target_provider_idx = act
-                                    .providers
-                                    .iter()
-                                    .position(|p| p.id() == act.provider);
+                                let target_provider_idx =
+                                    act.providers.iter().position(|p| p.id() == act.provider);
                                 act.host_input.update(cx, |input, cx| {
                                     input.set_value(act.host.clone(), window, cx);
                                 });
@@ -447,37 +443,39 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 .ghost()
                                 .xsmall()
                                 .label(t!("forge.auth.sign_out").to_string())
-                                .on_click(move |_, window, cx| {
-                                    let token_clear_err = clear_token_for_account(
-                                        &act.providers,
-                                        act.host_api.as_ref(),
-                                        &act.provider,
-                                        &act.host,
-                                        &act.account_id,
-                                        &act.login,
-                                        "sign-out",
-                                    );
-                                    apply_sign_out_account(&act.settings, &act.account_id);
-                                    act.state.update(cx, |s, cx| {
-                                        s.error = token_clear_err.map(|err| {
-                                            t!(
-                                                "forge.auth.sign_out_token_error",
-                                                error = err.as_str()
-                                            )
-                                            .to_string()
-                                        });
-                                        s.status = Some(
-                                            t!(
-                                                "forge.auth.signed_out_done",
-                                                login = act.login.as_str()
-                                            )
-                                            .to_string(),
+                                .on_click(
+                                    move |_, window, cx| {
+                                        let token_clear_err = clear_token_for_account(
+                                            &act.providers,
+                                            act.host_api.as_ref(),
+                                            &act.provider,
+                                            &act.host,
+                                            &act.account_id,
+                                            &act.login,
+                                            "sign-out",
                                         );
-                                        cx.notify();
-                                    });
-                                    (act.notify_auth_changed)(cx);
-                                    window.refresh();
-                                }),
+                                        apply_sign_out_account(&act.settings, &act.account_id);
+                                        act.state.update(cx, |s, cx| {
+                                            s.error = token_clear_err.map(|err| {
+                                                t!(
+                                                    "forge.auth.sign_out_token_error",
+                                                    error = err.as_str()
+                                                )
+                                                .to_string()
+                                            });
+                                            s.status = Some(
+                                                t!(
+                                                    "forge.auth.signed_out_done",
+                                                    login = act.login.as_str()
+                                                )
+                                                .to_string(),
+                                            );
+                                            cx.notify();
+                                        });
+                                        (act.notify_auth_changed)(cx);
+                                        window.refresh();
+                                    },
+                                ),
                             )
                         })
                         .child({
@@ -510,18 +508,12 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                         s.updating_account = None;
                                     }
                                     s.error = token_clear_err.map(|err| {
-                                        t!(
-                                            "forge.auth.remove_token_error",
-                                            error = err.as_str()
-                                        )
-                                        .to_string()
+                                        t!("forge.auth.remove_token_error", error = err.as_str())
+                                            .to_string()
                                     });
                                     s.status = Some(
-                                        t!(
-                                            "forge.auth.removed_done",
-                                            login = act.login.as_str()
-                                        )
-                                        .to_string(),
+                                        t!("forge.auth.removed_done", login = act.login.as_str())
+                                            .to_string(),
                                     );
                                     cx.notify();
                                 });

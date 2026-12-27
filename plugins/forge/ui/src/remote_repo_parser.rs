@@ -153,7 +153,9 @@ pub fn parse_remote_repo_url_query(
         candidate = candidate.trim_end_matches('/').to_owned();
     }
 
-    if let Some(resolved) = registry.resolve_remotes(std::iter::once(("origin", candidate.as_str()))) {
+    if let Some(resolved) =
+        registry.resolve_remotes(std::iter::once(("origin", candidate.as_str())))
+    {
         return Some(resolved);
     }
 

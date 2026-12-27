@@ -79,10 +79,7 @@ pub(crate) fn account_auth_status_label(status: AccountAuthStatus) -> Option<Str
     }
 }
 
-pub(crate) fn account_badge_label(
-    reason: AccountMatchReason,
-    status: AccountAuthStatus,
-) -> String {
+pub(crate) fn account_badge_label(reason: AccountMatchReason, status: AccountAuthStatus) -> String {
     account_auth_status_label(status).unwrap_or_else(|| match_reason_label(reason))
 }
 
@@ -178,9 +175,7 @@ pub(crate) fn prepare_forge_virtual_origin(
     };
     provider.register_custom_host(&repo_ref.host);
     let binding_key = repo_binding_key(&repo_ref);
-    if let Some(resolved) =
-        resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()])
-    {
+    if let Some(resolved) = resolve_account_for_repo(&config, &repo_ref, &[binding_key.as_str()]) {
         let account_id = resolved
             .account
             .is_active()

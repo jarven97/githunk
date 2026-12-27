@@ -867,10 +867,12 @@ diff --git a/m.rs b/m.rs
 -let m = 1;
 +let m = 2;
 ";
-    let canonical = vec!["src/a.rs".to_string(), "m.rs".to_string(), "z.rs".to_string()];
-    let state = cx.new(|cx| {
-        NativeDiffState::from_patch(patch_z, cx).with_show_file_headers(false)
-    });
+    let canonical = vec![
+        "src/a.rs".to_string(),
+        "m.rs".to_string(),
+        "z.rs".to_string(),
+    ];
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch_z, cx).with_show_file_headers(false));
     assert!(!state.read_with(cx, |s, _| s.show_file_headers()));
 
     let extra = [

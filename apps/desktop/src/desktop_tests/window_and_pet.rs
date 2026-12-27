@@ -118,12 +118,9 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
             (pet.controller.clone(), pet.roam_overlay.clone())
         };
         app_slot = Some(app.clone());
-        let overlay: std::rc::Rc<dyn crate::drag_drop::DesktopWindowOverlay> =
-            std::rc::Rc::new(crate::pet_window::PetWindowOverlay::new(
-                pet_controller,
-                pet_overlay,
-                None,
-            ));
+        let overlay: std::rc::Rc<dyn crate::drag_drop::DesktopWindowOverlay> = std::rc::Rc::new(
+            crate::pet_window::PetWindowOverlay::new(pet_controller, pet_overlay, None),
+        );
         crate::drag_drop::DropTarget::new_with_overlay(app, overlay, |_, _| {}, cx)
     });
     let app = app_slot.expect("GitHunk mounted inside DropTarget");

@@ -1,12 +1,12 @@
+use githunk_activity::{
+    ACTIVITY_PLUGIN_ID, ActivityControllerServiceKey, ActivityDimension, ActivityLaunchTarget,
+};
 use githunk_plugin_review_api::{
     REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID,
 };
 use githunk_plugin_review_ui::{
     ReviewAddCommentCommand, ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand,
     ReviewStartBranchIncrementalCommand, ReviewToggleAnnotationsCommand,
-};
-use githunk_activity::{
-    ACTIVITY_PLUGIN_ID, ActivityControllerServiceKey, ActivityDimension, ActivityLaunchTarget,
 };
 use githunk_shell_services::BuiltinPanelNavigatorKey;
 use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};

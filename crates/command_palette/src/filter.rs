@@ -399,19 +399,25 @@ mod tests {
         );
         entry.detail = detail.map(|s| s.to_owned().into());
         entry.search = Some(std::sync::Arc::new(PaletteEntrySearchIndex::new(
-            category,
-            label,
-            detail,
-            keywords,
+            category, label, detail, keywords,
         )));
         entry
     }
 
     #[test]
     fn parse_query_distinguishes_commands_and_files() {
-        assert_eq!(parse_query(">commit"), (PaletteQueryMode::CommandsOnly, "commit"));
-        assert_eq!(parse_query("  >  stash push "), (PaletteQueryMode::CommandsOnly, "stash push"));
-        assert_eq!(parse_query("src/main.rs"), (PaletteQueryMode::FilesOnly, "src/main.rs"));
+        assert_eq!(
+            parse_query(">commit"),
+            (PaletteQueryMode::CommandsOnly, "commit")
+        );
+        assert_eq!(
+            parse_query("  >  stash push "),
+            (PaletteQueryMode::CommandsOnly, "stash push")
+        );
+        assert_eq!(
+            parse_query("src/main.rs"),
+            (PaletteQueryMode::FilesOnly, "src/main.rs")
+        );
         assert_eq!(parse_query(""), (PaletteQueryMode::FilesOnly, ""));
     }
 

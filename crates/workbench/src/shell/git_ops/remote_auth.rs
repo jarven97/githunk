@@ -179,22 +179,23 @@ impl AppShell {
             return cached_hint.clone();
         }
 
-        let computed = read_local_repo_git_email(&snapshot.context.git_dir).and_then(|local_email| {
-            let remotes: Vec<(String, String)> = snapshot
-                .remotes
-                .iter()
-                .map(|r| (r.name.clone(), r.fetch_url.clone()))
-                .collect();
-            let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
-            Some(
-                t!(
-                    "commit.email_mismatch_hint",
-                    email = hint.local_email.as_str(),
-                    account = hint.account_login.as_str()
+        let computed =
+            read_local_repo_git_email(&snapshot.context.git_dir).and_then(|local_email| {
+                let remotes: Vec<(String, String)> = snapshot
+                    .remotes
+                    .iter()
+                    .map(|r| (r.name.clone(), r.fetch_url.clone()))
+                    .collect();
+                let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
+                Some(
+                    t!(
+                        "commit.email_mismatch_hint",
+                        email = hint.local_email.as_str(),
+                        account = hint.account_login.as_str()
+                    )
+                    .to_string(),
                 )
-                .to_string(),
-            )
-        });
+            });
         self.remote_auth_ui_cache.borrow_mut().commit_email_hint =
             Some((cache_key, computed.clone()));
         computed
@@ -338,8 +339,7 @@ impl AppShell {
                 cx.notify();
             });
         }
-        let manage_accounts_command_id =
-            service.and_then(|s| s.manage_accounts_command_id());
+        let manage_accounts_command_id = service.and_then(|s| s.manage_accounts_command_id());
         self.pending_bound_remote_auth_prompt = Some(PendingBoundRemoteAuthPrompt {
             tab: tab.cloned(),
             account_login: resolved.account_login.clone(),

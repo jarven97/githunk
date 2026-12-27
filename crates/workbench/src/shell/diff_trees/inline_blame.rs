@@ -170,7 +170,13 @@ impl AppShell {
                 .history()
                 .and_then(|h| h.commits.iter().find(|c| c.oid == o))
                 .and_then(|c| commit_branch_name(c).map(str::to_owned))
-                .or_else(|| tab_ref.snapshot.as_ref().map(|s| s.branch.clone()).filter(|b| !b.is_empty()))
+                .or_else(|| {
+                    tab_ref
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.branch.clone())
+                        .filter(|b| !b.is_empty())
+                })
         });
         let data = ui::InlineBlameData {
             oid,

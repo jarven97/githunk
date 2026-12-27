@@ -19,10 +19,10 @@ use parser::MAX_INLINE_DIFF_LINE_BYTES;
 use parser::compute_inline_pair_diff;
 use parser::compute_inline_pair_diff_with_limit;
 pub use parser::{parse_hunk_header, parse_unified_patch};
+pub(crate) use projection::{CachedFileProjection, project_document_incremental};
 pub use projection::{
     DisplayRow, DisplayRowKind, ProjectedDiff, ProjectionOptions, SplitCell, project_document,
 };
-pub(crate) use projection::{CachedFileProjection, project_document_incremental};
 pub use search::{
     DiffSearchMatch, DiffSearchOptions, has_word_boundaries, is_word_char, search_document,
     search_line, search_lines,

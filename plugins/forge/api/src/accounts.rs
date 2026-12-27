@@ -671,11 +671,22 @@ mod tests {
 
         let gh_repo = sample_repo("github", "gh.example", "upstream-org", "app");
         let gl_repo = sample_repo("gitlab", "gl.example", "corp-group", "app");
-        let gh_key = format!("{}:{}/{}", gh_repo.provider_id, gh_repo.host, gh_repo.full_name());
-        let gl_key = format!("{}:{}/{}", gl_repo.provider_id, gl_repo.host, gl_repo.full_name());
+        let gh_key = format!(
+            "{}:{}/{}",
+            gh_repo.provider_id,
+            gh_repo.host,
+            gh_repo.full_name()
+        );
+        let gl_key = format!(
+            "{}:{}/{}",
+            gl_repo.provider_id,
+            gl_repo.host,
+            gl_repo.full_name()
+        );
 
         // No default set on gh.example -> falls back to first account (`alice`).
-        let resolved_no_default = resolve_account_for_repo(&cfg, &gh_repo, &[gh_key.as_str()]).unwrap();
+        let resolved_no_default =
+            resolve_account_for_repo(&cfg, &gh_repo, &[gh_key.as_str()]).unwrap();
         assert_eq!(resolved_no_default.account.id, gh_a);
         assert_eq!(resolved_no_default.reason, AccountMatchReason::HostDefault);
 

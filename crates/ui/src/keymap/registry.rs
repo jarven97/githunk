@@ -1,8 +1,8 @@
 use crate::actions::{
     CloseDiff, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
     DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
-    FocusCommitSearch, NextWorkspaceGroup, OpenCommandPalette, OpenFilePalette,
-    OpenRepository, PrevWorkspaceGroup, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
+    FocusCommitSearch, NextWorkspaceGroup, OpenCommandPalette, OpenFilePalette, OpenRepository,
+    PrevWorkspaceGroup, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
 };
 
 use super::*;

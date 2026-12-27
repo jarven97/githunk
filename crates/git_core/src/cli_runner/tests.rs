@@ -766,8 +766,8 @@ fn ephemeral_http_auth_debug_redacts_token_and_detects_auth_errors() {
 
 #[test]
 fn ephemeral_http_auth_injects_credential_helper_only_on_auth_commands() {
-    let auth = EphemeralHttpAuth::new("x-access-token", "tok_secret_xyz")
-        .with_allowed_host("gh.example");
+    let auth =
+        EphemeralHttpAuth::new("x-access-token", "tok_secret_xyz").with_allowed_host("gh.example");
     let cli = GitCli::default().with_ephemeral_auth(Some(auth));
 
     let fetch_cmd = cli.command(Path::new("/"), &["fetch", "origin"]);

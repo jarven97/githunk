@@ -315,12 +315,7 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         });
     }
 
-    fn open_repo_and_filter_author(
-        &self,
-        repo_path: PathBuf,
-        emails: Vec<String>,
-        cx: &mut App,
-    ) {
+    fn open_repo_and_filter_author(&self, repo_path: PathBuf, emails: Vec<String>, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
@@ -332,9 +327,7 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
                         .read(cx)
                         .commit_authors()
                         .iter()
-                        .filter(|author| {
-                            lower_emails.contains(&author.email.trim().to_lowercase())
-                        })
+                        .filter(|author| lower_emails.contains(&author.email.trim().to_lowercase()))
                         .map(|author| author.identity.clone())
                         .collect();
                     if !identities.is_empty() {

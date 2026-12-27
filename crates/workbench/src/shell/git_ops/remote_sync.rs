@@ -6,7 +6,9 @@ impl AppShell {
             return;
         };
         let mode = action.to_pull_mode();
-        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+            self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+        else {
             return;
         };
         let op_auth = resolved_auth.clone();
@@ -30,7 +32,9 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+            self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+        else {
             return;
         };
         let op_auth = resolved_auth.clone();
@@ -87,7 +91,8 @@ impl AppShell {
                 );
             }
             None => {
-                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+                    self.prepare_https_auth_for_tab_remote(&tab, None, cx)
                 else {
                     return;
                 };
@@ -154,7 +159,8 @@ impl AppShell {
                     other => other,
                 };
                 let mode = action.to_pull_mode();
-                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+                    self.prepare_https_auth_for_tab_remote(&tab, None, cx)
                 else {
                     return;
                 };
@@ -318,7 +324,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("pull {remote} {remote_branch}");
-        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+            self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
         else {
             return;
         };
@@ -358,7 +365,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("push -u {remote} {local_branch}:{remote_branch}");
-        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+            self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
         else {
             return;
         };

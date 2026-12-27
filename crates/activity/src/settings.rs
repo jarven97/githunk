@@ -3,10 +3,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_backend::ActivityBranchScope;
+use crate::plugin::ACTIVITY_PLUGIN_ID;
 use crate::preferences::{
     ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
 };
+use githunk_backend::ActivityBranchScope;
 use githunk_plugin_api::{
     LocalizedText, PluginRegistrar, PluginSettingsRead, PluginSettingsScope, SettingFieldKind,
     SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
@@ -15,7 +16,6 @@ use githunk_shell_services::{
     ACTIVITY_REPORT_COLUMN_COUNT, ACTIVITY_REPORT_COLUMN_MAX_WIDTHS,
     ACTIVITY_REPORT_COLUMN_MIN_WIDTHS,
 };
-use crate::plugin::ACTIVITY_PLUGIN_ID;
 use gpui_kit::assets::IconName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

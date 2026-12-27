@@ -114,10 +114,7 @@ pub(crate) struct ForgeAuthorIdentityService {
 }
 
 impl ForgeAuthorIdentityService {
-    pub(crate) fn new(
-        registry: Rc<ForgeRegistry>,
-        settings: PluginSettingsScope,
-    ) -> Self {
+    pub(crate) fn new(registry: Rc<ForgeRegistry>, settings: PluginSettingsScope) -> Self {
         Self {
             registry,
             settings,

@@ -149,6 +149,7 @@ fn demo_repo_handles_missing_diff_unknown_ref_and_empty_commit() {
 
     // Unstage everything staged so committing without staged files fails gracefully.
     demo.unstage_file(Path::new("src/main.rs")).unwrap();
-    demo.unstage_file(Path::new("src/diff/renderer.rs")).unwrap();
+    demo.unstage_file(Path::new("src/diff/renderer.rs"))
+        .unwrap();
     assert!(demo.commit("should fail with nothing staged").is_err());
 }

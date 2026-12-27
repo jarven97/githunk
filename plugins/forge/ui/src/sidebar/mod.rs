@@ -689,9 +689,8 @@ impl ForgeSidebarPanelView {
         let all_remotes = active_repo
             .as_ref()
             .map(|repo| {
-                self.registry.resolve_all_remotes(
-                    repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                )
+                self.registry
+                    .resolve_all_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
             })
             .unwrap_or_default();
 

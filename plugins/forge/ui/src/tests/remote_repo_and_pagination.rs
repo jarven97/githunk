@@ -300,13 +300,9 @@ fn parse_remote_repo_input_supports_slugs_nested_groups_and_urls() {
     registry.register(Rc::new(DummyForgeProvider::new()));
 
     // Standard owner/repo slug with custom host override
-    let (prov, repo) = parse_remote_repo_input(
-        &registry,
-        "acme/widget",
-        "dummy",
-        Some("self.example"),
-    )
-    .expect("parse slug");
+    let (prov, repo) =
+        parse_remote_repo_input(&registry, "acme/widget", "dummy", Some("self.example"))
+            .expect("parse slug");
     assert_eq!(prov.id(), "dummy");
     assert_eq!(repo.host, "self.example");
     assert_eq!(repo.namespace, "acme");
@@ -324,13 +320,9 @@ fn parse_remote_repo_input_supports_slugs_nested_groups_and_urls() {
     assert_eq!(nested.name, "core-service");
 
     // Matched remote URL
-    let (_, from_remote) = parse_remote_repo_input(
-        &registry,
-        "git@dummy.example:repo.git",
-        "dummy",
-        None,
-    )
-    .expect("parse ssh remote");
+    let (_, from_remote) =
+        parse_remote_repo_input(&registry, "git@dummy.example:repo.git", "dummy", None)
+            .expect("parse ssh remote");
     assert_eq!(from_remote.host, "dummy.example");
     assert_eq!(from_remote.name, "repo");
 
@@ -508,8 +500,8 @@ fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
     }
 
     let gl_mr_url = format!("{scheme}://{gl_host}/org/team/service/-/merge_requests/19");
-    let (gl_prov, gl_repo) = parse_remote_repo_url_query(&registry, &gl_mr_url)
-        .expect("gitlab nested MR URL");
+    let (gl_prov, gl_repo) =
+        parse_remote_repo_url_query(&registry, &gl_mr_url).expect("gitlab nested MR URL");
     assert_eq!(gl_prov.id(), "gitlab");
     assert_eq!(gl_repo.full_name(), "org/team/service");
 

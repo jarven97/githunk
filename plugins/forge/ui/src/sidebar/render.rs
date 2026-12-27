@@ -1,5 +1,7 @@
 use crate::accounts::{account_auth_status_label, account_badge_label, ci_badge_label};
-use githunk_plugin_forge_api::{AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord};
+use githunk_plugin_forge_api::{
+    AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::ActiveTheme as _;
@@ -348,7 +350,6 @@ impl Render for ForgeSidebarPanelView {
             .as_ref()
             .is_some_and(|(_, reason)| *reason == AccountMatchReason::ExplicitRepoBinding);
 
-
         // Unified Remote + Account switcher bar (P0):
         // Left: remote pills (when multiple/unsupported remotes) or compact remote label.
         // Right: account dropdown with 3 fixed action groups:
@@ -395,11 +396,10 @@ impl Render for ForgeSidebarPanelView {
                     } else {
                         btn.ghost()
                     };
-                    remote_group = remote_group.child(btn.on_click(cx.listener(
-                        move |view, _, _, cx| {
+                    remote_group =
+                        remote_group.child(btn.on_click(cx.listener(move |view, _, _, cx| {
                             view.select_remote(&remote_name, cx);
-                        },
-                    )));
+                        })));
                 }
                 if !self.unsupported_remotes.is_empty() {
                     let names = self.unsupported_remotes.join(", ");
@@ -483,13 +483,13 @@ impl Render for ForgeSidebarPanelView {
                             let acc_id = acc.id.clone();
                             let weak = weak_view.clone();
                             menu = menu.item(
-                                PopupMenuItem::new(item_label)
-                                    .checked(is_active)
-                                    .on_click(move |_, _, cx| {
+                                PopupMenuItem::new(item_label).checked(is_active).on_click(
+                                    move |_, _, cx| {
                                         let _ = weak.update(cx, |view, cx| {
                                             view.switch_account(&acc_id, cx);
                                         });
-                                    }),
+                                    },
+                                ),
                             );
                         }
                         // Group 2: Restore default account (clears explicit binding)

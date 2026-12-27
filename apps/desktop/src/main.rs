@@ -316,12 +316,17 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         };
         #[cfg(not(feature = "plugin-pet"))]
         let initial_overlay: Option<std::rc::Rc<dyn drag_drop::DesktopWindowOverlay>> = None;
-        let drop_target =
-            drag_drop::install(app.clone(), initial_overlay, window, cx, move |paths, cx| {
+        let drop_target = drag_drop::install(
+            app.clone(),
+            initial_overlay,
+            window,
+            cx,
+            move |paths, cx| {
                 if let Some(app) = app_for_drop.upgrade() {
                     app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
                 }
-            });
+            },
+        );
         #[cfg(feature = "plugin-pet")]
         {
             *drop_target_for_build.borrow_mut() = Some(drop_target.clone());

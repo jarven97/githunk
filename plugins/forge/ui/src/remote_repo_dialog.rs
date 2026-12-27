@@ -23,6 +23,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, px};
 use rust_i18n::t;
 
+use crate::AccountReposCache;
 use crate::accounts::{
     default_host_for_provider, load_forge_config, repo_binding_key,
     restore_account_token_from_host, save_forge_config, sync_custom_hosts_from_config,
@@ -30,7 +31,6 @@ use crate::accounts::{
 pub use crate::remote_repo_parser::{
     filter_user_repositories, parse_remote_repo_input, parse_remote_repo_url_query,
 };
-use crate::AccountReposCache;
 
 #[derive(Clone, Default)]
 struct RemoteRepoDialogState {

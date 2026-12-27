@@ -24,11 +24,7 @@ pub(crate) type OverlayActiveCallback = Box<dyn Fn(bool, &mut App)>;
 pub(crate) trait DesktopWindowOverlay: 'static {
     fn overlay_id(&self) -> EntityId;
     fn is_active_in_main_window(&self, cx: &App) -> bool;
-    fn observe_active_state(
-        &self,
-        on_change: OverlayActiveCallback,
-        cx: &mut App,
-    ) -> Subscription;
+    fn observe_active_state(&self, on_change: OverlayActiveCallback, cx: &mut App) -> Subscription;
     fn handle_mouse_move(
         &self,
         position: Point<Pixels>,

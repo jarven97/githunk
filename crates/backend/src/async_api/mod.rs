@@ -19,9 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use githunk_core::{
-    RepoContext, RepoSnapshot, SnapshotRefreshTimings, WatchEvent, WatchScope,
-};
+use githunk_core::{RepoContext, RepoSnapshot, SnapshotRefreshTimings, WatchEvent, WatchScope};
 use githunk_executor::CancellationToken;
 pub use githunk_executor::{AsyncDeliveryRunner, BoxFuture};
 

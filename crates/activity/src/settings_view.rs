@@ -4,8 +4,10 @@
 
 use std::rc::Rc;
 
+use crate::preferences::{
+    AuthorAliasGroupConfig, DiskCacheSummary, parse_alias_emails, validate_alias_groups,
+};
 use githunk_core::format_bytes_human;
-use crate::preferences::{AuthorAliasGroupConfig, DiskCacheSummary, parse_alias_emails, validate_alias_groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tag::Tag;

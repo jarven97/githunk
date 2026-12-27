@@ -52,7 +52,6 @@ fn reorder_activity_bar_ids_moves_before_and_after_target() {
     );
 }
 
-
 #[test]
 fn branch_view_mode_and_sort_order_default_and_round_trip() {
     let legacy: super::AppSettings =
@@ -71,7 +70,6 @@ fn branch_view_mode_and_sort_order_default_and_round_trip() {
         super::BranchSortOrder::RecentFirst
     );
 }
-
 
 #[test]
 fn bottom_panel_tab_round_trips_terminal_and_custom_plugin_ids() {

@@ -89,7 +89,11 @@ pub trait ForgeProvider: 'static {
 
     /// Builds the browser URL for viewing a commit SHA on `repo`.
     fn commit_web_url(&self, repo: &ForgeRepoRef, oid_hex: &str) -> String {
-        format!("https://{}/{}/commit/{oid_hex}", repo.host, repo.full_name())
+        format!(
+            "https://{}/{}/commit/{oid_hex}",
+            repo.host,
+            repo.full_name()
+        )
     }
 
     /// Builds the browser URL for viewing a branch on `repo`.

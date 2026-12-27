@@ -322,7 +322,10 @@ impl ActivityRuntimeController {
             render_extra_cards: Some(Rc::new(move |window, cx| {
                 services_cards
                     .get::<ShellNavigatorKey>()
-                    .map(|nav| nav.0.render_views_for_slot(ViewSlot::ActivityExtraCard, window, cx))
+                    .map(|nav| {
+                        nav.0
+                            .render_views_for_slot(ViewSlot::ActivityExtraCard, window, cx)
+                    })
                     .unwrap_or_default()
             })),
             on_activity_summary: Some(Rc::new(move |summary, cx| {
@@ -378,12 +381,14 @@ impl ActivityRuntimeController {
         }
         let labels = ActivityLabels::localized();
         let ctrl = Rc::clone(self);
-        let on_select = Rc::new(move |dim: ActivityDimension, window: &mut Window, cx: &mut App| {
-            ctrl.select_dimension(dim, window, cx);
-            if let Some(panel_nav) = ctrl.services.get::<BuiltinPanelNavigatorKey>() {
-                panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
-            }
-        });
+        let on_select = Rc::new(
+            move |dim: ActivityDimension, window: &mut Window, cx: &mut App| {
+                ctrl.select_dimension(dim, window, cx);
+                if let Some(panel_nav) = ctrl.services.get::<BuiltinPanelNavigatorKey>() {
+                    panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
+                }
+            },
+        );
         render_navigation_rail(
             true,
             ActivityDimension::AllRepositories,
@@ -429,11 +434,7 @@ impl ActivityRuntimeController {
         });
     }
 
-    pub(crate) fn request_summary_scan(
-        self: &Rc<Self>,
-        scope: ActivitySummaryScope,
-        cx: &mut App,
-    ) {
+    pub(crate) fn request_summary_scan(self: &Rc<Self>, scope: ActivitySummaryScope, cx: &mut App) {
         let Some(backend) = self
             .services
             .get::<HostActivityBackendKey>()
@@ -600,11 +601,7 @@ impl ActivityRuntimeController {
             .unwrap_or_else(|| self.current_preferences().sidebar_collapsed)
     }
 
-    pub(crate) fn toggle_page_sidebar(
-        self: &Rc<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
+    pub(crate) fn toggle_page_sidebar(self: &Rc<Self>, window: &mut Window, cx: &mut App) -> bool {
         let collapsed = self.page_sidebar_collapsed(cx);
         let view = self.ensure_view(window, cx);
         view.update(cx, |view, cx| {

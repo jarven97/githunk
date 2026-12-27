@@ -83,10 +83,8 @@ fn run_git(path: &Path, args: &[&str]) {
 
 fn test_repo() -> TestRepo {
     let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "githunk-activity-test-{}-{id}",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("githunk-activity-test-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("create test repo dir");
     run_git(&path, &["init", "-b", "main"]);
@@ -177,9 +175,7 @@ fn draw_frames(cx: &mut VisualTestContext) {
     });
 }
 
-fn mount_empty(
-    cx: &mut gpui_kit::TestAppContext,
-) -> (Entity<AppShell>, &mut VisualTestContext) {
+fn mount_empty(cx: &mut gpui_kit::TestAppContext) -> (Entity<AppShell>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -374,8 +370,11 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            app.plugins
-                .toggle_plugin_page_sidebar(githunk_activity::ACTIVITY_PLUGIN_ID, window, cx);
+            app.plugins.toggle_plugin_page_sidebar(
+                githunk_activity::ACTIVITY_PLUGIN_ID,
+                window,
+                cx,
+            );
         });
     });
     cx.run_until_parked();

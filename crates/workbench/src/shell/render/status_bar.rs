@@ -164,9 +164,8 @@ impl AppShell {
                                     .tooltip(label.clone())
                                     .accessibility_label(label)
                                     .on_click(cx.listener(move |app, _, window, cx| {
-                                        app.plugins.toggle_plugin_page_sidebar(
-                                            plugin_id, window, cx,
-                                        );
+                                        app.plugins
+                                            .toggle_plugin_page_sidebar(plugin_id, window, cx);
                                         cx.notify();
                                     })),
                             )

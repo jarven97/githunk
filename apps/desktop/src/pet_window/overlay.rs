@@ -43,11 +43,7 @@ impl DesktopWindowOverlay for PetWindowOverlay {
         self.roam_overlay.read(cx).is_active_in_main_window()
     }
 
-    fn observe_active_state(
-        &self,
-        on_change: OverlayActiveCallback,
-        cx: &mut App,
-    ) -> Subscription {
+    fn observe_active_state(&self, on_change: OverlayActiveCallback, cx: &mut App) -> Subscription {
         cx.observe(&self.roam_overlay, move |overlay, cx| {
             on_change(overlay.read(cx).is_active_in_main_window(), cx);
         })

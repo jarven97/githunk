@@ -1,7 +1,7 @@
 mod branches;
 mod commit_ops;
-pub(crate) mod remote_auth;
 mod lfs_and_toolbar;
+pub(crate) mod remote_auth;
 mod remote_sync;
 mod sidebar_and_remotes;
 mod staging;

@@ -38,12 +38,6 @@ pub use author_identity::{
     AuthorIdentityNotifyCallback, AuthorIdentityProvider, AuthorIdentityServiceKey,
     ResolvedAuthorIdentity,
 };
-pub use git_http_auth::{
-    BlockedBoundRemoteAuth, BlockedBoundRemoteAuthReason, BoundRemoteAuthResolution,
-    CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
-    ResolvedGitHttpAuth,
-};
-pub use remote_web_url::{RemoteWebUrlProvider, RemoteWebUrlServiceKey};
 pub use cli::{
     CenterViewRenderFn, CliCommandHandler, CliCommandRegistry, CliCommandServiceKey,
     CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator, SharedShellNavigator,
@@ -82,11 +76,17 @@ pub use extensions::{
     TextDecorationServiceKey, TextDecorator,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
+pub use git_http_auth::{
+    BlockedBoundRemoteAuth, BlockedBoundRemoteAuthReason, BoundRemoteAuthResolution,
+    CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
+    ResolvedGitHttpAuth,
+};
 pub use githunk_diff::{
     DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffLinePosition, DiffLineRange, DiffMode,
     DiffTextPosition,
 };
 pub use handle::PluginHandle;
+pub use remote_web_url::{RemoteWebUrlProvider, RemoteWebUrlServiceKey};
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope,

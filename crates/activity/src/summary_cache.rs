@@ -501,7 +501,8 @@ mod tests {
             fn resolve_repositories(
                 &self,
                 _roots: Vec<PathBuf>,
-            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_backend::ActivityRepoEntry>> {
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_backend::ActivityRepoEntry>>
+            {
                 let context = self.context.clone();
                 Box::pin(async move {
                     vec![githunk_backend::ActivityRepoEntry {

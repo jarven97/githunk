@@ -299,7 +299,8 @@ impl AppShell {
         }
 
         let all_indices: Vec<usize> = (0..self.tab_state.tabs.len()).collect();
-        let (sync_blockers, async_tasks) = self.prepare_close_guard_for_tabs(&all_indices, true, cx);
+        let (sync_blockers, async_tasks) =
+            self.prepare_close_guard_for_tabs(&all_indices, true, cx);
 
         if async_tasks.is_empty() {
             let findings = CloseGuardFindings {

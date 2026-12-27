@@ -157,8 +157,8 @@ pub(crate) fn open_forge_auth_dialog(
                 })
                 .collect();
 
-            let accounts_section = accounts_list::render_accounts_section(
-                accounts_list::AccountsSectionCtx {
+            let accounts_section =
+                accounts_list::render_accounts_section(accounts_list::AccountsSectionCtx {
                     config: &config,
                     active_repo: active_repo_ref.as_ref(),
                     settings: &settings,
@@ -172,8 +172,7 @@ pub(crate) fn open_forge_auth_dialog(
                         .map(|t| t.account_id.as_str()),
                     notify_auth_changed: &notify_auth_changed,
                     colors,
-                },
-            );
+                });
 
             let updating_banner = st.updating_account.as_ref().map(|target| {
                 let state_cancel = state.clone();

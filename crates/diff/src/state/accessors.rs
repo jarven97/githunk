@@ -103,7 +103,9 @@ impl NativeDiffState {
         let highlighters = self.prepared_highlighters(hl_theme_arc);
         lines
             .iter()
-            .map(|(line_no, text)| highlighters.styles_for_line(file_ix, file, side, *line_no, text))
+            .map(|(line_no, text)| {
+                highlighters.styles_for_line(file_ix, file, side, *line_no, text)
+            })
             .collect()
     }
 
@@ -277,7 +279,6 @@ impl NativeDiffState {
         self.projected.rows[..top].iter().rev().find_map(carried)
     }
 
-
     pub fn sticky_file(&self) -> Option<(usize, String)> {
         if !self.sticky_header || !self.show_file_headers || self.document.files().len() <= 1 {
             return None;
@@ -348,4 +349,3 @@ pub(crate) fn sanitize_split_ratio(ratio: f32) -> f32 {
         DEFAULT_DIFF_SPLIT_RATIO
     }
 }
-

@@ -57,11 +57,7 @@ impl ForgeProvider for CustomHostGitLabProvider {
     }
 
     fn branch_web_url(&self, repo: &ForgeRepoRef, branch: &str) -> String {
-        format!(
-            "https://{}/{}/-/tree/{branch}",
-            repo.host,
-            repo.full_name()
-        )
+        format!("https://{}/{}/-/tree/{branch}", repo.host, repo.full_name())
     }
 
     fn tag_web_url(&self, repo: &ForgeRepoRef, tag: &str) -> String {
@@ -286,5 +282,8 @@ fn remote_web_url_service_resolves_custom_gitlab_host_urls() {
         Some("https://gitlab.corp.local/team/service/-/tags/v1.2.3")
     );
     assert!(svc.branch_url(&remote, "   ").is_none());
-    assert!(svc.commit_url("https://unknown.invalid/a/b.git", "deadbeef").is_none());
+    assert!(
+        svc.commit_url("https://unknown.invalid/a/b.git", "deadbeef")
+            .is_none()
+    );
 }

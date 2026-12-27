@@ -502,7 +502,10 @@ impl AppShell {
             let tab = tab.read(cx);
             tab.history().is_some().then_some(tab.id)
         }) {
-            self.emit_plugin_event(crate::plugin::WorkbenchEvent::RepoHistoryLoaded { tab_id }, cx);
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::RepoHistoryLoaded { tab_id },
+                cx,
+            );
         }
     }
 

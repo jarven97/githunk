@@ -55,7 +55,8 @@ impl AppShell {
     }
 
     pub fn sync_bottom_panel_visibility(&mut self, cx: &mut Context<Self>) {
-        let panel_visible = self.is_active_log_panel_open() && !self.is_active_log_panel_minimized();
+        let panel_visible =
+            self.is_active_log_panel_open() && !self.is_active_log_panel_minimized();
         let active_tab_id = self.bottom_panel.bottom_panel_tab.0.to_string();
         if panel_visible {
             self.notify_plugin_view_opened(&active_tab_id, cx);

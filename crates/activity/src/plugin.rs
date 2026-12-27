@@ -226,14 +226,13 @@ impl WorkbenchPlugin for ActivityPlugin {
         *self.runtime.borrow_mut() = Some(Rc::clone(&controller));
         let handle = Rc::new(ActivityControllerHandle(Rc::clone(&controller)));
         registrar.provide_service::<ActivityControllerServiceKey>(
-            Rc::clone(&handle) as Rc<dyn ActivityControllerService>,
+            Rc::clone(&handle) as Rc<dyn ActivityControllerService>
         );
         registrar.provide_service::<ActivitySummaryServiceKey>(
-            Rc::clone(&handle) as Rc<dyn ActivitySummaryService>,
+            Rc::clone(&handle) as Rc<dyn ActivitySummaryService>
         );
-        registrar.provide_service::<MailmapPreferenceKey>(
-            handle as Rc<dyn MailmapPreferenceProvider>,
-        );
+        registrar
+            .provide_service::<MailmapPreferenceKey>(handle as Rc<dyn MailmapPreferenceProvider>);
         let panel_ctrl = Rc::clone(&controller);
         registrar.register_view(ViewContribution::new(
             "activity.settings.panel",

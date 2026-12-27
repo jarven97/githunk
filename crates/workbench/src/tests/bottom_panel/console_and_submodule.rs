@@ -326,7 +326,9 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
 
 #[test]
 fn status_bar_log_toggle_works_in_hub_and_settings() {
-    use crate::plugin::{PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin};
+    use crate::plugin::{
+        PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin,
+    };
     use gpui_kit::{IntoElement as _, div};
     use std::rc::Rc;
 

@@ -34,7 +34,11 @@ impl AppShell {
                     if rendered.len() == 1 {
                         rendered.remove(0)
                     } else {
-                        div().flex().flex_col().children(rendered).into_any_element()
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(rendered)
+                            .into_any_element()
                     }
                 }
             };

@@ -421,8 +421,11 @@ fn toggle_diff_multi_file_activates_on_first_click_when_flag_stale_and_matches_t
             fs::write(repo.path.join("README.md"), "# init\n").expect("write readme");
             fs::write(repo.path.join("Cargo.toml"), "[package]\n").expect("write cargo");
             fs::write(repo.path.join("src/main.rs"), "fn main() {}\n").expect("write main");
-            cli.run(&repo.path, &["add", "README.md", "Cargo.toml", "src/main.rs"])
-                .expect("stage files");
+            cli.run(
+                &repo.path,
+                &["add", "README.md", "Cargo.toml", "src/main.rs"],
+            )
+            .expect("stage files");
             cli.run(
                 &repo.path,
                 &[
@@ -441,8 +444,11 @@ fn toggle_diff_multi_file_activates_on_first_click_when_flag_stale_and_matches_t
             fs::write(repo.path.join("README.md"), "# updated\n").expect("mod readme");
             fs::write(repo.path.join("Cargo.toml"), "[package]\nname = \"x\"\n")
                 .expect("mod cargo");
-            fs::write(repo.path.join("src/main.rs"), "fn main() { println!(\"hi\"); }\n")
-                .expect("mod main");
+            fs::write(
+                repo.path.join("src/main.rs"),
+                "fn main() { println!(\"hi\"); }\n",
+            )
+            .expect("mod main");
             reload_test_repo(&mut repo);
 
             let (app, cx) = mount_repo(cx, &repo);

@@ -393,7 +393,10 @@ async fn save_token_for_dialog(
     host: String,
     token_set: OAuthTokenSet,
     settings: PluginSettingsScope,
-) -> (bool, Result<githunk_plugin_forge_api::ForgeAccountRecord, String>) {
+) -> (
+    bool,
+    Result<githunk_plugin_forge_api::ForgeAccountRecord, String>,
+) {
     if let Some(target) = updating_target {
         let res = update_account_token_in_place(
             host_api,
@@ -406,7 +409,8 @@ async fn save_token_for_dialog(
         .await;
         (true, res)
     } else {
-        let res = finalize_account_authentication(host_api, provider, host, token_set, settings).await;
+        let res =
+            finalize_account_authentication(host_api, provider, host, token_set, settings).await;
         (false, res)
     }
 }

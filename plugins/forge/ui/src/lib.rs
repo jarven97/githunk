@@ -359,7 +359,8 @@ impl CommandProvider for ForgeCommandProvider {
         let config = load_forge_config(&ctx.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
         let cleaned = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
-        let Some((provider, repo_ref)) = parse_remote_repo_url_query(&self.registry, cleaned) else {
+        let Some((provider, repo_ref)) = parse_remote_repo_url_query(&self.registry, cleaned)
+        else {
             return Vec::new();
         };
         let mut spec = CommandSpec::dynamic(
@@ -718,9 +719,8 @@ impl WorkbenchPlugin for ForgePlugin {
                 registrar.settings(),
             ),
         ));
-        registrar.register_text_decorator(Rc::new(ForgeTextDecorator::new(Rc::clone(
-            &self.registry,
-        ))));
+        registrar
+            .register_text_decorator(Rc::new(ForgeTextDecorator::new(Rc::clone(&self.registry))));
         registrar.register_command_provider(Rc::new(ForgeCommandProvider {
             registry: Rc::clone(&self.registry),
             auth_revision: Rc::clone(&self.auth_revision),

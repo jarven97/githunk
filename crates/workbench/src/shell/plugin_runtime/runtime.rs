@@ -2,7 +2,6 @@ use super::*;
 
 impl AppShell {
     pub fn sync_plugin_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
-
         let win_size = if let Some((_, _, w, h)) = self.embedded_bounds.get()
             && w > 1.0
             && h > 1.0
@@ -197,7 +196,6 @@ impl AppShell {
         }
         self.emit_plugin_event(WorkbenchEvent::GitOperationCompleted { kind }, cx);
     }
-
 
     pub fn notify_typing_pulse(&mut self, cx: &mut Context<Self>) {
         self.emit_plugin_event(WorkbenchEvent::TypingPulse, cx);

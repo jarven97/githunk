@@ -82,10 +82,8 @@ fn run_git(path: &Path, args: &[&str]) {
 
 fn test_repo() -> TestRepo {
     let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "githunk-terminal-test-{}-{id}",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("githunk-terminal-test-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("create test repo dir");
     run_git(&path, &["init", "-b", "main"]);
@@ -177,9 +175,7 @@ fn draw_frames(cx: &mut VisualTestContext) {
     });
 }
 
-fn mount_empty(
-    cx: &mut gpui_kit::TestAppContext,
-) -> (Entity<AppShell>, &mut VisualTestContext) {
+fn mount_empty(cx: &mut gpui_kit::TestAppContext) -> (Entity<AppShell>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -461,7 +457,10 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
             .get::<githunk_terminal::TerminalTestServiceKey>()
             .expect("terminal test service");
         assert!(test_svc.session_count(Some(&(tab_a_id, repo_a_dir.clone()))) > 0);
-        assert_eq!(test_svc.session_count(Some(&(tab_b_id, repo_b_dir.clone()))), 0);
+        assert_eq!(
+            test_svc.session_count(Some(&(tab_b_id, repo_b_dir.clone()))),
+            0
+        );
     });
 }
 

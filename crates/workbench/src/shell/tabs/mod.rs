@@ -88,11 +88,7 @@ impl HostWorkspaceSnapshot {
             })
     }
 
-    pub fn resolve_repo_display_name(
-        &self,
-        repo_id: &str,
-        submodule_path: Option<&str>,
-    ) -> String {
+    pub fn resolve_repo_display_name(&self, repo_id: &str, submodule_path: Option<&str>) -> String {
         let root_name = self
             .resolve_repo_root_path(repo_id)
             .map(|path| self.display_name_for_root_path(&path))

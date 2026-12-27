@@ -10,7 +10,8 @@ use std::sync::Arc;
 use crate::blink::DiffCaretBlink;
 use crate::document::{
     CachedFileProjection, DiffDocument, DiffDocumentFile, DiffSelection, DiffSourceLine,
-    DiffTextAnchor, ExpandDirection, ProjectedDiff, ProjectionOptions, project_document_incremental,
+    DiffTextAnchor, ExpandDirection, ProjectedDiff, ProjectionOptions,
+    project_document_incremental,
 };
 use crate::h_scrollbar::DiffHorizontalScrollHandle;
 use crate::highlight::{
@@ -156,12 +157,8 @@ impl NativeDiffState {
             context_lines: Some(3),
             min_collapsed_lines: 4,
         };
-        let files_snapshot: Arc<[Arc<DiffDocumentFile>]> = document
-            .files()
-            .iter()
-            .cloned()
-            .map(Arc::new)
-            .collect();
+        let files_snapshot: Arc<[Arc<DiffDocumentFile>]> =
+            document.files().iter().cloned().map(Arc::new).collect();
         let mut projection_cache = HashMap::new();
         let projected = Arc::new(project_document_incremental(
             &files_snapshot,

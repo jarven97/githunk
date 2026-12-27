@@ -43,7 +43,10 @@ fn non_destructive_sign_out_and_token_expired_preserve_bindings() {
     let resolved = resolve_account_for_repo(&cfg, &repo, &[key.as_str()]).expect("resolved");
     assert_eq!(resolved.account.id, work_id);
     assert_eq!(resolved.reason, AccountMatchReason::ExplicitRepoBinding);
-    assert_eq!(resolved.account.auth_status, AccountAuthStatus::TokenExpired);
+    assert_eq!(
+        resolved.account.auth_status,
+        AccountAuthStatus::TokenExpired
+    );
 
     // Non-destructive sign out -> preserves binding and status is SignedOut.
     assert!(cfg.sign_out_account(&work_id));
@@ -104,14 +107,23 @@ fn auth_dialog_active_repo_highlight_bind_unbind_and_non_destructive_sign_out() 
         name: "service".into(),
     };
     let initial = resolve_dialog_active_repo_state(&cfg, &repo);
-    assert_eq!(initial.resolved_account_id.as_deref(), Some(personal_id.as_str()));
-    assert_eq!(initial.resolved_reason, Some(AccountMatchReason::HostDefault));
+    assert_eq!(
+        initial.resolved_account_id.as_deref(),
+        Some(personal_id.as_str())
+    );
+    assert_eq!(
+        initial.resolved_reason,
+        Some(AccountMatchReason::HostDefault)
+    );
     assert!(initial.explicitly_bound_account_id.is_none());
 
     // Bind current repo to `@work` -> dialog highlights `@work` as ExplicitRepoBinding.
     let bound_cfg = apply_bind_repo(&settings, &initial.binding_key, &work_id);
     let bound_state = resolve_dialog_active_repo_state(&bound_cfg, &repo);
-    assert_eq!(bound_state.resolved_account_id.as_deref(), Some(work_id.as_str()));
+    assert_eq!(
+        bound_state.resolved_account_id.as_deref(),
+        Some(work_id.as_str())
+    );
     assert_eq!(
         bound_state.resolved_reason,
         Some(AccountMatchReason::ExplicitRepoBinding)
@@ -304,7 +316,10 @@ fn forge_sidebar_clear_binding_restores_default_and_expired_status_renders_inlin
     let active_repo = Some(ActiveRepoInfo {
         origin: githunk_core::RepoOrigin::Local,
         worktree_path: PathBuf::from("/tmp/private-repo"),
-        remotes: vec![("origin".into(), "git@dummy.example:secret-org/app.git".into())],
+        remotes: vec![(
+            "origin".into(),
+            "git@dummy.example:secret-org/app.git".into(),
+        )],
         head_branch: Some("main".into()),
         repo_context: None,
         worktree_paths: Vec::new(),
@@ -338,8 +353,16 @@ fn forge_sidebar_clear_binding_restores_default_and_expired_status_renders_inlin
     });
 
     // Bound TokenExpired account renders inline header badge & account menu without blocking.
-    assert!(cx.update(|window, _| window.try_find("forge-sidebar-issue-header-account").is_some()));
-    assert!(cx.update(|window, _| window.try_find("forge-sidebar-issue-account-menu").is_some()));
+    assert!(cx.update(|window, _| {
+        window
+            .try_find("forge-sidebar-issue-header-account")
+            .is_some()
+    }));
+    assert!(cx.update(|window, _| {
+        window
+            .try_find("forge-sidebar-issue-account-menu")
+            .is_some()
+    }));
 
     // Clear binding -> falls back to `@personal` default and removes persisted binding.
     cx.update(|_, cx| {
@@ -347,5 +370,9 @@ fn forge_sidebar_clear_binding_restores_default_and_expired_status_renders_inlin
     });
     cx.run_until_parked();
     let updated = load_forge_config(&settings);
-    assert!(!updated.repo_account_bindings.contains_key("dummy:dummy.example/secret-org/app"));
+    assert!(
+        !updated
+            .repo_account_bindings
+            .contains_key("dummy:dummy.example/secret-org/app")
+    );
 }

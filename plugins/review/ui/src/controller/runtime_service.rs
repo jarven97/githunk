@@ -184,5 +184,3 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
         self.controller.read(cx).active_popover.clone()
     }
 }
-
-
