@@ -254,3 +254,30 @@ fn macos_traffic_light_position_centers_in_h10_titlebar_across_zoom_levels() {
         point(px(12.0), px(12.5))
     );
 }
+
+#[test]
+fn tab_directional_close_labels_switch_between_horizontal_and_vertical_modes() {
+    rust_i18n::set_locale("en");
+    assert_eq!(
+        super::menus::tab_directional_close_labels(false),
+        (
+            "Close to the Left".to_owned(),
+            "Close to the Right".to_owned()
+        )
+    );
+    assert_eq!(
+        super::menus::tab_directional_close_labels(true),
+        ("Close Above".to_owned(), "Close Below".to_owned())
+    );
+
+    rust_i18n::set_locale("zh-CN");
+    assert_eq!(
+        super::menus::tab_directional_close_labels(false),
+        ("关闭左侧".to_owned(), "关闭右侧".to_owned())
+    );
+    assert_eq!(
+        super::menus::tab_directional_close_labels(true),
+        ("关闭上方".to_owned(), "关闭下方".to_owned())
+    );
+    rust_i18n::set_locale("en");
+}

@@ -246,6 +246,7 @@ pub(super) fn build_vertical_group_rows(
                     index,
                     total_tabs: props.total_tabs,
                     only_hub_tab: props.total_tabs <= 1 && id == AppTabId::Hub,
+                    vertical: true,
                     path: tab.path.clone(),
                     display_path: tab.display_path.clone(),
                     can_open_external: tab.can_open_external,

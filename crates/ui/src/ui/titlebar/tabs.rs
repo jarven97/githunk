@@ -357,6 +357,7 @@ pub(super) fn build_tab_groups(
                 index,
                 total_tabs,
                 only_hub_tab,
+                vertical: false,
                 path: menu_path,
                 display_path: menu_display_path,
                 can_open_external,

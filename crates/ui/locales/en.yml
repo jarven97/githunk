@@ -362,6 +362,8 @@ tabs.close: Close
 tabs.close_others: Close Others
 tabs.close_to_right: Close to the Right
 tabs.close_to_left: Close to the Left
+tabs.close_above: Close Above
+tabs.close_below: Close Below
 tabs.close_all: Close All
 update.title: Updates
 update.window_title: GitHunk Updates

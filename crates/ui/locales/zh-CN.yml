@@ -362,6 +362,8 @@ tabs.close: 关闭
 tabs.close_others: 关闭其他
 tabs.close_to_right: 关闭右侧
 tabs.close_to_left: 关闭左侧
+tabs.close_above: 关闭上方
+tabs.close_below: 关闭下方
 tabs.close_all: 关闭全部
 update.title: 更新
 update.window_title: GitHunk 更新

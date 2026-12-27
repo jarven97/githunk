@@ -78,6 +78,7 @@ pub(super) struct TabMenuItemMeta {
     pub(super) index: usize,
     pub(super) total_tabs: usize,
     pub(super) only_hub_tab: bool,
+    pub(super) vertical: bool,
     pub(super) path: Option<PathBuf>,
     pub(super) display_path: Option<String>,
     pub(super) can_open_external: bool,
@@ -115,6 +116,20 @@ impl TabMenuActions {
     }
 }
 
+pub(super) fn tab_directional_close_labels(vertical: bool) -> (String, String) {
+    if vertical {
+        (
+            t!("tabs.close_above").to_string(),
+            t!("tabs.close_below").to_string(),
+        )
+    } else {
+        (
+            t!("tabs.close_to_left").to_string(),
+            t!("tabs.close_to_right").to_string(),
+        )
+    }
+}
+
 pub(super) fn populate_tab_item_menu(
     mut menu: PopupMenu,
     meta: TabMenuItemMeta,
@@ -141,22 +156,35 @@ pub(super) fn populate_tab_item_menu(
     let cb_others = Rc::clone(&actions.close_others);
     let cb_right = Rc::clone(&actions.close_right);
     let cb_left = Rc::clone(&actions.close_left);
-    menu = menu
-        .item(
-            PopupMenuItem::new(t!("tabs.close_others").to_string())
-                .disabled(total_tabs <= 1)
-                .on_click(move |_, window, cx| cb_others(id, window, cx)),
+    let (before_label, after_label) = tab_directional_close_labels(meta.vertical);
+    menu = menu.item(
+        PopupMenuItem::new(t!("tabs.close_others").to_string())
+            .disabled(total_tabs <= 1)
+            .on_click(move |_, window, cx| cb_others(id, window, cx)),
+    );
+    menu = if meta.vertical {
+        menu.item(
+            PopupMenuItem::new(before_label)
+                .disabled(index == 0)
+                .on_click(move |_, window, cx| cb_left(id, window, cx)),
         )
         .item(
-            PopupMenuItem::new(t!("tabs.close_to_right").to_string())
+            PopupMenuItem::new(after_label)
+                .disabled(index + 1 >= total_tabs)
+                .on_click(move |_, window, cx| cb_right(id, window, cx)),
+        )
+    } else {
+        menu.item(
+            PopupMenuItem::new(after_label)
                 .disabled(index + 1 >= total_tabs)
                 .on_click(move |_, window, cx| cb_right(id, window, cx)),
         )
         .item(
-            PopupMenuItem::new(t!("tabs.close_to_left").to_string())
+            PopupMenuItem::new(before_label)
                 .disabled(index == 0)
                 .on_click(move |_, window, cx| cb_left(id, window, cx)),
-        );
+        )
+    };
     if !only_hub_tab {
         let cb_all = Rc::clone(&actions.close_all);
         menu = menu.item(
