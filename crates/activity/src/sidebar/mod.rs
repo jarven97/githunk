@@ -152,16 +152,6 @@ pub fn render_sidebar(
             ))
     } else {
         let query = props.search_query.trim().to_lowercase();
-        let (panel_icon, panel_title) = match props.dimension {
-            ActivityDimension::AllRepositories | ActivityDimension::Repository => (
-                AssetIconName::FolderGit2,
-                props.labels.nav_all_repos.clone(),
-            ),
-            ActivityDimension::Author => (AssetIconName::Users, props.labels.nav_author.clone()),
-            ActivityDimension::MonthlyReport => {
-                (AssetIconName::FileText, props.labels.nav_monthly.clone())
-            }
-        };
         let search_placeholder = match props.dimension {
             ActivityDimension::Author => props.labels.search_authors.clone(),
             _ => props.labels.search_repos.clone(),
@@ -223,32 +213,6 @@ pub fn render_sidebar(
                     .bg(colors.sidebar)
                     .border_r_1()
                     .border_color(colors.border)
-                    .child(
-                        div()
-                            .h_9()
-                            .flex_shrink_0()
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .border_b_1()
-                            .border_color(colors.sidebar_border)
-                            .child(
-                                Icon::new(panel_icon)
-                                    .size_3p5()
-                                    .flex_none()
-                                    .text_color(colors.muted_foreground),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(colors.foreground)
-                                    .child(panel_title),
-                            ),
-                    )
                     .child({
                         let options = props.search_options;
                         let regex_error =
