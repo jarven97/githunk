@@ -255,6 +255,7 @@ impl WorkbenchPlugin for ActivityPlugin {
         ));
         let all_repos_render_ctrl = Rc::clone(&controller);
         let all_repos_activate_ctrl = Rc::clone(&controller);
+        let all_repos_header_ctrl = Rc::clone(&controller);
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_ALL_REPOS_VIEW_ID,
@@ -270,11 +271,15 @@ impl WorkbenchPlugin for ActivityPlugin {
                     cx,
                 );
             }))
+            .with_header_render(Rc::new(move |hoisted, _, window, cx| {
+                all_repos_header_ctrl.render_header_parts(hoisted, window, cx)
+            }))
             .with_localized_title(LocalizedText::bilingual("Repositories", "仓库"))
             .with_order(10),
         );
         let author_render_ctrl = Rc::clone(&controller);
         let author_activate_ctrl = Rc::clone(&controller);
+        let author_header_ctrl = Rc::clone(&controller);
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_AUTHOR_VIEW_ID,
@@ -285,6 +290,9 @@ impl WorkbenchPlugin for ActivityPlugin {
             )
             .with_on_activate(Rc::new(move |_, window, cx| {
                 author_activate_ctrl.select_dimension(ActivityDimension::Author, window, cx);
+            }))
+            .with_header_render(Rc::new(move |hoisted, _, window, cx| {
+                author_header_ctrl.render_header_parts(hoisted, window, cx)
             }))
             .with_localized_title(LocalizedText::bilingual("Author", "按作者"))
             .with_order(20),
@@ -461,6 +469,7 @@ mod tests {
                 vec![ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID]
             );
             assert!(nav_views.iter().all(|v| v.on_activate.is_some()));
+            assert!(nav_views.iter().all(|v| v.header_render.is_some()));
             assert!(
                 host.services().has::<ActivityMonthlyReportHostServiceKey>(),
                 "ActivityPlugin must expose ActivityMonthlyReportHostServiceKey for report plugins"

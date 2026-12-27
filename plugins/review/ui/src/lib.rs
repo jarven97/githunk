@@ -422,6 +422,11 @@ impl WorkbenchPlugin for ReviewPlugin {
                     host.activate_monthly_report(window, cx);
                 }
             }))
+            .with_header_render(Rc::new(|hoisted, ctx, window, cx| {
+                ctx.services
+                    .get::<githunk_shell_services::ActivityMonthlyReportHostServiceKey>()
+                    .and_then(|host| host.render_monthly_report_header(hoisted, window, cx))
+            }))
             .with_visibility(|ctx| {
                 ctx.services
                     .has::<githunk_shell_services::ActivityMonthlyReportHostServiceKey>()
@@ -625,6 +630,7 @@ impl WorkbenchPlugin for ReviewPlugin {
                 )
             }),
             pane_render: None,
+            header_render: None,
             is_visible: None,
             debug_selector: None,
             on_activate: None,

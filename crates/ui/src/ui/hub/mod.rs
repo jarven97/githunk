@@ -670,12 +670,14 @@ fn render_repo_row(
                 .map(|err| crate::t!("sync.last_error_tooltip", error = err).to_string());
             let sync_time_id = SharedString::from(format!("hub-repo-sync-time:{id}"));
             let sync_err_id = SharedString::from(format!("hub-repo-sync-err:{id}"));
-            let remote_pill = origin_meta.filter(|m| m.is_remote).map(|meta| {
-                let pill_id = SharedString::from(format!("hub-repo-origin:{id}"));
+            let remote_pill = origin_meta.filter(|m| m.is_remote).and_then(|meta| {
                 let label = meta
                     .badge_label
-                    .clone()
-                    .unwrap_or_else(|| crate::t!("hub.remote_ssh").to_string());
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())?
+                    .to_owned();
+                let pill_id = SharedString::from(format!("hub-repo-origin:{id}"));
                 let (dot_color, status_tooltip) = match meta.connection_state.as_ref() {
                     Some(HubOriginConnectionState::Connected) => (
                         colors.success,
@@ -694,30 +696,32 @@ fn render_repo_row(
                         crate::t!("hub.remote_status_disconnected").to_string(),
                     ),
                 };
-                h_flex()
-                    .id(pill_id)
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(4.0))
-                    .px(px(5.0))
-                    .py(px(1.0))
-                    .rounded_sm()
-                    .bg(colors.primary.opacity(0.12))
-                    .text_color(colors.primary)
-                    .text_size(px(10.0))
-                    .line_height(px(14.0))
-                    .font_medium()
-                    .hoverable_tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(status_tooltip.clone())
-                            .build(window, cx)
-                    })
-                    .child(div().size(px(6.0)).rounded_full().bg(dot_color))
-                    .child(
-                        Icon::new(IconName::Globe)
-                            .size(px(10.0))
-                            .text_color(colors.primary),
-                    )
-                    .child(label)
+                Some(
+                    h_flex()
+                        .id(pill_id)
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .bg(colors.primary.opacity(0.12))
+                        .text_color(colors.primary)
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_medium()
+                        .hoverable_tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(status_tooltip.clone())
+                                .build(window, cx)
+                        })
+                        .child(div().size(px(6.0)).rounded_full().bg(dot_color))
+                        .child(
+                            Icon::new(IconName::Globe)
+                                .size(px(10.0))
+                                .text_color(colors.primary),
+                        )
+                        .child(label),
+                )
             });
             v_flex()
                 .flex_1()

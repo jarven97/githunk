@@ -47,8 +47,8 @@ pub use cli::{
 pub use commands::{
     CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
     KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec, UiItemContribution, UiSlot,
-    ViewActivateFn, ViewContribution, ViewPaneParts, ViewPaneRenderFn, ViewRenderFn, ViewSlot,
-    ViewVisibilityFn,
+    ViewActivateFn, ViewContribution, ViewHeaderParts, ViewHeaderRenderFn, ViewPaneParts,
+    ViewPaneRenderFn, ViewRenderFn, ViewSlot, ViewVisibilityFn,
 };
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, DiffViewPreferences, ResolvedRepoInfo, WorkbenchDiffHost,

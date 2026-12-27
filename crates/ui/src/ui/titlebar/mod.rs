@@ -437,6 +437,7 @@ pub fn render(
 }
 
 pub struct UnifiedHeaderProps {
+    pub icon: Option<AssetIconName>,
     pub title: String,
     pub subtitle: Option<String>,
     pub leading_controls: Vec<AnyElement>,
@@ -459,42 +460,109 @@ pub fn render_unified_non_repo_header(
         cfg!(target_os = "macos"),
         window.is_fullscreen(),
     );
-    let mut right_actions = div()
+    let pill_divider = || {
+        div()
+            .h_3p5()
+            .w_px()
+            .mx_0p5()
+            .flex_shrink_0()
+            .bg(colors.border.opacity(0.75))
+    };
+
+    let left_slot = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap_2()
+        .overflow_hidden()
+        .when(!props.leading_controls.is_empty(), |row| {
+            row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .when(stop_control_mouse_down, |el| {
+                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    })
+                    .children(props.leading_controls),
+            )
+        })
+        .when_some(props.icon, |row, icon| {
+            row.child(
+                Icon::new(icon)
+                    .size_3p5()
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground),
+            )
+        })
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(colors.foreground)
+                .child(props.title),
+        )
+        .when_some(props.subtitle, |row, subtitle| {
+            row.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(subtitle),
+            )
+        });
+
+    let mut right_group = div()
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap_2()
-        .pl_2()
+        .gap_1p5()
         .when(stop_control_mouse_down, |actions| {
             actions.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
-        .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
-        .when(cfg!(target_os = "windows"), |actions| {
-            actions.pr(rems(10.5).to_pixels(window.rem_size()))
         });
     let has_header_actions = !props.header_actions.is_empty();
     let has_trailing_actions = !props.trailing_actions.is_empty();
     if has_header_actions {
-        right_actions = right_actions.child(
+        right_group = right_group.child(
             div()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .gap_1p5()
+                .gap_2()
                 .children(props.header_actions),
         );
         if has_trailing_actions {
-            right_actions =
-                right_actions.child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border));
+            right_group = right_group.child(pill_divider());
         }
     }
     for (ix, action) in props.trailing_actions.into_iter().enumerate() {
         if ix > 0 {
-            right_actions =
-                right_actions.child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border));
+            right_group = right_group.child(pill_divider());
         }
-        right_actions = right_actions.child(action);
+        right_group = right_group.child(action);
     }
+
+    let toolbar_row = gpui_kit::component::h_flex()
+        .id("app-non-repo-toolbar")
+        .role(gpui_kit::Role::Toolbar)
+        .size_full()
+        .min_h_0()
+        .h_full()
+        .px_3()
+        .when(cfg!(target_os = "windows"), |bar| {
+            bar.pr(rems(10.5).to_pixels(window.rem_size()))
+        })
+        .gap_2()
+        .items_center()
+        .child(left_slot)
+        .child(right_group);
 
     div()
         .debug_selector(|| "app-titlebar".into())
@@ -514,51 +582,7 @@ pub fn render_unified_non_repo_header(
                     bar.rounded_tl(px(0.0))
                 })
                 .when_some(leading_inset, |bar, inset| bar.pl(inset))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .when(!props.leading_controls.is_empty(), |row| {
-                            row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .flex_shrink_0()
-                                    .when(stop_control_mouse_down, |el| {
-                                        el.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                    })
-                                    .children(props.leading_controls),
-                            )
-                        })
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(colors.foreground)
-                                .child(props.title),
-                        )
-                        .when_some(props.subtitle, |row, subtitle| {
-                            row.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(subtitle),
-                            )
-                        }),
-                )
-                .child(right_actions),
+                .child(toolbar_row),
         )
         .into_any_element()
 }

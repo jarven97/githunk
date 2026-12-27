@@ -116,6 +116,7 @@ pub struct ActivityView {
     sidebar_search_options: SearchOptions,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
+    show_header: bool,
     visible: bool,
     dirty_while_hidden: bool,
 }
@@ -252,6 +253,7 @@ impl ActivityView {
             sidebar_search_options: SearchOptions::default(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
+            show_header: true,
             visible: true,
             dirty_while_hidden: false,
         }
@@ -342,6 +344,13 @@ impl ActivityView {
     pub fn mark_repo_dirty(&mut self, common_dir: &Path) {
         self.memory_cache.invalidate_repo(common_dir);
         self.scan_dirty = true;
+    }
+
+    pub(crate) fn set_show_header(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_header != show {
+            self.show_header = show;
+            cx.notify();
+        }
     }
 
     /// Hook called when the Activity page visibility changes.

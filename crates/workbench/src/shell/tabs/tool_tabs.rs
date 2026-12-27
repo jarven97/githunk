@@ -261,6 +261,23 @@ impl AppShell {
         }
     }
 
+    pub fn render_plugin_navigation_header(
+        &mut self,
+        view_id: &str,
+        hoisted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<githunk_plugin_api::ViewHeaderParts> {
+        let views = self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+        let view = views
+            .iter()
+            .find(|v| v.id == view_id)
+            .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
+            .cloned()?;
+        let ctx = self.plugin_read_context_for(view.plugin_id, cx);
+        view.render_header_isolated(hoisted, &ctx, window, cx)
+    }
+
     pub fn open_and_reveal_commit(
         &mut self,
         work_dir: PathBuf,

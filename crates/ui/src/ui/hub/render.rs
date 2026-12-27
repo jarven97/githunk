@@ -469,7 +469,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                 on_init_repo,
                 on_create_workspace,
             },
-            false,
         );
         h_flex()
             .id("hub-header")
@@ -691,7 +690,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
 pub fn render_hub_action_buttons(
     props: HubActionButtonsProps,
     callbacks: HubActionButtonsCallbacks,
-    compact: bool,
 ) -> Vec<AnyElement> {
     let busy = props.busy;
     let on_open_picker = callbacks.on_open_picker;
@@ -703,8 +701,7 @@ pub fn render_hub_action_buttons(
     let mut actions = Vec::with_capacity(4 + props.plugin_actions.len());
 
     let open_btn = Button::new("hub-open")
-        .when(compact, |b| b.xsmall())
-        .when(!compact, |b| b.small())
+        .small()
         .icon(Icon::new(IconName::FolderOpen))
         .label(crate::t!("hub.open").to_string())
         .primary()
@@ -717,8 +714,7 @@ pub fn render_hub_action_buttons(
         let dropdown_items = props.open_repo_dropdown_items;
         let on_plugin_dropdown = on_plugin_action.clone();
         DropdownButton::new("hub-open-dropdown")
-            .when(compact, |b| b.xsmall())
-            .when(!compact, |b| b.small())
+            .small()
             .primary()
             .disabled(busy)
             .button(open_btn)
@@ -756,8 +752,7 @@ pub fn render_hub_action_buttons(
                 "hub-plugin-action:{}",
                 action.id
             )))
-            .when(compact, |b| b.xsmall())
-            .when(!compact, |b| b.small())
+            .small()
             .icon(icon)
             .label(action.label)
             .outline()
@@ -769,8 +764,7 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-new-workspace")
-            .when(compact, |b| b.xsmall())
-            .when(!compact, |b| b.small())
+            .small()
             .icon(Icon::new(IconName::Plus))
             .label(crate::t!("workspace.new").to_string())
             .outline()
@@ -781,8 +775,7 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-clone")
-            .when(compact, |b| b.xsmall())
-            .when(!compact, |b| b.small())
+            .small()
             .icon(Icon::new(IconName::Download))
             .label(crate::t!("hub.clone").to_string())
             .outline()
@@ -793,8 +786,7 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-init")
-            .when(compact, |b| b.xsmall())
-            .when(!compact, |b| b.small())
+            .small()
             .icon(Icon::new(IconName::FolderPlus))
             .label(crate::t!("hub.init").to_string())
             .outline()

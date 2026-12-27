@@ -57,7 +57,6 @@ impl AppShell {
                         .ok();
                 }),
             },
-            true,
         )
     }
 
@@ -308,12 +307,15 @@ impl AppShell {
                     .cloned();
                 let can_open_external = self.host.capabilities().can_open_in_external_app
                     && caps.supports_local_filesystem;
+                let badge_label = (!entry.origin.is_virtual())
+                    .then(|| entry.origin.short_badge_label())
+                    .flatten();
                 repo_origin_meta.insert(
                     entry.path.clone(),
                     ui::HubRepoOriginMeta {
                         is_remote,
                         can_open_external,
-                        badge_label: entry.origin.short_badge_label(),
+                        badge_label,
                         connection_state,
                         display_path,
                         web_url,

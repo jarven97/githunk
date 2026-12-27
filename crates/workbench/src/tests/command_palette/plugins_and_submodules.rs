@@ -100,6 +100,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
                 is_visible: None,
                 debug_selector: None,
                 pane_render: None,
+                header_render: None,
                 on_activate: None,
                 render: Rc::new(|_ctx, _window, _cx| {
                     gpui_kit::IntoElement::into_any_element(
@@ -122,6 +123,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
                 is_visible: None,
                 debug_selector: None,
                 pane_render: None,
+                header_render: None,
                 on_activate: None,
                 render: Rc::new(|_ctx, _window, _cx| {
                     gpui_kit::IntoElement::into_any_element(
@@ -386,6 +388,7 @@ fn focus_branch_search_leaves_plugin_sidebar_view_and_focuses_branch_search() {
                 is_visible: None,
                 debug_selector: None,
                 pane_render: None,
+                header_render: None,
                 on_activate: None,
                 render: Rc::new(|_ctx, _window, _cx| {
                     gpui_kit::IntoElement::into_any_element(
@@ -492,6 +495,7 @@ fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility
                     is_visible: None,
                     debug_selector: None,
                     pane_render: None,
+                    header_render: None,
                     on_activate: None,
                     render: Rc::new(|_ctx, _window, _cx| {
                         gpui_kit::IntoElement::into_any_element(
@@ -837,6 +841,7 @@ fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
                 is_visible: None,
                 debug_selector: None,
                 pane_render: None,
+                header_render: None,
                 on_activate: None,
                 render: Rc::new(|_ctx, _window, _cx| {
                     gpui_kit::IntoElement::into_any_element(

@@ -14,8 +14,8 @@ use githunk_plugin_api::{
 };
 use githunk_shell_services::{ActivityMonthlyReportHostService, ActivityReportRendererServiceKey};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentElement as _, Styled as _,
-    Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Task, Window, div,
 };
 use web_time::Instant;
 
@@ -50,9 +50,32 @@ impl ServiceKey for ActivityControllerServiceKey {
     type Service = dyn ActivityControllerService;
 }
 
+struct ActivityHeaderBarView {
+    view: Entity<ActivityView>,
+    _subscription: Subscription,
+}
+
+impl ActivityHeaderBarView {
+    fn new(view: Entity<ActivityView>, cx: &mut Context<Self>) -> Self {
+        let _subscription = cx.observe(&view, |_, _, cx| cx.notify());
+        Self {
+            view,
+            _subscription,
+        }
+    }
+}
+
+impl Render for ActivityHeaderBarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.view
+            .update(cx, |view, cx| view.render_header_controls(true, window, cx))
+    }
+}
+
 #[derive(Default)]
 struct ActivityRuntimeState {
     view: Option<Entity<ActivityView>>,
+    header_bar: Option<Entity<ActivityHeaderBarView>>,
     settings_panel: Option<Entity<ActivitySettingsPanelView>>,
     last_active_at: Option<Instant>,
     visible: bool,
@@ -488,6 +511,7 @@ impl ActivityRuntimeController {
     pub(crate) fn clear(&self) {
         let mut state = self.state.borrow_mut();
         state.view = None;
+        state.header_bar = None;
         state.settings_panel = None;
         state.last_active_at = None;
         state.visible = false;
@@ -503,6 +527,35 @@ impl ActivityRuntimeController {
     ) -> AnyElement {
         let view = self.ensure_view(window, cx);
         div().size_full().child(view).into_any_element()
+    }
+
+    pub(crate) fn render_header_parts(
+        self: &Rc<Self>,
+        hoisted: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<githunk_plugin_api::ViewHeaderParts> {
+        if !hoisted {
+            let view = self.state.borrow().view.clone();
+            if let Some(view) = view {
+                view.update(cx, |v, cx| v.set_show_header(true, cx));
+            }
+            return None;
+        }
+        let view = self.ensure_view(window, cx);
+        view.update(cx, |v, cx| v.set_show_header(false, cx));
+        let existing = self.state.borrow().header_bar.clone();
+        let header_bar = if let Some(bar) = existing {
+            bar
+        } else {
+            let bar = cx.new(|cx| ActivityHeaderBarView::new(view.clone(), cx));
+            self.state.borrow_mut().header_bar = Some(bar.clone());
+            bar
+        };
+        Some(githunk_plugin_api::ViewHeaderParts {
+            subtitle: None,
+            actions: vec![header_bar.into_any_element()],
+        })
     }
 
     pub(crate) fn set_visible(&self, visible: bool, cx: &mut App) {
@@ -545,6 +598,7 @@ impl ActivityRuntimeController {
     pub(crate) fn clear_view(&self) {
         let mut state = self.state.borrow_mut();
         state.view = None;
+        state.header_bar = None;
         state.last_active_at = None;
         state.visible = false;
     }
@@ -558,6 +612,7 @@ impl ActivityRuntimeController {
                 .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
         {
             state.view = None;
+            state.header_bar = None;
             state.last_active_at = None;
             true
         } else {
@@ -653,5 +708,14 @@ impl ActivityMonthlyReportHostService for ActivityControllerHandle {
 
     fn render_monthly_report_page(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         self.0.ensure_view_element(window, cx)
+    }
+
+    fn render_monthly_report_header(
+        &self,
+        hoisted: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<githunk_plugin_api::ViewHeaderParts> {
+        self.0.render_header_parts(hoisted, window, cx)
     }
 }

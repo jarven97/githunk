@@ -18,7 +18,7 @@ impl Render for ActivityView {
         let view_clear_authors = cx.weak_entity();
         let view_merge_authors = cx.weak_entity();
 
-        let header = self.render_header(window, cx);
+        let header = self.show_header.then(|| self.render_header(window, cx));
         let all_authors = self
             .aggregation
             .as_deref()
@@ -215,7 +215,7 @@ impl Render for ActivityView {
             .overflow_hidden()
             .bg(colors.background)
             .text_color(colors.foreground)
-            .child(header)
+            .when_some(header, |col, header| col.child(header))
             .child(body)
     }
 }

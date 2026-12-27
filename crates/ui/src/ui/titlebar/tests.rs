@@ -281,3 +281,62 @@ fn tab_directional_close_labels_switch_between_horizontal_and_vertical_modes() {
     );
     rust_i18n::set_locale("en");
 }
+
+#[gpui_kit::test]
+fn unified_non_repo_header_centers_title_and_actions_vertically(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::assets::IconName;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::{Icon, Sizable as _};
+    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Render, Styled as _, Window};
+
+    struct Harness;
+    impl Render for Harness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let action = Button::new("test-hub-open")
+                .debug_selector(|| "test-hub-open".into())
+                .small()
+                .primary()
+                .icon(Icon::new(IconName::FolderOpen))
+                .label("Open")
+                .into_any_element();
+            let trailing = Button::new("test-trailing-settings")
+                .debug_selector(|| "test-trailing-settings".into())
+                .ghost()
+                .size_8()
+                .p_0()
+                .icon(Icon::new(IconName::Settings))
+                .into_any_element();
+            super::render_unified_non_repo_header(
+                super::UnifiedHeaderProps {
+                    icon: Some(IconName::LayoutDashboard),
+                    title: "Workbench".to_owned(),
+                    subtitle: None,
+                    leading_controls: Vec::new(),
+                    header_actions: vec![action],
+                    trailing_actions: vec![trailing],
+                    titlebar_leading_inset: Some(px(76.0)),
+                    window_chrome: crate::host::WindowChromeOptions::default(),
+                },
+                window,
+                cx,
+            )
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Harness);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let bar = cx.debug_bounds("app-titlebar").expect("app-titlebar drawn");
+    let action = cx.debug_bounds("test-hub-open").expect("hub button drawn");
+    let trailing = cx
+        .debug_bounds("test-trailing-settings")
+        .expect("trailing button drawn");
+    assert!((f32::from(action.center().y) - f32::from(trailing.center().y)).abs() <= 1.0);
+    assert!((f32::from(action.center().y) - (f32::from(bar.size.height) - 1.0) * 0.5).abs() <= 1.5);
+    let right_inset = f32::from(bar.right()) - f32::from(trailing.right());
+    assert!(
+        (right_inset - 12.0).abs() <= 1.0,
+        "expected px_3 (12px) trailing inset matching repo toolbar, got {right_inset}px"
+    );
+}

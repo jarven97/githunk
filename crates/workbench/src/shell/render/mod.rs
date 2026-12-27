@@ -299,35 +299,38 @@ impl Render for AppShell {
             .is_right();
         let is_hub_workspaces = matches!(active, None | Some(AppTabId::Hub))
             && self.tab_state.hub_section == HubSection::Workspaces;
-        let non_repo_title = match active {
-            Some(AppTabId::Plugin(view_id)) => {
-                let locale = rust_i18n::locale();
-                let views =
-                    self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
-                views
-                    .iter()
-                    .find(|v| v.id == view_id)
-                    .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
-                    .map(|v| v.resolved_title(&locale).to_owned())
-                    .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
-                    .unwrap_or_else(|| view_id.to_owned())
-            }
-            Some(AppTabId::Settings) => t!("settings.title").to_string(),
-            _ => match self.tab_state.hub_section {
-                HubSection::Workspaces => t!("hub.title").to_string(),
-                HubSection::Plugin(view_id) => {
-                    let locale = rust_i18n::locale();
-                    let views = self
-                        .visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
-                    views
-                        .iter()
-                        .find(|v| v.id == view_id)
-                        .or_else(|| views.iter().find(|v| v.plugin_id == view_id))
-                        .map(|v| v.resolved_title(&locale).to_owned())
-                        .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
-                        .unwrap_or_else(|| t!("hub.tab").to_string())
-                }
+        let active_plugin_nav_view_id = match active {
+            Some(AppTabId::Plugin(view_id)) => Some(view_id),
+            None | Some(AppTabId::Hub) => match self.tab_state.hub_section {
+                HubSection::Plugin(view_id) => Some(view_id),
+                HubSection::Workspaces => None,
             },
+            _ => None,
+        };
+        let (non_repo_icon, non_repo_title) = if let Some(view_id) = active_plugin_nav_view_id {
+            let locale = rust_i18n::locale();
+            let views =
+                self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+            let matched = views
+                .iter()
+                .find(|v| v.id == view_id)
+                .or_else(|| views.iter().find(|v| v.plugin_id == view_id));
+            let icon = matched.map(|v| v.icon);
+            let title = matched
+                .map(|v| v.resolved_title(&locale).to_owned())
+                .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
+                .unwrap_or_else(|| view_id.to_owned());
+            (icon, title)
+        } else if active == Some(AppTabId::Settings) {
+            (
+                Some(AssetIconName::Settings),
+                t!("settings.title").to_string(),
+            )
+        } else {
+            (
+                Some(AssetIconName::LayoutDashboard),
+                t!("hub.title").to_string(),
+            )
         };
         let header_element = if tab_bar_placement.is_vertical() {
             if has_repository_tab {
@@ -338,11 +341,17 @@ impl Render for AppShell {
                         self.tab_state.open_busy.clone(),
                         self.render_hub_header_actions(cx),
                     )
+                } else if let Some(view_id) = active_plugin_nav_view_id {
+                    match self.render_plugin_navigation_header(view_id, true, window, cx) {
+                        Some(parts) => (parts.subtitle, parts.actions),
+                        None => (None, Vec::new()),
+                    }
                 } else {
                     (None, Vec::new())
                 };
                 githunk_ui::ui::titlebar::render_unified_non_repo_header(
                     githunk_ui::ui::titlebar::UnifiedHeaderProps {
+                        icon: non_repo_icon,
                         title: non_repo_title,
                         subtitle,
                         leading_controls: Vec::new(),
@@ -358,6 +367,9 @@ impl Render for AppShell {
                 )
             }
         } else {
+            if !has_repository_tab && let Some(view_id) = active_plugin_nav_view_id {
+                let _ = self.render_plugin_navigation_header(view_id, false, window, cx);
+            }
             self.render_titlebar(active, window, cx)
         };
         let command_toolbar = (!tab_bar_placement.is_vertical() && has_repository_tab)

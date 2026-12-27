@@ -289,6 +289,19 @@ pub struct ViewPaneParts {
 pub type ViewPaneRenderFn =
     Rc<dyn Fn(&PluginReadContext<'_>, &mut Window, &mut App) -> Option<ViewPaneParts>>;
 
+/// Optional header controls contributed by a [`ViewSlot::NavigationPage`] when
+/// hosted inside a unified window title bar (e.g. vertical tab bar mode).
+pub struct ViewHeaderParts {
+    pub subtitle: Option<String>,
+    pub actions: Vec<AnyElement>,
+}
+
+/// Callback invoked by the host when rendering a [`ViewSlot::NavigationPage`]
+/// to hoist its top toolbar into the unified title bar (`hoisted = true`) or
+/// restore its in-page header (`hoisted = false`).
+pub type ViewHeaderRenderFn =
+    Rc<dyn Fn(bool, &PluginReadContext<'_>, &mut Window, &mut App) -> Option<ViewHeaderParts>>;
+
 /// Full GPUI view contribution registered into a [`ViewSlot`].
 ///
 /// `plugin_id` is populated automatically by `PluginRegistrar::register_view`
@@ -306,6 +319,7 @@ pub struct ViewContribution {
     pub render: ViewRenderFn,
     pub on_activate: Option<ViewActivateFn>,
     pub pane_render: Option<ViewPaneRenderFn>,
+    pub header_render: Option<ViewHeaderRenderFn>,
     pub is_visible: Option<ViewVisibilityFn>,
 }
 
@@ -329,6 +343,7 @@ impl ViewContribution {
             render,
             on_activate: None,
             pane_render: None,
+            header_render: None,
             is_visible: None,
         }
     }
@@ -345,6 +360,11 @@ impl ViewContribution {
 
     pub fn with_pane_render(mut self, render: ViewPaneRenderFn) -> Self {
         self.pane_render = Some(render);
+        self
+    }
+
+    pub fn with_header_render(mut self, render: ViewHeaderRenderFn) -> Self {
+        self.header_render = Some(render);
         self
     }
 
@@ -397,6 +417,21 @@ impl ViewContribution {
         let render = self.pane_render.as_ref()?;
         crate::host::run_isolated(self.plugin_id, "view.pane_render", || {
             render(ctx, window, cx)
+        })
+        .ok()
+        .flatten()
+    }
+
+    pub fn render_header_isolated(
+        &self,
+        hoisted: bool,
+        ctx: &PluginReadContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<ViewHeaderParts> {
+        let render = self.header_render.as_ref()?;
+        crate::host::run_isolated(self.plugin_id, "view.header_render", || {
+            render(hoisted, ctx, window, cx)
         })
         .ok()
         .flatten()

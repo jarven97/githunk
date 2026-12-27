@@ -148,6 +148,12 @@ impl ServiceKey for ActivityReportRendererServiceKey {
 pub trait ActivityMonthlyReportHostService: 'static {
     fn activate_monthly_report(&self, window: &mut Window, cx: &mut App);
     fn render_monthly_report_page(&self, window: &mut Window, cx: &mut App) -> AnyElement;
+    fn render_monthly_report_header(
+        &self,
+        hoisted: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<githunk_plugin_api::ViewHeaderParts>;
 }
 
 pub struct ActivityMonthlyReportHostServiceKey;
