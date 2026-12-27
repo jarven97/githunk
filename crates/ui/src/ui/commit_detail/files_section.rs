@@ -71,7 +71,6 @@ pub(super) fn file_tree_section(
         .items_center()
         .gap_2()
         .bg(colors.sidebar)
-        .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |_, _, cx| on_toggle_collapsed(cx))
         .child(
@@ -282,14 +281,14 @@ pub(super) fn file_tree_section_body(
                     .when(preview_path.is_some(), |item| {
                         item.on_click(move |_, window, cx| {
                             cx.stop_propagation();
+                            if let Some(path) = preview_path.clone() {
+                                on_file_click(path, window, cx);
+                            }
                             selection_tree.update(cx, |tree, cx| {
                                 if let Some(index) = tree.index_of(&selection_id) {
                                     tree.set_selected_index(Some(index), cx);
                                 }
                             });
-                            if let Some(path) = preview_path.clone() {
-                                on_file_click(path, window, cx);
-                            }
                         })
                     })
                     .child(contents)

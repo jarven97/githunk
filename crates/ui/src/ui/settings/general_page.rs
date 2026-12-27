@@ -155,6 +155,10 @@ fn build_general_page(
                                         .ghost()
                                         .small()
                                         .label("-")
+                                        .accessibility_label(
+                                            crate::t!("settings.keymap.action.zoom_out")
+                                                .to_string(),
+                                        )
                                         .disabled(is_min)
                                         .on_click(move |_, window, cx| {
                                             on_dec(
@@ -183,6 +187,9 @@ fn build_general_page(
                                         .ghost()
                                         .small()
                                         .label("+")
+                                        .accessibility_label(
+                                            crate::t!("settings.keymap.action.zoom_in").to_string(),
+                                        )
                                         .disabled(is_max)
                                         .on_click(move |_, window, cx| {
                                             on_inc(
@@ -441,7 +448,6 @@ fn build_general_page(
                                     .h_full()
                                     .px_2p5()
                                     .items_center()
-                                    .cursor_pointer()
                                     .on_click(move |_, window, cx| {
                                         if !is_recording_global_hotkey {
                                             on_start(record_action_id.to_owned(), window, cx);

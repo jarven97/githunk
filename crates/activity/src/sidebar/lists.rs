@@ -614,7 +614,7 @@ pub(super) fn render_author_multi_list(
                             .icon(Icon::new(AssetIconName::User).size_3p5())
                             .label(props.labels.me_chip.clone())
                             .small()
-                            .when(me_selected, |b| b.primary())
+                            .when(me_selected, |b| b.secondary())
                             .when(!me_selected, |b| b.outline())
                             .selected(me_selected)
                             .toggled(me_selected)

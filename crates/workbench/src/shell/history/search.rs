@@ -247,7 +247,7 @@ impl AppShell {
     }
 
     pub fn reveal_commit_search_match(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        self.center_commit_row(oid, cx);
+        self.reveal_commit_row(oid, cx);
     }
 
     pub fn focus_and_select_all_input(

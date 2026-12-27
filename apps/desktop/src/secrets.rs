@@ -102,12 +102,12 @@ pub(crate) fn set_secret(key: &str, value: &str) -> Result<(), PlatformError> {
     let output = child
         .wait_with_output()
         .map_err(|err| PlatformError::Failed(err.to_string()))?;
-    if output.status.success() {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr_trimmed = stderr.trim();
+    if output.status.success() && !stderr_trimmed.contains("security:") {
         Ok(())
     } else {
-        Err(PlatformError::Failed(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ))
+        Err(PlatformError::Failed(stderr_trimmed.to_owned()))
     }
 }
 

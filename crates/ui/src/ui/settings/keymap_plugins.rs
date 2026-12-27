@@ -94,7 +94,6 @@ fn build_shortcut_row(
                                             .h_full()
                                             .px_2p5()
                                             .items_center()
-                                            .cursor_pointer()
                                             .on_click(move |_, window, cx| {
                                                 if !is_recording {
                                                     on_start(id_for_record.clone(), window, cx);

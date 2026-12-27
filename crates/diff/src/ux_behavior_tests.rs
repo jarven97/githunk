@@ -542,3 +542,257 @@ diff --git a/sample.rs b/sample.rs
         );
     }
 }
+
+#[gpui_kit::test]
+fn scroll_to_file_brings_last_short_file_to_viewport_top(cx: &mut TestAppContext) {
+    struct TallHost {
+        state: Entity<NativeDiffState>,
+    }
+
+    impl Render for TallHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(640.0))
+                .h(px(640.0))
+                .child(NativeDiff::new(&self.state))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,2 +1,2 @@
+-let a = 1;
++let a = 2;
+ let a2 = 3;
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1,2 +1,2 @@
+-let b = 1;
++let b = 2;
+ let b2 = 3;
+diff --git a/c.rs b/c.rs
+--- a/c.rs
++++ b/c.rs
+@@ -1,2 +1,2 @@
+-let c = 1;
++let c = 2;
+ let c2 = 3;
+";
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch, cx));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| TallHost { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    let c_header_row = cx.update(|_, cx| {
+        state
+            .read(cx)
+            .projected()
+            .file_header_rows
+            .iter()
+            .find(|(_, p)| p == "c.rs")
+            .map(|(ix, _)| *ix)
+            .expect("c.rs header row")
+    });
+    assert!(c_header_row > 0);
+
+    let scrolled = state.update(cx, |s, cx| s.scroll_to_file("c.rs", cx));
+    assert!(scrolled);
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let top = cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top());
+    assert_eq!(
+        top.item_ix, c_header_row,
+        "dynamic BottomSpacer must keep short last file header at viewport top"
+    );
+}
+
+#[gpui_kit::test]
+fn append_files_ordered_preserves_selected_file_when_earlier_files_arrive(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let patch_z =
+        "diff --git a/z.rs b/z.rs\n--- a/z.rs\n+++ b/z.rs\n@@ -1 +1 @@\n-let z = 1;\n+let z = 2;\n";
+    let patch_a =
+        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
+    let patch_b =
+        "diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-let b = 1;\n+let b = 2;\n";
+    let canonical = vec!["a.rs".to_string(), "b.rs".to_string(), "z.rs".to_string()];
+
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch_z, cx).with_show_file_headers(true));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..2 {
+        draw(cx);
+    }
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top().item_ix),
+        0
+    );
+
+    let extra = [parse_unified_patch(patch_a), parse_unified_patch(patch_b)].concat();
+    state.update(cx, |s, cx| {
+        s.append_files_ordered(extra, &canonical, cx);
+    });
+    for _ in 0..2 {
+        draw(cx);
+    }
+
+    let (top, z_header_row) = cx.update(|_, cx| {
+        let s = state.read(cx);
+        let z_row = s
+            .projected()
+            .file_header_rows
+            .iter()
+            .find(|(_, p)| p == "z.rs")
+            .map(|(ix, _)| *ix)
+            .expect("z.rs header row");
+        (s.list_state().logical_scroll_top().item_ix, z_row)
+    });
+    assert!(z_header_row > 0);
+    assert_eq!(
+        top, z_header_row,
+        "arriving earlier files must preserve z.rs header anchor instead of snapping to a.rs"
+    );
+}
+
+#[gpui_kit::test]
+fn scroll_to_line_if_needed_skips_scroll_for_visible_match_and_scrolls_when_offscreen(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let mut patch = String::from(
+        "diff --git a/search.rs b/search.rs\n--- a/search.rs\n+++ b/search.rs\n@@ -1,100 +1,100 @@\n",
+    );
+    for i in 1..=100 {
+        if matches!(i, 3 | 6 | 75 | 78) {
+            patch.push_str(&format!("+let needle_{i} = {i};\n"));
+        } else {
+            patch.push_str(&format!(" let line_{i} = {i};\n"));
+        }
+    }
+    let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    let pos = |line: usize| DiffLinePosition::new("search.rs", DiffSide::Modified, line);
+    cx.update(|_, cx| {
+        let s = state.read(cx);
+        assert!(s.is_line_visible(&pos(3)));
+        assert!(s.is_line_visible(&pos(6)));
+        assert!(!s.is_line_visible(&pos(75)));
+        assert!(!s.is_line_visible(&pos(78)));
+    });
+
+    // Visible match does not scroll.
+    assert!(state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos(6), cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top()),
+        gpui_kit::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.0),
+        }
+    );
+
+    // Off-screen match scrolls into view with surrounding context.
+    assert!(state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos(75), cx)));
+    for _ in 0..2 {
+        draw(cx);
+    }
+    let offset_after_75 = cx.update(|_, cx| {
+        let s = state.read(cx);
+        assert!(s.is_line_visible(&pos(75)));
+        let top = s.list_state().logical_scroll_top();
+        assert!(top.item_ix > 0);
+        top
+    });
+
+    // Nearby visible match does not scroll.
+    assert!(state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos(78), cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top()),
+        offset_after_75
+    );
+
+    // Match above viewport scrolls back up into view.
+    assert!(state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos(3), cx)));
+    for _ in 0..2 {
+        draw(cx);
+    }
+    cx.update(|_, cx| {
+        let s = state.read(cx);
+        assert!(s.is_line_visible(&pos(3)));
+        assert!(s.list_state().logical_scroll_top().item_ix < offset_after_75.item_ix);
+    });
+}
+
+#[gpui_kit::test]
+fn is_line_visible_excludes_row_behind_sticky_header(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let mut patch = String::from(
+        "diff --git a/one.rs b/one.rs\n--- a/one.rs\n+++ a/one.rs\n@@ -1,40 +1,40 @@\n",
+    );
+    for i in 1..=40 {
+        patch.push_str(&format!(" let one_{i} = {i};\n"));
+    }
+    patch.push_str(
+        "diff --git a/two.rs b/two.rs\n--- a/two.rs\n+++ a/two.rs\n@@ -1 +1 @@\n-old\n+new\n",
+    );
+    let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    let covered = DiffLinePosition::new("one.rs", DiffSide::Modified, 10);
+    assert!(state.update(cx, |s, cx| s.scroll_to_line(covered.clone(), cx)));
+    for _ in 0..2 {
+        draw(cx);
+    }
+    cx.update(|_, cx| {
+        let s = state.read(cx);
+        assert!(s.sticky_file().is_some());
+        assert!(
+            !s.is_line_visible(&covered),
+            "row at viewport top behind sticky file header must not count as visible"
+        );
+    });
+    assert!(state.update(cx, |s, cx| s.scroll_to_line_if_needed(covered.clone(), cx)));
+    for _ in 0..2 {
+        draw(cx);
+    }
+    cx.update(|_, cx| {
+        assert!(state.read(cx).is_line_visible(&covered));
+    });
+}

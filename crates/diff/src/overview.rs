@@ -314,7 +314,6 @@ pub(crate) fn render_overview_strip(
                     .min_h(px(3.0))
                     .rounded_xs()
                     .bg(color.opacity(DIFF_OVERVIEW_MARKER_OPACITY))
-                    .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         state.update(cx, |s, cx| s.scroll_to_line(jump_pos.clone(), cx));
                     })

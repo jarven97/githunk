@@ -52,6 +52,9 @@ pub struct PrReviewWorkspaceView {
     pub(super) commit_files_cache: HashMap<String, Vec<PrChangedFile>>,
     pub(super) commit_files_loading: bool,
     pub(super) commit_load_gen: u64,
+    pub(super) review_data_gen: u64,
+    pub(super) commits_gen: u64,
+    pub(super) diff_doc_gen: u64,
     pub(super) active_file_path: Option<String>,
     pub(super) threads: Vec<PrReviewThread>,
     pub(super) pending_comments: Vec<PendingInlineComment>,
@@ -220,6 +223,9 @@ impl PrReviewWorkspaceView {
             commit_files_cache: HashMap::new(),
             commit_files_loading: false,
             commit_load_gen: 0,
+            review_data_gen: 0,
+            commits_gen: 0,
+            diff_doc_gen: 0,
             active_file_path: None,
             threads: Vec::new(),
             pending_comments: Vec::new(),
@@ -265,6 +271,8 @@ impl PrReviewWorkspaceView {
     }
 
     pub fn load_review_data(&mut self, cx: &mut Context<Self>) {
+        self.review_data_gen = self.review_data_gen.wrapping_add(1);
+        let request_gen = self.review_data_gen;
         self.loading = true;
         self.error = None;
         self.error_needs_auth = false;
@@ -274,6 +282,9 @@ impl PrReviewWorkspaceView {
         cx.spawn(async move |this, cx| {
             let result = provider.get_pull_request_review_data(&repo, number).await;
             let _ = this.update(cx, |view, cx| {
+                if view.review_data_gen != request_gen {
+                    return;
+                }
                 view.loading = false;
                 match result {
                     Ok(data) => {
@@ -537,12 +548,16 @@ impl PrReviewWorkspaceView {
         let provider = Rc::clone(&self.provider);
         let repo = self.repo.clone();
         let path_req = path.clone();
+        let request_gen = self.review_data_gen;
         cx.spawn(async move |this, cx| {
             let res = provider
                 .set_pull_request_file_viewed(&repo, &pr_node_id, &path_req, viewed)
                 .await;
             if let Err(err) = res {
                 let _ = this.update(cx, |view, cx| {
+                    if view.review_data_gen != request_gen {
+                        return;
+                    }
                     if let Some(file) = view.files.iter_mut().find(|f| f.path == path) {
                         file.viewed = prev;
                     }
@@ -604,10 +619,14 @@ impl PrReviewWorkspaceView {
         }
         let provider = Rc::clone(&self.provider);
         let repo = self.repo.clone();
+        let diff_doc_gen = self.diff_doc_gen;
         cx.spawn(async move |this, cx| {
             let res = provider.get_blob(&repo, &path, &head_sha).await;
             let _ = this.update(cx, |view, cx| {
                 view.loading_gaps.remove(&key);
+                if view.diff_doc_gen != diff_doc_gen {
+                    return;
+                }
                 match res {
                     Ok(content) => {
                         let lines: Arc<Vec<Arc<str>>> = Arc::new(

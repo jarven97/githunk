@@ -96,7 +96,6 @@ pub(super) fn render_member_inline_detail(
                             .bg(colors.background)
                             .border_1()
                             .border_color(colors.border.opacity(0.6))
-                            .cursor_pointer()
                             .hover(|s| s.bg(colors.list_hover))
                             .on_click(move |_, window, cx| {
                                 on_reveal(work_dir.clone(), oid, window, cx)
@@ -315,7 +314,6 @@ pub(super) fn render_review_list(
                 .bg(colors.background)
                 .border_1()
                 .border_color(colors.border)
-                .cursor_pointer()
                 .hover(|s| s.bg(colors.list_hover))
                 .on_click(move |_, window, cx| {
                     on_open(rec_for_open.clone(), first_path.clone(), window, cx);

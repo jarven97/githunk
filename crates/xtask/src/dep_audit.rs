@@ -338,6 +338,51 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                     detail: "headless crate must remain decoupled from gpui-kit".to_owned(),
                 });
             }
+
+            // Rule 18: standalone UI component crates must stay decoupled from higher-level githunk-* crates.
+            if dep_name.starts_with("githunk-") && dep_name != name {
+                let forbidden_standalone = match name {
+                    "githunk-motion" => true,
+                    "githunk-diff"
+                    | "githunk-file-tree"
+                    | "githunk-command-palette"
+                    | "githunk-comment-ui" => dep_name != "githunk-util",
+                    "githunk-commit-graph" => !matches!(dep_name, "githunk-util" | "githunk-core"),
+                    _ => false,
+                };
+                if forbidden_standalone {
+                    violations.push(AuditViolation {
+                        rule: "R18-standalone-ui-purity",
+                        package: pkg.name.clone(),
+                        dependency: dep.name.clone(),
+                        detail: "standalone UI crate must only depend on its allowed lower-level githunk-* crates"
+                            .to_owned(),
+                    });
+                }
+            }
+
+            // Rule 19: githunk-ui must not depend on workbench, backends, or concrete plugins.
+            if name == "githunk-ui"
+                && (matches!(
+                    dep_name,
+                    "githunk-workbench"
+                        | "githunk-backend"
+                        | "githunk-local-backend"
+                        | "githunk-demo-backend"
+                        | "githunk-activity"
+                        | "githunk-terminal"
+                        | "githunk-pet"
+                ) || (dep_name.starts_with("githunk-plugin-")
+                    && !matches!(dep_name, "githunk-plugin-api" | "githunk-plugin-core")))
+            {
+                violations.push(AuditViolation {
+                    rule: "R19-ui-isolation",
+                    package: pkg.name.clone(),
+                    dependency: dep.name.clone(),
+                    detail: "githunk-ui must remain decoupled from workbench, backends, and concrete plugin crates"
+                        .to_owned(),
+                });
+            }
         }
     }
 
@@ -419,7 +464,7 @@ pub(crate) fn run_dep_audit(root: &Path, args: &[String]) -> Result<(), String> 
     let violations = audit_workspace_packages(&packages);
     if violations.is_empty() {
         eprintln!(
-            "[dep-audit] All 17 architecture boundary rules passed across {} workspace crates.",
+            "[dep-audit] All 19 architecture boundary rules passed across {} workspace crates.",
             packages.len()
         );
         return Ok(());

@@ -108,27 +108,26 @@ pub(super) fn render_change_item_row(
         let on_stage_path = ctx.on_stage_path.clone();
         let stage_path = path.clone();
         contents = contents.child(
-            div()
-                .flex_shrink_0()
-                .opacity(0.0)
-                .group_hover(row_group, |style| style.opacity(1.0))
-                .child(
-                    Button::new(file_action_id(&id))
-                        .icon(Icon::new(if unstage {
-                            IconName::Minus
-                        } else {
-                            IconName::Plus
-                        }))
-                        .small()
-                        .ghost()
-                        .disabled(ctx.busy)
-                        .accessibility_label(action_label.clone())
-                        .tooltip(action_label)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            on_stage_path(stage_path.clone(), unstage, cx);
-                        }),
-                ),
+            div().flex_shrink_0().child(
+                Button::new(file_action_id(&id))
+                    .icon(Icon::new(if unstage {
+                        IconName::Minus
+                    } else {
+                        IconName::Plus
+                    }))
+                    .small()
+                    .ghost()
+                    .disabled(ctx.busy)
+                    .opacity(0.0)
+                    .group_hover(row_group, |style| style.opacity(1.0))
+                    .focus_visible(|style| style.opacity(1.0))
+                    .accessibility_label(action_label.clone())
+                    .tooltip(action_label)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        on_stage_path(stage_path.clone(), unstage, cx);
+                    }),
+            ),
         );
         let status =
             ChangeStatus::for_section(section, ctx.conflicted_paths.contains(path.as_path()));
@@ -153,27 +152,26 @@ pub(super) fn render_change_item_row(
         let on_stage_dir = ctx.on_stage_dir.clone();
         let stage_dir = dir_path.clone();
         contents = contents.child(
-            div()
-                .flex_shrink_0()
-                .opacity(0.0)
-                .group_hover(row_group, |style| style.opacity(1.0))
-                .child(
-                    Button::new(file_action_id(&id))
-                        .icon(Icon::new(if unstage {
-                            IconName::Minus
-                        } else {
-                            IconName::Plus
-                        }))
-                        .small()
-                        .ghost()
-                        .disabled(ctx.busy)
-                        .accessibility_label(action_label.clone())
-                        .tooltip(action_label)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            on_stage_dir(stage_dir.clone(), unstage, cx);
-                        }),
-                ),
+            div().flex_shrink_0().child(
+                Button::new(file_action_id(&id))
+                    .icon(Icon::new(if unstage {
+                        IconName::Minus
+                    } else {
+                        IconName::Plus
+                    }))
+                    .small()
+                    .ghost()
+                    .disabled(ctx.busy)
+                    .opacity(0.0)
+                    .group_hover(row_group, |style| style.opacity(1.0))
+                    .focus_visible(|style| style.opacity(1.0))
+                    .accessibility_label(action_label.clone())
+                    .tooltip(action_label)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        on_stage_dir(stage_dir.clone(), unstage, cx);
+                    }),
+            ),
         );
     }
 
@@ -193,12 +191,12 @@ pub(super) fn render_change_item_row(
             let selection_staged = section == ChangeSection::Staged;
             item.on_click(move |_, _, cx| {
                 cx.stop_propagation();
+                on_select_path(selection_path.clone(), selection_staged, cx);
                 selection_tree.update(cx, |tree, cx| {
                     if let Some(index) = tree.index_of(&selection_id) {
                         tree.set_selected_index(Some(index), cx);
                     }
                 });
-                on_select_path(selection_path.clone(), selection_staged, cx);
             })
         })
         .child(contents)

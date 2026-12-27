@@ -688,3 +688,61 @@ fn switching_to_branch_checked_out_in_other_worktree_enters_that_worktree(
         assert!(tab.error.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn close_tab_clears_repo_file_tree_status_maps_and_decorations_cache(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let (tab_id, worktree) = with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap();
+        let t = tab.read(cx);
+        (t.id, t.active_worktree.clone())
+    });
+
+    app.update(cx, |app, cx| {
+        app.file_tree_diff.repo_file_tree_revision = Some((
+            tab_id,
+            worktree.clone(),
+            1,
+            githunk_ui::ui::FileTreeView::Tree,
+            String::new(),
+            githunk_diff::DiffSearchOptions::default(),
+        ));
+        app.file_tree_diff.repo_files_status_maps = Arc::new({
+            let mut m = githunk_ui::ui::ChangeStatusMaps::default();
+            m.files.insert(
+                PathBuf::from("src/lib.rs"),
+                githunk_core::ChangeKind::Modified,
+            );
+            m
+        });
+        *app.file_tree_diff
+            .commit_detail_decorations_cache
+            .borrow_mut() = Some(crate::CommitDetailDecorationsCache {
+            tab_id,
+            worktree,
+            oids: vec![[1u8; 20]],
+            locale: "en".to_owned(),
+            plugin_revision: 0,
+            lines: std::rc::Rc::new(std::collections::HashMap::new()),
+        });
+        if let Some(ix) = app.app_tab_index(AppTabId::Repository(tab_id)) {
+            app.close_tab(ix, cx);
+        }
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.file_tree_diff.repo_file_tree_revision.is_none());
+        assert!(app.file_tree_diff.repo_files_status_maps.files.is_empty());
+        assert!(
+            app.file_tree_diff
+                .commit_detail_decorations_cache
+                .borrow()
+                .is_none()
+        );
+    });
+}

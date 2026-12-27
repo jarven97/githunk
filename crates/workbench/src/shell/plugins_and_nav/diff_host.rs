@@ -263,7 +263,7 @@ impl WorkbenchDiffHostImpl {
             use_mailmap: shell
                 .plugins
                 .services()
-                .get::<githunk_plugin_api::MailmapPreferenceKey>()
+                .get::<githunk_shell_services::MailmapPreferenceKey>()
                 .is_none_or(|svc| svc.use_mailmap()),
         })
     }

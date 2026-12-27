@@ -25,7 +25,7 @@ pub(super) fn append_plugin_groups(
         .enumerate()
         .filter(|(_, section)| section.placement == placement)
         .collect();
-    matching.sort_by_key(|(idx, section)| (section.order, *idx));
+    matching.sort_by_key(|(ix, section)| (section.order, *ix));
 
     let locale = rust_i18n::locale().to_string();
     for (_, section) in matching {
@@ -131,7 +131,7 @@ pub(super) fn build_plugin_pages(
     let mut page_order: Vec<String> = Vec::new();
     let mut page_meta: HashMap<String, PageMeta<'_>> = HashMap::new();
 
-    for (idx, section) in props.plugin_settings_sections.iter().enumerate() {
+    for (ix, section) in props.plugin_settings_sections.iter().enumerate() {
         let SettingsPlacement::Page {
             id,
             title,
@@ -154,7 +154,7 @@ pub(super) fn build_plugin_pages(
             );
         }
         if let Some(entry) = page_meta.get_mut(id) {
-            entry.sections.push((idx, section));
+            entry.sections.push((ix, section));
         }
     }
 
@@ -169,7 +169,7 @@ pub(super) fn build_plugin_pages(
         else {
             continue;
         };
-        sections.sort_by_key(|(idx, section)| (section.order, *idx));
+        sections.sort_by_key(|(ix, section)| (section.order, *ix));
         let mut page = SettingPage::new(title.clone())
             .default_open(true)
             .resettable(false);
@@ -417,6 +417,7 @@ fn build_plugin_group(
                                 .xsmall()
                                 .ghost()
                                 .label("-")
+                                .accessibility_label(format!("Decrease {key}"))
                                 .disabled(!can_dec)
                                 .on_click(move |_, _, cx| {
                                     if let Some(cb) = &on_set_dec
@@ -451,6 +452,7 @@ fn build_plugin_group(
                                 .xsmall()
                                 .ghost()
                                 .label("+")
+                                .accessibility_label(format!("Increase {key}"))
                                 .disabled(!can_inc)
                                 .on_click(move |_, _, cx| {
                                     if let Some(cb) = &on_set_inc

@@ -320,10 +320,7 @@ fn empty_subject_arena() -> &'static Arc<String> {
 
 fn truncate_to_u32_char_boundary(value: &str) -> &str {
     let Ok(_) = u32::try_from(value.len()) else {
-        let mut end = u32::MAX as usize;
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = githunk_util::text::clamp_char_boundary(value, u32::MAX as usize);
         return &value[..end];
     };
     value

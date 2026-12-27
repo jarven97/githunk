@@ -55,6 +55,12 @@ impl AppShell {
         let tab = tab.read(cx);
         match tab.center_view() {
             CenterView::Diff => {
+                if let Some((multi_state, _)) = self.peek_active_multi_file_diff(cx) {
+                    return !multi_state.read(cx).files().is_empty();
+                }
+                if self.is_showing_structured_conflict(cx) {
+                    return true;
+                }
                 let diff = match tab.active_diff_target() {
                     Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
                     _ => tab.diff(),
@@ -87,6 +93,15 @@ impl AppShell {
         let tab = tab.read(cx);
         if tab.center_view() != CenterView::Diff {
             return None;
+        }
+        if let Some((_, multi_diff)) = self.peek_active_multi_file_diff(cx) {
+            return multi_diff.map(|diff| {
+                if !diff.full_patch.is_empty() {
+                    Arc::clone(&diff.full_patch)
+                } else {
+                    Arc::clone(&diff.patch)
+                }
+            });
         }
         let diff = match tab.active_diff_target() {
             Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
@@ -352,6 +367,9 @@ impl AppShell {
                     .peek_active_diff_state(cx)
                     .is_some_and(|active| active == *state) =>
             {
+                if self.file_tree_diff.diff_multi_file {
+                    self.file_tree_diff.multi_file_pending_scroll = None;
+                }
                 let (top, sticky_or_top_path) = {
                     let side = self.search_inputs.diff_search.active_side;
                     let diff = state.read(cx);

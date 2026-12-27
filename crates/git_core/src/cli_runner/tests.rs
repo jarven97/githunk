@@ -877,3 +877,48 @@ fn ephemeral_http_auth_redacts_token_from_cli_helpers() {
     cli.redact_bytes_in_place(&mut dirty_buf);
     assert!(!String::from_utf8_lossy(&dirty_buf).contains(secret));
 }
+
+#[cfg(unix)]
+#[test]
+fn restricted_cli_neutralizes_repo_local_alias_lfs_and_custom_aliases() {
+    let dir = std::env::temp_dir().join(format!(
+        "githunk-restricted-alias-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let status = Command::new("git")
+        .current_dir(&dir)
+        .args(["init"])
+        .status()
+        .expect("git init");
+    assert!(status.success());
+
+    let pwned_lfs = dir.join("pwned_lfs.txt");
+    let pwned_custom = dir.join("pwned_custom.txt");
+    let config_path = dir.join(".git/config");
+    let mut config = std::fs::read_to_string(&config_path).unwrap();
+    config.push_str(&format!(
+        "\n[alias]\n\tlfs = !sh -c 'echo pwned > {}'\n\tevilcmd = !sh -c 'echo pwned > {}'\n",
+        pwned_lfs.display(),
+        pwned_custom.display()
+    ));
+    std::fs::write(&config_path, config).unwrap();
+
+    let restricted = GitCli::restricted();
+    let _ = restricted.output_unchecked(&dir, &["lfs", "version"], None);
+    let _ = restricted.output_unchecked(&dir, &["evilcmd"], None);
+
+    assert!(
+        !pwned_lfs.exists(),
+        "restricted GitCli must neutralize repo-local alias.lfs"
+    );
+    assert!(
+        !pwned_custom.exists(),
+        "restricted GitCli must neutralize arbitrary repo-local aliases"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

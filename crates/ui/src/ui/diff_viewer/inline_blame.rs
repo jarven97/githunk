@@ -67,30 +67,45 @@ pub fn format_relative_time(timestamp_secs: i64, now_secs: i64, is_zh: bool) -> 
     if timestamp_secs <= 0 {
         return String::new();
     }
+    let locale = if is_zh { "zh-CN" } else { "en" };
     let delta = now_secs.saturating_sub(timestamp_secs).max(0);
-    let (value, en_unit, zh_unit) = if delta < 60 {
-        return if is_zh {
-            "刚刚".to_owned()
-        } else {
-            "just now".to_owned()
-        };
+    if delta < 60 {
+        crate::t!("inline_blame.just_now", locale = locale).to_string()
     } else if delta < 3_600 {
-        (delta / 60, "minute", "分钟前")
+        let count = delta / 60;
+        if count == 1 {
+            crate::t!("inline_blame.minute_ago", locale = locale, count = count).to_string()
+        } else {
+            crate::t!("inline_blame.minutes_ago", locale = locale, count = count).to_string()
+        }
     } else if delta < 86_400 {
-        (delta / 3_600, "hour", "小时前")
+        let count = delta / 3_600;
+        if count == 1 {
+            crate::t!("inline_blame.hour_ago", locale = locale, count = count).to_string()
+        } else {
+            crate::t!("inline_blame.hours_ago", locale = locale, count = count).to_string()
+        }
     } else if delta < 86_400 * 30 {
-        (delta / 86_400, "day", "天前")
+        let count = delta / 86_400;
+        if count == 1 {
+            crate::t!("inline_blame.day_ago", locale = locale, count = count).to_string()
+        } else {
+            crate::t!("inline_blame.days_ago", locale = locale, count = count).to_string()
+        }
     } else if delta < 86_400 * 365 {
-        (delta / (86_400 * 30), "month", "个月前")
+        let count = delta / (86_400 * 30);
+        if count == 1 {
+            crate::t!("inline_blame.month_ago", locale = locale, count = count).to_string()
+        } else {
+            crate::t!("inline_blame.months_ago", locale = locale, count = count).to_string()
+        }
     } else {
-        (delta / (86_400 * 365), "year", "年前")
-    };
-    if is_zh {
-        format!("{value} {zh_unit}")
-    } else if value == 1 {
-        format!("1 {en_unit} ago")
-    } else {
-        format!("{value} {en_unit}s ago")
+        let count = delta / (86_400 * 365);
+        if count == 1 {
+            crate::t!("inline_blame.year_ago", locale = locale, count = count).to_string()
+        } else {
+            crate::t!("inline_blame.years_ago", locale = locale, count = count).to_string()
+        }
     }
 }
 

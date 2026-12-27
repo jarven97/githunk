@@ -413,6 +413,15 @@ impl AppShell {
     pub fn sync_repo_file_tree(&mut self, cx: &mut Context<Self>) {
         const REPO_FILE_TREE_ASYNC_THRESHOLD: usize = 2_000;
         let Some(tab) = self.active_tab() else {
+            self.file_tree_diff.repo_file_tree_revision = None;
+            self.file_tree_diff.repo_files_status_maps = std::sync::Arc::default();
+            self.file_tree_diff.repo_file_expanded_items.clear();
+            self.file_tree_diff.repo_files_all_expanded = false;
+            self.search_inputs.repo_files_search_error = None;
+            self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                tree.set_items(Vec::new(), cx);
+            });
+            cx.notify();
             return;
         };
         let (id, worktree, files_len) = {

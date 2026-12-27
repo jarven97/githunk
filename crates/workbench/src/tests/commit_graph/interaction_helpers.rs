@@ -360,17 +360,36 @@ pub(super) fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext
         let tab = tab.read(cx);
         assert_eq!(tab.commit_search_match_count(), 13);
         assert_eq!(tab.commit_search_match_position(), Some(1));
+        assert_eq!(app.read(cx).graph_ui.commit_graph_offset_y, 0.0);
     });
-    for _ in 0..10 {
+    // Match 2 is already inside the viewport so stepping forward does not scroll.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).commit_search_match_position(), Some(2));
+        assert_eq!(app.read(cx).graph_ui.commit_graph_offset_y, 0.0);
+    });
+    // Step down to match 13 (below the 640px viewport) to trigger scrolling.
+    for _ in 0..11 {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
     }
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    with_app(cx, |cx| {
+    let scrolled_offset = with_app(cx, |cx| {
         let app = app.read(cx);
         let tab = tab.read(cx);
-        assert_eq!(tab.commit_search_match_position(), Some(11));
+        assert_eq!(tab.commit_search_match_position(), Some(13));
         assert!(app.graph_ui.commit_graph_offset_y > 0.0);
+        app.graph_ui.commit_graph_offset_y
+    });
+    // Stepping back to an already-visible match leaves the scroll offset unchanged.
+    cx.simulate_keystrokes("shift-enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).commit_search_match_position(), Some(12));
+        assert_eq!(app.read(cx).graph_ui.commit_graph_offset_y, scrolled_offset);
     });
 
     cx.simulate_keystrokes("escape");

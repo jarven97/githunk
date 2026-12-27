@@ -86,7 +86,7 @@ impl AppShell {
         if let Some(slot) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::HostTerminalExecutorKey>()
+            .get::<githunk_shell_services::HostTerminalExecutorKey>()
         {
             slot.set(executor);
         }
@@ -102,7 +102,7 @@ impl AppShell {
         if let Some(slot) = self
             .plugins
             .services()
-            .get::<githunk_plugin_api::HostActivityBackendKey>()
+            .get::<githunk_shell_services::HostActivityBackendKey>()
         {
             slot.set(backend);
         }

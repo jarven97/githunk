@@ -13,11 +13,11 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardBackgroundTask,
-    CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, HostTerminalExecutorKey,
-    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin,
+    CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, KeybindingContext,
+    KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext,
+    PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
+use githunk_shell_services::HostTerminalExecutorKey;
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Window};
 

@@ -174,7 +174,7 @@ blame.tooltip: 显示/隐藏 Git Blame 追溯信息
 blame.loading: 正在加载 Blame 信息…
 blame.unavailable: 当前文件暂无可用的 Blame 信息
 blame.uncommitted: 未提交改动
-blame.hover_hint: 悬停或点击代码行查看 Blame 信息
+blame.hover_hint: 选中代码行查看 Blame 信息
 blame.open_commit: 在提交图谱中查看此提交
 blame.annotate_previous: 追溯上一版本
 blame.back: 返回上一级
@@ -442,8 +442,8 @@ workspace.remove_from_group: 移出工作区
 workspace.collapse_group: 折叠工作区标签
 workspace.expand_group: 展开工作区标签
 workspace.close_group_tabs: 关闭组内全部标签
-workspace.tab_mode_grouped: 标签栏：按工作区分组（点击切换默认列表）
-workspace.tab_mode_flat: 标签栏：默认仓库列表（点击按工作区分组）
+workspace.tab_mode_grouped: 标签栏：按工作区分组（切换默认列表）
+workspace.tab_mode_flat: 标签栏：默认仓库列表（切换按工作区分组）
 workspace.color.blue: 蓝色
 workspace.color.red: 红色
 workspace.color.yellow: 黄色
@@ -768,7 +768,7 @@ settings.cli.uninstalled_notice: "已从 %{path} 移除 'githunk' 命令"
 settings.cli.install_failed: "安装 CLI 失败：%{error}"
 settings.cli.uninstall_failed: "卸载 CLI 失败：%{error}"
 settings.keymap.title: "快捷键"
-settings.keymap.hint: "点击输入框录制快捷键，Esc 取消，× 清除。"
+settings.keymap.hint: "选中输入框录制快捷键，Esc 取消，× 清除。"
 settings.keymap.reset_all: "全部重置"
 settings.keymap.recording: "请按下快捷键…"
 settings.keymap.unbind: "解绑"
@@ -923,6 +923,11 @@ diff.stage_hunk_busy: 正在暂存变更块…
 diff.unstage_hunk_busy: 正在取消暂存变更块…
 diff.discard_hunk_busy: 正在丢弃变更块…
 history.toggle: 历史
+hub.op_merging: 合并中
+hub.op_rebasing: 变基中
+hub.op_cherry_pick: 拣选中
+hub.op_reverting: 回退中
+hub.op_bisecting: 二分中
 history.tooltip: 显示/隐藏文件历史（git log --follow）
 history.title: 文件历史
 history.selection_title: "选区历史 (L%{start}–L%{end})"
@@ -989,7 +994,7 @@ settings.startup.silent_start.label: 静默启动到托盘
 settings.startup.silent_start.description: 启动后驻留托盘，不显示主窗口
 settings.startup.global_hotkey.label: 全局快捷键
 settings.startup.global_hotkey.description: 在任意应用下快速唤起或前置主窗口
-settings.startup.global_hotkey.unset: 点击录制快捷键
+settings.startup.global_hotkey.unset: 录制快捷键
 settings.startup.global_hotkey.clear: 清除全局快捷键
 settings.startup.global_hotkey.invalid: 无效的全局快捷键。
 settings.startup.global_hotkey.modifier_required: 全局快捷键必须包含 Ctrl、Alt/Option 或 Cmd/Super 修饰键。
@@ -1073,6 +1078,17 @@ inline_blame.copy_diff: 复制改动片段
 inline_blame.changes_between: "变更 %{from} ↔ %{to}"
 inline_blame.loading_details: 正在加载提交详情…
 inline_blame.copied: 已复制
+inline_blame.just_now: 刚刚
+inline_blame.minute_ago: "%{count} 分钟前"
+inline_blame.minutes_ago: "%{count} 分钟前"
+inline_blame.hour_ago: "%{count} 小时前"
+inline_blame.hours_ago: "%{count} 小时前"
+inline_blame.day_ago: "%{count} 天前"
+inline_blame.days_ago: "%{count} 天前"
+inline_blame.month_ago: "%{count} 个月前"
+inline_blame.months_ago: "%{count} 个月前"
+inline_blame.year_ago: "%{count} 年前"
+inline_blame.years_ago: "%{count} 年前"
 ephemeral_auth_failed.title: 绑定账号凭证已失效
 ephemeral_auth_failed.title_blocked: 绑定账号当前不可用
 ephemeral_auth_failed.description: "使用绑定账号 @%{account}（%{host}）访问远程仓库失败（401/403）。为避免串号，GitHunk 未静默回退到其他账号或系统凭证管理器。"

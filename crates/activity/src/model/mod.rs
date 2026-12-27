@@ -152,7 +152,7 @@ impl AuthorIdentityResolver {
         let mut self_group_ids = HashSet::new();
 
         for group in alias_groups {
-            let idx = groups.len();
+            let ix = groups.len();
             let mut has_self = false;
             for raw_email in &group.emails {
                 let email = raw_email.trim().to_lowercase();
@@ -160,7 +160,7 @@ impl AuthorIdentityResolver {
                     continue;
                 }
                 if !email_to_group.contains_key(&email) {
-                    email_to_group.insert(email.clone(), idx);
+                    email_to_group.insert(email.clone(), ix);
                     if normalized_self.contains(&email) {
                         has_self = true;
                     }
@@ -319,8 +319,8 @@ fn percentile(sorted: &[u64], pct: usize) -> u64 {
     if sorted.is_empty() {
         return 0;
     }
-    let idx = ((sorted.len() - 1) * pct) / 100;
-    sorted[idx]
+    let ix = ((sorted.len() - 1) * pct) / 100;
+    sorted[ix]
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

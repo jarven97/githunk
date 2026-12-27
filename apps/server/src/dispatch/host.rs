@@ -3,43 +3,8 @@ use std::path::Path;
 use githunk_plugin_remote_proto::{RpcError, RpcErrorCode};
 
 pub(super) fn reveal_path_on_host(target: &Path) -> Result<(), RpcError> {
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        if target.is_file() {
-            c.arg("-R").arg("--").arg(target);
-        } else {
-            c.arg("--").arg(target);
-        }
-        c
-    };
-
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("explorer");
-        if target.is_file() {
-            c.arg(format!("/select,{}", target.display()));
-        } else {
-            c.arg(target);
-        }
-        c
-    };
-
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let mut cmd = {
-        let dir = if target.is_file() {
-            target.parent().unwrap_or(target)
-        } else {
-            target
-        };
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(dir);
-        c
-    };
-
-    cmd.spawn()
-        .map_err(|e| RpcError::new(RpcErrorCode::Internal, format!("reveal path failed: {e}")))?;
-    Ok(())
+    githunk_external_apps::reveal_in_file_manager(target)
+        .map_err(|e| RpcError::new(RpcErrorCode::Internal, format!("reveal path failed: {e}")))
 }
 
 pub(super) fn open_path_in_editor_on_host(
@@ -71,7 +36,7 @@ pub(super) fn open_path_in_editor_on_host(
             None => None,
         };
         if let Some(app) = app_name {
-            std::process::Command::new("open")
+            let child = std::process::Command::new("open")
                 .arg("-a")
                 .arg(app)
                 .arg("--")
@@ -80,6 +45,7 @@ pub(super) fn open_path_in_editor_on_host(
                 .map_err(|e| {
                     RpcError::new(RpcErrorCode::Internal, format!("open in {app} failed: {e}"))
                 })?;
+            githunk_external_apps::reap_child(child);
             return Ok(());
         }
         for app in ["Cursor", "Visual Studio Code", "Zed"] {
@@ -115,13 +81,14 @@ pub(super) fn open_path_in_editor_on_host(
                 ));
             }
         };
-        std::process::Command::new(bin)
+        let child = std::process::Command::new(bin)
             .arg("--")
             .arg(target)
             .spawn()
             .map_err(|e| {
                 RpcError::new(RpcErrorCode::Internal, format!("open in {bin} failed: {e}"))
             })?;
+        githunk_external_apps::reap_child(child);
         Ok(())
     }
 }

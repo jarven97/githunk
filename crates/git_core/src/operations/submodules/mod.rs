@@ -10,7 +10,7 @@ pub(super) use branch_attach::{
 pub(crate) use branch_attach::{
     attach_submodules_to_branches_with_previous, current_local_branch, snapshot_submodule_branches,
 };
-pub(super) use commands::validate_relative_submodule_path;
+pub(super) use commands::resolve_safe_submodule_dir;
 pub use commands::{
     SubmoduleConflictResolution, add_submodule, commit_submodule, discard_submodule_changes,
     init_submodule, remove_submodule, resolve_submodule_conflict, update_submodule,

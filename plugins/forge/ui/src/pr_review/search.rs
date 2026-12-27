@@ -70,7 +70,7 @@ impl PrReviewWorkspaceView {
         {
             self.diff_search.viewport_anchor_line = Some(pos.line());
             self.diff_state.update(cx, |ds, cx| {
-                ds.scroll_to_line(pos, cx);
+                ds.scroll_to_line_if_needed(pos, cx);
             });
         }
         let target_input = match target_side {
@@ -103,7 +103,7 @@ impl PrReviewWorkspaceView {
         if let Some(pos) = self.diff_search.side_state(side).active_match_position() {
             self.diff_search.viewport_anchor_line = Some(pos.line());
             self.diff_state.update(cx, |ds, cx| {
-                ds.scroll_to_line(pos, cx);
+                ds.scroll_to_line_if_needed(pos, cx);
             });
         }
         cx.notify();
@@ -113,7 +113,7 @@ impl PrReviewWorkspaceView {
         if let Some(pos) = self.diff_search.step_search_side(side, forward) {
             self.diff_search.viewport_anchor_line = Some(pos.line());
             self.diff_state.update(cx, |ds, cx| {
-                ds.scroll_to_line(pos, cx);
+                ds.scroll_to_line_if_needed(pos, cx);
             });
         }
         cx.notify();

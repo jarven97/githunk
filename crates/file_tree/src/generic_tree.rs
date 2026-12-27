@@ -190,6 +190,14 @@ pub fn render_generic_file_tree(
     let meta_by_path: HashMap<String, FileTreeRowMeta> = props
         .entries
         .iter()
+        .filter(|entry| {
+            entry.display_label.is_some()
+                || entry.additions.is_some()
+                || entry.deletions.is_some()
+                || entry.checked
+                || entry.status_badge.is_some()
+                || !entry.secondary_tags.is_empty()
+        })
         .map(|entry| (normalize_tree_path_id(&entry.path), entry.clone()))
         .collect();
     let meta_rc = Rc::new(meta_by_path);

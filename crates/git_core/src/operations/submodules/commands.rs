@@ -26,6 +26,16 @@ pub(crate) fn validate_relative_submodule_path(path: &Path) -> Result<(), CliErr
     Ok(())
 }
 
+pub(crate) fn resolve_safe_submodule_dir(
+    work_dir: &Path,
+    sub_path: &str,
+) -> Option<std::path::PathBuf> {
+    let rel = Path::new(sub_path);
+    validate_relative_submodule_path(rel).ok()?;
+    let resolved = crate::path_safety::resolve_worktree_path(work_dir, rel).ok()?;
+    resolved.join(".git").exists().then_some(resolved)
+}
+
 pub fn init_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
     validate_relative_submodule_path(path)?;
     cli.run(

@@ -79,18 +79,20 @@ pub(super) fn paint_graph_column(
                     let wip_lane_color = lane_color(wip.color, lane_palette);
                     paint_wip_connector_line(
                         window,
-                        bounds,
+                        &WipConnectorLayout {
+                            bounds,
+                            offset_y,
+                            row_height,
+                            wip_offset,
+                            graph_metrics,
+                            scale_factor,
+                            vis_left: clamp_min_x,
+                            vis_right: clamp_max_x,
+                        },
                         wip,
                         lane_x(wip.lane),
                         lane_x(wip.head_lane),
                         wip_lane_color,
-                        offset_y,
-                        row_height,
-                        wip_offset,
-                        graph_metrics,
-                        scale_factor,
-                        clamp_min_x,
-                        clamp_max_x,
                     );
                 }
                 if let Some((wip, placement)) = wip_rail_placement
@@ -99,18 +101,20 @@ pub(super) fn paint_graph_column(
                     let merge_color = lane_color(merge_parent.color, lane_palette);
                     paint_wip_merge_parent_connector(
                         window,
-                        bounds,
+                        &WipConnectorLayout {
+                            bounds,
+                            offset_y,
+                            row_height,
+                            wip_offset,
+                            graph_metrics,
+                            scale_factor,
+                            vis_left: clamp_min_x,
+                            vis_right: clamp_max_x,
+                        },
                         placement.x,
                         clamped_lane_x(merge_parent.lane),
                         merge_parent,
                         merge_color,
-                        offset_y,
-                        row_height,
-                        wip_offset,
-                        graph_metrics,
-                        scale_factor,
-                        clamp_min_x,
-                        clamp_max_x,
                     );
                 }
             }
@@ -584,18 +588,20 @@ pub(super) fn paint_graph_column(
                 let wip_lane_color = lane_color(wip.color, lane_palette);
                 paint_wip_connector_line(
                     window,
-                    bounds,
+                    &WipConnectorLayout {
+                        bounds,
+                        offset_y,
+                        row_height,
+                        wip_offset,
+                        graph_metrics,
+                        scale_factor,
+                        vis_left: clamp_min_x,
+                        vis_right: clamp_max_x,
+                    },
                     wip,
                     placement.x,
                     clamped_lane_x(wip.head_lane),
                     wip_lane_color,
-                    offset_y,
-                    row_height,
-                    wip_offset,
-                    graph_metrics,
-                    scale_factor,
-                    clamp_min_x,
-                    clamp_max_x,
                 );
             }
             // Paint all commit nodes (interior and edge-clamped) after every

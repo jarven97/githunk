@@ -6,9 +6,14 @@
 //! from built-in panel contracts.
 
 pub mod activity_report;
+pub mod host_backends;
 pub mod panel_navigator;
 
 pub use activity_report::*;
+pub use host_backends::{
+    HostActivityBackend, HostActivityBackendKey, HostTerminalExecutor, HostTerminalExecutorKey,
+    MailmapPreferenceKey, MailmapPreferenceProvider,
+};
 pub use panel_navigator::{
     BuiltinPanelNavigator, BuiltinPanelNavigatorKey, SharedBuiltinPanelNavigator,
 };

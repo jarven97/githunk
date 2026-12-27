@@ -84,7 +84,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .min_w_0()
                         .items_center()
                         .gap_2()
-                        .cursor_pointer()
                         .on_mouse_down(gpui_kit::MouseButton::Left, move |_, window, cx| {
                             on_toggle(toggle_id.clone(), window, cx);
                         })

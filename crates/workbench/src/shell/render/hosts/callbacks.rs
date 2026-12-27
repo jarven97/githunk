@@ -36,15 +36,15 @@ impl AppShell {
             &selected_text,
             selected_side_hint,
         ) {
-            let diff_files = diff_state.read(cx).files().to_vec();
+            let diff_files = diff_state.read(cx).files();
             self.search_inputs
                 .diff_search
-                .sync_for_files(fp, diff_mode, active_patch, &diff_files);
+                .sync_for_files(fp, diff_mode, active_patch, diff_files);
             self.search_inputs.diff_search.sync_selection_text(
                 &selected_text,
                 selected_side_hint,
                 diff_mode,
-                &diff_files,
+                diff_files,
             );
         }
         let (spans, decos, overlays, open) = self.build_code_search_overlays(diff_mode, colors, cx);

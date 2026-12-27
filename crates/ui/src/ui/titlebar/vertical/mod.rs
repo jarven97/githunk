@@ -217,7 +217,6 @@ fn sidebar_open_repo_footer(
                 .overflow_hidden()
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .text_color(colors.muted_foreground)
                 .hover(|s| s.bg(colors.list_hover).text_color(colors.foreground))
                 .when(!show_expanded, |el| {

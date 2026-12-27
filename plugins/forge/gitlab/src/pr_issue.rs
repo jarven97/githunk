@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
+use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, ensure_success};
 use githunk_plugin_forge_api::{
     CiState, CiStatusSummary, CommitAuthorHint, CreateIssueRequest, CreatePrRequest, ForgeComment,
     ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, ListIssueQuery,
@@ -157,9 +157,7 @@ impl GitLabForgeProvider {
                     body: Some(serde_json::json!({ "body": full_body }).to_string()),
                 };
                 let resp = transport.send(note_req).await?;
-                if !(200..300).contains(&resp.status) {
-                    return Err(map_http_error(&host, &resp));
-                }
+                ensure_success(&host, &resp)?;
             }
             if matches!(request.decision, ReviewDecision::Approve) {
                 let approve_req = ForgeHttpRequest {
@@ -169,9 +167,7 @@ impl GitLabForgeProvider {
                     body: None,
                 };
                 let resp = transport.send(approve_req).await?;
-                if !(200..300).contains(&resp.status) {
-                    return Err(map_http_error(&host, &resp));
-                }
+                ensure_success(&host, &resp)?;
             }
             Ok(())
         })
@@ -419,22 +415,8 @@ impl GitLabForgeProvider {
         let host = repo.host.clone();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
-            #[derive(serde::Deserialize)]
-            struct GlCommitDiff {
-                new_path: String,
-                #[serde(default)]
-                old_path: String,
-                #[serde(default)]
-                new_file: bool,
-                #[serde(default)]
-                deleted_file: bool,
-                #[serde(default)]
-                renamed_file: bool,
-                #[serde(default)]
-                diff: String,
-            }
             let response = transport.send(http_req).await?;
-            let items: Vec<GlCommitDiff> = Self::parse_json(&host, &response)?;
+            let items: Vec<crate::dto::GlDiffItem> = Self::parse_json(&host, &response)?;
             Ok(items
                 .into_iter()
                 .map(|d| {

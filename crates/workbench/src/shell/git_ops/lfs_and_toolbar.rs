@@ -1,5 +1,15 @@
 use super::*;
 
+struct ToolbarGitOpOptions {
+    toolbar_op: Option<state::ActiveToolbarOperation>,
+    busy_message: String,
+    log_detail: String,
+    success: Option<String>,
+    clear_commit_draft: bool,
+    undo_entry: Option<state::RepoUndoEntry>,
+    ephemeral_auth: Option<githunk_plugin_api::ResolvedGitHttpAuth>,
+}
+
 impl AppShell {
     pub(crate) fn git_lfs_install_command() -> &'static str {
         #[cfg(target_os = "macos")]
@@ -312,14 +322,18 @@ impl AppShell {
         success: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.run_toolbar_git_operation_with_auth(
+        self.run_toolbar_git_operation_impl(
             tab,
-            toolbar_op,
-            busy_message,
-            log_detail,
-            None,
+            ToolbarGitOpOptions {
+                toolbar_op,
+                busy_message,
+                log_detail,
+                success,
+                clear_commit_draft: false,
+                undo_entry: None,
+                ephemeral_auth: None,
+            },
             operation,
-            success,
             cx,
         );
     }
@@ -344,14 +358,16 @@ impl AppShell {
     ) {
         self.run_toolbar_git_operation_impl(
             tab,
-            toolbar_op,
-            busy_message,
-            log_detail,
+            ToolbarGitOpOptions {
+                toolbar_op,
+                busy_message,
+                log_detail,
+                success,
+                clear_commit_draft: false,
+                undo_entry: None,
+                ephemeral_auth,
+            },
             operation,
-            success,
-            false,
-            None,
-            ephemeral_auth,
             cx,
         );
     }
@@ -373,14 +389,18 @@ impl AppShell {
         clear_commit_draft: bool,
         cx: &mut Context<Self>,
     ) {
-        self.run_toolbar_git_operation_with_undo(
+        self.run_toolbar_git_operation_impl(
             tab,
-            busy_message,
-            log_detail,
+            ToolbarGitOpOptions {
+                toolbar_op: None,
+                busy_message,
+                log_detail,
+                success,
+                clear_commit_draft,
+                undo_entry: None,
+                ephemeral_auth: None,
+            },
             operation,
-            success,
-            clear_commit_draft,
-            None,
             cx,
         );
     }
@@ -403,15 +423,18 @@ impl AppShell {
         undo_entry: Option<state::RepoUndoEntry>,
         cx: &mut Context<Self>,
     ) {
-        self.run_toolbar_git_operation_full(
+        self.run_toolbar_git_operation_impl(
             tab,
-            None,
-            busy_message,
-            log_detail,
+            ToolbarGitOpOptions {
+                toolbar_op: None,
+                busy_message,
+                log_detail,
+                success,
+                clear_commit_draft,
+                undo_entry,
+                ephemeral_auth: None,
+            },
             operation,
-            success,
-            clear_commit_draft,
-            undo_entry,
             cx,
         );
     }
@@ -437,25 +460,24 @@ impl AppShell {
     ) {
         self.run_toolbar_git_operation_impl(
             tab,
-            toolbar_op,
-            busy_message,
-            log_detail,
+            ToolbarGitOpOptions {
+                toolbar_op,
+                busy_message,
+                log_detail,
+                success,
+                clear_commit_draft,
+                undo_entry,
+                ephemeral_auth: None,
+            },
             operation,
-            success,
-            clear_commit_draft,
-            undo_entry,
-            None,
             cx,
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_toolbar_git_operation_impl(
         &mut self,
         tab: Entity<RepoTab>,
-        toolbar_op: Option<state::ActiveToolbarOperation>,
-        busy_message: String,
-        log_detail: String,
+        options: ToolbarGitOpOptions,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
             githunk_core::RepoContext,
@@ -463,12 +485,17 @@ impl AppShell {
             'static,
             Result<(), githunk_backend::BackendError>,
         > + 'static,
-        success: Option<String>,
-        clear_commit_draft: bool,
-        undo_entry: Option<state::RepoUndoEntry>,
-        ephemeral_auth: Option<githunk_plugin_api::ResolvedGitHttpAuth>,
         cx: &mut Context<Self>,
     ) {
+        let ToolbarGitOpOptions {
+            toolbar_op,
+            busy_message,
+            log_detail,
+            success,
+            clear_commit_draft,
+            undo_entry,
+            ephemeral_auth,
+        } = options;
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };

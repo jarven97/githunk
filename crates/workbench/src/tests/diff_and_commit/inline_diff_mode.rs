@@ -511,3 +511,413 @@ fn toggle_diff_multi_file_activates_on_first_click_when_flag_stale_and_matches_t
         },
     );
 }
+
+#[test]
+fn ctrl_cmd_f_in_diff_and_multi_file_diff_never_closes_diff_to_graph_search() {
+    with_test_context(
+        "ctrl_cmd_f_in_diff_and_multi_file_diff_never_closes_diff_to_graph_search",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::write(repo.path.join("a.rs"), "fn a() { let alpha = 1; }\n").expect("write a");
+            fs::write(repo.path.join("b.rs"), "fn b() { let beta = 2; }\n").expect("write b");
+            fs::write(repo.path.join("README.md"), "# Title\n").expect("write md");
+            cli.run(&repo.path, &["add", "a.rs", "b.rs", "README.md"])
+                .expect("stage");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "seed search fixtures",
+                ],
+            )
+            .expect("commit");
+            fs::write(
+                repo.path.join("a.rs"),
+                "fn a() { let alpha_updated = 10; }\n",
+            )
+            .expect("mod a");
+            fs::write(
+                repo.path.join("b.rs"),
+                "fn b() { let unique_needle = 20; }\n",
+            )
+            .expect("mod b");
+            fs::write(repo.path.join("README.md"), "# Updated Title\n").expect("mod md");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+            cx.update(|window, cx| window.click("file:unstaged:a.rs", cx));
+            draw_frames(cx);
+
+            // Enable multi-file diff and select b.rs (clearing single-file `tab.diff()`).
+            cx.update(|window, cx| window.click("diff-toggle-multi-file", cx));
+            draw_frames(cx);
+            cx.update(|window, cx| window.click("file:unstaged:b.rs", cx));
+            draw_frames(cx);
+            with_app(cx, |cx| {
+                assert!(app.read(cx).peek_active_multi_file_diff(cx).is_some());
+                assert!(tab.read(cx).diff().is_none());
+            });
+
+            // Cmd/Ctrl+F opens multi-file diff search without closing Diff or opening Graph search.
+            focus_commit_search_shortcut(cx);
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+                assert!(!app_ref.search_inputs.commit_search_open);
+                assert!(app_ref.search_inputs.diff_search.is_any_open());
+            });
+            assert!(cx.debug_bounds("diff-search-bar").is_some());
+
+            // Searching inside multi-file diff finds matches in b.rs.
+            replace_search_input(cx, "unique_needle");
+            with_app(cx, |cx| {
+                let ds = &app.read(cx).search_inputs.diff_search;
+                let matches = ds.side_state(ds.active_side).matches.as_slice();
+                assert!(!matches.is_empty(), "expected multi-file diff match");
+                assert!(matches.iter().any(|m| m.position.path() == "b.rs"));
+            });
+
+            // First Escape closes diff search while keeping Diff view open.
+            cx.simulate_keystrokes("escape");
+            draw_frames(cx);
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+                assert!(!app.read(cx).search_inputs.diff_search.is_any_open());
+            });
+
+            // Switch to single-file markdown preview (non-searchable) and also test loading state.
+            app.update(cx, |app, cx| {
+                app.toggle_diff_multi_file(cx);
+                app.file_tree_diff.diff_markdown_preview = true;
+                app.select_path(PathBuf::from("README.md"), false, cx);
+            });
+            draw_frames(cx);
+            focus_commit_search_shortcut(cx);
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+                assert!(!app.read(cx).search_inputs.commit_search_open);
+            });
+
+            // Loading state (`tab.diff().is_none()`) must also stay in Diff.
+            cx.update(|_, cx| {
+                tab.update(cx, |tab, cx| {
+                    tab.clear_diff();
+                    cx.notify();
+                });
+            });
+            draw_frames(cx);
+            focus_commit_search_shortcut(cx);
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+                assert!(!app.read(cx).search_inputs.commit_search_open);
+            });
+
+            // In Graph view, Cmd/Ctrl+F still opens Commit Graph search.
+            app.update(cx, |app, cx| app.show_graph(cx));
+            draw_frames(cx);
+            focus_commit_search_shortcut(cx);
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).center_view(), CenterView::Graph);
+                assert!(app.read(cx).search_inputs.commit_search_open);
+            });
+        },
+    );
+}
+
+#[test]
+fn multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_beyond_cap() {
+    with_test_context(
+        "multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_beyond_cap",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+                fs::write(
+                    repo.path.join(name),
+                    format!("fn {name}() {{ let x = 1; }}\n"),
+                )
+                .expect("write fixture");
+            }
+            cli.run(&repo.path, &["add", "a.rs", "b.rs", "c.rs", "d.rs"])
+                .expect("stage");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "four file commit",
+                ],
+            )
+            .expect("commit");
+            for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+                fs::write(
+                    repo.path.join(name),
+                    format!("fn {name}() {{ let x = 2; }}\n"),
+                )
+                .expect("modify fixture");
+            }
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+            let multi_header_row = |cx: &mut gpui_kit::VisualTestContext, path: &str| {
+                with_app(cx, |cx| {
+                    let (state, _) = app
+                        .read(cx)
+                        .peek_active_multi_file_diff(cx)
+                        .expect("multi-file diff active");
+                    state
+                        .read(cx)
+                        .projected()
+                        .file_header_rows
+                        .iter()
+                        .find(|(_, p)| p == path)
+                        .map(|(ix, _)| *ix)
+                        .unwrap_or_else(|| panic!("missing header row for {path}"))
+                })
+            };
+            let multi_scroll_top = |cx: &mut gpui_kit::VisualTestContext| {
+                with_app(cx, |cx| {
+                    let (state, _) = app
+                        .read(cx)
+                        .peek_active_multi_file_diff(cx)
+                        .expect("multi-file diff active");
+                    state.read(cx).list_state().logical_scroll_top().item_ix
+                })
+            };
+
+            // Part A: Working Tree unstaged multi-file diff jumps to last, middle, and first files.
+            cx.update(|window, cx| window.click("file:unstaged:a.rs", cx));
+            draw_frames(cx);
+            cx.update(|window, cx| window.click("diff-toggle-multi-file", cx));
+            draw_frames(cx);
+            draw_frames(cx);
+
+            for (target, id) in [
+                ("d.rs", "file:unstaged:d.rs"),
+                ("b.rs", "file:unstaged:b.rs"),
+                ("a.rs", "file:unstaged:a.rs"),
+            ] {
+                cx.update(|window, cx| window.click(id, cx));
+                draw_frames(cx);
+                let expected = multi_header_row(cx, target);
+                assert_eq!(
+                    multi_scroll_top(cx),
+                    expected,
+                    "clicking {target} in right panel must scroll left multi-file diff to its header"
+                );
+                with_app(cx, |cx| {
+                    assert_eq!(tab.read(cx).selected_path(), Some(Path::new(target)));
+                });
+            }
+
+            // Part B: Commit detail multi-file diff jumps when clicking last file.
+            let commit_oid = with_app(cx, |cx| {
+                tab.read(cx)
+                    .history()
+                    .as_ref()
+                    .expect("history")
+                    .commits
+                    .iter()
+                    .find(|c| c.subject.as_ref() == "four file commit")
+                    .map(|c| c.oid)
+                    .expect("four file commit oid")
+            });
+            app.update(cx, |app, cx| app.select_commit(commit_oid, cx));
+            draw_frames(cx);
+            cx.update(|window, cx| window.click("file:a.rs", cx));
+            draw_frames(cx);
+            draw_frames(cx);
+            cx.update(|window, cx| window.click("file:d.rs", cx));
+            draw_frames(cx);
+            let commit_d_row = multi_header_row(cx, "d.rs");
+            assert_eq!(
+                multi_scroll_top(cx),
+                commit_d_row,
+                "clicking last commit file must scroll commit multi-file diff to its header"
+            );
+
+            // Part C: Beyond MAX_MULTI_FILE_DIFF_FILES (64) loads clicked file on demand and scrolls.
+            for i in 0..68 {
+                let name = format!("f{i:02}.txt");
+                fs::write(repo.path.join(&name), format!("line {i} v1\n")).expect("write cap file");
+            }
+            cli.run(&repo.path, &["add", "-A"])
+                .expect("stage cap files");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "68 files",
+                ],
+            )
+            .expect("commit 68 files");
+            for i in 0..68 {
+                let name = format!("f{i:02}.txt");
+                fs::write(repo.path.join(&name), format!("line {i} v2\n")).expect("mod cap file");
+            }
+            reload_test_repo(&mut repo);
+            app.update(cx, |app, cx| app.refresh_tab(tab.clone(), cx));
+            draw_frames(cx);
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("f00.txt"), false, cx);
+            });
+            draw_frames(cx);
+            draw_frames(cx);
+            let preloaded_count = with_app(cx, |cx| {
+                let (state, _) = app
+                    .read(cx)
+                    .peek_active_multi_file_diff(cx)
+                    .expect("multi-file diff active for 68 files");
+                state.read(cx).files().len()
+            });
+            assert_eq!(preloaded_count, 64);
+
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("f67.txt"), false, cx);
+            });
+            draw_frames(cx);
+            draw_frames(cx);
+            let f67_row = multi_header_row(cx, "f67.txt");
+            assert_eq!(
+                multi_scroll_top(cx),
+                f67_row,
+                "selecting file beyond 64-file preload cap must load it on demand and scroll to it"
+            );
+        },
+    );
+}
+
+#[test]
+fn diff_search_next_prev_only_scrolls_when_match_leaves_viewport() {
+    with_test_context(
+        "diff_search_next_prev_only_scrolls_when_match_leaves_viewport",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            let mut before = String::new();
+            let mut after = String::new();
+            for i in 1..=120 {
+                before.push_str(&format!("let line_{i} = {i};\n"));
+                if matches!(i, 4 | 8 | 90 | 94) {
+                    after.push_str(&format!("let needle_{i} = {i};\n"));
+                } else {
+                    after.push_str(&format!("let line_{i} = {i};\n"));
+                }
+            }
+            fs::write(repo.path.join("long.rs"), &before).expect("write long.rs");
+            cli.run(&repo.path, &["add", "long.rs"]).expect("stage");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@e.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "seed long.rs",
+                ],
+            )
+            .expect("commit");
+            fs::write(repo.path.join("long.rs"), &after).expect("modify long.rs");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(420.)));
+            cx.update(|window, cx| window.click("file:unstaged:long.rs", cx));
+            draw_frames(cx);
+            app.update(cx, |app, cx| {
+                let state = app.active_diff_state(cx).expect("diff state");
+                app.toggle_diff_full_context(&state, cx);
+            });
+            draw_frames(cx);
+
+            focus_commit_search_shortcut(cx);
+            replace_search_input(cx, "needle");
+            draw_frames(cx);
+
+            let scroll_top = |cx: &mut gpui_kit::VisualTestContext| {
+                with_app(cx, |cx| {
+                    app.read(cx)
+                        .peek_active_diff_state(cx)
+                        .expect("diff state")
+                        .read(cx)
+                        .list_state()
+                        .logical_scroll_top()
+                })
+            };
+            let is_line_visible = |cx: &mut gpui_kit::VisualTestContext, line: usize| {
+                with_app(cx, |cx| {
+                    app.read(cx)
+                        .peek_active_diff_state(cx)
+                        .expect("diff state")
+                        .read(cx)
+                        .is_line_visible(&githunk_diff::DiffLinePosition::new(
+                            "long.rs",
+                            githunk_diff::DiffSide::Modified,
+                            line,
+                        ))
+                })
+            };
+            let step = |cx: &mut gpui_kit::VisualTestContext, forward: bool| {
+                app.update(cx, |app, cx| {
+                    let side = app.search_inputs.diff_search.active_side;
+                    app.step_diff_search_side(side, forward, cx);
+                });
+                draw_frames(cx);
+            };
+
+            assert_eq!(scroll_top(cx).item_ix, 0);
+            assert!(is_line_visible(cx, 4));
+            assert!(is_line_visible(cx, 8));
+
+            // 4 -> 8 (visible): no scroll.
+            step(cx, true);
+            assert_eq!(scroll_top(cx).item_ix, 0);
+
+            // 8 -> 90 (offscreen below): scrolls into view.
+            step(cx, true);
+            let top_at_90 = scroll_top(cx);
+            assert!(top_at_90.item_ix > 0);
+            assert!(is_line_visible(cx, 90));
+
+            // 90 -> 94 (visible): no scroll.
+            step(cx, true);
+            assert_eq!(scroll_top(cx), top_at_90);
+
+            // 94 -> 90 (visible): no scroll.
+            step(cx, false);
+            assert_eq!(scroll_top(cx), top_at_90);
+
+            // 90 -> 8 (offscreen above): scrolls back up into view.
+            step(cx, false);
+            assert!(scroll_top(cx).item_ix < top_at_90.item_ix);
+            assert!(is_line_visible(cx, 8));
+        },
+    );
+}

@@ -200,6 +200,7 @@ impl Render for ActivityView {
         );
         let main = self.render_activity_main(window, cx);
         let body = h_flex()
+            .items_stretch()
             .flex_1()
             .min_h_0()
             .w_full()

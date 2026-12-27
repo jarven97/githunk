@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use githunk_backend::AsyncTerminalExecutor;
 use githunk_plugin_api::{
-    GitOperationKind, HostTerminalExecutorKey, ServiceRegistryView, WorkbenchDiffHostKey,
-    WorkbenchEvent,
+    GitOperationKind, ServiceRegistryView, WorkbenchDiffHostKey, WorkbenchEvent,
 };
+use githunk_shell_services::HostTerminalExecutorKey;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, EntityId, Focusable, IntoElement as _, ScrollHandle,
     Subscription, Task, Window,

@@ -19,13 +19,9 @@ pub(super) fn collect_initialized_submodule_contexts(context: &RepoContext) -> V
 
     while let Some(current) = queue.pop_front() {
         for (sub_path, _) in read_gitmodules_entries(&current) {
-            if validate_relative_submodule_path(Path::new(&sub_path)).is_err() {
+            let Some(sub_dir) = resolve_safe_submodule_dir(&current.work_dir, &sub_path) else {
                 continue;
-            }
-            let sub_dir = current.work_dir.join(&sub_path);
-            if !sub_dir.join(".git").exists() {
-                continue;
-            }
+            };
             let canonical = std::fs::canonicalize(&sub_dir).unwrap_or_else(|_| sub_dir.clone());
             if !visited.insert(canonical) {
                 continue;

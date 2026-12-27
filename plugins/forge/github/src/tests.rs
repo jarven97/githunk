@@ -712,3 +712,25 @@ fn pr_commits_commit_files_and_recent_authors() {
             .ends_with("/repos/jarven97/githunk/commits?per_page=100")
     );
 }
+
+#[test]
+fn device_flow_token_converts_expires_in_ttl_to_epoch_timestamp() {
+    let transport = Arc::new(MockTransport::new(vec![ForgeHttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: r#"{"access_token":"gho_test","token_type":"bearer","expires_in":3600}"#.into(),
+    }]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.set_oauth_config(Some(ForgeOAuthConfig {
+        client_id: "Ov23liTestClient".into(),
+        scopes: vec!["repo".into()],
+    }));
+    let now = githunk_plugin_forge_api::current_unix_timestamp();
+    let DevicePollOutcome::Authorized(token) =
+        futures::executor::block_on(provider.poll_device_flow("github.com", "dev_ttl")).unwrap()
+    else {
+        panic!("expected Authorized");
+    };
+    assert!(!token.is_expired(now));
+    assert!(token.expires_at_unix.unwrap() >= now + 3599);
+}

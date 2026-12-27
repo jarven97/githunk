@@ -118,6 +118,7 @@ pub struct NativeDiffState {
     projection_cache: HashMap<String, CachedFileProjection>,
     estimated_row_height: Pixels,
     last_list_width: Pixels,
+    last_list_height: Pixels,
     doc_revision: u64,
     hl_cache: RefCell<Option<(u64, usize, PreparedDiffHighlighters)>>,
     custom_hl_cache: CustomHighlighterCache,
@@ -220,6 +221,7 @@ impl NativeDiffState {
             projection_cache,
             estimated_row_height: DEFAULT_ESTIMATED_ROW_HEIGHT,
             last_list_width: px(0.0),
+            last_list_height: px(0.0),
             doc_revision: 1,
             hl_cache: RefCell::new(None),
             custom_hl_cache: new_custom_highlighter_cache(),
@@ -329,7 +331,11 @@ impl NativeDiffState {
 
     fn capture_scroll_anchor(&self) -> ScrollAnchor {
         let top = self.list_state.logical_scroll_top();
-        if top.item_ix == 0 && top.offset_in_item <= px(0.5) {
+        if top.item_ix == 0
+            && top.offset_in_item <= px(0.5)
+            && !self.show_file_headers
+            && self.document.files().len() <= 1
+        {
             return ScrollAnchor {
                 at_top: true,
                 primary_line: None,
@@ -352,20 +358,30 @@ impl NativeDiffState {
             };
         };
         let file_path = self
-            .document
-            .files()
+            .files_snapshot
             .get(top_row.file_ix)
-            .map(|f| f.path.clone());
+            .map(|f| f.path.clone())
+            .or_else(|| {
+                self.document
+                    .files()
+                    .get(top_row.file_ix)
+                    .map(|f| f.path.clone())
+            });
         let mut primary_line = None;
         let mut alt_line = None;
-        for row in rows.iter().skip(clamped_ix) {
-            if row.file_ix != top_row.file_ix {
-                break;
-            }
-            if let Some((p, a)) = row_line_anchors(row, file_path.as_deref()) {
-                primary_line = p;
-                alt_line = a;
-                break;
+        if !matches!(
+            top_row.kind,
+            crate::document::DisplayRowKind::FileHeader { .. }
+        ) {
+            for row in rows.iter().skip(clamped_ix) {
+                if row.file_ix != top_row.file_ix {
+                    break;
+                }
+                if let Some((p, a)) = row_line_anchors(row, file_path.as_deref()) {
+                    primary_line = p;
+                    alt_line = a;
+                    break;
+                }
             }
         }
         ScrollAnchor {
@@ -473,14 +489,39 @@ impl NativeDiffState {
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
     }
 
+    #[cfg(test)]
+    pub(crate) fn estimated_row_height(&self) -> Pixels {
+        self.estimated_row_height
+    }
+
     /// Re-applies uniform height hints when row height changes or after GPUI's
     /// `List::prepaint` wipes `size_hint` on first layout / width resize.
-    pub(crate) fn sync_layout_metrics(&mut self, row_height: Pixels, list_width: Pixels) -> bool {
+    pub(crate) fn sync_layout_metrics(
+        &mut self,
+        row_height: Pixels,
+        list_width: Pixels,
+        list_height: Pixels,
+    ) -> bool {
         let height_changed = (self.estimated_row_height - row_height).abs() > px(0.5);
         let width_changed =
             list_width > px(0.0) && (self.last_list_width - list_width).abs() > px(0.5);
-        if !height_changed && !width_changed {
+        let list_height_changed =
+            list_height > px(0.0) && (self.last_list_height - list_height).abs() > px(0.5);
+        if !height_changed && !width_changed && !list_height_changed {
             return false;
+        }
+        if list_height > px(0.0) {
+            self.last_list_height = list_height;
+        }
+        if !height_changed && !width_changed {
+            if matches!(
+                self.projected.rows.last().map(|r| &r.kind),
+                Some(crate::document::DisplayRowKind::BottomSpacer)
+            ) {
+                let last = self.projected.rows.len() - 1;
+                self.list_state.remeasure_items(last..last + 1);
+            }
+            return true;
         }
         let anchor = self.capture_scroll_anchor();
         self.estimated_row_height = row_height;
@@ -534,9 +575,14 @@ impl NativeDiffState {
                 .iter()
                 .find(|(_, p)| p == path)
         {
+            let offset = if anchor.offset_in_item <= px(0.5) {
+                px(0.0)
+            } else {
+                anchor.offset_in_item
+            };
             self.list_state.scroll_to(ListOffset {
                 item_ix: *hdr_ix,
-                offset_in_item: px(0.0),
+                offset_in_item: offset,
             });
             return;
         }

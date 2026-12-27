@@ -336,7 +336,7 @@ impl CurlCancelHandle {
 fn kill_pid(pid: u32) {
     #[cfg(unix)]
     {
-        let _ = std::process::Command::new("kill")
+        let _ = std::process::Command::new("/bin/kill")
             .args(["-KILL", &pid.to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -741,7 +741,7 @@ impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
 
     fn poll(
         mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
+        task_ctx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = guard.0.take() {
@@ -749,7 +749,7 @@ impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
             self.completed = true;
             return std::task::Poll::Ready(value);
         }
-        guard.1 = Some(cx.waker().clone());
+        guard.1 = Some(task_ctx.waker().clone());
         std::task::Poll::Pending
     }
 }

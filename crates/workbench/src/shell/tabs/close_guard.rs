@@ -264,6 +264,7 @@ impl AppShell {
     }
 
     pub fn request_quit_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_settings_save();
         self.request_close_target(CloseTarget::QuitApp, window, cx);
     }
 
@@ -275,6 +276,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.flush_pending_settings_save();
         if self.tab_state.close_window_confirmed {
             return true;
         }

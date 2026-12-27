@@ -371,8 +371,32 @@ impl AppShell {
                 .repository_tabs()
                 .map(|tab| tab.read(cx).active_worktree.clone())
                 .collect::<HashSet<_>>();
+            let open_git_dirs = self
+                .repository_tabs()
+                .filter_map(|tab| {
+                    tab.read(cx)
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.context.git_dir.clone())
+                })
+                .collect::<HashSet<_>>();
+            self.remote_auth_ui_cache
+                .borrow_mut()
+                .retain_git_dirs(&open_git_dirs);
             self.git_lfs_checked_repos
                 .retain(|path| open_worktrees.contains(path));
+            if self
+                .file_tree_diff
+                .commit_detail_decorations_cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| cache.tab_id == tab_id)
+            {
+                *self
+                    .file_tree_diff
+                    .commit_detail_decorations_cache
+                    .borrow_mut() = None;
+            }
             self.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::RepositoryTabClosed {
                     tab_id,
@@ -444,6 +468,7 @@ impl AppShell {
         }
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
+        self.sync_repo_file_tree(cx);
         self.sync_recent_repositories(cx);
         self.sync_remote_connection_badge(cx);
         self.sync_bottom_panel_visibility(cx);

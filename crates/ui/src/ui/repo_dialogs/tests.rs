@@ -49,12 +49,12 @@ impl ManualSignal {
 impl Future for ManualSignal {
     type Output = Result<(), String>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: Pin<&mut Self>, task_ctx: &mut std::task::Context<'_>) -> Poll<Self::Output> {
         let mut state = self.0.borrow_mut();
         if let Some(res) = state.result.take() {
             Poll::Ready(res)
         } else {
-            state.waker = Some(cx.waker().clone());
+            state.waker = Some(task_ctx.waker().clone());
             Poll::Pending
         }
     }

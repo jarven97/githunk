@@ -260,7 +260,6 @@ fn render_entry_header_row(
         .w_full()
         .px_3()
         .overflow_hidden()
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
@@ -644,11 +643,11 @@ pub(super) fn render_repo_log_view(
     let is_loading = has_repo && cache.is_none();
     let show_dir_label = directories.len() > 1;
 
-    let (has_any_entries, filtered, expanded_idx, detail_rows) = if has_repo {
+    let (has_any_entries, filtered, expanded_ix, detail_rows) = if has_repo {
         if let Some(cached) = cache.as_mut() {
-            let expanded_idx = expanded_entry_id
+            let expanded_ix = expanded_entry_id
                 .and_then(|id| cached.filtered.iter().position(|entry| entry.id == id));
-            let detail_rows: Arc<Vec<ExpandedDetailRow>> = match expanded_idx {
+            let detail_rows: Arc<Vec<ExpandedDetailRow>> = match expanded_ix {
                 Some(idx) => {
                     let entry = &cached.filtered[idx];
                     let entry_id = entry.id;
@@ -672,7 +671,7 @@ pub(super) fn render_repo_log_view(
             (
                 cached.has_any_entries,
                 Arc::clone(&cached.filtered),
-                expanded_idx,
+                expanded_ix,
                 detail_rows,
             )
         } else {
@@ -683,7 +682,7 @@ pub(super) fn render_repo_log_view(
     };
 
     let entry_count = if has_repo { filtered.len() } else { 0 };
-    let detail_count = if expanded_idx.is_some() {
+    let detail_count = if expanded_ix.is_some() {
         detail_rows.len()
     } else {
         0
@@ -703,7 +702,7 @@ pub(super) fn render_repo_log_view(
     let detail_rows_for_list = Arc::clone(&detail_rows);
     let on_toggle_for_list = on_toggle_entry.clone();
 
-    let sticky_overlay = expanded_idx.filter(|_| detail_count > 0).map(|exp_ix| {
+    let sticky_overlay = expanded_ix.filter(|_| detail_count > 0).map(|exp_ix| {
         let header_el = render_entry_header_row(
             &filtered[exp_ix],
             true,
@@ -758,7 +757,7 @@ pub(super) fn render_repo_log_view(
                 gpui_kit::uniform_list("log-panel-list", total_rows, move |range, _, _| {
                     range
                         .map(|ix| {
-                            if let Some(exp_ix) = expanded_idx {
+                            if let Some(exp_ix) = expanded_ix {
                                 if ix > exp_ix && ix <= exp_ix + detail_count {
                                     let detail_ix = ix - exp_ix - 1;
                                     return render_inline_detail_row(

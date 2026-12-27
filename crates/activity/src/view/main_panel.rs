@@ -7,6 +7,7 @@ use crate::model::{ActivityDimension, AggregatedActivity};
 use crate::scanner::ScanPhase;
 use githunk_shell_services::{ActivityReportHostCallbacks, ActivityReportProps};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -104,7 +105,10 @@ impl ActivityView {
 
             return div()
                 .id("activity-monthly-scroll")
+                .debug_selector(|| "activity-monthly-scroll".into())
+                .test_support()
                 .flex_1()
+                .h_full()
                 .min_w_0()
                 .min_h_0()
                 .overflow_y_scrollbar()
@@ -297,8 +301,7 @@ impl ActivityView {
                     .border_1()
                     .border_color(colors.border)
                     .when_some(peak_date, |card, date| {
-                        card.cursor_pointer()
-                            .hover(|s| s.bg(colors.list_hover))
+                        card.hover(|s| s.bg(colors.list_hover))
                             .on_click(move |_, _, cx| {
                                 view_peak
                                     .update(cx, |v, cx| {

@@ -285,11 +285,7 @@ fn repo_cache_key_prefix(common_dir: &Path) -> String {
     let mut hasher = Sha256::new();
     hasher.update(common_dir.to_string_lossy().as_bytes());
     let digest = hasher.finalize();
-    let mut prefix = String::with_capacity(16);
-    for byte in &digest[..8] {
-        prefix.push_str(&format!("{byte:02x}"));
-    }
-    prefix
+    githunk_util::hex::encode_hex_lower(&digest[..8])
 }
 
 pub fn repo_line_stats_cache_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {

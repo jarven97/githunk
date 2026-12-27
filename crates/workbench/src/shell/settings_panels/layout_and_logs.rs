@@ -74,8 +74,7 @@ impl AppShell {
             && let Ok(parsed) = serde_json::from_str::<githunk_ui::keymap::KeymapStore>(json)
         {
             self.settings_form.keymap = parsed;
-            githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
-            self.apply_plugin_keybindings_only(cx);
+            self.reapply_all_keybindings(cx);
         }
 
         if let Some(json) = workspaces_json

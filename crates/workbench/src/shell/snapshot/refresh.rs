@@ -575,6 +575,18 @@ impl AppShell {
                                 && matches!(scope, MultiFileDiffScope::Worktree { .. }))
                         },
                     );
+                    if app
+                        .file_tree_diff
+                        .multi_file_pending_scroll
+                        .as_ref()
+                        .is_some_and(|((tab, w, scope), _)| {
+                            *tab == id
+                                && *w == wt
+                                && matches!(scope, MultiFileDiffScope::Worktree { .. })
+                        })
+                    {
+                        app.file_tree_diff.multi_file_pending_scroll = None;
+                    }
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
                     let (first_conflict, has_in_progress_op_now) = {

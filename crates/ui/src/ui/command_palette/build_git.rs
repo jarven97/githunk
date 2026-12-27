@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use crate::settings::{PullAction, ThemePreference};
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_git_recent_pet_theme_groups(
+pub(super) fn push_git_recent_and_appearance_groups(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
     groups: &mut Vec<PaletteGroup<CommandPaletteAction>>,
@@ -23,7 +23,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
     let cat_tab = &cats.tab;
     let cat_repo = &cats.repo;
     let cat_view = &cats.view;
-    let cat_terminal = &cats.terminal;
     let cat_settings = &cats.settings;
     let _ = (
         cat_git,
@@ -32,7 +31,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
         cat_tab,
         cat_repo,
         cat_view,
-        cat_terminal,
         cat_settings,
     );
     // 4. Git Operations

@@ -366,10 +366,6 @@ impl AppShell {
                 .diff_search
                 .side_state(target_side)
                 .active_match_position()
-                && self
-                    .search_inputs
-                    .diff_search
-                    .should_scroll_to_line(pos.line())
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 if blame_enabled {
@@ -377,7 +373,7 @@ impl AppShell {
                         .blame_scroll
                         .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
                 } else {
-                    state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                    state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
                 }
             }
             target_side
@@ -568,7 +564,7 @@ impl AppShell {
                         .blame_scroll
                         .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
                 } else {
-                    state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                    state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
                 }
             }
         }
@@ -599,7 +595,7 @@ impl AppShell {
                     .blame_scroll
                     .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
             } else if let Some(state) = self.active_diff_state(cx) {
-                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
             }
             cx.notify();
         }
@@ -675,7 +671,7 @@ impl AppShell {
         );
         if changed {
             if let Some(pos) = scroll_pos {
-                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
             }
             cx.notify();
         }

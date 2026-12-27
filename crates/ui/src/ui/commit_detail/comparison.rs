@@ -365,7 +365,7 @@ fn render_decorated_line(
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .children(segments.into_iter().enumerate().map(|(idx, seg)| {
+        .children(segments.into_iter().map(|seg| {
             match seg {
                 DecoratedSegment::Plain(plain) => div()
                     .flex_shrink_0()
@@ -375,6 +375,7 @@ fn render_decorated_line(
                 DecoratedSegment::Link { text, url, tooltip } => {
                     let open_url = Rc::clone(on_open_url);
                     let click_url = url.clone();
+                    let link_id = format!("{id_prefix}-link-{url}");
                     let tip_text = match tooltip
                         .as_deref()
                         .map(str::trim)
@@ -385,9 +386,7 @@ fn render_decorated_line(
                     };
                     let link_color = colors.link;
                     div()
-                        .id(gpui_kit::ElementId::Name(
-                            format!("{id_prefix}-link-{idx}").into(),
-                        ))
+                        .id(gpui_kit::ElementId::Name(link_id.into()))
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .cursor_pointer()

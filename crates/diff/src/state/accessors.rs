@@ -170,6 +170,10 @@ impl NativeDiffState {
         self.last_list_width
     }
 
+    pub(crate) fn last_list_height(&self) -> Pixels {
+        self.last_list_height
+    }
+
     pub fn horizontal_scroll_x(&self) -> Pixels {
         self.h_scroll.scroll_x()
     }

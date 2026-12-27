@@ -66,6 +66,6 @@ mod tests {
 
     #[test]
     fn debug_icon_failures_remain_warnings() {
-        fail_or_warn("icon missing", "debug");
+        assert!(std::panic::catch_unwind(|| fail_or_warn("icon missing", "debug")).is_ok());
     }
 }

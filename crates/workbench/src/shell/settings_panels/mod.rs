@@ -714,18 +714,24 @@ impl AppShell {
         }
     }
 
-    pub fn save_settings(&self) {
+    fn serialize_settings_json(&self) -> Option<String> {
         let mut settings_to_save = self.settings_form.settings.clone();
         let plugin_snapshot = self.plugins.settings_store().snapshot();
         if !plugin_snapshot.is_empty() {
             settings_to_save.plugins = plugin_snapshot;
         }
-        let json = match serde_json::to_string_pretty(&settings_to_save) {
-            Ok(json) => json,
+        match serde_json::to_string_pretty(&settings_to_save) {
+            Ok(json) => Some(json),
             Err(error) => {
                 log::warn!("Could not serialize settings: {error}");
-                return;
+                None
             }
+        }
+    }
+
+    pub fn save_settings(&self) {
+        let Some(json) = self.serialize_settings_json() else {
+            return;
         };
         if let Some(path) = &self.settings_form.settings_path {
             if let Err(error) = self.host.write_exported_file(path, json.as_bytes()) {
@@ -733,6 +739,49 @@ impl AppShell {
             }
         } else if let Some(callback) = &self.platform_callbacks.on_save_settings_json {
             callback(json);
+        }
+    }
+
+    /// Debounces high-frequency settings updates (such as window bounds changes
+    /// during live drag/resize) and writes them off the UI thread.
+    pub fn schedule_save_settings_debounced(&mut self, cx: &mut Context<Self>) {
+        self.window_bounds_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let payload = this
+                .update(cx, |app, _| {
+                    app.window_bounds_save_task = None;
+                    let json = app.serialize_settings_json()?;
+                    Some((
+                        app.settings_form.settings_path.clone(),
+                        app.platform_callbacks.on_save_settings_json.clone(),
+                        app.host.clone(),
+                        json,
+                    ))
+                })
+                .ok()
+                .flatten();
+            let Some((path, callback, host, json)) = payload else {
+                return;
+            };
+            if let Some(path) = path {
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(error) = host.write_exported_file(&path, json.as_bytes()) {
+                            log::warn!("Could not save {}: {error}", path.display());
+                        }
+                    })
+                    .await;
+            } else if let Some(callback) = callback {
+                cx.update(|_| callback(json));
+            }
+        }));
+    }
+
+    pub fn flush_pending_settings_save(&mut self) {
+        if self.window_bounds_save_task.take().is_some() {
+            self.save_settings();
         }
     }
 }

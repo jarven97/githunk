@@ -254,15 +254,17 @@ impl AppShell {
         if remotes.is_empty() {
             return None;
         }
-        let app_weak = cx.weak_entity();
-        service.set_update_listener(Some(Rc::new(move |cx| {
-            let _ = app_weak.update(cx, |app, cx| {
-                app.graph_ui
-                    .commit_graph_view
-                    .update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-        })));
+        if !self.author_identity_listener_bound.get() {
+            let app_weak = cx.weak_entity();
+            service.set_update_listener(Some(Rc::new(move |cx| {
+                let _ = app_weak.update(cx, |app, cx| {
+                    app.graph_ui
+                        .commit_graph_view
+                        .update(cx, |_, cx| cx.notify());
+                });
+            })));
+            self.author_identity_listener_bound.set(true);
+        }
         Some((service, Rc::new(remotes)))
     }
 

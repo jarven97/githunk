@@ -602,7 +602,6 @@ impl Render for PetPreviewStageView {
             .border_1()
             .border_color(colors.border)
             .bg(colors.background)
-            .cursor_pointer()
             .flex()
             .items_center()
             .justify_center()

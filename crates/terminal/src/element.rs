@@ -84,7 +84,7 @@ impl Element for TerminalElement {
         let theme = cx.theme().clone();
         let colors = theme.colors;
         let font_family = theme.mono_font_family.clone();
-        let font_size = theme.mono_font_size;
+        let font_size = window.rem_size() * (f32::from(theme.mono_font_size) / 16.0);
         let cell_size = measure_cell_size(&font_family, font_size, window);
         let line_height = cell_size.height;
 

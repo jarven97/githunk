@@ -299,12 +299,7 @@ pub(super) struct WindowsIpcEndpoint {
 pub(super) fn generate_ipc_token() -> Option<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).ok()?;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    Some(out)
+    Some(githunk_util::hex::encode_hex_lower(&bytes))
 }
 
 #[cfg(windows)]

@@ -109,7 +109,7 @@ impl UpdateState {
             .as_ref()
             .is_some_and(|job| !matches!(job.phase, Phase::Failed(_)))
     }
-    fn can_publish_ready(&self, id: u64, cancel: &CancelToken) -> bool {
+    fn is_ready_to_publish(&self, id: u64, cancel: &CancelToken) -> bool {
         !cancel.is_cancelled()
             && self
                 .job
@@ -376,7 +376,7 @@ fn publish_download(
     work: Option<PathBuf>,
     cx: &mut App,
 ) {
-    if !cx.global::<UpdateState>().can_publish_ready(id, cancel) {
+    if !cx.global::<UpdateState>().is_ready_to_publish(id, cancel) {
         cleanup_files(&staging, work.as_deref());
         return;
     }
@@ -389,7 +389,7 @@ fn publish_download(
         );
         return;
     }
-    if !cx.global::<UpdateState>().can_publish_ready(id, cancel) {
+    if !cx.global::<UpdateState>().is_ready_to_publish(id, cancel) {
         cleanup_files(&target, work.as_deref());
         return;
     }

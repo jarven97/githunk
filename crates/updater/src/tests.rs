@@ -200,6 +200,12 @@ fn manifest_selects_only_verified_assets() {
     assert!(select_asset(&manifest, "bad-sha").is_none());
     assert!(select_asset(&manifest, "bad-url").is_none());
     assert!(select_asset(&manifest, "missing").is_none());
+    let ws_manifest = parse_manifest(&format!(
+        r#"{{"version":"v1.2.3","assets":{{"ws":{{"url":"https://example.com/a b.dmg","sha256":"{sha}","size":1}},"ctrl":{{"url":"https://example.com/a\nb.dmg","sha256":"{sha}","size":1}}}}}}"#
+    ))
+    .unwrap();
+    assert!(select_asset(&ws_manifest, "ws").is_none());
+    assert!(select_asset(&ws_manifest, "ctrl").is_none());
     let release = evaluate(manifest, "1.2.2", "test-key").unwrap();
     assert_eq!(release.version(), "1.2.3");
     assert_eq!(release.notes(), "notes");

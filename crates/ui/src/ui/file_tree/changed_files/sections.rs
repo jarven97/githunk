@@ -176,7 +176,6 @@ pub fn render_change_section_header(
         .flex_shrink_0()
         .px_2()
         .bg(colors.sidebar)
-        .cursor_pointer()
         .hover(|s| s.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |_, _, cx| on_toggle_expanded(cx))
         .flex()

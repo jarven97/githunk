@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,12 +6,15 @@ use std::time::Duration;
 
 use githunk_backend::NoopActivityBackend;
 use githunk_plugin_api::{
-    ActivitySummaryScope, ActivitySummaryService, HostActivityBackendKey, HostWorkspaceCatalogKey,
-    MailmapPreferenceProvider, MarkdownPreviewLabels, PluginSettingsScope, ServiceKey,
-    ServiceRegistryView, ShellNavigatorKey, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent,
-    export_file_bytes_with_host, open_markdown_preview_dialog,
+    ActivitySummaryScope, ActivitySummaryService, HostWorkspaceCatalogKey, MarkdownPreviewLabels,
+    PluginSettingsScope, ServiceKey, ServiceRegistryView, ShellNavigatorKey, ViewSlot,
+    WorkbenchDiffHostKey, WorkbenchEvent, export_file_bytes_with_host,
+    open_markdown_preview_dialog,
 };
-use githunk_shell_services::{ActivityMonthlyReportHostService, ActivityReportRendererServiceKey};
+use githunk_shell_services::{
+    ActivityMonthlyReportHostService, ActivityReportRendererServiceKey, HostActivityBackendKey,
+    MailmapPreferenceProvider,
+};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, Task, Window, div,
@@ -248,10 +250,7 @@ impl ActivityRuntimeController {
             }),
             on_reveal_commit: Rc::new(move |work_dir, oid, _, cx| {
                 let services = services_reveal.clone();
-                let mut hex = String::with_capacity(40);
-                for byte in oid {
-                    let _ = write!(&mut hex, "{byte:02x}");
-                }
+                let hex = githunk_util::hex::encode_hex_lower(&oid);
                 cx.defer(move |cx| {
                     if let Some(nav) = services.get::<ShellNavigatorKey>() {
                         let _ = nav.0.open_and_reveal_commit(work_dir, hex, cx);

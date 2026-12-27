@@ -472,3 +472,71 @@ fn set_visible_defers_notifications_until_visible_again(cx: &mut gpui_kit::TestA
         .unwrap();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[gpui_kit::test]
+fn monthly_report_fills_body_height_and_scales_with_rem_size(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "githunk-activity-monthly-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
+    let saves = Rc::new(Cell::new(0));
+    let mut host = test_host(sources, saves);
+    host.render_monthly_report = Some(Rc::new(|_, _, _, _| {
+        Some(
+            gpui_kit::div()
+                .child("Monthly report body")
+                .into_any_element(),
+        )
+    }));
+    let cache_dir = temp_dir.join("cache");
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ActivityView::new(ActivityPreferences::default(), cache_dir, host, window, cx)
+    });
+    let common_dir = PathBuf::from("/tmp/mock-monthly/.git");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.repos.push(ActivityRepoEntry {
+                input_path: PathBuf::from("/tmp/mock-monthly"),
+                status: ActivityRepoStatus::Ready {
+                    context: RepoContext {
+                        work_dir: PathBuf::from("/tmp/mock-monthly"),
+                        git_dir: common_dir.clone(),
+                        common_dir: common_dir.clone(),
+                        parent_stack: Vec::new(),
+                    },
+                    display_name: "mock-monthly".to_owned(),
+                    local_branches: Vec::new(),
+                },
+            });
+            view.scan_progress.phase = ScanPhase::Ready;
+            view.select_dimension(ActivityDimension::MonthlyReport, window, cx);
+        });
+        window.set_rem_size(px(16.0));
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    let bounds = cx
+        .debug_bounds("activity-monthly-scroll")
+        .expect("activity-monthly-scroll bounds");
+    assert!(
+        bounds.size.height > px(200.0),
+        "expected monthly report scroll container to stretch to body height, got {bounds:?}"
+    );
+
+    cx.update(|window, cx| {
+        window.set_rem_size(px(20.0));
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("activity-monthly-scroll").is_some());
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

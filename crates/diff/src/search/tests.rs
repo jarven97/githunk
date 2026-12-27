@@ -155,6 +155,10 @@ fn split_mode_supports_simultaneous_left_and_right_searches() {
 
     let (spans, _) = state.build_highlights(ThemeColor::default());
     assert_eq!(spans.len(), 2);
+    let (spans_a, decos_a) = state.build_highlights_shared(ThemeColor::default());
+    let (spans_b, decos_b) = state.build_highlights_shared(ThemeColor::default());
+    assert!(std::sync::Arc::ptr_eq(&spans_a, &spans_b));
+    assert!(std::sync::Arc::ptr_eq(&decos_a, &decos_b));
     assert!(
         spans
             .iter()
@@ -392,4 +396,42 @@ fn diff_search_input_uses_medium_height_with_centered_text(cx: &mut gpui_kit::Te
         bar_center_delta <= 1.0,
         "text center should align with search bar center (delta={bar_center_delta})"
     );
+}
+
+#[test]
+fn sync_for_files_populates_side_lines_without_patch() {
+    let multi_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        "-let alpha = old_one;\n",
+        "+let alpha = new_one;\n",
+        " let keep = 1;\n",
+        "diff --git a/b.rs b/b.rs\n",
+        "--- a/b.rs\n",
+        "+++ b/b.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        "-let beta = old_two;\n",
+        "+let beta = new_two;\n",
+        " let keep = 2;\n",
+    );
+    let files = DiffFile::parse(multi_patch).expect("valid multi-file patch");
+    let mut state = DiffSearchState::default();
+    state.sync_for_files(files_fingerprint(&files), DiffMode::Split, None, &files);
+    assert_eq!(state.available_sides(), (true, true));
+
+    state.left.open = true;
+    state.left.query = "old_".to_owned();
+    state.recompute_search_side(DiffSide::Original, DiffMode::Split, &files);
+    assert_eq!(state.left.matches.len(), 2);
+    assert_eq!(state.left.matches[0].position.path(), "a.rs");
+    assert_eq!(state.left.matches[1].position.path(), "b.rs");
+
+    state.right.open = true;
+    state.right.query = "new_two".to_owned();
+    state.recompute_search_side(DiffSide::Modified, DiffMode::Split, &files);
+    assert_eq!(state.right.matches.len(), 1);
+    assert_eq!(state.right.matches[0].position.path(), "b.rs");
+    assert_eq!(state.right.matches[0].position.side(), DiffSide::Modified);
 }

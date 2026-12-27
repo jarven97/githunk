@@ -451,9 +451,13 @@ impl DiffSearchState {
         if files_changed {
             self.file_fingerprint = fingerprint;
             self.last_mode = mode;
-            self.side_lines = patch
-                .map(|p| SideLinesCache::from_patch(p, files))
-                .unwrap_or_default();
+            self.side_lines = if !files.is_empty() {
+                SideLinesCache::from_files(files)
+            } else {
+                patch
+                    .map(|p| SideLinesCache::from_patch(p, files))
+                    .unwrap_or_default()
+            };
             self.selection_term.clear();
             self.selection_side = None;
             self.selection_matches.clear();
@@ -816,13 +820,21 @@ impl DiffSearchState {
         &mut self,
         colors: ThemeColor,
     ) -> (Vec<DiffSpanHighlight>, Vec<DiffDecoration>) {
+        let (spans, decorations) = self.build_highlights_shared(colors);
+        (spans.as_ref().clone(), decorations.as_ref().clone())
+    }
+
+    pub fn build_highlights_shared(
+        &mut self,
+        colors: ThemeColor,
+    ) -> (Arc<Vec<DiffSpanHighlight>>, Arc<Vec<DiffDecoration>>) {
         let has_selection_hl = !self.selection_matches.is_empty()
             && (self.selection_matches.len() > 1 || !self.multi_selected.is_empty());
         let has_left_hl = self.left.open && !self.left.matches.is_empty();
         let has_right_hl = self.right.open && !self.right.matches.is_empty();
         if !has_selection_hl && !has_left_hl && !has_right_hl {
             self.cached_highlights = None;
-            return (Vec::new(), Vec::new());
+            return (Arc::new(Vec::new()), Arc::new(Vec::new()));
         }
 
         let key = DiffHighlightsCacheKey {
@@ -838,10 +850,7 @@ impl DiffSearchState {
         if let Some(cached) = self.cached_highlights.as_ref()
             && cached.key == key
         {
-            return (
-                cached.spans.as_ref().clone(),
-                cached.decorations.as_ref().clone(),
-            );
+            return (Arc::clone(&cached.spans), Arc::clone(&cached.decorations));
         }
 
         let mut spans = Vec::with_capacity(
@@ -929,9 +938,6 @@ impl DiffSearchState {
             spans: Arc::clone(&spans),
             decorations: Arc::clone(&decorations),
         });
-        (
-            Arc::try_unwrap(spans).unwrap_or_else(|arc| arc.as_ref().clone()),
-            Arc::try_unwrap(decorations).unwrap_or_else(|arc| arc.as_ref().clone()),
-        )
+        (spans, decorations)
     }
 }

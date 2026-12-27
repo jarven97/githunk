@@ -1,4 +1,4 @@
-use super::command::format_command_disk_line;
+use super::command::{DiskCommandEntry, format_command_disk_line};
 use super::disk::format_captured_output;
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -133,16 +133,18 @@ fn multiline_arguments_escape_on_disk_and_preserve_stdout_stderr() {
     let args = "commit -m Merge branch 'feat' into main\n\nConflicts:\nsrc/app.vue";
     let out = "[main 09b3eaeb12] Merge branch 'feat' into main";
     let err = "14:09:34.472 read-cache.c:2363 performance: 0.003s: read cache\n14:09:45.130 trace.c:416 performance: 10.663s: git command";
-    let disk_line = format_command_disk_line(
-        &repo_dir,
-        "git",
-        args,
-        10_714,
-        None,
-        out.len(),
-        &escape_single_line(out),
-        &escape_single_line(err),
-    );
+    let disk_stdout = escape_single_line(out);
+    let disk_stderr = escape_single_line(err);
+    let disk_line = format_command_disk_line(DiskCommandEntry {
+        directory: &repo_dir,
+        program: "git",
+        arguments: args,
+        elapsed: 10_714,
+        status: None,
+        stdout_len: out.len(),
+        disk_stdout: &disk_stdout,
+        disk_stderr: &disk_stderr,
+    });
     assert!(
         !disk_line.contains('\n'),
         "disk record must stay single-line"

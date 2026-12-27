@@ -163,7 +163,7 @@ pub fn aggregate_activity(
                         }
                         existing
                     } else {
-                        let idx = authors.len();
+                        let ix = authors.len();
                         let display_name = key.preferred_display_name.unwrap_or_else(|| {
                             if raw.name.trim().is_empty() {
                                 raw.email.trim().to_owned()
@@ -175,7 +175,7 @@ pub fn aggregate_activity(
                         if !normalized_email.is_empty() {
                             emails.insert(normalized_email);
                         }
-                        author_id_to_ix.insert(key.canonical_id.clone(), idx);
+                        author_id_to_ix.insert(key.canonical_id.clone(), ix);
                         authors.push(AuthorAccum {
                             canonical_id: key.canonical_id,
                             display_name,
@@ -190,7 +190,7 @@ pub fn aggregate_activity(
                             last_date: None,
                             latest_ts: None,
                         });
-                        idx
+                        ix
                     };
                     ResolvedAuthorSlot {
                         author_ix,
@@ -366,14 +366,14 @@ pub fn aggregate_activity(
         filter.metric,
         &non_zero_values,
         &day_map,
-        |idx| {
+        |ix| {
             if breakdown_by_author {
                 authors
-                    .get(idx)
+                    .get(ix)
                     .map(|a| a.display_name.as_str())
                     .unwrap_or("")
             } else {
-                inputs.get(idx).map(|i| i.display_name).unwrap_or("")
+                inputs.get(ix).map(|i| i.display_name).unwrap_or("")
             }
         },
     ));
@@ -673,7 +673,7 @@ pub(super) fn build_heatmap_grid<'a>(
             let mut top_refs: Vec<(&str, u32)> = day
                 .breakdown_counts
                 .iter()
-                .map(|(&idx, &count)| (resolve_name(idx), count))
+                .map(|(&ix, &count)| (resolve_name(ix), count))
                 .collect();
             top_refs.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
             top_refs.truncate(3);

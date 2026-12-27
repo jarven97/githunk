@@ -75,9 +75,9 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
                     );
                 }
                 let mode = meta.permissions().mode() & 0o777;
-                if mode & 0o022 != 0 {
+                if mode & 0o077 != 0 {
                     anyhow::bail!(
-                        "UDS parent directory {} is group/world writable ({mode:04o}); chmod 0700 required",
+                        "UDS parent directory {} must not be accessible by group/others ({mode:04o}); chmod 0700 required",
                         parent.display()
                     );
                 }
@@ -97,24 +97,49 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
         }
     }
 
-    if let Ok(meta) = std::fs::symlink_metadata(socket_path) {
-        if meta.file_type().is_symlink() {
-            anyhow::bail!("refusing to replace symlink at {}", socket_path.display());
-        }
-        if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
-            log::info!(
-                "githunk-server daemon is already listening on {}; exiting duplicate startup",
-                socket_path.display()
-            );
-            return Ok(());
-        }
-        let _ = std::fs::remove_file(socket_path);
-    }
+    let lock_path = {
+        let mut os = socket_path.as_os_str().to_os_string();
+        os.push(".lock");
+        std::path::PathBuf::from(os)
+    };
+    let lock_file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)
+            .with_context(|| format!("failed to open daemon lock {}", lock_path.display()))?
+    };
+    std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("failed to chmod 0600 {}", lock_path.display()))?;
+    lock_file
+        .lock()
+        .with_context(|| format!("failed to lock {}", lock_path.display()))?;
 
-    let listener = UnixListener::bind(socket_path)
-        .with_context(|| format!("failed to bind UDS {}", socket_path.display()))?;
-    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("failed to chmod 0600 {}", socket_path.display()))?;
+    let listener = {
+        if let Ok(meta) = std::fs::symlink_metadata(socket_path) {
+            if meta.file_type().is_symlink() {
+                anyhow::bail!("refusing to replace symlink at {}", socket_path.display());
+            }
+            if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
+                log::info!(
+                    "githunk-server daemon is already listening on {}; exiting duplicate startup",
+                    socket_path.display()
+                );
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(socket_path);
+        }
+
+        let listener = UnixListener::bind(socket_path)
+            .with_context(|| format!("failed to bind UDS {}", socket_path.display()))?;
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("failed to chmod 0600 {}", socket_path.display()))?;
+        listener
+    };
+    drop(lock_file);
     let expected_uid = rustix_or_socket_uid(socket_path)?;
 
     log::info!(

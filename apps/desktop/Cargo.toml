@@ -50,6 +50,7 @@ githunk-terminal = { workspace = true, optional = true }
 githunk-terminal-pty = { workspace = true, optional = true }
 githunk-updater.workspace = true
 githunk-ui.workspace = true
+githunk-util.workspace = true
 githunk-workbench.workspace = true
 lru.workspace = true
 anyhow.workspace = true

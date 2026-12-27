@@ -136,7 +136,6 @@ pub(super) fn render_conflict_overview_strip(
                     .min_h(px(3.0))
                     .rounded_xs()
                     .bg(color.opacity(crate::overview::DIFF_OVERVIEW_MARKER_OPACITY))
-                    .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, _| {
                         scroll.scroll_to_item(jump_row, gpui_kit::ScrollStrategy::Center);
                     })
@@ -149,11 +148,7 @@ pub(super) fn extract_word_at_offset(text: &str, byte_offset: usize) -> Option<(
     if text.is_empty() {
         return None;
     }
-    let clamped = byte_offset.min(text.len());
-    let mut anchor = clamped;
-    while anchor > 0 && !text.is_char_boundary(anchor) {
-        anchor -= 1;
-    }
+    let anchor = githunk_util::text::clamp_char_boundary(text, byte_offset);
     let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
     let mut cursor = None;
     if anchor < text.len()
@@ -365,7 +360,6 @@ pub(super) fn render_code_line(
             .flex()
             .items_center()
             .justify_center()
-            .cursor_pointer()
             .text_color(style.colors.muted_foreground)
             .hover(|el| el.text_color(style.colors.foreground))
             .tooltip(move |window, cx| {
@@ -416,7 +410,6 @@ pub(super) fn render_code_line(
             .text_color(style.colors.muted_foreground)
             .hover(|el| el.text_color(style.colors.foreground))
             .text_xs()
-            .cursor_pointer()
             .flex_shrink_0()
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)

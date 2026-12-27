@@ -91,10 +91,8 @@ pub use remote_web_url::{RemoteWebUrlProvider, RemoteWebUrlServiceKey};
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope,
-    CloseGuardServiceKey, HostActivityBackend, HostActivityBackendKey, HostTerminalExecutor,
-    HostTerminalExecutorKey, HostWorkspaceCatalog, HostWorkspaceCatalogKey, MailmapPreferenceKey,
-    MailmapPreferenceProvider, ServiceKey, ServiceRegistry, ServiceRegistryView,
-    WorkspaceRepoSources,
+    CloseGuardServiceKey, HostWorkspaceCatalog, HostWorkspaceCatalogKey, ServiceKey,
+    ServiceRegistry, ServiceRegistryView, WorkspaceRepoSources,
 };
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,

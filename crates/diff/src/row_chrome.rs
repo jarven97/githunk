@@ -182,7 +182,6 @@ pub(crate) fn render_file_header(
                 .gap_2()
                 .min_w_0()
                 .flex_1()
-                .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     state_toggle.update(cx, |s, cx| {
                         s.toggle_file_collapsed(&path_toggle, cx);
@@ -242,7 +241,6 @@ pub(crate) fn render_file_header(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, window, cx| {
                             let next = !viewed;
@@ -631,7 +629,6 @@ pub(crate) fn render_annotation_gutter_cell(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                             cx.stop_propagation();
                             let shift = event.modifiers.shift;

@@ -1,4 +1,5 @@
 mod blame;
+mod blame_cache;
 mod conflict_bar;
 mod content;
 mod file_history;

@@ -81,6 +81,11 @@ mod composer_ui_tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
         });
+        assert!(cx.debug_bounds("test-composer-input").is_some());
+        assert!(cx.debug_bounds("test-composer-submit").is_some());
+        assert!(cx.debug_bounds("test-composer-cancel").is_some());
+        assert_eq!(submitted.get(), 0);
+        assert_eq!(cancelled.get(), 0);
     }
 
     #[gpui_kit::test]

@@ -433,9 +433,9 @@ pub(super) fn render_side_pane(
                                                                         )
                                                                     })
                                                                     .label(accept_label)
-                                                                    .when(included, |b| b.primary())
+                                                                    .when(included, |b| b.secondary())
                                                                     .when(!included, |b| {
-                                                                        b.secondary()
+                                                                        b.outline()
                                                                     })
                                                                     .compact()
                                                                     .disabled(busy)

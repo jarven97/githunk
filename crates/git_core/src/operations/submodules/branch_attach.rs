@@ -44,10 +44,9 @@ pub(crate) fn read_gitmodules_entries(context: &RepoContext) -> Vec<(String, Opt
 pub(crate) fn snapshot_submodule_branches(context: &RepoContext) -> HashMap<String, String> {
     let mut branches = HashMap::new();
     for (sub_path, _) in read_gitmodules_entries(context) {
-        let sub_dir = context.work_dir.join(&sub_path);
-        if !sub_dir.join(".git").exists() {
+        let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, &sub_path) else {
             continue;
-        }
+        };
         if let (Some(branch), _) = submodule_head_state(&sub_dir) {
             branches.insert(sub_path, branch);
         }
@@ -381,10 +380,9 @@ pub(crate) fn attach_submodules_to_branches_with_previous(
     previous_branches: &HashMap<String, String>,
 ) {
     for (sub_path, configured_branch) in read_gitmodules_entries(context) {
-        let sub_dir = context.work_dir.join(&sub_path);
-        if !sub_dir.join(".git").exists() {
+        let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, &sub_path) else {
             continue;
-        }
+        };
         attach_submodule_to_branch(
             cli,
             &sub_dir,

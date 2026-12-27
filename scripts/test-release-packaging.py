@@ -212,6 +212,29 @@ class PackagingTests(unittest.TestCase):
         self.assertLess(macro.index("tasklist.exe"), macro.index("MessageBox"))
         self.assertIn("IDOK +2", macro)
 
+    def test_bundle_dispatch_and_web_version_helper(self):
+        help_res = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle.sh"), "--help"],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+
+        bogus_res = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle.sh"), "bogus-target"],
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(bogus_res.returncode, 0)
+
+        web_ver = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle-web.sh"), "--version"],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(web_ver.returncode, 0, web_ver.stderr)
+        self.assertEqual(web_ver.stdout.strip(), read_workspace_version())
+
 
 if __name__ == "__main__":
     unittest.main()

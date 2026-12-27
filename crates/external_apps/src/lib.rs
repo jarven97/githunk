@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-fn reap_child(mut child: std::process::Child) {
+pub fn reap_child(mut child: std::process::Child) {
     #[cfg(unix)]
     {
         let _ = std::thread::Builder::new()
@@ -416,6 +416,83 @@ pub fn open_path_in_app(app: &DetectedExternalApp, target: &Path) -> std::io::Re
     }
     // Editor opening a file directly.
     open_directory_in_app(app, target)
+}
+
+/// Reveals a file or directory in the host system's file manager and reaps the
+/// spawned launcher process in the background on Unix.
+pub fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let spawn_result = {
+        let mut cmd = Command::new("open");
+        if path.is_file() {
+            cmd.arg("-R");
+        }
+        cmd.arg("--")
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    #[cfg(target_os = "windows")]
+    let spawn_result = {
+        let mut cmd = Command::new("explorer");
+        if path.is_file() {
+            cmd.arg(format!("/select,{}", path.display()));
+        } else {
+            cmd.arg(path);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let spawn_result = {
+        let target = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        Command::new("xdg-open")
+            .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    reap_child(spawn_result?);
+    Ok(())
+}
+
+/// Opens a path using the host OS default handler and reaps the spawned
+/// launcher process in the background on Unix.
+pub fn open_path_default(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let spawn_result = Command::new("open")
+        .arg("--")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let spawn_result = Command::new("rundll32.exe")
+        .arg("shell32.dll,ShellExec_RunDLL")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let spawn_result = Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    reap_child(spawn_result?);
+    Ok(())
 }
 
 fn detect_installed_apps() -> Vec<DetectedExternalApp> {

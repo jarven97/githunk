@@ -42,6 +42,11 @@ pub(crate) fn render_unified_line(
         DiffSide::Modified => new_line.or(old_line).unwrap_or(1),
     };
     let pos = DiffLinePosition::new(file.path.as_str(), primary_side, primary_line);
+    let line_num_id = match primary_side {
+        DiffSide::Original => ("line-old", primary_line.saturating_sub(1)),
+        DiffSide::Modified => ("line", primary_line.saturating_sub(1)),
+    };
+    let _ = seq_ix;
     let (base_bg, sign, sign_color) = line_bg_and_sign(kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, primary_side, primary_line);
@@ -155,14 +160,13 @@ pub(crate) fn render_unified_line(
         .children(annotation_gutter)
         .child(
             div()
-                .id(("line", seq_ix))
+                .id(line_num_id)
                 .test_support()
                 .w(ctx.unified_line_num_w * 2.0)
                 .h_full()
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
                     state_ln_down.update(cx, |s, cx| {
@@ -406,7 +410,6 @@ fn render_split_cell(
                 .flex()
                 .items_center()
                 .justify_end()
-                .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
                     state_ln_down.update(cx, |s, cx| {

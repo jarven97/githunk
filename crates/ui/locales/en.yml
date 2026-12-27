@@ -174,7 +174,7 @@ blame.tooltip: Toggle Git Blame annotations
 blame.loading: Loading Git Blame…
 blame.unavailable: Blame information is unavailable for this file
 blame.uncommitted: Uncommitted
-blame.hover_hint: Hover or click a line to inspect Git Blame
+blame.hover_hint: Select a line to inspect Git Blame
 blame.open_commit: View commit in graph
 blame.annotate_previous: Annotate Previous Revision
 blame.back: Back
@@ -442,8 +442,8 @@ workspace.remove_from_group: Remove from workspace
 workspace.collapse_group: Collapse group
 workspace.expand_group: Expand group
 workspace.close_group_tabs: Close group tabs
-workspace.tab_mode_grouped: "Tab bar: Grouped by workspace (click for flat list)"
-workspace.tab_mode_flat: "Tab bar: Flat list (click to group by workspace)"
+workspace.tab_mode_grouped: "Tab bar: Grouped by workspace (switch to flat list)"
+workspace.tab_mode_flat: "Tab bar: Flat list (switch to grouped by workspace)"
 workspace.color.blue: Blue
 workspace.color.red: Red
 workspace.color.yellow: Yellow
@@ -768,7 +768,7 @@ settings.cli.uninstalled_notice: "Removed 'githunk' CLI from %{path}"
 settings.cli.install_failed: "Failed to install CLI: %{error}"
 settings.cli.uninstall_failed: "Failed to uninstall CLI: %{error}"
 settings.keymap.title: "Keyboard Shortcuts"
-settings.keymap.hint: "Click an input to record; Esc to cancel, × to clear."
+settings.keymap.hint: "Select an input to record; Esc cancels, × clears."
 settings.keymap.reset_all: "Reset All"
 settings.keymap.recording: "Press keys…"
 settings.keymap.unbind: "Unbind"
@@ -882,7 +882,7 @@ repo_dialog.clone_depth_invalid: Commit depth must be a positive integer.
 repo_dialog.clone_since_date_label: Since date
 repo_dialog.clone_since_date_placeholder: "e.g. 2025-01-01 or 2 weeks ago"
 repo_dialog.clone_since_date_hint: Clone commits created after this date (--shallow-since).
-repo_dialog.clone_since_date_required: Please enter a valid start date.
+repo_dialog.clone_since_date_required: Enter a valid start date.
 repo_dialog.clone_custom_flags_label: Custom flags
 repo_dialog.clone_custom_flags_placeholder: "e.g. --single-branch --no-tags"
 repo_dialog.clone_custom_flags_hint: Here you can pass any additional flags you may need to git clone. Enter them exactly as you would on the command line.
@@ -895,7 +895,7 @@ repo_dialog.clone_sparse_paths_hint: Enter one path per line. Only these paths w
 repo_dialog.clone_submit: Clone
 repo_dialog.clone_submitting: Cloning…
 repo_dialog.clone_in_background: Run in Background
-repo_dialog.clone_url_required: Please enter a repository URL.
+repo_dialog.clone_url_required: Enter a repository URL.
 repo_dialog.clone_url_invalid: Repository URL is invalid or uses an unsupported transport helper.
 repo_dialog.clone_dir_not_empty: "Destination %{path} already exists and is not empty."
 repo_dialog.cloning_status: "Cloning into %{target}…"
@@ -908,7 +908,7 @@ repo_dialog.init_branch_placeholder: main
 repo_dialog.init_submit: Initialize
 repo_dialog.init_path_is_file: "%{path} is an existing file, not a directory."
 repo_dialog.initializing_status: "Initializing repository at %{target}…"
-repo_dialog.dir_required: Please choose or enter a directory path.
+repo_dialog.dir_required: Choose or enter a directory path.
 repo_dialog.branch_invalid: Branch name cannot start with '-' or contain whitespace.
 diff.hunk_counter: "Hunk %{current} / %{total}"
 diff.stage_hunk: Stage Hunk
@@ -923,6 +923,11 @@ diff.stage_hunk_busy: Staging hunk…
 diff.unstage_hunk_busy: Unstaging hunk…
 diff.discard_hunk_busy: Discarding hunk…
 history.toggle: History
+hub.op_merging: Merging
+hub.op_rebasing: Rebasing
+hub.op_cherry_pick: Cherry-pick
+hub.op_reverting: Reverting
+hub.op_bisecting: Bisecting
 history.tooltip: Toggle File History (git log --follow)
 history.title: File History
 history.selection_title: "Selection History (L%{start}–L%{end})"
@@ -989,7 +994,7 @@ settings.startup.silent_start.label: Silent start to tray
 settings.startup.silent_start.description: Start minimized in the system tray
 settings.startup.global_hotkey.label: Global hotkey
 settings.startup.global_hotkey.description: Show or focus GitHunk from anywhere
-settings.startup.global_hotkey.unset: Click to record shortcut
+settings.startup.global_hotkey.unset: Record shortcut
 settings.startup.global_hotkey.clear: Clear global hotkey
 settings.startup.global_hotkey.invalid: Invalid global shortcut.
 settings.startup.global_hotkey.modifier_required: Global shortcut must include Ctrl, Alt/Option, or Cmd/Super.
@@ -1073,6 +1078,17 @@ inline_blame.copy_diff: Copy diff
 inline_blame.changes_between: "Changes %{from} ↔ %{to}"
 inline_blame.loading_details: Loading commit details…
 inline_blame.copied: Copied
+inline_blame.just_now: just now
+inline_blame.minute_ago: "%{count} minute ago"
+inline_blame.minutes_ago: "%{count} minutes ago"
+inline_blame.hour_ago: "%{count} hour ago"
+inline_blame.hours_ago: "%{count} hours ago"
+inline_blame.day_ago: "%{count} day ago"
+inline_blame.days_ago: "%{count} days ago"
+inline_blame.month_ago: "%{count} month ago"
+inline_blame.months_ago: "%{count} months ago"
+inline_blame.year_ago: "%{count} year ago"
+inline_blame.years_ago: "%{count} years ago"
 ephemeral_auth_failed.title: Bound Account Token Rejected
 ephemeral_auth_failed.title_blocked: Bound Account Unavailable
 ephemeral_auth_failed.description: "Authentication failed (401/403) using bound account @%{account} (%{host}). To avoid using the wrong account, GitHunk did not silently fall back to another account or system GCM."

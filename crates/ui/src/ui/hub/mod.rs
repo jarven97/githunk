@@ -191,13 +191,13 @@ pub struct HubCallbacks {
 
 fn render_badge_pill(bg: Hsla, fg: Hsla, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .px(px(5.0))
-        .py(px(1.0))
+        .px(rems(0.3125))
+        .py(rems(0.0625))
         .rounded_sm()
         .bg(bg)
         .text_color(fg)
-        .text_size(px(10.0))
-        .line_height(px(14.0))
+        .text_size(rems(0.625))
+        .line_height(rems(0.875))
         .font_medium()
         .flex_shrink_0()
         .child(text.into())
@@ -215,18 +215,18 @@ fn render_repo_status_badges(
         None | Some(HubRepoBadgeState::Loading) => h_flex()
             .items_center()
             .gap_1()
-            .mt(px(2.0))
+            .mt(rems(0.125))
             .child(
                 div()
-                    .h(px(15.0))
-                    .w(px(58.0))
+                    .h(rems(0.9375))
+                    .w(rems(3.625))
                     .rounded_sm()
                     .bg(colors.muted.opacity(0.65)),
             )
             .child(
                 div()
-                    .h(px(15.0))
-                    .w(px(36.0))
+                    .h(rems(0.9375))
+                    .w(rems(2.25))
                     .rounded_sm()
                     .bg(colors.muted.opacity(0.45)),
             )
@@ -234,43 +234,43 @@ fn render_repo_status_badges(
         Some(HubRepoBadgeState::Loaded(status)) if status.missing => h_flex()
             .items_center()
             .gap_1()
-            .mt(px(2.0))
+            .mt(rems(0.125))
             .child(
                 h_flex()
                     .items_center()
                     .gap_1()
-                    .px(px(5.0))
-                    .py(px(1.0))
+                    .px(rems(0.3125))
+                    .py(rems(0.0625))
                     .rounded_sm()
                     .bg(colors.danger.opacity(0.14))
                     .text_color(colors.danger)
-                    .text_size(px(10.0))
-                    .line_height(px(14.0))
+                    .text_size(rems(0.625))
+                    .line_height(rems(0.875))
                     .font_medium()
-                    .child(Icon::new(IconName::TriangleAlert).size(px(10.0)))
+                    .child(Icon::new(IconName::TriangleAlert).size(rems(0.625)))
                     .child(crate::t!("hub.status_missing").to_string()),
             )
             .into_any_element(),
         Some(HubRepoBadgeState::Loaded(status)) => {
-            let mut strip = h_flex().items_center().flex_wrap().gap_1().mt(px(2.0));
+            let mut strip = h_flex().items_center().flex_wrap().gap_1().mt(rems(0.125));
 
             if let Some(branch) = status.branch.as_deref() {
                 strip = strip.child(
                     h_flex()
                         .items_center()
-                        .gap(px(3.0))
-                        .px(px(5.0))
-                        .py(px(1.0))
+                        .gap(rems(0.1875))
+                        .px(rems(0.3125))
+                        .py(rems(0.0625))
                         .rounded_sm()
                         .bg(colors.secondary)
                         .text_color(colors.secondary_foreground)
-                        .text_size(px(10.0))
-                        .line_height(px(14.0))
+                        .text_size(rems(0.625))
+                        .line_height(rems(0.875))
                         .font_medium()
-                        .max_w(px(140.0))
+                        .max_w(rems(8.75))
                         .child(
                             Icon::new(IconName::GitBranch)
-                                .size(px(10.0))
+                                .size(rems(0.625))
                                 .flex_shrink_0()
                                 .text_color(colors.muted_foreground),
                         )
@@ -294,11 +294,13 @@ fn render_repo_status_badges(
 
             if let Some(op) = status.operation {
                 let label = match op {
-                    RepoOperationBadge::Merging => "MERGING",
-                    RepoOperationBadge::Rebasing => "REBASING",
-                    RepoOperationBadge::CherryPicking => "CHERRY-PICK",
-                    RepoOperationBadge::Reverting => "REVERTING",
-                    RepoOperationBadge::Bisecting => "BISECTING",
+                    RepoOperationBadge::Merging => crate::t!("hub.op_merging").to_string(),
+                    RepoOperationBadge::Rebasing => crate::t!("hub.op_rebasing").to_string(),
+                    RepoOperationBadge::CherryPicking => {
+                        crate::t!("hub.op_cherry_pick").to_string()
+                    }
+                    RepoOperationBadge::Reverting => crate::t!("hub.op_reverting").to_string(),
+                    RepoOperationBadge::Bisecting => crate::t!("hub.op_bisecting").to_string(),
                 };
                 strip = strip.child(render_badge_pill(
                     colors.danger.opacity(0.16),
@@ -362,16 +364,16 @@ fn render_repo_status_badges(
                 strip = strip.child(
                     h_flex()
                         .items_center()
-                        .gap(px(2.0))
-                        .px(px(5.0))
-                        .py(px(1.0))
+                        .gap(rems(0.125))
+                        .px(rems(0.3125))
+                        .py(rems(0.0625))
                         .rounded_sm()
                         .bg(colors.success.opacity(0.12))
                         .text_color(colors.success)
-                        .text_size(px(10.0))
-                        .line_height(px(14.0))
+                        .text_size(rems(0.625))
+                        .line_height(rems(0.875))
                         .font_medium()
-                        .child(Icon::new(IconName::Check).size(px(10.0)))
+                        .child(Icon::new(IconName::Check).size(rems(0.625)))
                         .child(crate::t!("hub.status_clean").to_string()),
                 );
             }
@@ -548,7 +550,6 @@ fn render_repo_row(
                 .bg(colors.list_hover.opacity(0.65))
                 .border_color(colors.border)
         })
-        .cursor_pointer()
         .flex()
         .items_center()
         .gap_2p5()
@@ -631,7 +632,7 @@ fn render_repo_row(
         .occlude(true)
         .child(
             div()
-                .size(px(30.0))
+                .size(rems(1.875))
                 .flex_shrink_0()
                 .rounded(theme.radius)
                 .bg(accent
@@ -701,23 +702,23 @@ fn render_repo_row(
                         .id(pill_id)
                         .flex_shrink_0()
                         .items_center()
-                        .gap(px(4.0))
-                        .px(px(5.0))
-                        .py(px(1.0))
+                        .gap(rems(0.25))
+                        .px(rems(0.3125))
+                        .py(rems(0.0625))
                         .rounded_sm()
                         .bg(colors.primary.opacity(0.12))
                         .text_color(colors.primary)
-                        .text_size(px(10.0))
-                        .line_height(px(14.0))
+                        .text_size(rems(0.625))
+                        .line_height(rems(0.875))
                         .font_medium()
                         .hoverable_tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(status_tooltip.clone())
                                 .build(window, cx)
                         })
-                        .child(div().size(px(6.0)).rounded_full().bg(dot_color))
+                        .child(div().size(rems(0.375)).rounded_full().bg(dot_color))
                         .child(
                             Icon::new(IconName::Globe)
-                                .size(px(10.0))
+                                .size(rems(0.625))
                                 .text_color(colors.primary),
                         )
                         .child(label),
@@ -761,7 +762,7 @@ fn render_repo_row(
                                 div()
                                     .id(sync_time_id)
                                     .flex_shrink_0()
-                                    .text_size(px(10.0))
+                                    .text_size(rems(0.625))
                                     .text_color(colors.muted_foreground.opacity(0.85))
                                     .hoverable_tooltip(move |window, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(tip.clone())
@@ -794,18 +795,20 @@ fn render_repo_row(
                 .flex_shrink_0()
                 .items_center()
                 .gap_0p5()
-                .opacity(0.0)
-                .group_hover(hover_group, |style| style.opacity(1.0))
                 .when_some(
                     preferred_action,
                     |row, (preferred_id, preferred_tooltip, preferred_icon)| {
                         let preferred_path = preferred_path.clone();
                         let preferred_cb = preferred_cb.clone();
+                        let hover_group = hover_group.clone();
                         row.child(
                             Button::new(SharedString::from(format!("hub-repo-editor:{id}")))
                                 .ghost()
                                 .xsmall()
                                 .tooltip(preferred_tooltip)
+                                .opacity(0.0)
+                                .group_hover(hover_group, |s| s.opacity(1.0))
+                                .focus_visible(|s| s.opacity(1.0))
                                 .child(preferred_icon)
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
@@ -816,12 +819,16 @@ fn render_repo_row(
                 )
                 .when_some(hover_web_url, |row, url| {
                     let url_cb = hover_url_cb.clone();
+                    let hover_group = hover_group.clone();
                     row.child(
                         Button::new(SharedString::from(format!("hub-repo-browser:{id}")))
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(IconName::ExternalLink).size_3p5())
                             .tooltip(browser_tooltip)
+                            .opacity(0.0)
+                            .group_hover(hover_group, |s| s.opacity(1.0))
+                            .focus_visible(|s| s.opacity(1.0))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 url_cb(url.clone(), cx);
@@ -831,12 +838,16 @@ fn render_repo_row(
                 .when(has_external_apps, |row| {
                     let finder_path = finder_path.clone();
                     let finder_cb = finder_cb.clone();
+                    let hover_group = hover_group.clone();
                     row.child(
                         Button::new(SharedString::from(format!("hub-repo-finder:{id}")))
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(IconName::FolderOpen).size_3p5())
                             .tooltip(finder_tooltip)
+                            .opacity(0.0)
+                            .group_hover(hover_group, |s| s.opacity(1.0))
+                            .focus_visible(|s| s.opacity(1.0))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 finder_cb(finder_path.clone(), "finder", cx);
@@ -849,6 +860,9 @@ fn render_repo_row(
                         .xsmall()
                         .icon(Icon::new(IconName::Trash).size_3p5())
                         .tooltip(remove_tooltip)
+                        .opacity(0.0)
+                        .group_hover(hover_group, |s| s.opacity(1.0))
+                        .focus_visible(|s| s.opacity(1.0))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             remove_cb(remove_path.clone(), cx);

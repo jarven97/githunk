@@ -26,7 +26,9 @@ impl GlOAuthTokenResponse {
             refresh_token: self.refresh_token,
             token_type: self.token_type.unwrap_or_else(|| "Bearer".into()),
             scope: self.scope,
-            expires_at_unix: self.expires_in.map(|secs| secs as i64),
+            expires_at_unix: self
+                .expires_in
+                .map(githunk_plugin_forge_api::expires_at_unix_from_ttl),
         }
     }
 }

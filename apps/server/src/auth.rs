@@ -22,12 +22,7 @@ pub fn generate_connection_token() -> Result<String> {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::fill(&mut bytes)
         .map_err(|e| anyhow::anyhow!("failed generating random token: {e}"))?;
-    let mut out = String::with_capacity(TOKEN_BYTES * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    Ok(out)
+    Ok(githunk_util::hex::encode_hex_lower(&bytes))
 }
 
 /// Loads a connection token from a file (mirroring VS Code's `--connection-token-file`),
@@ -138,6 +133,7 @@ pub fn resolve_daemon_auth_token(
         if trimmed.is_empty() {
             bail!("--auth-token cannot be empty");
         }
+        validate_token_syntax(trimmed)?;
         return Ok(Some(trimmed.to_owned()));
     }
     Ok(None)

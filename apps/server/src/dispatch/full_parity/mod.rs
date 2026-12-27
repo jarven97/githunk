@@ -91,6 +91,12 @@ impl ServerState {
     pub(super) fn validate_new_target_path(&self, raw: &str) -> Result<PathBuf, RpcError> {
         githunk_plugin_remote_proto::validate_root_path(raw).map_err(map_path_error)?;
         let path = PathBuf::from(raw);
+        if self.config.allowed_root.is_some() && !path.is_absolute() {
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidPath,
+                "target path must be absolute when --root is configured",
+            ));
+        }
         for comp in path.components() {
             if matches!(comp, std::path::Component::ParentDir) {
                 return Err(RpcError::new(
@@ -113,6 +119,16 @@ impl ServerState {
                     format!("cannot resolve ancestor for {}", path.display()),
                 ));
             };
+            if name
+                .to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(".git")
+            {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidPath,
+                    "target path must not contain a .git segment",
+                ));
+            }
             suffix_parts.push(name.to_os_string());
             let Some(parent) = cursor.parent() else {
                 return Err(RpcError::new(

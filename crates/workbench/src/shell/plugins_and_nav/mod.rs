@@ -107,6 +107,9 @@ impl AppShell {
     pub(crate) fn reapply_all_keybindings(&self, cx: &mut App) {
         githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
         self.apply_plugin_keybindings_only(cx);
+        let recent_paths = self.tab_state.workspaces.repository_paths();
+        let aliases = self.tab_state.workspaces.display_names_map();
+        (self.platform_callbacks.on_sync_recent_repos)(&recent_paths, &aliases, None, cx);
     }
 
     pub fn set_plugin_setting(

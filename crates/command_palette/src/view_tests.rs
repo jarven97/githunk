@@ -123,3 +123,83 @@ async fn palette_filters_navigates_executes_and_handles_escape(cx: &mut TestAppC
     });
     assert_eq!(*executed.borrow(), vec![TestAction::Refresh]);
 }
+
+#[gpui_kit::test]
+async fn palette_handles_keyboard_down_up_enter(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let executed = Rc::new(RefCell::new(Vec::new()));
+    let closed = Rc::new(Cell::new(0usize));
+    let executed_cb = Rc::clone(&executed);
+    let closed_cb = Rc::clone(&closed);
+
+    let palette_slot = Rc::new(RefCell::new(
+        None::<gpui_kit::Entity<CommandPaletteView<TestAction>>>,
+    ));
+    let palette_ref = Rc::clone(&palette_slot);
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let palette = cx.new(|cx| {
+            CommandPaletteView::new(
+                build_catalog(),
+                ">",
+                Rc::new(move |action, _, _| executed_cb.borrow_mut().push(action)),
+                Rc::new(move |_, _| closed_cb.set(closed_cb.get() + 1)),
+                None,
+                None,
+                Rc::new(Cell::new(None)),
+                window,
+                cx,
+            )
+        });
+        palette.update(cx, |view, cx| view.focus_input(window, cx));
+        *palette_ref.borrow_mut() = Some(palette.clone());
+        Root::new(palette, window, cx)
+    });
+    let cx: &mut VisualTestContext = cx;
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    cx.simulate_keystrokes("down up enter");
+    cx.run_until_parked();
+    assert_eq!(*executed.borrow(), vec![TestAction::Refresh]);
+    assert!(palette_slot.borrow().is_some());
+}
+
+#[gpui_kit::test]
+async fn palette_handles_keyboard_escape_clear_then_close(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let closed = Rc::new(Cell::new(0usize));
+    let closed_cb = Rc::clone(&closed);
+
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let palette = cx.new(|cx| {
+            CommandPaletteView::new(
+                build_catalog(),
+                ">commit",
+                Rc::new(|_, _, _| {}),
+                Rc::new(move |_, _| closed_cb.set(closed_cb.get() + 1)),
+                None,
+                None,
+                Rc::new(Cell::new(None)),
+                window,
+                cx,
+            )
+        });
+        palette.update(cx, |view, cx| view.focus_input(window, cx));
+        Root::new(palette, window, cx)
+    });
+    let cx: &mut VisualTestContext = cx;
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(closed.get(), 0, "first Escape should clear query");
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(closed.get(), 1, "second Escape should close palette");
+}

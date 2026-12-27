@@ -7,12 +7,13 @@ use std::rc::Rc;
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActivitySummaryService, ActivitySummaryServiceKey,
     CommandMarker, CommandProvider, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
-    MailmapPreferenceKey, MailmapPreferenceProvider, MenuTarget, PluginContext, PluginError,
-    PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec, UiItemContribution,
-    UiSlot, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
+    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use githunk_shell_services::{
-    ActivityMonthlyReportHostService, ActivityMonthlyReportHostServiceKey,
+    ActivityMonthlyReportHostService, ActivityMonthlyReportHostServiceKey, MailmapPreferenceKey,
+    MailmapPreferenceProvider,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, Window};

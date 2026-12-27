@@ -62,54 +62,54 @@ pub(crate) fn loading_skeleton() -> AnyElement {
         .py_2()
         .children((0..ROWS).map(|row| {
             let subject = 0.30 + ((row * 7) % 5) as f32 * 0.04;
-            let ref_chip = 34.0 + ((row * 5) % 4) as f32 * 12.0;
+            let ref_chip = (34.0 + ((row * 5) % 4) as f32 * 12.0) / 16.0;
             div()
                 .flex()
                 .flex_shrink_0()
                 .items_center()
                 .gap_3()
-                .h(px(22.0))
+                .h(rems(1.375))
                 .child(
-                    div().w(px(26.0)).flex().justify_center().child(
+                    div().w(rems(1.625)).flex().justify_center().child(
                         Skeleton::new()
-                            .w(px(9.0))
-                            .h(px(9.0))
+                            .w(rems(0.5625))
+                            .h(rems(0.5625))
                             .rounded_full()
                             .secondary(),
                     ),
                 )
                 .child(
                     Skeleton::new()
-                        .w(px(ref_chip))
-                        .h(px(11.0))
+                        .w(rems(ref_chip))
+                        .h(rems(0.6875))
                         .rounded_sm()
                         .secondary(),
                 )
                 .child(
                     Skeleton::new()
                         .w(relative(subject))
-                        .h(px(10.0))
+                        .h(rems(0.625))
                         .rounded_sm(),
                 )
                 .child(div().flex_1())
                 .child(
                     Skeleton::new()
-                        .w(px(58.0))
-                        .h(px(9.0))
+                        .w(rems(3.625))
+                        .h(rems(0.5625))
                         .rounded_sm()
                         .secondary(),
                 )
                 .child(
                     Skeleton::new()
-                        .w(px(72.0))
-                        .h(px(9.0))
+                        .w(rems(4.5))
+                        .h(rems(0.5625))
                         .rounded_sm()
                         .secondary(),
                 )
                 .child(
                     Skeleton::new()
-                        .w(px(46.0))
-                        .h(px(9.0))
+                        .w(rems(2.875))
+                        .h(rems(0.5625))
                         .rounded_sm()
                         .secondary(),
                 )

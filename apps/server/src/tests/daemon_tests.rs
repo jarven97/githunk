@@ -181,6 +181,15 @@ async fn daemon_rejects_world_writable_parent_dir_and_unauth_oversized_frame() {
             .await
             .is_err()
     );
+    let rx_dir = base.join("world_read");
+    std::fs::create_dir_all(&rx_dir).unwrap();
+    std::fs::set_permissions(&rx_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        crate::daemon::run_daemon(&rx_dir.join("s.sock"), state.clone())
+            .await
+            .is_err(),
+        "daemon must reject 0o755 parent directories accessible by group/others"
+    );
 
     let sock_dir = base.join("private");
     let sock_path = sock_dir.join("s.sock");

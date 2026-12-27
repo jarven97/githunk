@@ -23,7 +23,6 @@ pub(super) fn push_nav_tab_view_groups(
     let cat_tab = &cats.tab;
     let cat_repo = &cats.repo;
     let cat_view = &cats.view;
-    let cat_terminal = &cats.terminal;
     let cat_settings = &cats.settings;
     let _ = (
         cat_git,
@@ -32,7 +31,6 @@ pub(super) fn push_nav_tab_view_groups(
         cat_tab,
         cat_repo,
         cat_view,
-        cat_terminal,
         cat_settings,
     );
     let has_repo = snapshot.repo.is_some();

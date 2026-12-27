@@ -154,7 +154,6 @@ pub(super) async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Requ
     if auth_required && cookie_authenticated {
         app.rate_limiter.clear(&client_key);
     }
-    let unauth_permit = None;
 
     let upgrade_ok = headers
         .get(UPGRADE)
@@ -215,9 +214,9 @@ pub(super) async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Requ
             Ok(upgraded) => {
                 // NOTE: `WebSocketConfig` cannot be resized after `from_raw_socket`,
                 // so post-handshake frames may legitimately exceed `MAX_UNAUTH_FRAME_SIZE`
-                // on token-authenticated connections; pre-auth connections are bounded
-                // by `unauth_ws_slots`, `UNAUTH_WS_HANDSHAKE_TIMEOUT`, and
-                // `MAX_UNAUTH_FRAME_SIZE` in `serve_ws_stream`.
+                // on token-authenticated connections. HTTP upgrades already require
+                // authentication; `serve_ws_stream` still enforces `UNAUTH_WS_HANDSHAKE_TIMEOUT`
+                // and `MAX_UNAUTH_FRAME_SIZE` when called directly in pre-auth mode.
                 let ws_config = WebSocketConfig::default()
                     .max_message_size(Some(MAX_FRAME_SIZE))
                     .max_frame_size(Some(MAX_FRAME_SIZE));
@@ -235,7 +234,7 @@ pub(super) async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Requ
                     rate_limiter,
                     client_key,
                     cookie_authenticated,
-                    unauth_permit,
+                    None,
                 )
                 .await;
             }
@@ -334,7 +333,14 @@ pub(crate) async fn serve_ws_stream<S>(
                 };
                 let is_compressed =
                     bytes.len() >= FRAME_HEADER_LEN && (bytes[4] & (FLAG_ZSTD | FLAG_DEFLATE)) != 0;
-                let reserve_units = if is_compressed { limit } else { frame_len }
+                let initial_reserve_bytes = if is_compressed {
+                    frame_len
+                        .saturating_mul(8)
+                        .clamp(FRAME_MEM_UNIT_BYTES, limit)
+                } else {
+                    frame_len
+                };
+                let reserve_units = initial_reserve_bytes
                     .div_ceil(FRAME_MEM_UNIT_BYTES)
                     .clamp(1, FRAME_MEM_BUDGET_UNITS) as u32;
                 let Ok(mut mem_permit) = frame_mem_budget
@@ -363,12 +369,19 @@ pub(crate) async fn serve_ws_stream<S>(
                     };
                 let decoded_units = decoded_len
                     .div_ceil(FRAME_MEM_UNIT_BYTES)
-                    .clamp(1, reserve_units as usize) as u32;
-                if decoded_units < reserve_units
-                    && let Some(kept) = mem_permit.split(decoded_units as usize)
-                {
-                    drop(mem_permit);
-                    mem_permit = kept;
+                    .clamp(1, FRAME_MEM_BUDGET_UNITS) as u32;
+                if decoded_units < reserve_units {
+                    if let Some(kept) = mem_permit.split(decoded_units as usize) {
+                        drop(mem_permit);
+                        mem_permit = kept;
+                    }
+                } else if decoded_units > reserve_units {
+                    let extra = decoded_units - reserve_units;
+                    let Ok(extra_permit) = frame_mem_budget.clone().acquire_many_owned(extra).await
+                    else {
+                        break;
+                    };
+                    mem_permit.merge(extra_permit);
                 }
                 if !session.is_authenticated() {
                     if !matches!(request.request, RpcRequest::Handshake { .. }) {

@@ -615,3 +615,90 @@ fn pr_review_inspector_renders_files_switches_tabs_and_filters_comments(cx: &mut
         ReviewDecision::Approve
     );
 }
+
+#[gpui_kit::test]
+fn stale_generation_completions_are_ignored_in_pr_review_workspace(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(Mutex::new(RecordedCalls::default()));
+    let provider: Rc<dyn ForgeProvider> = Rc::new(MockPrReviewProvider {
+        calls: Arc::clone(&calls),
+    });
+    let repo = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: "github.com".into(),
+        namespace: "acme".into(),
+        name: "app".into(),
+    };
+    let pr = PullRequestSummary {
+        number: 7,
+        title: "Stale generation guard".into(),
+        state: ForgeItemState::Open,
+        author: ForgeUser {
+            login: "alice".into(),
+            display_name: None,
+            avatar_url: None,
+        },
+        source_branch: "feat/gen".into(),
+        target_branch: "main".into(),
+        is_draft: false,
+        url: "https://github.com/acme/app/pull/7".into(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        comments_count: 0,
+        ci_state: CiState::Success,
+        labels: Vec::new(),
+    };
+    let ws_slot = Rc::new(std::cell::RefCell::new(
+        None::<gpui_kit::Entity<PrReviewWorkspaceView>>,
+    ));
+    let ws_ref = Rc::clone(&ws_slot);
+    let (_root, cx) = cx.add_window_view(|window, cx| {
+        let ws = cx.new(|cx| {
+            PrReviewWorkspaceView::new(
+                provider,
+                repo,
+                pr,
+                Some("deadbeef".into()),
+                None,
+                true,
+                Rc::new(|_, _| {}),
+                Rc::new(|_, _, _| {}),
+                None,
+                None,
+                window,
+                cx,
+            )
+        });
+        *ws_ref.borrow_mut() = Some(ws.clone());
+        gpui_kit::component::Root::new(ws, window, cx)
+    });
+    let ws = ws_slot.borrow().clone().expect("workspace");
+    cx.run_until_parked();
+
+    let (before_review_gen, before_commits_gen) =
+        ws.read_with(cx, |v, _| (v.review_data_gen, v.commits_gen));
+    assert!(before_review_gen >= 1);
+    assert!(before_commits_gen >= 1);
+
+    ws.update(cx, |v, cx| {
+        v.files.clear();
+        v.commits.clear();
+        v.load_review_data(cx);
+        v.load_pr_commits(cx);
+        // Bump generations to simulate a newer in-flight load superseding the previous one.
+        v.review_data_gen = v.review_data_gen.wrapping_add(1);
+        v.commits_gen = v.commits_gen.wrapping_add(1);
+    });
+    cx.run_until_parked();
+
+    ws.read_with(cx, |v, _| {
+        assert!(
+            v.files.is_empty(),
+            "stale review_data_gen completion must not overwrite files"
+        );
+        assert!(
+            v.commits.is_empty(),
+            "stale commits_gen completion must not overwrite commits"
+        );
+    });
+}

@@ -637,7 +637,6 @@ impl ForgeSidebarPanelView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .cursor_pointer()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.muted_foreground)

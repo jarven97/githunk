@@ -573,3 +573,18 @@ fn mr_commits_commit_files_and_recent_authors() {
         Some("https://gitlab.com/uploads/alice.png")
     );
 }
+
+#[test]
+fn oauth_token_response_converts_expires_in_ttl_to_epoch_timestamp() {
+    let now = githunk_plugin_forge_api::current_unix_timestamp();
+    let token = crate::dto::GlOAuthTokenResponse {
+        access_token: "gl_tok".into(),
+        refresh_token: Some("gl_ref".into()),
+        token_type: Some("Bearer".into()),
+        expires_in: Some(7200),
+        scope: Some("api".into()),
+    }
+    .into_token_set();
+    assert!(!token.is_expired(now));
+    assert!(token.expires_at_unix.unwrap() >= now + 7199);
+}

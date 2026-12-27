@@ -164,3 +164,27 @@ fn ime_composition_tracks_selected_range_and_clamps_candidate_bounds(
         });
     });
 }
+
+#[gpui_kit::test]
+fn terminal_scales_cell_size_with_window_rem_size(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let dir = std::env::temp_dir();
+    let (terminal, cx) =
+        cx.add_window_view(|_, cx| TerminalView::new_with_factory(None, dir, None, cx));
+    cx.update(|window, cx| {
+        window.set_rem_size(px(16.0));
+        window.draw(cx).clear(cx);
+    });
+    let base_cell = terminal.read_with(cx, |v, _| v.last_cell_size.expect("base cell size"));
+
+    cx.update(|window, cx| {
+        window.set_rem_size(px(20.0));
+        window.draw(cx).clear(cx);
+    });
+    let zoomed_cell = terminal.read_with(cx, |v, _| v.last_cell_size.expect("zoomed cell size"));
+
+    assert!(
+        zoomed_cell.height > base_cell.height,
+        "expected cell height to grow with rem_size: {base_cell:?} -> {zoomed_cell:?}"
+    );
+}

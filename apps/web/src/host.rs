@@ -261,8 +261,7 @@ pub fn strip_query_param(search: &str, key: &str) -> String {
 }
 
 pub(crate) fn percent_decode(input: &str) -> String {
-    let normalized = input.replace('+', " ");
-    githunk_core::url_util::percent_decode(&normalized).unwrap_or(normalized)
+    githunk_core::url_util::percent_decode_form_lossy(input)
 }
 
 fn parse_language_tag(value: &str) -> Option<LanguagePreference> {

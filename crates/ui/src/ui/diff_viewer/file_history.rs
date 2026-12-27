@@ -89,7 +89,6 @@ pub fn render_file_history_panel(history: &FileHistoryViewLayer, colors: ThemeCo
                         .py_2()
                         .border_b_1()
                         .border_color(colors.border.opacity(0.6))
-                        .cursor_pointer()
                         .when(is_selected, |row| row.bg(colors.list_active.opacity(0.65)))
                         .when(!is_selected, |row| {
                             row.hover(|row| row.bg(colors.sidebar.opacity(0.55)))

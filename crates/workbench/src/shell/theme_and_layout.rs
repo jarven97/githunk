@@ -440,13 +440,13 @@ impl AppShell {
             );
         plugins
             .services()
-            .provide_protected::<githunk_plugin_api::HostTerminalExecutorKey>(Rc::new(
-                githunk_plugin_api::HostTerminalExecutor::new(services.terminal.clone()),
+            .provide_protected::<githunk_shell_services::HostTerminalExecutorKey>(Rc::new(
+                githunk_shell_services::HostTerminalExecutor::new(services.terminal.clone()),
             ));
         plugins
             .services()
-            .provide_protected::<githunk_plugin_api::HostActivityBackendKey>(Rc::new(
-                githunk_plugin_api::HostActivityBackend::new(services.activity.clone()),
+            .provide_protected::<githunk_shell_services::HostActivityBackendKey>(Rc::new(
+                githunk_shell_services::HostActivityBackend::new(services.activity.clone()),
             ));
         let workspace_catalog = Rc::new(std::cell::RefCell::new(tabs::HostWorkspaceSnapshot {
             services: services.clone(),
@@ -465,6 +465,8 @@ impl AppShell {
             tab_state: TabState::new_with(workspaces, workspaces_path),
             embedded_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             last_plugin_runtime_sync: None,
+            window_bounds_save_task: None,
+            author_identity_listener_bound: std::cell::Cell::new(false),
             graph_ui,
             file_tree_diff,
             search_inputs,
@@ -505,6 +507,7 @@ impl AppShell {
             pending_missing_git_lfs: None,
             pending_bound_remote_auth_prompt: None,
             pending_force_remove_worktree: None,
+            pending_dialog_drain_scheduled: false,
             remote_auth_ui_cache: std::cell::RefCell::new(
                 git_ops::remote_auth::RemoteAuthUiCache::default(),
             ),

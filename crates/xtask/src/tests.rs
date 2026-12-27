@@ -156,6 +156,25 @@ fn plugin_matrix_builds_expected_desktop_and_web_steps() {
             .iter()
             .any(|s| s.label == "githunk-web --no-default-features --features plugin-pet")
     );
+    for step in &steps {
+        let is_web = step.label.starts_with("githunk-web ");
+        let has_wasm_target = step
+            .cargo_args
+            .windows(2)
+            .any(|w| w[0] == "--target" && w[1] == "wasm32-unknown-unknown");
+        assert_eq!(
+            has_wasm_target, is_web,
+            "unexpected wasm target flag for step {}: {:?}",
+            step.label, step.cargo_args
+        );
+        if is_web {
+            assert!(
+                !step.cargo_args.iter().any(|a| a == "--all-targets"),
+                "wasm step must not pass --all-targets: {:?}",
+                step.cargo_args
+            );
+        }
+    }
 
     let desktop_tests =
         plugin_matrix::parse_plugin_matrix_args(&args(&["--desktop-only", "--with-tests"]))
@@ -250,7 +269,20 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
             dependencies: vec![
                 dep("githunk-shell-services", DepKind::Normal, None),
                 dep("githunk-git-core", DepKind::Dev, None),
+                dep("githunk-workbench", DepKind::Normal, None),
             ],
+        },
+        WorkspacePackage {
+            name: "githunk-motion".to_owned(),
+            dependencies: vec![dep("githunk-util", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-diff".to_owned(),
+            dependencies: vec![dep("githunk-core", DepKind::Normal, None)],
+        },
+        WorkspacePackage {
+            name: "githunk-commit-graph".to_owned(),
+            dependencies: vec![dep("githunk-ui", DepKind::Normal, None)],
         },
         WorkspacePackage {
             name: "githunk-plugin-forge-ui".to_owned(),
@@ -307,6 +339,8 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
         "R13-workbench-tree-sitter-isolation",
         "R14-terminal-pty-headless",
         "R15-workbench-no-plugin-deps",
+        "R18-standalone-ui-purity",
+        "R19-ui-isolation",
     ] {
         assert!(
             rules.contains(&expected),

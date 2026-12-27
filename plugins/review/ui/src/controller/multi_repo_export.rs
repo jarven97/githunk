@@ -239,7 +239,7 @@ fn open_multi_repo_export_dialog_window(
     use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
     use gpui_kit::component::input::{Input, InputState};
     use gpui_kit::component::scroll::ScrollableElement as _;
-    use gpui_kit::{ClipboardItem, SharedString, div, px};
+    use gpui_kit::{ClipboardItem, SharedString, div};
 
     let initial_selected: HashSet<usize> = candidates
         .iter()
@@ -274,7 +274,7 @@ fn open_multi_repo_export_dialog_window(
         });
         let dialog_id = Rc::new(std::cell::Cell::new(None));
         let dialog_id_for_actions = dialog_id.clone();
-        let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
+        let opened_id = window.open_dialog(cx, move |dialog, window, cx| {
             let colors = cx.theme().colors;
             let selected_set = selected_indices.read(cx).clone();
             let selected_count = selected_set.len();
@@ -565,7 +565,7 @@ fn open_multi_repo_export_dialog_window(
                 );
 
             dialog
-                .width(px(620.0))
+                .width(window.rem_size() * 38.75)
                 .title(dialog_title.clone())
                 .child(body)
                 .footer(footer)

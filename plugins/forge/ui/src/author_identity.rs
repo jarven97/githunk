@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_plugin_api::{
-    AuthorIdentityNotifyCallback, AuthorIdentityProvider, PluginSettingsScope,
+    AuthorIdentityNotifyCallback, AuthorIdentityProvider, PluginSettingsRead, PluginSettingsScope,
     ResolvedAuthorIdentity,
 };
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeUser};
@@ -14,6 +14,8 @@ use crate::accounts::load_forge_config;
 use crate::sidebar::forge_user_profile_url;
 
 const MAX_REPO_AUTHOR_CACHE: usize = 16;
+const MAX_REPO_FAILED_CACHE: usize = 64;
+const REPO_FAILED_RETRY_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 #[cfg(not(target_family = "wasm"))]
 const MAX_AVATAR_RENDER_CACHE: usize = 192;
 
@@ -23,11 +25,19 @@ struct RepoAuthorIndex {
     by_email: HashMap<String, ForgeUser>,
 }
 
+struct CachedAccountEntry {
+    provider_lower: String,
+    host_lower: String,
+    emails_lower: Vec<String>,
+    user: ForgeUser,
+}
+
 #[derive(Default)]
 struct ForgeAuthorIdentityInner {
     repo_indexes: HashMap<String, RepoAuthorIndex>,
     repo_in_flight: HashSet<String>,
-    repo_failed: HashSet<String>,
+    repo_failed: HashMap<String, std::time::Instant>,
+    accounts_cache: Option<(u64, Vec<CachedAccountEntry>)>,
     #[cfg(not(target_family = "wasm"))]
     avatar_cache: Option<lru::LruCache<String, Option<Arc<RenderImage>>>>,
     #[cfg(not(target_family = "wasm"))]
@@ -139,11 +149,14 @@ impl ForgeAuthorIdentityService {
         let key = format!("{}:{}:{}", provider.id(), repo.host, repo.full_name());
         {
             let mut inner = self.inner.borrow_mut();
-            if inner.repo_indexes.contains_key(&key)
-                || inner.repo_in_flight.contains(&key)
-                || inner.repo_failed.contains(&key)
-            {
+            if inner.repo_indexes.contains_key(&key) || inner.repo_in_flight.contains(&key) {
                 return;
+            }
+            if let Some(&failed_at) = inner.repo_failed.get(&key) {
+                if failed_at.elapsed() < REPO_FAILED_RETRY_TTL {
+                    return;
+                }
+                inner.repo_failed.remove(&key);
             }
             inner.repo_in_flight.insert(key.clone());
         }
@@ -181,7 +194,16 @@ impl ForgeAuthorIdentityService {
                             inner.repo_indexes.insert(key, index);
                         }
                         Err(_) => {
-                            inner.repo_failed.insert(key);
+                            if inner.repo_failed.len() >= MAX_REPO_FAILED_CACHE
+                                && let Some(oldest) = inner
+                                    .repo_failed
+                                    .iter()
+                                    .min_by_key(|(_, t)| **t)
+                                    .map(|(k, _)| k.clone())
+                            {
+                                inner.repo_failed.remove(&oldest);
+                            }
+                            inner.repo_failed.insert(key, std::time::Instant::now());
                         }
                     }
                 }
@@ -267,22 +289,52 @@ impl AuthorIdentityProvider for ForgeAuthorIdentityService {
 
         let mut matched_user: Option<ForgeUser> = None;
 
-        // 1. Check connected Forge accounts for exact email match (zero network).
+        // 1. Check connected Forge accounts via revision-cached email index (zero per-row JSON parse).
         if !email_lower.is_empty() {
-            let cfg = load_forge_config(&self.settings);
-            if let Some(acc) = cfg.accounts.iter().find(|a| {
-                a.provider.eq_ignore_ascii_case(provider.id())
-                    && a.host.eq_ignore_ascii_case(&repo.host)
-                    && a.emails
-                        .iter()
-                        .any(|e| e.eq_ignore_ascii_case(&email_lower))
-            }) {
-                let avatar_url = is_github.then(|| build_github_avatar_url(&repo.host, &acc.login));
-                matched_user = Some(ForgeUser {
-                    login: acc.login.clone(),
-                    display_name: acc.display_name.clone(),
-                    avatar_url,
-                });
+            let rev = self.settings.revision();
+            let mut inner = self.inner.borrow_mut();
+            let cache_fresh = inner
+                .accounts_cache
+                .as_ref()
+                .is_some_and(|(cached_rev, _)| *cached_rev == rev);
+            if !cache_fresh {
+                let cfg = load_forge_config(&self.settings);
+                let entries = cfg
+                    .accounts
+                    .into_iter()
+                    .map(|acc| {
+                        let avatar_url = acc
+                            .provider
+                            .eq_ignore_ascii_case("github")
+                            .then(|| build_github_avatar_url(&acc.host, &acc.login));
+                        CachedAccountEntry {
+                            provider_lower: acc.provider.to_ascii_lowercase(),
+                            host_lower: acc.host.to_ascii_lowercase(),
+                            emails_lower: acc
+                                .emails
+                                .into_iter()
+                                .map(|e| e.to_ascii_lowercase())
+                                .collect(),
+                            user: ForgeUser {
+                                login: acc.login,
+                                display_name: acc.display_name,
+                                avatar_url,
+                            },
+                        }
+                    })
+                    .collect();
+                inner.accounts_cache = Some((rev, entries));
+            }
+            let provider_lower = provider.id().to_ascii_lowercase();
+            let host_lower = repo.host.to_ascii_lowercase();
+            if let Some((_, entries)) = inner.accounts_cache.as_ref()
+                && let Some(acc) = entries.iter().find(|a| {
+                    a.provider_lower == provider_lower
+                        && a.host_lower == host_lower
+                        && a.emails_lower.iter().any(|e| e == &email_lower)
+                })
+            {
+                matched_user = Some(acc.user.clone());
             }
         }
 
@@ -342,6 +394,17 @@ impl AuthorIdentityProvider for ForgeAuthorIdentityService {
 
     fn set_update_listener(&self, listener: Option<AuthorIdentityNotifyCallback>) {
         self.inner.borrow_mut().listener = listener;
+    }
+
+    fn clear_caches(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.repo_indexes.clear();
+        inner.repo_failed.clear();
+        inner.accounts_cache = None;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(cache) = inner.avatar_cache.as_mut() {
+            cache.clear();
+        }
     }
 }
 

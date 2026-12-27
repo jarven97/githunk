@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
+use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod};
 use githunk_plugin_forge_api::{
     ForgeError, ForgeProvider, ForgeRepoRef, ForgeUser, PrChangedFile, PrCommitSummary, PrDiffSide,
     PrReviewComment, PrReviewData, PrReviewThread, paginate_numbered_pages,
@@ -756,9 +756,6 @@ impl GitHubForgeProvider {
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
             let resp = transport.send(req).await?;
-            if !(200..300).contains(&resp.status) {
-                return Err(map_http_error(&host, &resp));
-            }
             let parsed: GqlResponse<serde_json::Value> = Self::parse_json(&host, &resp)?;
             check_graphql_errors(&host, &parsed.errors)
         })
@@ -801,9 +798,6 @@ impl GitHubForgeProvider {
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
             let resp = transport.send(req).await?;
-            if !(200..300).contains(&resp.status) {
-                return Err(map_http_error(&host, &resp));
-            }
             let parsed: GqlResponse<serde_json::Value> = Self::parse_json(&host, &resp)?;
             check_graphql_errors(&host, &parsed.errors)
         })

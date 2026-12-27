@@ -30,6 +30,8 @@ pub trait AuthorIdentityProvider {
     ) -> Option<ResolvedAuthorIdentity>;
 
     fn set_update_listener(&self, listener: Option<AuthorIdentityNotifyCallback>);
+
+    fn clear_caches(&self) {}
 }
 
 pub struct AuthorIdentityServiceKey;

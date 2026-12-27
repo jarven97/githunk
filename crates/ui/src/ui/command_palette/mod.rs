@@ -423,9 +423,6 @@ impl CommandPaletteCatalog {
             view: crate::t!("command_palette.category.view")
                 .to_string()
                 .into(),
-            terminal: crate::t!("command_palette.category.terminal")
-                .to_string()
-                .into(),
             settings: crate::t!("command_palette.category.settings")
                 .to_string()
                 .into(),
@@ -438,7 +435,7 @@ impl CommandPaletteCatalog {
             &mut lazy_files,
             &file_mru_ranks,
         );
-        build_git::push_git_recent_pet_theme_groups(
+        build_git::push_git_recent_and_appearance_groups(
             snapshot,
             &cats,
             &mut groups,
@@ -507,7 +504,6 @@ pub(super) struct CatalogCategories {
     pub(super) tab: SharedString,
     pub(super) repo: SharedString,
     pub(super) view: SharedString,
-    pub(super) terminal: SharedString,
     pub(super) settings: SharedString,
 }
 

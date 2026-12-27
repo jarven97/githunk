@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
+use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, ensure_success};
 use githunk_plugin_forge_api::{
     CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeComment, ForgeRepoRef,
     ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery,
@@ -186,9 +186,7 @@ impl GitHubForgeProvider {
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
             let response = transport.send(http_req).await?;
-            if !(200..300).contains(&response.status) {
-                return Err(map_http_error(&host, &response));
-            }
+            ensure_success(&host, &response)?;
             Ok(())
         })
     }

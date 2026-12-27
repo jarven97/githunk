@@ -50,6 +50,7 @@ impl PrReviewWorkspaceView {
     }
 
     pub fn rebuild_diff_document(&mut self, cx: &mut Context<Self>) {
+        self.diff_doc_gen = self.diff_doc_gen.wrapping_add(1);
         let active_files = self.active_files();
         let doc = if self.multi_file || active_files.len() <= 1 {
             let paths: Vec<&std::path::Path> = active_files
@@ -117,12 +118,17 @@ impl PrReviewWorkspaceView {
     }
 
     pub(super) fn load_pr_commits(&mut self, cx: &mut Context<Self>) {
+        self.commits_gen = self.commits_gen.wrapping_add(1);
+        let request_gen = self.commits_gen;
         let provider = Rc::clone(&self.provider);
         let repo = self.repo.clone();
         let number = self.pr.number;
         cx.spawn(async move |this, cx| {
             let res = provider.list_pull_request_commits(&repo, number).await;
             let _ = this.update(cx, |view, cx| {
+                if view.commits_gen != request_gen {
+                    return;
+                }
                 if let Ok(commits) = res
                     && !commits.is_empty()
                 {

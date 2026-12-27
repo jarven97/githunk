@@ -75,7 +75,6 @@ pub(super) fn build_vertical_group_rows(
                 .flex()
                 .items_center()
                 .overflow_hidden()
-                .cursor_pointer()
                 .hover(|s| s.bg(colors.list_hover.opacity(0.65)))
                 .when(stop_control_mouse_down, |el| {
                     el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -313,7 +312,6 @@ pub(super) fn build_vertical_group_rows(
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .cursor_pointer()
                     .when(stop_control_mouse_down, |el| {
                         el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     })
@@ -480,33 +478,33 @@ pub(super) fn build_vertical_group_rows(
                                         })
                                         .when(id != AppTabId::Hub, |el| {
                                             el.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .when(!selected, |w| {
-                                                        w.opacity(0.0)
+                                                div().flex_shrink_0().child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "vtab-close-{key}"
+                                                    )))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .size_5()
+                                                    .p_0()
+                                                    .icon(Icon::new(AssetIconName::X).size_3())
+                                                    .when(!selected, |close| {
+                                                        close
+                                                            .opacity(0.0)
                                                             .group_hover(hover_group.clone(), |s| {
                                                                 s.opacity(1.0)
                                                             })
+                                                            .focus_visible(|s| s.opacity(1.0))
                                                     })
-                                                    .child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "vtab-close-{key}"
-                                                        )))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .size_5()
-                                                        .p_0()
-                                                        .icon(Icon::new(AssetIconName::X).size_3())
-                                                        .accessibility_label(
-                                                            t!("tabs.close").to_string(),
-                                                        )
-                                                        .on_click(move |_, window, cx| {
-                                                            cx.stop_propagation();
-                                                            if let Some(i) = lookup_index(id, cx) {
-                                                                on_close(i, window, cx);
-                                                            }
-                                                        }),
-                                                    ),
+                                                    .accessibility_label(
+                                                        t!("tabs.close").to_string(),
+                                                    )
+                                                    .on_click(move |_, window, cx| {
+                                                        cx.stop_propagation();
+                                                        if let Some(i) = lookup_index(id, cx) {
+                                                            on_close(i, window, cx);
+                                                        }
+                                                    }),
+                                                ),
                                             )
                                         }),
                                 )

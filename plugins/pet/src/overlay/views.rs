@@ -567,7 +567,6 @@ pub(super) fn build_roam_toy_element(
             .top(px(toy_top))
             .w(px(toy_size))
             .h(px(toy_size))
-            .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.stop_propagation();
                 on_toy_click(window, cx);

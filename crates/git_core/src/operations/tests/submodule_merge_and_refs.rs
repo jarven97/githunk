@@ -743,3 +743,48 @@ fn directory_stage_unstage_and_partial_stash_scope_to_target_directory() {
     let stash_list = stdout_str(&["stash", "list"]);
     assert!(stash_list.contains("stash src only"));
 }
+
+#[test]
+fn submodule_helpers_ignore_gitmodules_path_traversal_outside_work_dir() {
+    let cli = GitCli::default();
+    let root = TestRepo::new(false);
+    let parent_dir = root.0.join("parent");
+    let outside_dir = root.0.join("outside-repo");
+    std::fs::create_dir_all(&parent_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+
+    cli.run(&outside_dir, &["init", "-b", "main"]).unwrap();
+    cli.run(&outside_dir, &["config", "user.name", "Test"])
+        .unwrap();
+    cli.run(&outside_dir, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    std::fs::write(outside_dir.join("file.txt"), "outside\n").unwrap();
+    cli.run(&outside_dir, &["add", "file.txt"]).unwrap();
+    cli.run(&outside_dir, &["commit", "-qm", "outside init"])
+        .unwrap();
+    let outside_oid = submodule_head_oid(&cli, &outside_dir);
+    cli.run(&outside_dir, &["checkout", "--detach", &outside_oid])
+        .unwrap();
+
+    cli.run(&parent_dir, &["init", "-b", "main"]).unwrap();
+    std::fs::write(
+        parent_dir.join(".gitmodules"),
+        "[submodule \"evil\"]\n\tpath = ../outside-repo\n\turl = https://example.invalid/evil.git\n",
+    )
+    .unwrap();
+
+    let ctx = RepoContext::open(&parent_dir).unwrap();
+    assert!(snapshot_submodule_branches(&ctx).is_empty());
+
+    let mut prev = std::collections::HashMap::new();
+    prev.insert("../outside-repo".to_owned(), "main".to_owned());
+    attach_submodules_to_branches_with_previous(&cli, &ctx, Some("main"), &prev);
+    assert_eq!(
+        submodule_head_branch(&cli, &outside_dir),
+        None,
+        "attach_submodules_to_branches_with_previous must ignore traversing .gitmodules paths"
+    );
+
+    sync_auto_merged_submodules_during_merge(&cli, &ctx);
+    assert_eq!(submodule_head_oid(&cli, &outside_dir), outside_oid);
+}

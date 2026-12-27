@@ -84,6 +84,8 @@ async fn generic_file_tree_renders_tree_and_list_modes(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
+    assert!(cx.debug_bounds("generic-file-tree-view-toggle").is_some());
+    assert!(cx.debug_bounds("generic-file-tree-expand-toggle").is_some());
 
     // Switch to List view and verify render succeeds cleanly.
     let host = host_holder.borrow().clone().expect("TreeHost entity");
@@ -96,4 +98,6 @@ async fn generic_file_tree_renders_tree_and_list_modes(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
+    assert_eq!(host.read_with(cx, |h, _| h.view), FileTreeView::List);
+    assert!(cx.debug_bounds("generic-file-tree-view-toggle").is_some());
 }

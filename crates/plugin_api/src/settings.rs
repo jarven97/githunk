@@ -199,6 +199,9 @@ pub trait PluginSettingsRead {
     fn plugin_id(&self) -> &'static str;
     fn get(&self, key: &str) -> Option<Value>;
     fn get_typed<K: SettingKey>(&self) -> Option<K::Value>;
+    fn revision(&self) -> u64 {
+        0
+    }
 }
 
 /// Read-only, namespace-isolated view into a single plugin's settings
@@ -221,6 +224,10 @@ impl PluginSettingsRead for PluginSettingsView {
 
     fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
         PluginSettingsView::get_typed::<K>(self)
+    }
+
+    fn revision(&self) -> u64 {
+        self.store.revision()
     }
 }
 
@@ -268,6 +275,10 @@ impl PluginSettingsRead for PluginSettingsScope {
 
     fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
         PluginSettingsScope::get_typed::<K>(self)
+    }
+
+    fn revision(&self) -> u64 {
+        self.store.revision()
     }
 }
 
@@ -341,13 +352,19 @@ impl PluginSettingsScope {
 #[derive(Default)]
 pub struct PluginSettingsStore {
     values: RefCell<BTreeMap<String, Value>>,
+    revision: std::cell::Cell<u64>,
 }
 
 impl PluginSettingsStore {
     pub fn new(initial: BTreeMap<String, Value>) -> Self {
         Self {
             values: RefCell::new(initial),
+            revision: std::cell::Cell::new(0),
         }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
     }
 
     /// Creates a read-write [`PluginSettingsScope`] restricted to `plugin_id`.
@@ -391,6 +408,7 @@ impl PluginSettingsStore {
         if let Some(map) = entry.as_object_mut() {
             map.insert(key.to_owned(), value);
         }
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
 
     pub fn set_typed<K: SettingKey>(&self, value: &K::Value) -> Result<(), serde_json::Error> {
@@ -405,6 +423,7 @@ impl PluginSettingsStore {
 
     pub fn replace_all(&self, next: BTreeMap<String, Value>) {
         *self.values.borrow_mut() = next;
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
 }
 

@@ -488,7 +488,6 @@ pub(super) fn build_tab_groups(
                             .flex()
                             .items_center()
                             .flex_shrink_0()
-                            .cursor_pointer()
                             .text_color(icon_color)
                             .on_click(move |_, window, cx| {
                                 on_activate_icon(index, window, cx);
@@ -517,7 +516,6 @@ pub(super) fn build_tab_groups(
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .flex_shrink_0()
-                            .cursor_pointer()
                             .on_click(move |_, window, cx| {
                                 on_activate_badge(index, window, cx);
                             })

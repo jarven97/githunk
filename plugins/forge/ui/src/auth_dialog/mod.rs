@@ -16,7 +16,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, Entity, FontWeight, SharedString, Window, div};
 use rust_i18n::t;
 
 use crate::accounts::{
@@ -75,13 +75,14 @@ pub(crate) fn open_forge_auth_dialog(
         .unwrap_or_else(|| default_host_for_provider(providers[initial_provider_idx].as_ref()));
 
     let host_input = cx.new(|cx| {
-        let mut input = InputState::new(window, cx).placeholder("github.com / gitlab.com");
+        let mut input =
+            InputState::new(window, cx).placeholder(t!("forge.auth.host_placeholder").to_string());
         input.set_value(initial_host.clone(), window, cx);
         input
     });
     let pat_input = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("Personal Access Token (ghp_... / glpat-...)")
+            .placeholder(t!("forge.auth.pat_placeholder").to_string())
             .masked(true)
     });
 
@@ -99,7 +100,7 @@ pub(crate) fn open_forge_auth_dialog(
     });
 
     window.defer(cx, move |window, cx| {
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let colors = cx.theme().colors;
             let st = state.read(cx).clone();
             let provider = Rc::clone(&providers_rc[st.provider_idx]);
@@ -302,7 +303,7 @@ pub(crate) fn open_forge_auth_dialog(
                 });
 
             dialog
-                .width(px(640.0))
+                .width(window.rem_size() * 40.0)
                 .title(t!("forge.auth.title").to_string())
                 .child(body)
                 .footer(DialogFooter::new().child(

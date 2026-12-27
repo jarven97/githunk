@@ -45,27 +45,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-read_version() {
-  python3 - "$ROOT" <<'PY'
-import json, subprocess, sys
-root = sys.argv[1]
-raw = subprocess.check_output(
-    ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-    cwd=root,
-    text=True,
-)
-packages = json.loads(raw).get("packages", [])
-for pkg in packages:
-    if pkg.get("name") == "githunk-web":
-        print(pkg["version"])
-        raise SystemExit(0)
-for pkg in packages:
-    if pkg.get("name") == "githunk":
-        print(pkg["version"])
-        raise SystemExit(0)
-raise SystemExit("error: package githunk-web not found in cargo metadata")
-PY
-}
+# shellcheck source=scripts/release-common.sh
+source "$ROOT/scripts/release-common.sh"
 
 read_wasm_bindgen_version() {
   python3 - "$ROOT/Cargo.lock" <<'PY'
@@ -105,7 +86,7 @@ ensure_wasm_bindgen() {
   cargo install wasm-bindgen-cli --version "$required" --locked
 }
 
-VERSION="$(read_version)"
+VERSION="$(workspace_version)"
 if [[ "$PRINT_VERSION" -eq 1 ]]; then
   echo "$VERSION"
   exit 0

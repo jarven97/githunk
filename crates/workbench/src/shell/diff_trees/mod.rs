@@ -35,6 +35,13 @@ pub(crate) fn set_tree_items_preserving_scroll(
 
 impl AppShell {
     pub fn load_active_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        if self.file_tree_diff.diff_multi_file
+            && self.active_tab().is_some_and(|active| active == tab)
+            && self.active_multi_file_toggle_info(cx).0
+        {
+            self.load_active_multi_file_diff(cx);
+            return;
+        }
         match tab.read(cx).active_diff_target() {
             Some(ActiveDiff::WorkingTree { .. }) => self.load_diff(tab, cx),
             Some(ActiveDiff::Commit { .. }) => self.load_commit_diff(tab, cx),
@@ -547,6 +554,7 @@ impl AppShell {
             tab.error = None;
             cx.notify();
         });
+        self.sync_commit_file_tree(cx);
         let path_for_scroll = tab.read(cx).selected_commit_path().map(Path::to_path_buf);
         if !path_for_scroll
             .as_deref()

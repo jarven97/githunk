@@ -287,11 +287,14 @@ pub(super) fn select_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
     let asset = manifest.assets.get(key)?;
     let valid_checksum =
         asset.sha256.len() == 64 && asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let valid_url = if cfg!(debug_assertions) {
+    let valid_url = (if cfg!(debug_assertions) {
         asset.url.starts_with("https://") || asset.url.starts_with("http://")
     } else {
         asset.url.starts_with("https://")
-    };
+    }) && !asset
+        .url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control());
     (valid_checksum && valid_url && asset.size > 0 && asset.size <= MAX_PACKAGE_BYTES)
         .then(|| asset.clone())
 }

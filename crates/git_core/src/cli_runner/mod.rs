@@ -1,4 +1,5 @@
 mod exec;
+mod exec_spawn;
 mod restricted;
 mod shell_env;
 

@@ -201,10 +201,9 @@ pub(crate) fn sync_auto_merged_submodules_during_merge(cli: &GitCli, context: &R
     let head_gitlinks = submodule_gitlink_oids(context, "HEAD", &paths);
 
     for (sub_path, _) in &gitmodules_entries {
-        let sub_dir = context.work_dir.join(sub_path);
-        if !sub_dir.join(".git").exists() {
+        let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, sub_path) else {
             continue;
-        }
+        };
         let normalized = sub_path.replace('\\', "/");
         let mut stage0_oid: Option<gix::ObjectId> = None;
         let mut is_conflicted = false;

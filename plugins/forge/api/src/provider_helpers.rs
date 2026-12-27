@@ -3,9 +3,7 @@ use std::sync::{Arc, RwLock};
 
 use serde::de::DeserializeOwned;
 
-use crate::http::{
-    ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod, map_http_error,
-};
+use crate::http::{ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod};
 use crate::{ForgeError, ForgeOAuthConfig};
 
 /// Shared thread-safe state holder for pluggable Forge providers (tokens,
@@ -107,9 +105,7 @@ pub fn parse_forge_json<T: DeserializeOwned>(
     host: &str,
     response: &ForgeHttpResponse,
 ) -> Result<T, ForgeError> {
-    if !(200..300).contains(&response.status) {
-        return Err(map_http_error(host, response));
-    }
+    crate::http::ensure_success(host, response)?;
     serde_json::from_str(&response.body).map_err(|err| {
         ForgeError::Protocol(format!("invalid {provider_name} JSON response: {err}"))
     })

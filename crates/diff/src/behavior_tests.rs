@@ -893,3 +893,33 @@ diff --git a/m.rs b/m.rs
     assert!(headers, "appending past 1 file must enable file headers");
     assert_eq!(paths, canonical);
 }
+
+#[gpui_kit::test]
+fn native_diff_view_scales_row_height_with_window_rem_size(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch, cx));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| FixedHost { state }
+    });
+    cx.update(|window, cx| {
+        window.set_rem_size(px(16.0));
+        window.draw(cx).clear(cx);
+    });
+    let base_h = state.read_with(cx, |s, _| s.estimated_row_height());
+
+    cx.update(|window, cx| {
+        window.set_rem_size(px(20.0));
+        window.draw(cx).clear(cx);
+    });
+    let zoomed_h = state.read_with(cx, |s, _| s.estimated_row_height());
+
+    assert!(
+        zoomed_h > base_h,
+        "expected diff row height to scale with rem_size: {base_h:?} -> {zoomed_h:?}"
+    );
+}

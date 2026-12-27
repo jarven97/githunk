@@ -278,13 +278,13 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
             })
         });
         app.update(cx, |_, cx| {
-            cx.observe_window_bounds(window, |app, window, _| {
+            cx.observe_window_bounds(window, |app, window, cx| {
                 let Some(next) = saved_bounds_from_window(window) else {
                     return;
                 };
                 if app.settings_form.settings.window_bounds != Some(next) {
                     app.settings_form.settings.window_bounds = Some(next);
-                    app.save_settings();
+                    app.schedule_save_settings_debounced(cx);
                 }
             })
             .detach();
@@ -721,6 +721,7 @@ fn main() {
         events::set_tray_menu_handler(cx, tray::dispatch_menu);
         events::listen(receiver, cx);
 
+        keymap::apply_keybindings(&startup_config.keymap, cx);
         dock::refresh_with_store(&startup_config.workspaces, cx);
         tray::init_with_recent(startup_recent_paths, cx);
         global_hotkey::init(startup_config.settings.global_hotkey.as_deref(), cx);

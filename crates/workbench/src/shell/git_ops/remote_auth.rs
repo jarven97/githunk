@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
@@ -34,6 +35,8 @@ struct CommitEmailHintCacheKey {
     locale: String,
 }
 
+const MAX_LOCAL_GIT_EMAIL_CACHE: usize = 64;
+
 /// Per-frame UI cache for derived remote account badges and commit email
 /// mismatch hints so `AppShell::render` never performs synchronous `.git/config`
 /// disk reads or Forge JSON deserialization on steady-state frames.
@@ -41,6 +44,19 @@ struct CommitEmailHintCacheKey {
 pub(crate) struct RemoteAuthUiCache {
     badges: Option<(RemoteBadgesCacheKey, BTreeMap<String, String>)>,
     commit_email_hint: Option<(CommitEmailHintCacheKey, Option<String>)>,
+    local_git_emails: HashMap<PathBuf, Option<String>>,
+    local_git_emails_in_flight: HashSet<PathBuf>,
+}
+
+impl RemoteAuthUiCache {
+    pub(crate) fn retain_git_dirs(&mut self, open_git_dirs: &HashSet<PathBuf>) {
+        self.local_git_emails
+            .retain(|dir, _| open_git_dirs.contains(dir));
+        self.local_git_emails_in_flight
+            .retain(|dir| open_git_dirs.contains(dir));
+        self.badges = None;
+        self.commit_email_hint = None;
+    }
 }
 
 pub(crate) fn write_service_for_ephemeral_auth(
@@ -158,7 +174,7 @@ impl AppShell {
     pub(crate) fn commit_email_mismatch_hint_for_tab(
         &self,
         tab: &Entity<RepoTab>,
-        cx: &gpui_kit::App,
+        cx: &mut Context<Self>,
     ) -> Option<String> {
         let service = self.git_http_auth_service()?;
         let tab_ref = tab.read(cx);
@@ -172,30 +188,72 @@ impl AppShell {
             auth_revision: service.auth_revision(),
             locale: i18n::current(),
         };
-        if let Some((cached_key, cached_hint)) =
-            &self.remote_auth_ui_cache.borrow().commit_email_hint
-            && *cached_key == cache_key
-        {
-            return cached_hint.clone();
+        let cached_hint = {
+            let cache = self.remote_auth_ui_cache.borrow();
+            cache
+                .commit_email_hint
+                .as_ref()
+                .filter(|(k, _)| *k == cache_key)
+                .map(|(_, v)| v.clone())
+        };
+        if let Some(hint) = cached_hint {
+            return hint;
         }
 
-        let computed =
-            read_local_repo_git_email(&snapshot.context.git_dir).and_then(|local_email| {
-                let remotes: Vec<(String, String)> = snapshot
-                    .remotes
-                    .iter()
-                    .map(|r| (r.name.clone(), r.fetch_url.clone()))
-                    .collect();
-                let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
-                Some(
-                    t!(
-                        "commit.email_mismatch_hint",
-                        email = hint.local_email.as_str(),
-                        account = hint.account_login.as_str()
-                    )
-                    .to_string(),
+        let git_dir = snapshot.context.git_dir.clone();
+        let email_entry = self
+            .remote_auth_ui_cache
+            .borrow()
+            .local_git_emails
+            .get(&git_dir)
+            .cloned();
+        let Some(local_email_opt) = email_entry else {
+            let should_spawn = self
+                .remote_auth_ui_cache
+                .borrow_mut()
+                .local_git_emails_in_flight
+                .insert(git_dir.clone());
+            if should_spawn {
+                cx.spawn(async move |this, cx| {
+                    let read_dir = git_dir.clone();
+                    let email = cx
+                        .background_executor()
+                        .spawn(async move { read_local_repo_git_email(&read_dir) })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        let mut cache = app.remote_auth_ui_cache.borrow_mut();
+                        cache.local_git_emails_in_flight.remove(&git_dir);
+                        if cache.local_git_emails.len() >= MAX_LOCAL_GIT_EMAIL_CACHE
+                            && let Some(first) = cache.local_git_emails.keys().next().cloned()
+                        {
+                            cache.local_git_emails.remove(&first);
+                        }
+                        cache.local_git_emails.insert(git_dir, email);
+                        cache.commit_email_hint = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return None;
+        };
+
+        let computed = local_email_opt.and_then(|local_email| {
+            let remotes: Vec<(String, String)> = snapshot
+                .remotes
+                .iter()
+                .map(|r| (r.name.clone(), r.fetch_url.clone()))
+                .collect();
+            let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
+            Some(
+                t!(
+                    "commit.email_mismatch_hint",
+                    email = hint.local_email.as_str(),
+                    account = hint.account_login.as_str()
                 )
-            });
+                .to_string(),
+            )
+        });
         self.remote_auth_ui_cache.borrow_mut().commit_email_hint =
             Some((cache_key, computed.clone()));
         computed

@@ -574,7 +574,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                     .label(t!("forge.remote_repo.account_anonymous").to_string())
                     .aria_selected(is_anonymous);
                 let anon_btn = if is_anonymous {
-                    anon_btn.primary()
+                    anon_btn.secondary()
                 } else {
                     anon_btn.ghost()
                 };

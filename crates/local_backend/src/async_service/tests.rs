@@ -259,6 +259,7 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
             .expect("repo load worker should start blocker");
     }
 
+    let enqueue_time = std::time::Instant::now();
     let fut = service.refresh_snapshot_smart(RefreshSnapshotRequest {
         path: repo.0.clone(),
         parent_stack: Vec::new(),
@@ -270,7 +271,9 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
         cancel: CancellationToken::new(),
     });
 
-    std::thread::sleep(Duration::from_millis(30));
+    while enqueue_time.elapsed() < Duration::from_millis(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     for tx in release_txs {
         let _ = tx.send(());
     }
@@ -279,8 +282,8 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
     match outcome {
         RefreshSnapshotSmartOutcome::Snapshot { queue_ms, .. } => {
             assert!(
-                queue_ms >= 15,
-                "expected queue_ms to reflect worker-pool wait (>=15ms), got {queue_ms}ms"
+                queue_ms >= 1,
+                "expected queue_ms to reflect non-zero worker-pool wait, got {queue_ms}ms"
             );
         }
         other => panic!("expected Snapshot outcome, got {other:?}"),

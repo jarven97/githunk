@@ -192,9 +192,17 @@ impl Render for TitlebarView {
     }
 }
 
-impl Render for AppShell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let _diff_host_lease = self.lease_diff_host(cx);
+impl AppShell {
+    fn has_pending_dialog(&self) -> bool {
+        self.pending_push_rejected.is_some()
+            || self.pending_remote_branch_prompt.is_some()
+            || self.pending_missing_git_lfs.is_some()
+            || self.pending_bound_remote_auth_prompt.is_some()
+            || self.pending_force_remove_worktree.is_some()
+    }
+
+    fn drain_pending_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_dialog_drain_scheduled = false;
         if let Some(pending) = self.pending_push_rejected.take() {
             self.open_push_rejected_dialog(pending, window, cx);
         }
@@ -209,6 +217,18 @@ impl Render for AppShell {
         }
         if let Some(pending) = self.pending_force_remove_worktree.take() {
             self.open_force_remove_worktree_dialog(pending, window, cx);
+        }
+    }
+}
+
+impl Render for AppShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _diff_host_lease = self.lease_diff_host(cx);
+        if self.has_pending_dialog() && !self.pending_dialog_drain_scheduled {
+            self.pending_dialog_drain_scheduled = true;
+            cx.defer_in(window, |app, window, cx| {
+                app.drain_pending_dialogs(window, cx);
+            });
         }
         if !cx.has_active_drag() {
             self.tab_state.tab_drag_indicator = None;
@@ -608,6 +628,14 @@ impl Render for AppShell {
                     app.focus_left_sidebar_search(window, cx);
                 } else if app.is_showing_text_diff(cx) {
                     app.open_diff_search(window, cx);
+                } else if app.active_tab().is_some_and(|tab| {
+                    matches!(
+                        tab.read(cx).center_view(),
+                        CenterView::Diff | CenterView::FilePreview
+                    )
+                }) {
+                    // Stay in Diff / FilePreview when showing non-searchable or loading content
+                    // instead of closing Diff view to open Commit Graph search.
                 } else {
                     app.focus_commit_search(window, cx);
                 }
@@ -639,6 +667,17 @@ impl Render for AppShell {
                             .is_some_and(|e| e.read(cx).focus_handle(cx).is_focused(window))
                     {
                         app.open_editor_search(EditorSearchTarget::ConflictResult, window, cx);
+                    } else if app.is_left_sidebar_search_context(window, cx) {
+                        app.focus_left_sidebar_search(window, cx);
+                    } else if app.is_showing_text_diff(cx) {
+                        app.open_diff_search(window, cx);
+                    } else if app.active_tab().is_some_and(|tab| {
+                        matches!(
+                            tab.read(cx).center_view(),
+                            CenterView::Diff | CenterView::FilePreview
+                        )
+                    }) {
+                        // Keep Diff / FilePreview open.
                     } else {
                         cx.propagate();
                     }
@@ -764,7 +803,7 @@ impl Render for AppShell {
                         .pt_9()
                         .px_4()
                         .pb_4()
-                        .bg(gpui_kit::black().opacity(0.35 * palette_motion.opacity))
+                        .bg(colors.background.opacity(0.60 * palette_motion.opacity))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|app, _, window, cx| {
@@ -787,7 +826,7 @@ impl Render for AppShell {
                                 .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .rounded(px(10.0))
+                                .rounded(cx.theme().radius_lg)
                                 .overflow_hidden()
                                 .bg(colors.popover)
                                 .text_color(colors.popover_foreground)

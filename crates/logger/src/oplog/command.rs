@@ -304,14 +304,16 @@ pub fn finish_command_with_stdout_len(
         let disk_stderr = escape_single_line(&stored_stderr);
         write_command_to_disk(
             &timestamp,
-            directory,
-            program,
-            &arguments,
-            elapsed,
-            status,
-            stdout_len,
-            &disk_stdout,
-            &disk_stderr,
+            DiskCommandEntry {
+                directory,
+                program,
+                arguments: &arguments,
+                elapsed,
+                status,
+                stdout_len,
+                disk_stdout: &disk_stdout,
+                disk_stderr: &disk_stderr,
+            },
         );
         REVISION.fetch_add(1, Ordering::Release);
     } else {
@@ -360,14 +362,16 @@ pub fn command(
         let disk_stderr = escape_single_line(&stored_stderr);
         write_command_to_disk(
             &timestamp,
-            directory,
-            program,
-            &arguments,
-            elapsed,
-            status,
-            stdout_len,
-            "",
-            &disk_stderr,
+            DiskCommandEntry {
+                directory,
+                program,
+                arguments: &arguments,
+                elapsed,
+                status,
+                stdout_len,
+                disk_stdout: "",
+                disk_stderr: &disk_stderr,
+            },
         );
         REVISION.fetch_add(1, Ordering::Release);
     } else {
@@ -390,17 +394,29 @@ pub fn command(
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn format_command_disk_line(
-    directory: &Path,
-    program: &str,
-    arguments: &str,
-    elapsed: u128,
-    status: Option<ExitStatus>,
-    stdout_len: usize,
-    disk_stdout: &str,
-    disk_stderr: &str,
-) -> String {
+pub(super) struct DiskCommandEntry<'a> {
+    pub(super) directory: &'a Path,
+    pub(super) program: &'a str,
+    pub(super) arguments: &'a str,
+    pub(super) elapsed: u128,
+    pub(super) status: Option<ExitStatus>,
+    pub(super) stdout_len: usize,
+    pub(super) disk_stdout: &'a str,
+    pub(super) disk_stderr: &'a str,
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn format_command_disk_line(entry: DiskCommandEntry<'_>) -> String {
+    let DiskCommandEntry {
+        directory,
+        program,
+        arguments,
+        elapsed,
+        status,
+        stdout_len,
+        disk_stdout,
+        disk_stderr,
+    } = entry;
     let outcome = match status {
         Some(status) if status.success() => "ok".to_string(),
         Some(status) => format!("exit {}", status.code().unwrap_or(-1)),
@@ -432,30 +448,10 @@ pub(super) fn format_command_disk_line(
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[allow(clippy::too_many_arguments)]
-fn write_command_to_disk(
-    timestamp: &str,
-    directory: &Path,
-    program: &str,
-    arguments: &str,
-    elapsed: u128,
-    status: Option<ExitStatus>,
-    stdout_len: usize,
-    disk_stdout: &str,
-    disk_stderr: &str,
-) {
+fn write_command_to_disk(timestamp: &str, entry: DiskCommandEntry<'_>) {
     if !is_enabled() {
         return;
     }
-    let line = format_command_disk_line(
-        directory,
-        program,
-        arguments,
-        elapsed,
-        status,
-        stdout_len,
-        disk_stdout,
-        disk_stderr,
-    );
+    let line = format_command_disk_line(entry);
     write_with_timestamp(timestamp, format_args!("{line}"));
 }

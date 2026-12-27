@@ -637,3 +637,39 @@ async fn ws_compressed_frames_reserve_worst_case_and_release_excess_budget() {
 
     assert_eq!(budget.available_permits(), 2048);
 }
+
+#[test]
+fn validate_new_target_path_rejects_relative_and_dot_git_segments() {
+    let root = temp_dir("githunk-srv-target-path");
+    let state = ServerState::new(ServerConfig {
+        allowed_root: Some(root.clone()),
+        read_only: false,
+        auth_token: None,
+        trust_repo_hooks: false,
+        allow_terminal: false,
+    });
+    let session = state.new_session();
+    for bad in [
+        "relative-repo".to_owned(),
+        root.join("new-repo/.git/hooks")
+            .to_string_lossy()
+            .into_owned(),
+        root.join("new-repo/.GIT.").to_string_lossy().into_owned(),
+    ] {
+        let resp = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::InitRepository {
+                    path: bad.clone(),
+                    initial_branch: None,
+                },
+            },
+        );
+        match resp.result {
+            Err(err) => assert_eq!(err.code, RpcErrorCode::InvalidPath, "path={bad}"),
+            Ok(other) => panic!("expected InvalidPath for {bad}, got {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -383,60 +383,13 @@ impl AppHost for DesktopAppHost {
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
-        #[cfg(target_os = "macos")]
-        let spawn_result = std::process::Command::new("open")
-            .arg("-R")
-            .arg("--")
-            .arg(path)
-            .spawn();
-        #[cfg(target_os = "windows")]
-        let spawn_result = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let spawn_result = {
-            let target = path.parent().unwrap_or(path);
-            std::process::Command::new("xdg-open").arg(target).spawn()
-        };
-        if let Ok(mut child) = spawn_result {
-            let _ = std::thread::Builder::new()
-                .name("githunk-reap-open".into())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
-            Ok(())
-        } else {
-            spawn_result
-                .map(|_| ())
-                .map_err(|err| PlatformError::Failed(err.to_string()))
-        }
+        githunk_external_apps::reveal_in_file_manager(path)
+            .map_err(|err| PlatformError::Failed(err.to_string()))
     }
 
     fn open_path_default(&self, path: &Path) -> Result<(), PlatformError> {
-        #[cfg(target_os = "macos")]
-        let spawn_result = std::process::Command::new("open")
-            .arg("--")
-            .arg(path)
-            .spawn();
-        #[cfg(target_os = "windows")]
-        let spawn_result = std::process::Command::new("rundll32.exe")
-            .arg("shell32.dll,ShellExec_RunDLL")
-            .arg(path)
-            .spawn();
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let spawn_result = std::process::Command::new("xdg-open").arg(path).spawn();
-        if let Ok(mut child) = spawn_result {
-            let _ = std::thread::Builder::new()
-                .name("githunk-reap-open".into())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
-            Ok(())
-        } else {
-            spawn_result
-                .map(|_| ())
-                .map_err(|err| PlatformError::Failed(err.to_string()))
-        }
+        githunk_external_apps::open_path_default(path)
+            .map_err(|err| PlatformError::Failed(err.to_string()))
     }
 
     fn open_in_external_app(&self, app_id: Option<&str>, path: &Path) -> Result<(), PlatformError> {

@@ -258,3 +258,54 @@ fn graph_tooltip_respects_show_delay_and_hoverable_popup_persistence(
         assert_eq!(view.tooltip_visible_target, None);
     });
 }
+
+#[gpui_kit::test]
+fn commit_graph_header_scales_with_rem_size(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, Render, Window, div, px};
+
+    struct HeaderHarness;
+    impl Render for HeaderHarness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            div().w(px(900.0)).h(px(120.0)).child(column_header(
+                &CommitGraphColumn::DEFAULT_ORDER,
+                DEFAULT_COLUMN_WIDTHS,
+                true,
+                colors,
+                div().into_any_element(),
+                window.rem_size(),
+                None,
+                Rc::new(|_, _| {}),
+                Rc::new(|_, _, _| {}),
+            ))
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let (_view, vcx) = cx.add_window_view(|_, _| HeaderHarness);
+    vcx.update(|window, cx| {
+        window.set_rem_size(px(16.0));
+        window.draw(cx).clear(cx);
+    });
+    let base_h = vcx
+        .debug_bounds("commit-graph-column-header")
+        .expect("header bounds at 16px rem")
+        .size
+        .height;
+
+    vcx.update(|window, cx| {
+        window.set_rem_size(px(20.0));
+        window.draw(cx).clear(cx);
+    });
+    let zoomed_h = vcx
+        .debug_bounds("commit-graph-column-header")
+        .expect("header bounds at 20px rem")
+        .size
+        .height;
+
+    assert!(
+        zoomed_h > base_h,
+        "expected commit graph header height to scale with rem_size: {base_h:?} -> {zoomed_h:?}"
+    );
+}

@@ -204,7 +204,6 @@ fn render_comment_markdown_depth(
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .cursor_pointer()
                             .bg(props.colors.muted.opacity(0.45))
                             .hover(|s| s.bg(props.colors.muted.opacity(0.75)))
                             .font_weight(FontWeight::MEDIUM)

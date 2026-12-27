@@ -121,7 +121,6 @@ impl ActivityView {
                         .px_2()
                         .py_1p5()
                         .rounded_sm()
-                        .cursor_pointer()
                         .hover(|s| s.bg(colors.list_hover))
                         .on_click(move |_, _, cx| {
                             view_drill
@@ -211,7 +210,6 @@ impl ActivityView {
                         .px_2()
                         .py_1p5()
                         .rounded_sm()
-                        .cursor_pointer()
                         .hover(|s| s.bg(colors.list_hover))
                         .on_click(move |_, _, cx| {
                             view_drill
@@ -375,7 +373,6 @@ impl ActivityView {
                         .px_2p5()
                         .py_1p5()
                         .rounded_sm()
-                        .cursor_pointer()
                         .hover(|s| s.bg(colors.list_hover))
                         .on_click(move |_, window, cx| on_reveal(wd.clone(), oid, window, cx))
                         .child(

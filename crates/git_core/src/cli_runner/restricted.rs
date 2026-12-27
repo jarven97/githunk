@@ -38,6 +38,8 @@ fn dir_inside_git_repo(dir: &Path) -> bool {
 fn fail_closed_repo_overrides() -> Vec<String> {
     vec![
         "-c".to_owned(),
+        "alias.lfs=".to_owned(),
+        "-c".to_owned(),
         "core.sshCommand=false".to_owned(),
         "-c".to_owned(),
         "credential.helper=".to_owned(),
@@ -106,6 +108,12 @@ pub(crate) fn evict_restricted_cache(work_dir: &Path, common_dir: Option<&Path>)
 
 fn is_safe_subsection_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['\0', '=', '\r', '\n'])
+}
+
+fn is_safe_config_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.as_bytes()[0].is_ascii_alphabetic()
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// Returns per-repository `-c` overrides neutralizing repo-local config keys
@@ -215,6 +223,25 @@ fn collect_restricted_flags(repo: &gix::Repository) -> (Vec<String>, Option<Stri
         }
     };
 
+    if let Some(sections) = plumbing.sections_by_name("alias") {
+        let mut seen = HashSet::new();
+        for section in sections {
+            if section.header().subsection_name().is_some() || !is_repo_local(section.meta().source)
+            {
+                continue;
+            }
+            for key in section.value_names() {
+                let key_lower = key.to_ascii_lowercase();
+                if !is_safe_config_key(&key_lower) {
+                    block_subsection("alias");
+                    continue;
+                }
+                if seen.insert(key_lower.clone()) {
+                    push_override(format!("alias.{key_lower}="));
+                }
+            }
+        }
+    }
     if has_local_value("core", "sshCommand") {
         push_override("core.sshCommand=false".to_owned());
     }

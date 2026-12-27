@@ -443,12 +443,19 @@ pub fn render_heatmap_legend(
         .text_xs()
         .text_color(colors.muted_foreground)
         .child(labels.heatmap_less.clone())
-        .children(items.into_iter().enumerate().map(|(ix, (level, tip))| {
+        .children(items.into_iter().map(|(level, tip)| {
             let fill_color = palette
                 .cell_fill(level, HeatmapCellKind::InRange)
                 .unwrap_or(palette.empty);
+            let level_key: usize = match level {
+                HeatmapLevel::Zero => 0,
+                HeatmapLevel::Low => 1,
+                HeatmapLevel::Medium => 2,
+                HeatmapLevel::High => 3,
+                HeatmapLevel::Max => 4,
+            };
             div()
-                .id(("activity-legend", ix))
+                .id(("activity-legend", level_key))
                 .size(rems(0.75))
                 .rounded_xs()
                 .bg(fill_color)

@@ -169,8 +169,10 @@ impl RenderOnce for NativeDiff {
         let theme = cx.theme();
         let colors = theme.colors;
         let font_family = theme.mono_font_family.clone();
-        let font_size = self.font_size.unwrap_or(theme.mono_font_size);
-        let row_height = (font_size * 1.6).max(px(18.0));
+        let font_size = self
+            .font_size
+            .unwrap_or_else(|| window.rem_size() * (f32::from(theme.mono_font_size) / 16.0));
+        let row_height = (font_size * 1.6).max(window.rem_size() * 1.125);
         let hl_theme_arc = theme.highlight_theme.clone();
         let space_width = window
             .text_system()
@@ -199,8 +201,8 @@ impl RenderOnce for NativeDiff {
             .unwrap_or(&[]);
         self.state.update(cx, |s, cx| {
             s.sync_inline_anchors(anchors);
-            let list_width = s.list_state().viewport_bounds().size.width;
-            s.sync_layout_metrics(row_height, list_width);
+            let list_size = s.list_state().viewport_bounds().size;
+            s.sync_layout_metrics(row_height, list_size.width, list_size.height);
             s.ensure_focus_subscriptions(window, cx);
             let focused = s.focus_handle().is_focused(window);
             s.sync_caret_focus(focused);
@@ -225,6 +227,7 @@ impl RenderOnce for NativeDiff {
             sticky_info,
             files_rc,
             last_list_width,
+            last_list_height,
         ) = {
             let s = self.state.read(cx);
             let sticky_info = s.sticky_file().and_then(|(row_ix, path)| {
@@ -259,6 +262,7 @@ impl RenderOnce for NativeDiff {
                 sticky_info,
                 s.files_arc(),
                 s.last_list_width(),
+                s.last_list_height(),
             )
         };
         let caret_visible = focus_handle.is_focused(window) && caret_blink_visible;
@@ -409,6 +413,13 @@ impl RenderOnce for NativeDiff {
         );
         h_scroll.sync_metrics(list_state.viewport_bounds(), max_scroll_bar);
 
+        let viewport_h = list_state.viewport_bounds().size.height;
+        let fallback_spacer = rems(16.0).to_pixels(window.rem_size());
+        let bottom_spacer_height = if viewport_h > px(0.0) {
+            crate::viewport::compute_bottom_spacer_height(viewport_h, row_height)
+        } else {
+            fallback_spacer
+        };
         let row_ctx_for_list = Rc::clone(&row_ctx);
         let projected_for_list = projected.clone();
         let files_for_list = files_rc;
@@ -514,7 +525,7 @@ impl RenderOnce for NativeDiff {
                 DisplayRowKind::BottomSpacer => div()
                     .id(ElementId::Name("nd-bottom-spacer".into()))
                     .w_full()
-                    .h(rems(16.0))
+                    .h(bottom_spacer_height)
                     .into_any_element(),
             };
             ListRowAutoscrollGuard::new(
@@ -547,7 +558,7 @@ impl RenderOnce for NativeDiff {
             Some(DisplayRowKind::BottomSpacer)
         );
         let bottom_spacer_rows = if has_bottom_spacer && row_height > px(0.0) {
-            (16.0 * f32::from(window.rem_size()) / f32::from(row_height)).max(0.0)
+            (f32::from(bottom_spacer_height) / f32::from(row_height)).max(0.0)
         } else {
             0.0
         };
@@ -728,15 +739,21 @@ impl RenderOnce for NativeDiff {
                                 window.insert_hitbox(bounds, HitboxBehavior::Normal)
                             },
                             move |bounds, hitbox, window, cx| {
-                                if bounds.size.width > px(0.0)
-                                    && (last_list_width - bounds.size.width).abs() > px(0.5)
-                                {
+                                let width_changed = bounds.size.width > px(0.0)
+                                    && (last_list_width - bounds.size.width).abs() > px(0.5);
+                                let height_changed = bounds.size.height > px(0.0)
+                                    && (last_list_height - bounds.size.height).abs() > px(0.5);
+                                if width_changed || height_changed {
                                     let state_metrics = state_wheel.clone();
                                     cx.defer(move |cx| {
                                         state_metrics.update(cx, |s, cx| {
-                                            let list_w =
-                                                s.list_state().viewport_bounds().size.width;
-                                            if s.sync_layout_metrics(row_height, list_w) {
+                                            let list_size =
+                                                s.list_state().viewport_bounds().size;
+                                            if s.sync_layout_metrics(
+                                                row_height,
+                                                list_size.width,
+                                                list_size.height,
+                                            ) {
                                                 cx.notify();
                                             }
                                         });

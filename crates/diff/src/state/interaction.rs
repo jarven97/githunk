@@ -434,9 +434,9 @@ impl NativeDiffState {
         cx.notify();
     }
 
-    pub fn scroll_to_line(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) -> bool {
-        if !self.has_line(&pos) {
-            return false;
+    fn prepare_row_for_line(&mut self, pos: &DiffLinePosition) -> Option<(usize, bool)> {
+        if !self.has_line(pos) {
+            return None;
         }
         let mut reprojected = false;
         let path_owned = pos.path().to_owned();
@@ -453,7 +453,7 @@ impl NativeDiffState {
         if reprojected {
             self.reproject_preserving_scroll(false);
         }
-        if self.projected.row_for_line(&pos).is_none() {
+        if self.projected.row_for_line(pos).is_none() {
             let ctx_lines = if self.all_unchanged_expanded {
                 None
             } else {
@@ -465,12 +465,99 @@ impl NativeDiffState {
                 .files_mut()
                 .iter_mut()
                 .find(|f| f.path == path_owned)
-                && file.expand_for_line(&pos, ctx_lines, min_collapsed)
+                && file.expand_for_line(pos, ctx_lines, min_collapsed)
             {
                 self.reproject_preserving_scroll(false);
+                reprojected = true;
             }
         }
-        let Some(row_ix) = self.projected.row_for_line(&pos) else {
+        self.projected
+            .row_for_line(pos)
+            .map(|row_ix| (row_ix, reprojected))
+    }
+
+    fn is_row_visible_in_viewport(&self, row_ix: usize) -> bool {
+        let viewport = self.list_state.viewport_bounds();
+        if viewport.size.height <= px(0.0) {
+            return false;
+        }
+        let Some(item_bounds) = self.list_state.bounds_for_item(row_ix) else {
+            return false;
+        };
+        let sticky_inset = if self.sticky_file().is_some() {
+            crate::viewport::FILE_HEADER_ROW_HEIGHT
+        } else {
+            px(0.0)
+        };
+        let visible_top = viewport.top() + sticky_inset;
+        let visible_bottom = viewport.bottom();
+        item_bounds.top() >= visible_top - px(0.5)
+            && item_bounds.bottom() <= visible_bottom + px(0.5)
+    }
+
+    pub fn is_line_visible(&self, pos: &DiffLinePosition) -> bool {
+        self.projected
+            .row_for_line(pos)
+            .is_some_and(|row_ix| self.is_row_visible_in_viewport(row_ix))
+    }
+
+    pub fn scroll_to_line_if_needed(
+        &mut self,
+        pos: DiffLinePosition,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((row_ix, reprojected)) = self.prepare_row_for_line(&pos) else {
+            return false;
+        };
+        if !reprojected && self.is_row_visible_in_viewport(row_ix) {
+            self.cursor = Some(pos);
+            cx.notify();
+            return true;
+        }
+        let viewport = self.list_state.viewport_bounds();
+        let desired_above = if viewport.size.height > px(0.0) && self.estimated_row_height > px(0.0)
+        {
+            ((f32::from(viewport.size.height) / f32::from(self.estimated_row_height)) * 0.35)
+                .floor() as usize
+        } else {
+            0
+        };
+        let mut target_row = row_ix;
+        let min_row = row_ix.saturating_sub(desired_above);
+        while target_row > min_row {
+            let prev = target_row - 1;
+            if matches!(
+                self.projected.rows.get(prev).map(|r| &r.kind),
+                Some(crate::document::DisplayRowKind::InlineWidget { .. })
+            ) {
+                break;
+            }
+            target_row = prev;
+        }
+        if target_row == row_ix
+            && self.sticky_header
+            && self.show_file_headers
+            && self.document.files().len() > 1
+            && self
+                .projected
+                .sticky_file_for_row(row_ix)
+                .is_some_and(|(hdr_ix, _)| row_ix > hdr_ix)
+        {
+            target_row = row_ix.saturating_sub(1);
+        }
+        self.cursor = Some(pos);
+        self.list_state.scroll_to(ListOffset {
+            item_ix: target_row,
+            offset_in_item: px(0.0),
+        });
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.emit(NativeDiffEvent::Scrolled);
+        cx.notify();
+        true
+    }
+
+    pub fn scroll_to_line(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) -> bool {
+        let Some((row_ix, _)) = self.prepare_row_for_line(&pos) else {
             return false;
         };
         let target_row = if self.sticky_header
@@ -497,11 +584,12 @@ impl NativeDiffState {
     }
 
     pub fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let normalized = path.contains('\\').then(|| path.replace('\\', "/"));
         let Some((row_ix, _)) = self
             .projected
             .file_header_rows
             .iter()
-            .find(|(_, p)| p == path)
+            .find(|(_, p)| p == path || normalized.as_deref().is_some_and(|norm| p == norm))
         else {
             return false;
         };
@@ -509,6 +597,7 @@ impl NativeDiffState {
             item_ix: *row_ix,
             offset_in_item: px(0.0),
         });
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
         cx.notify();
         true
     }

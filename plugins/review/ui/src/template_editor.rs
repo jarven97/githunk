@@ -21,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, rems,
+    Subscription, Window, div, rems,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,7 +350,6 @@ impl Render for ReviewTemplateEditorView {
                     .text_xs()
                     .font_family("monospace")
                     .text_color(colors.foreground)
-                    .cursor_pointer()
                     .hover(|s| {
                         s.bg(colors.accent.opacity(0.16))
                             .border_color(colors.accent)
@@ -681,7 +680,7 @@ pub fn open_review_template_editor(
     let dialog_id_for_save = dialog_id.clone();
     let title = rust_i18n::t!("template_editor.dialog_title").to_string();
 
-    let opened_id = window.open_dialog(cx, move |dialog, _window, _cx| {
+    let opened_id = window.open_dialog(cx, move |dialog, window, _cx| {
         let editor_for_body = editor_view.clone();
         let editor_for_save = editor_view.clone();
         let settings_for_save = settings.clone();
@@ -690,7 +689,7 @@ pub fn open_review_template_editor(
         let dialog_id_save = dialog_id_for_save.clone();
         dialog
             .title(title.clone())
-            .w(px(1020.0))
+            .w(window.rem_size() * 63.75)
             .child(editor_for_body)
             .footer(
                 div()

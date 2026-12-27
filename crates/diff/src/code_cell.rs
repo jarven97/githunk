@@ -96,10 +96,7 @@ fn compute_caret_x(
     if text.is_empty() || byte_offset == 0 {
         return px(0.0);
     }
-    byte_offset = byte_offset.min(text.len());
-    while byte_offset > 0 && !text.is_char_boundary(byte_offset) {
-        byte_offset -= 1;
-    }
+    byte_offset = githunk_util::text::clamp_char_boundary(text, byte_offset);
     if byte_offset == 0 {
         return px(0.0);
     }

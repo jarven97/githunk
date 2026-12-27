@@ -20,6 +20,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, MouseButton, SharedString, WeakEntity, Window, div, px,
+    rems,
 };
 
 use rust_i18n::t;
@@ -110,7 +111,7 @@ pub(super) fn build_pr_review_overlay(
         Some(
             div()
                 .relative()
-                .size(px(18.0))
+                .size(rems(1.125))
                 .rounded_full()
                 .bg(colors.popover)
                 .border_1()
@@ -121,21 +122,21 @@ pub(super) fn build_pr_review_overlay(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     Icon::new(AssetIconName::MessageSquare)
-                        .size(px(10.0))
+                        .size(rems(0.625))
                         .text_color(colors.primary),
                 )
                 .when(count > 1, |el| {
                     el.child(
                         div()
                             .absolute()
-                            .right(px(-2.0))
-                            .top(px(-2.0))
-                            .px(px(2.5))
+                            .right(rems(-0.125))
+                            .top(rems(-0.125))
+                            .px(rems(0.15625))
                             .rounded_full()
                             .bg(colors.primary)
                             .text_color(colors.primary_foreground)
-                            .text_size(px(8.0))
-                            .line_height(px(10.0))
+                            .text_size(rems(0.5))
+                            .line_height(rems(0.625))
                             .child(count.to_string()),
                     )
                 })

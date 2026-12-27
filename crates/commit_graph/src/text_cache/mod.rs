@@ -248,6 +248,7 @@ impl CommitTextCache {
         });
         self.rows.clear();
         self.ghost_refs.clear();
+        self.hovered_subject = None;
         self.wip_label = None;
         if palette_changed || rem_size_changed {
             self.author_initials.clear();

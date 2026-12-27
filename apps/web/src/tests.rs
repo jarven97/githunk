@@ -117,8 +117,8 @@ fn demo_terminal_executor_runs_git_and_shell_commands() {
 
     fn poll_ready<T>(mut fut: BoxFuture<'_, T>) -> T {
         let waker = std::task::Waker::noop();
-        let mut cx = std::task::Context::from_waker(waker);
-        match fut.as_mut().poll(&mut cx) {
+        let mut task_ctx = std::task::Context::from_waker(waker);
+        match fut.as_mut().poll(&mut task_ctx) {
             std::task::Poll::Ready(val) => val,
             std::task::Poll::Pending => panic!("demo future should be immediately ready"),
         }

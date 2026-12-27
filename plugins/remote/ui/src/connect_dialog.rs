@@ -3,7 +3,7 @@ use githunk_logger::app_log;
 use githunk_plugin_api::PluginContext;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, Entity, SharedString, Window, div, px, rems};
 use rust_i18n::t;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -423,7 +423,7 @@ pub(super) fn open_connect_dialog(
                     window.refresh();
                 });
             if mode == ConnectMode::Ssh {
-                ssh_btn = ssh_btn.primary();
+                ssh_btn = ssh_btn.secondary();
             } else {
                 ssh_btn = ssh_btn.outline();
             }
@@ -445,7 +445,7 @@ pub(super) fn open_connect_dialog(
                     window.refresh();
                 });
             if mode == ConnectMode::WebSocket {
-                ws_btn = ws_btn.primary();
+                ws_btn = ws_btn.secondary();
             } else {
                 ws_btn = ws_btn.outline();
             }
@@ -668,7 +668,7 @@ pub(super) fn open_connect_dialog(
 
         dialog
             .title(t!("remote_ssh.dialog_title").to_string())
-            .w(px(520.0))
+            .w(window.rem_size() * 32.5)
             .child(
                 v_flex()
                     .gap_3()
@@ -774,7 +774,7 @@ pub(super) fn open_connect_dialog(
                                         .gap_2()
                                         .child(
                                             v_flex()
-                                                .w(px(120.0))
+                                                .w(rems(7.5))
                                                 .gap_1()
                                                 .child(
                                                     div()

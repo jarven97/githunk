@@ -82,7 +82,7 @@ fn blame_view_context_menu_opens_review_composer_and_exits_blame() {
             assert!(cx.debug_bounds("idea-blame-view").is_some());
 
             let row2_pt = cx
-                .update(|window, _| window.find(("idea-blame-code", 1usize)).bounds())
+                .update(|window, _| window.find(("idea-blame-code", 2usize)).bounds())
                 .center();
             right_click_point(cx, row2_pt);
 

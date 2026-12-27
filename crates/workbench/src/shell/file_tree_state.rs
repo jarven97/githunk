@@ -286,6 +286,7 @@ impl FileTreeDiffState {
             multi_file_diff_states: bounded_cache(4),
             multi_file_diffs: bounded_cache(4),
             multi_file_loading: None,
+            multi_file_pending_scroll: None,
             multi_file_diff_generation: 0,
             active_plugin_center_view: None,
             diff_inline_mode: settings.diff_inline_mode,

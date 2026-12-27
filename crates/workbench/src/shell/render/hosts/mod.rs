@@ -1,5 +1,6 @@
 mod callbacks;
 mod context_menus;
+mod workspace_actions;
 
 use super::*;
 
@@ -648,22 +649,11 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn toggle_commit_detail_commits_collapsed(&self, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.file_tree_diff.cd_commits_collapsed = !app.file_tree_diff.cd_commits_collapsed;
-                cx.notify();
-            })
-            .ok();
+        workspace_actions::toggle_commit_detail_commits_collapsed(&self.app, cx);
     }
 
     fn toggle_commit_detail_files_collapsed(&self, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.file_tree_diff.commit_files_collapsed =
-                    !app.file_tree_diff.commit_files_collapsed;
-                cx.notify();
-            })
-            .ok();
+        workspace_actions::toggle_commit_detail_files_collapsed(&self.app, cx);
     }
 
     fn close_commit_detail(&self, cx: &mut App) {
@@ -679,15 +669,11 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         _window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
-            .ok();
+        workspace_actions::set_diff_mode(&self.app, &state, mode, cx);
     }
 
     fn set_diff_split_ratio(&self, ratio: f32, persist: bool, _window: &mut Window, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| app.set_diff_split_ratio(ratio, persist, cx))
-            .ok();
+        workspace_actions::set_diff_split_ratio(&self.app, ratio, persist, cx);
     }
 
     fn toggle_diff_markdown_preview(
@@ -707,9 +693,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         _window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| app.toggle_diff_full_context(&state, cx))
-            .ok();
+        workspace_actions::toggle_diff_full_context(&self.app, &state, cx);
     }
 
     fn set_diff_inline_mode(
@@ -719,9 +703,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         _window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| app.set_diff_inline_mode(&state, mode, cx))
-            .ok();
+        workspace_actions::set_diff_inline_mode(&self.app, &state, mode, cx);
     }
 
     fn toggle_diff_search(&self, _event: &ClickEvent, window: &mut Window, cx: &mut App) {
@@ -737,14 +719,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn enter_submodule_from_diff(&self, path: PathBuf, _window: &mut Window, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                if let Some(tab) = app.active_tab() {
-                    let tab_id = tab.read(cx).id;
-                    app.enter_submodule(tab_id, path, cx);
-                }
-            })
-            .ok();
+        workspace_actions::enter_submodule_from_diff(&self.app, path, cx);
     }
 
     fn resolve_submodule_conflict(
@@ -754,11 +729,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         _window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| {
-                app.resolve_submodule_conflict(path, resolution, cx);
-            })
-            .ok();
+        workspace_actions::resolve_submodule_conflict(&self.app, path, resolution, cx);
     }
 
     fn stage_selected_diff(&self, _event: &ClickEvent, _window: &mut Window, cx: &mut App) {
@@ -772,19 +743,11 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn stage_diff_patch(&self, patch: String, _window: &mut Window, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.apply_partial_patch(patch, PartialPatchKind::Stage, cx)
-            })
-            .ok();
+        workspace_actions::stage_diff_patch(&self.app, patch, PartialPatchKind::Stage, cx);
     }
 
     fn unstage_diff_patch(&self, patch: String, _window: &mut Window, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.apply_partial_patch(patch, PartialPatchKind::Unstage, cx)
-            })
-            .ok();
+        workspace_actions::stage_diff_patch(&self.app, patch, PartialPatchKind::Unstage, cx);
     }
 
     fn discard_diff_patch(&self, patch: String, window: &mut Window, cx: &mut App) {
@@ -800,11 +763,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         _window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| {
-                app.save_and_stage_resolved_conflict(path, content, cx);
-            })
-            .ok();
+        workspace_actions::save_resolved_conflict(&self.app, path, content, cx);
     }
 
     fn close_diff(&self, _event: &ClickEvent, _window: &mut Window, cx: &mut App) {
@@ -814,13 +773,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     // --- Working Tree File Tree ---
 
     fn refresh_changed_files(&self, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                if let Some(tab) = app.active_tab() {
-                    app.refresh_tab_manual(tab, cx);
-                }
-            })
-            .ok();
+        workspace_actions::refresh_changed_files(&self.app, cx);
     }
 
     fn set_file_tree_view(&self, view: ui::FileTreeView, cx: &mut App) {
@@ -909,42 +862,15 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     }
 
     fn set_commit_no_verify(&self, tab_id: u64, checked: bool, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.update_tab(
-                    tab_id,
-                    |tab, cx| {
-                        tab.set_no_verify(checked);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            })
-            .ok();
+        workspace_actions::set_commit_no_verify(&self.app, tab_id, checked, cx);
     }
 
     fn set_commit_amend(&self, tab_id: u64, checked: bool, _window: &mut Window, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.set_amend(tab_id, checked, cx);
-                cx.notify();
-            })
-            .ok();
+        workspace_actions::set_commit_amend(&self.app, tab_id, checked, cx);
     }
 
     fn set_commit_push_after_commit(&self, tab_id: u64, checked: bool, cx: &mut App) {
-        self.app
-            .update(cx, |app, cx| {
-                app.update_tab(
-                    tab_id,
-                    |tab, cx| {
-                        tab.set_push_after_commit(checked);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            })
-            .ok();
+        workspace_actions::set_commit_push_after_commit(&self.app, tab_id, checked, cx);
     }
 
     fn apply_commit_preset(
@@ -973,11 +899,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.app
-            .update(cx, |app, cx| {
-                app.apply_commit_inputs(summary, description, true, window, cx);
-            })
-            .ok();
+        workspace_actions::commit_multiline_paste(&self.app, summary, description, window, cx);
     }
 
     fn submit_commit(&self, _tab_id: u64, _window: &mut Window, cx: &mut App) {

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
+use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, ensure_success};
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeAllCommitsPage, ForgeBranch,
     ForgeCommit, ForgeCompareFile, ForgeError, ForgeProvider, ForgeRepoRef, ForgeRepositorySummary,
@@ -466,9 +466,7 @@ query($owner: String!, $name: String!, $branchLimit: Int!, $perBranch: Int!) {
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
             let response = transport.send(http_req).await?;
-            if !(200..300).contains(&response.status) {
-                return Err(map_http_error(&host, &response));
-            }
+            ensure_success(&host, &response)?;
             Ok(response.body)
         })
     }
@@ -616,9 +614,7 @@ query($owner: String!, $name: String!, $branchLimit: Int!, $perBranch: Int!) {
                     ref_resp.body.trim()
                 )));
             }
-            if !(200..300).contains(&ref_resp.status) {
-                return Err(map_http_error(&host, &ref_resp));
-            }
+            ensure_success(&host, &ref_resp)?;
 
             Ok(AtomicCommitResult {
                 commit_sha: commit.sha,

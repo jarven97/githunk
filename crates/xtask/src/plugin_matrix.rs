@@ -82,14 +82,15 @@ pub(crate) fn parse_plugin_matrix_args(args: &[String]) -> Result<PluginMatrixOp
 
 pub(crate) fn build_plugin_matrix_steps(opts: &PluginMatrixOptions) -> Vec<MatrixStep> {
     let mut steps = Vec::new();
-    let mut push_target = |pkg: &str, features: &[&str]| {
-        let mut base = vec![
-            "check".to_owned(),
-            "-p".to_owned(),
-            pkg.to_owned(),
-            "--no-default-features".to_owned(),
-            "--all-targets".to_owned(),
-        ];
+    let mut push_target = |pkg: &str, features: &[&str], target: Option<&str>| {
+        let mut base = vec!["check".to_owned(), "-p".to_owned(), pkg.to_owned()];
+        if let Some(target_triple) = target {
+            base.extend(["--target".to_owned(), target_triple.to_owned()]);
+        }
+        base.push("--no-default-features".to_owned());
+        if target.is_none() {
+            base.push("--all-targets".to_owned());
+        }
         if opts.offline {
             base.push("--offline".to_owned());
         }
@@ -98,7 +99,7 @@ pub(crate) fn build_plugin_matrix_steps(opts: &PluginMatrixOptions) -> Vec<Matri
             cargo_args: base,
         });
 
-        if opts.with_tests {
+        if opts.with_tests && target.is_none() {
             let mut test_args = vec![
                 "test".to_owned(),
                 "-p".to_owned(),
@@ -116,14 +117,15 @@ pub(crate) fn build_plugin_matrix_steps(opts: &PluginMatrixOptions) -> Vec<Matri
         }
 
         for feat in features {
-            let mut feat_args = vec![
-                "check".to_owned(),
-                "-p".to_owned(),
-                pkg.to_owned(),
+            let mut feat_args = vec!["check".to_owned(), "-p".to_owned(), pkg.to_owned()];
+            if let Some(target_triple) = target {
+                feat_args.extend(["--target".to_owned(), target_triple.to_owned()]);
+            }
+            feat_args.extend([
                 "--no-default-features".to_owned(),
                 "--features".to_owned(),
                 (*feat).to_owned(),
-            ];
+            ]);
             if opts.offline {
                 feat_args.push("--offline".to_owned());
             }
@@ -135,10 +137,14 @@ pub(crate) fn build_plugin_matrix_steps(opts: &PluginMatrixOptions) -> Vec<Matri
     };
 
     if opts.desktop {
-        push_target("githunk", DESKTOP_PLUGIN_FEATURES);
+        push_target("githunk", DESKTOP_PLUGIN_FEATURES, None);
     }
     if opts.web {
-        push_target("githunk-web", WEB_PLUGIN_FEATURES);
+        push_target(
+            "githunk-web",
+            WEB_PLUGIN_FEATURES,
+            Some("wasm32-unknown-unknown"),
+        );
     }
     steps
 }

@@ -103,6 +103,8 @@ pub struct ForgePlugin {
     auth_revision: Rc<Cell<u64>>,
     selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
     account_repos_cache: AccountReposCache,
+    hub_account_count_cache: RefCell<Option<(u64, usize)>>,
+    author_identity_service: RefCell<Option<Rc<author_identity::ForgeAuthorIdentityService>>>,
     pr_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
     issues_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
 }
@@ -164,6 +166,8 @@ impl ForgePlugin {
             auth_revision: Rc::new(Cell::new(0)),
             selected_remote_by_worktree: Rc::new(RefCell::new(HashMap::new())),
             account_repos_cache: Rc::new(RefCell::new(HashMap::new())),
+            hub_account_count_cache: RefCell::new(None),
+            author_identity_service: RefCell::new(None),
             pr_sidebar_view: Rc::new(RefCell::new(None)),
             issues_sidebar_view: Rc::new(RefCell::new(None)),
         }
@@ -700,12 +704,14 @@ impl WorkbenchPlugin for ForgePlugin {
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<ForgeContextKey>(self.context_service());
-        registrar.provide_service::<githunk_plugin_api::AuthorIdentityServiceKey>(Rc::new(
-            author_identity::ForgeAuthorIdentityService::new(
-                Rc::clone(&self.registry),
-                registrar.settings(),
-            ),
+        let author_service = Rc::new(author_identity::ForgeAuthorIdentityService::new(
+            Rc::clone(&self.registry),
+            registrar.settings(),
         ));
+        *self.author_identity_service.borrow_mut() = Some(Rc::clone(&author_service));
+        registrar.provide_service::<githunk_plugin_api::AuthorIdentityServiceKey>(
+            author_service as Rc<dyn githunk_plugin_api::AuthorIdentityProvider>,
+        );
         registrar.provide_service::<githunk_plugin_api::GitHttpAuthServiceKey>(Rc::new(
             git_http_auth::ForgeGitHttpAuthService::new(
                 Rc::clone(&self.registry),
@@ -810,6 +816,11 @@ impl WorkbenchPlugin for ForgePlugin {
         self.pr_sidebar_view.borrow_mut().take();
         self.issues_sidebar_view.borrow_mut().take();
         self.account_repos_cache.borrow_mut().clear();
+        self.selected_remote_by_worktree.borrow_mut().clear();
+        *self.hub_account_count_cache.borrow_mut() = None;
+        if let Some(svc) = self.author_identity_service.borrow_mut().take() {
+            githunk_plugin_api::AuthorIdentityProvider::clear_caches(svc.as_ref());
+        }
     }
 
     fn on_event(&self, event: &WorkbenchEvent, ctx: &PluginContext, _cx: &mut App) {
@@ -822,6 +833,16 @@ impl WorkbenchPlugin for ForgePlugin {
                     ctx.host.as_ref(),
                     &ctx.settings,
                 );
+            }
+            WorkbenchEvent::RepositoryTabClosed {
+                remaining_tab_ids, ..
+            } if remaining_tab_ids.is_empty() => {
+                self.pr_sidebar_view.borrow_mut().take();
+                self.issues_sidebar_view.borrow_mut().take();
+                self.selected_remote_by_worktree.borrow_mut().clear();
+                if let Some(svc) = self.author_identity_service.borrow().as_ref() {
+                    githunk_plugin_api::AuthorIdentityProvider::clear_caches(svc.as_ref());
+                }
             }
             _ => {}
         }
@@ -858,7 +879,16 @@ impl WorkbenchPlugin for ForgePlugin {
                 })
                 .collect(),
             UiSlot::HubHeader => {
-                let account_count = load_forge_config(&ctx.settings).accounts.len();
+                let rev = ctx.settings.revision();
+                let cached = *self.hub_account_count_cache.borrow();
+                let account_count = match cached {
+                    Some((cached_rev, count)) if cached_rev == rev => count,
+                    _ => {
+                        let count = load_forge_config(&ctx.settings).accounts.len();
+                        *self.hub_account_count_cache.borrow_mut() = Some((rev, count));
+                        count
+                    }
+                };
                 let label = if account_count > 0 {
                     t!("forge.hub.accounts_with_count", count = account_count).to_string()
                 } else {

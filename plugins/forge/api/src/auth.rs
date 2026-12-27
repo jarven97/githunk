@@ -37,6 +37,20 @@ impl OAuthTokenSet {
     }
 }
 
+/// Returns the current Unix epoch timestamp in seconds (or `0` before the epoch).
+pub fn current_unix_timestamp() -> i64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Converts a relative OAuth `expires_in` TTL in seconds into an absolute Unix epoch timestamp.
+pub fn expires_at_unix_from_ttl(expires_in_secs: u64) -> i64 {
+    let delta = i64::try_from(expires_in_secs).unwrap_or(i64::MAX);
+    current_unix_timestamp().saturating_add(delta)
+}
+
 /// Public client configuration injected by the host application.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForgeOAuthConfig {
@@ -506,5 +520,21 @@ mod tests {
                 panic!("callback path should be handled");
             }
         }
+    }
+
+    #[test]
+    fn expires_at_unix_from_ttl_produces_future_epoch_timestamp() {
+        let now = current_unix_timestamp();
+        let exp = expires_at_unix_from_ttl(3600);
+        assert!(exp >= now + 3599);
+        let token = OAuthTokenSet {
+            access_token: "tok".into(),
+            refresh_token: None,
+            token_type: "bearer".into(),
+            scope: None,
+            expires_at_unix: Some(exp),
+        };
+        assert!(!token.is_expired(now));
+        assert!(token.is_expired(exp));
     }
 }

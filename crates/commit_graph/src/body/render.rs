@@ -177,6 +177,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_on_decorate_text = host.on_decorate_text.clone();
         let paint_author_avatar_resolver = host.author_avatar_resolver.clone();
         let paint_hovered_subject_link = self.hovered_subject_link.clone();
+        let has_hovered_subject_link = paint_hovered_subject_link.is_some();
         let rendered_viewport_width = f32::from(viewport.size.width);
         let resize_view = cx.entity().downgrade();
         let history_canvas = div()
@@ -307,9 +308,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .test_support()
             .track_scroll(&self.scroll_handle)
             .overflow_hidden()
-            .when(paint_hovered_wip || paint_hovered.is_some(), |el| {
-                el.cursor_pointer()
-            })
+            .when(has_hovered_subject_link, |el| el.cursor_pointer())
             .on_click(move |event, window, cx| {
                 if (click_host.is_resizing)(cx) {
                     return;
@@ -486,11 +485,13 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     let checkout_target = badge.checkout_target.clone();
                     let is_tag = matches!(badge.menu_target, Some(GraphRefTarget::Tag(_)));
                     let row_host = host.clone();
+                    let badge_key = badge.label.clone();
+                    let badge_sel = badge_key.clone();
                     div()
                         .id(gpui_kit::ElementId::Name(
-                            format!("commit-graph-ref-stack-row-{idx}").into(),
+                            format!("commit-graph-ref-stack-row-{badge_key}").into(),
                         ))
-                        .debug_selector(move || format!("commit-graph-ref-stack-row-{idx}"))
+                        .debug_selector(move || format!("commit-graph-ref-stack-row-{badge_sel}"))
                         .test_support()
                         .h(px(stack_row_height))
                         .w_full()
@@ -498,8 +499,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
+                        .rounded(cx.theme().radius)
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(colors.foreground)
@@ -629,17 +629,19 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 cx.listener(move |view, event: &gpui_kit::MouseMoveEvent, _, cx| {
                     let viewport = view.scroll_handle.bounds();
                     let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
-                    let hover_changed = view.hover.update_position(
-                        Some(event.position),
-                        &move_commits,
+                    let tooltip_layout = TooltipLayout {
+                        commits: &move_commits,
                         wip_offset,
                         viewport,
                         offset_y,
                         row_height,
-                        &move_visible_columns,
+                        visible_columns: &move_visible_columns,
                         column_widths,
-                        hover_rem_size,
-                    );
+                        rem_size: hover_rem_size,
+                    };
+                    let hover_changed = view
+                        .hover
+                        .update_position(Some(event.position), &tooltip_layout);
                     let stack_changed = if view.ref_stack_menu_open {
                         false
                     } else {
@@ -668,19 +670,8 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         &move_visible_columns,
                         column_widths,
                     );
-                    let raw_tooltip_target = view
-                        .hover
-                        .tooltip_target(
-                            &move_commits,
-                            wip_offset,
-                            viewport,
-                            offset_y,
-                            row_height,
-                            &move_visible_columns,
-                            column_widths,
-                            hover_rem_size,
-                        )
-                        .filter(|target| {
+                    let raw_tooltip_target =
+                        view.hover.tooltip_target(&tooltip_layout).filter(|target| {
                             !(target.column == CommitGraphTooltipColumn::Ref
                                 && view.expanded_ref_stack.is_some())
                         });
@@ -694,17 +685,17 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 let viewport = view.scroll_handle.bounds();
                 let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
                 let pos = (*hovered).then_some(window.mouse_position());
-                let hover_changed = view.hover.update_position(
-                    pos,
-                    &hover_commits,
+                let tooltip_layout = TooltipLayout {
+                    commits: &hover_commits,
                     wip_offset,
                     viewport,
                     offset_y,
                     row_height,
-                    &hover_visible_columns,
+                    visible_columns: &hover_visible_columns,
                     column_widths,
-                    hover_rem_size,
-                );
+                    rem_size: hover_rem_size,
+                };
+                let hover_changed = view.hover.update_position(pos, &tooltip_layout);
                 let stack_changed = if view.ref_stack_menu_open {
                     false
                 } else {
@@ -733,19 +724,8 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     &hover_visible_columns,
                     column_widths,
                 );
-                let raw_tooltip_target = view
-                    .hover
-                    .tooltip_target(
-                        &hover_commits,
-                        wip_offset,
-                        viewport,
-                        offset_y,
-                        row_height,
-                        &hover_visible_columns,
-                        column_widths,
-                        hover_rem_size,
-                    )
-                    .filter(|target| {
+                let raw_tooltip_target =
+                    view.hover.tooltip_target(&tooltip_layout).filter(|target| {
                         !(target.column == CommitGraphTooltipColumn::Ref
                             && view.expanded_ref_stack.is_some())
                     });

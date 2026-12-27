@@ -1,7 +1,7 @@
 //! Native window helpers for the independent transparent floating pet window.
 //!
 //! Keeps platform-specific FFI isolated in a single module with minimal
-//! `unsafe` surface, matching `crate::dock`. On unsupported platforms or
+//! `unsafe` surface (isolated native pet window helpers). On unsupported platforms or
 //! headless GPUI test windows (`HandleError::NotSupported`), every function
 //! gracefully degrades to a no-op.
 //!
@@ -616,6 +616,7 @@ mod imp {
                 return false;
             }
 
+            SetLastError(0);
             if let Err(err) = check_win32_bool(
                 SetWindowPos(
                     pet_hwnd,

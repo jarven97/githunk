@@ -126,7 +126,7 @@ impl Drop for Body {
 
 pub(super) fn curl() -> Command {
     #[cfg(target_os = "macos")]
-    let command = Command::new("/usr/bin/curl");
+    let mut command = Command::new("/usr/bin/curl");
     #[cfg(target_os = "windows")]
     let command = {
         let system = std::env::var_os("SystemRoot")
@@ -138,6 +138,15 @@ pub(super) fn curl() -> Command {
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let command = Command::new("curl");
+    #[cfg(target_os = "macos")]
+    for var in [
+        "MallocStackLogging",
+        "MallocStackLoggingNoCompact",
+        "MallocStackLoggingLite",
+        "MallocStackLoggingDirectory",
+    ] {
+        command.env_remove(var);
+    }
     command
 }
 
@@ -232,7 +241,7 @@ pub(super) fn get_text(url: &str) -> Result<String> {
 // -- downloads -----------------------------------------------------------------
 
 pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    githunk_util::hex::encode_hex_lower(bytes)
 }
 
 pub(super) fn verify_values(

@@ -33,6 +33,17 @@ pub(super) struct CommitGraphHover {
     pub(super) position: Option<gpui_kit::Point<gpui_kit::Pixels>>,
 }
 
+pub(super) struct TooltipLayout<'a> {
+    pub(super) commits: &'a githunk_core::CommitHistory,
+    pub(super) wip_offset: usize,
+    pub(super) viewport: Bounds<gpui_kit::Pixels>,
+    pub(super) offset_y: f32,
+    pub(super) row_height: gpui_kit::Pixels,
+    pub(super) visible_columns: &'a [CommitGraphColumn],
+    pub(super) column_widths: [f32; 6],
+    pub(super) rem_size: gpui_kit::Pixels,
+}
+
 impl CommitGraphHover {
     pub(super) fn hovered_wip(
         &self,
@@ -74,84 +85,52 @@ impl CommitGraphHover {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn tooltip_target(
         &self,
-        commits: &githunk_core::CommitHistory,
-        wip_offset: usize,
-        viewport: Bounds<gpui_kit::Pixels>,
-        offset_y: f32,
-        row_height: gpui_kit::Pixels,
-        visible_columns: &[CommitGraphColumn],
-        column_widths: [f32; 6],
-        rem_size: gpui_kit::Pixels,
+        layout: &TooltipLayout<'_>,
     ) -> Option<CommitGraphTooltipTarget> {
-        tooltip_target_at_position_for(
-            commits,
-            wip_offset,
-            self.position?,
-            viewport,
-            offset_y,
-            row_height,
-            visible_columns,
-            column_widths,
-            rem_size,
-        )
+        tooltip_target_at_position_for(self.position?, layout)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update_position(
         &mut self,
         position: Option<gpui_kit::Point<gpui_kit::Pixels>>,
-        commits: &githunk_core::CommitHistory,
-        wip_offset: usize,
-        viewport: Bounds<gpui_kit::Pixels>,
-        offset_y: f32,
-        row_height: gpui_kit::Pixels,
-        visible_columns: &[CommitGraphColumn],
-        column_widths: [f32; 6],
-        rem_size: gpui_kit::Pixels,
+        layout: &TooltipLayout<'_>,
     ) -> bool {
         let previous = (
             self.hovered_wip(
-                wip_offset,
-                viewport,
-                offset_y,
-                row_height,
-                commits.commits.len(),
+                layout.wip_offset,
+                layout.viewport,
+                layout.offset_y,
+                layout.row_height,
+                layout.commits.commits.len(),
             ),
-            self.hovered_commit(commits, wip_offset, viewport, offset_y, row_height),
-            self.tooltip_target(
-                commits,
-                wip_offset,
-                viewport,
-                offset_y,
-                row_height,
-                visible_columns,
-                column_widths,
-                rem_size,
+            self.hovered_commit(
+                layout.commits,
+                layout.wip_offset,
+                layout.viewport,
+                layout.offset_y,
+                layout.row_height,
             ),
+            self.tooltip_target(layout),
         );
         self.position = position;
         let next = (
             self.hovered_wip(
-                wip_offset,
-                viewport,
-                offset_y,
-                row_height,
-                commits.commits.len(),
+                layout.wip_offset,
+                layout.viewport,
+                layout.offset_y,
+                layout.row_height,
+                layout.commits.commits.len(),
             ),
-            self.hovered_commit(commits, wip_offset, viewport, offset_y, row_height),
-            self.tooltip_target(
-                commits,
-                wip_offset,
-                viewport,
-                offset_y,
-                row_height,
-                visible_columns,
-                column_widths,
-                rem_size,
+            self.hovered_commit(
+                layout.commits,
+                layout.wip_offset,
+                layout.viewport,
+                layout.offset_y,
+                layout.row_height,
             ),
+            self.tooltip_target(layout),
         );
         previous != next
     }
@@ -329,18 +308,20 @@ pub(super) fn tooltip_target_bounds_for(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn tooltip_target_at_position_for(
-    commits: &githunk_core::CommitHistory,
-    wip_offset: usize,
     position: gpui_kit::Point<gpui_kit::Pixels>,
-    viewport: Bounds<gpui_kit::Pixels>,
-    offset_y: f32,
-    row_height: gpui_kit::Pixels,
-    visible_columns: &[CommitGraphColumn],
-    column_widths: [f32; 6],
-    rem_size: gpui_kit::Pixels,
+    layout: &TooltipLayout<'_>,
 ) -> Option<CommitGraphTooltipTarget> {
+    let TooltipLayout {
+        commits,
+        wip_offset,
+        viewport,
+        offset_y,
+        row_height,
+        visible_columns,
+        column_widths,
+        rem_size,
+    } = *layout;
     let visual_index = commit_at_position(
         position,
         viewport,

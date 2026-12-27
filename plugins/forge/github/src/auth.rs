@@ -138,7 +138,9 @@ impl GitHubForgeProvider {
                     refresh_token: parsed.refresh_token,
                     token_type: parsed.token_type.unwrap_or_else(|| "bearer".into()),
                     scope: parsed.scope,
-                    expires_at_unix: parsed.expires_in.map(|secs| secs as i64),
+                    expires_at_unix: parsed
+                        .expires_in
+                        .map(githunk_plugin_forge_api::expires_at_unix_from_ttl),
                 }));
             }
             match parsed.error.as_deref() {
