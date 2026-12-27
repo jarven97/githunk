@@ -91,8 +91,11 @@ if not "!GITHUNK_ASKPASS_TOKEN!"=="" (
   if not errorlevel 1 (
     set "allow=1"
     if not "!GITHUNK_ASKPASS_HOST!"=="" (
-      echo(!prompt!| findstr /I "!GITHUNK_ASKPASS_HOST!" >nul
-      if errorlevel 1 set "allow=0"
+      set "allow=0"
+      for %%S in ("://!GITHUNK_ASKPASS_HOST!/" "://!GITHUNK_ASKPASS_HOST!'" "://!GITHUNK_ASKPASS_HOST!:" "@!GITHUNK_ASKPASS_HOST!/" "@!GITHUNK_ASKPASS_HOST!'" "@!GITHUNK_ASKPASS_HOST!:") do (
+        echo(!prompt!| findstr /I /C:%%S >nul
+        if not errorlevel 1 set "allow=1"
+      )
     )
     if "!allow!"=="1" (
       echo(!prompt!| findstr /I /B "Username" >nul
@@ -576,6 +579,13 @@ impl GitCli {
         &self.environment
     }
 
+    pub(super) fn redact_bytes_in_place(&self, bytes: &mut Vec<u8>) {
+        if let Some(auth) = &self.ephemeral_auth {
+            auth.redact_bytes_in_place(bytes);
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn redact_bytes(&self, bytes: &[u8]) -> Vec<u8> {
         match &self.ephemeral_auth {
             Some(auth) => auth.redact_bytes(bytes),
@@ -702,8 +712,8 @@ impl GitCli {
                 let liveness = LivenessClock::new();
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+                let auth_ref = self.ephemeral_auth.as_ref();
                 let stdout_liveness = liveness.clone();
-                let stdout_auth = self.ephemeral_auth.clone();
                 let stdout_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -713,7 +723,9 @@ impl GitCli {
                         }
                         stdout_liveness.touch();
                         if stream_live_output {
-                            if let Some(auth) = stdout_auth.as_ref() {
+                            if let Some(auth) = auth_ref
+                                && auth.contains_secret_bytes(&chunk[..n])
+                            {
                                 let redacted = auth.redact_bytes(&chunk[..n]);
                                 crate::oplog::append_command_output(log_id, false, &redacted);
                             } else {
@@ -725,7 +737,6 @@ impl GitCli {
                     buf
                 });
                 let stderr_liveness = liveness.clone();
-                let stderr_auth = self.ephemeral_auth.clone();
                 let stderr_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -735,7 +746,9 @@ impl GitCli {
                         }
                         stderr_liveness.touch();
                         if stream_live_output {
-                            if let Some(auth) = stderr_auth.as_ref() {
+                            if let Some(auth) = auth_ref
+                                && auth.contains_secret_bytes(&chunk[..n])
+                            {
                                 let redacted = auth.redact_bytes(&chunk[..n]);
                                 crate::oplog::append_command_output(log_id, true, &redacted);
                             } else {
@@ -821,8 +834,8 @@ impl GitCli {
         if let Ok(out) = &mut output
             && self.ephemeral_auth.is_some()
         {
-            out.stdout = self.redact_bytes(&out.stdout);
-            out.stderr = self.redact_bytes(&out.stderr);
+            self.redact_bytes_in_place(&mut out.stdout);
+            self.redact_bytes_in_place(&mut out.stderr);
         }
         match &output {
             Ok(output) => crate::oplog::finish_command(

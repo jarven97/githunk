@@ -517,24 +517,6 @@ impl EphemeralHttpAuth {
         self
     }
 
-    /// Builds an `EphemeralHttpAuth` using the Forge provider username convention:
-    /// `x-access-token` for GitHub, `oauth2` for GitLab.
-    pub fn for_provider(
-        provider_id: &str,
-        token: impl Into<String>,
-        allowed_host: Option<&str>,
-    ) -> Self {
-        let username = match provider_id {
-            "gitlab" => "oauth2",
-            _ => "x-access-token",
-        };
-        let mut auth = Self::new(username, token);
-        if let Some(host) = allowed_host {
-            auth = auth.with_allowed_host(host);
-        }
-        auth
-    }
-
     /// Replaces any occurrence of the plaintext secret token in `text` with `[REDACTED]`.
     pub fn redact_secret(&self, text: &str) -> String {
         if self.token.is_empty() || !text.contains(&self.token) {
@@ -543,12 +525,20 @@ impl EphemeralHttpAuth {
         text.replace(&self.token, "[REDACTED]")
     }
 
+    /// Returns `true` when `bytes` contains the plaintext secret token.
+    pub fn contains_secret_bytes(&self, bytes: &[u8]) -> bool {
+        let needle = self.token.as_bytes();
+        !needle.is_empty()
+            && bytes.len() >= needle.len()
+            && bytes.windows(needle.len()).any(|window| window == needle)
+    }
+
     /// Replaces any occurrence of the plaintext secret token bytes in `bytes` with `[REDACTED]`.
     pub fn redact_bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        let needle = self.token.as_bytes();
-        if needle.is_empty() || bytes.len() < needle.len() {
+        if !self.contains_secret_bytes(bytes) {
             return bytes.to_vec();
         }
+        let needle = self.token.as_bytes();
         let replacement = b"[REDACTED]";
         let mut out = Vec::with_capacity(bytes.len());
         let mut i = 0;
@@ -562,6 +552,14 @@ impl EphemeralHttpAuth {
             }
         }
         out
+    }
+
+    /// Redacts any occurrence of the plaintext secret token in `bytes` in place,
+    /// avoiding any heap allocation when the token is absent.
+    pub fn redact_bytes_in_place(&self, bytes: &mut Vec<u8>) {
+        if self.contains_secret_bytes(bytes) {
+            *bytes = self.redact_bytes(bytes);
+        }
     }
 }
 

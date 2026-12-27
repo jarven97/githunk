@@ -1,9 +1,6 @@
 use crate::accounts::{account_auth_status_label, account_badge_label, ci_badge_label};
 use crate::provider_icon_path;
-use githunk_plugin_forge_api::{
-    AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord,
-    sort_accounts_for_repo_picker,
-};
+use githunk_plugin_forge_api::{AccountAuthStatus, AccountMatchReason, CiState, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::ActiveTheme as _;
@@ -351,12 +348,7 @@ impl Render for ForgeSidebarPanelView {
             .resolved_account
             .as_ref()
             .is_some_and(|(_, reason)| *reason == AccountMatchReason::ExplicitRepoBinding);
-        let host_account_refs: Vec<&ForgeAccountRecord> = self.host_accounts.iter().collect();
-        let sorted_host_accounts: Vec<ForgeAccountRecord> =
-            sort_accounts_for_repo_picker(&host_account_refs, &repo)
-                .into_iter()
-                .cloned()
-                .collect();
+
 
         // Unified Remote + Account switcher bar (P0):
         // Left: remote pills (when multiple/unsupported remotes) or compact remote label.
@@ -471,7 +463,7 @@ impl Render for ForgeSidebarPanelView {
                 };
 
             let weak_view = cx.weak_entity();
-            let menu_accounts = sorted_host_accounts.clone();
+            let menu_accounts = self.host_accounts.clone();
             let menu_active_id = active_account_id.clone();
             let account_menu_btn =
                 Button::new(SharedString::from(format!("{prefix}-account-menu")))
@@ -634,9 +626,11 @@ impl Render for ForgeSidebarPanelView {
                 )
         });
 
-        let other_host_accounts: Vec<ForgeAccountRecord> = sorted_host_accounts
-            .into_iter()
+        let other_host_accounts: Vec<ForgeAccountRecord> = self
+            .host_accounts
+            .iter()
             .filter(|acc| active_account_id.as_deref() != Some(acc.id.as_str()))
+            .cloned()
             .collect();
 
         let auth_banner = if self.error_is_access_denied && !other_host_accounts.is_empty() {

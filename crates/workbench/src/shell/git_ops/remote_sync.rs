@@ -6,7 +6,7 @@ impl AppShell {
             return;
         };
         let mode = action.to_pull_mode();
-        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
             return;
         };
         let op_auth = resolved_auth.clone();
@@ -18,7 +18,7 @@ impl AppShell {
             resolved_auth,
             move |bundle, context| {
                 let write =
-                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                    remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move { write.pull_with_mode(context, mode).await })
             },
             Some(action.success_message()),
@@ -30,7 +30,7 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx) else {
             return;
         };
         let op_auth = resolved_auth.clone();
@@ -42,7 +42,7 @@ impl AppShell {
             resolved_auth,
             move |bundle, context| {
                 let write =
-                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                    remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move { write.push(context).await })
             },
             Some(t!("commit.push_complete").to_string()),
@@ -59,7 +59,7 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
-                let Some(resolved_auth) =
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
                     self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
                 else {
                     return;
@@ -72,7 +72,7 @@ impl AppShell {
                     log_detail,
                     resolved_auth,
                     move |bundle, context| {
-                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                        let write = remote_auth::write_service_for_ephemeral_auth(
                             &bundle,
                             op_auth.as_ref(),
                         );
@@ -87,7 +87,7 @@ impl AppShell {
                 );
             }
             None => {
-                let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
                 else {
                     return;
                 };
@@ -99,7 +99,7 @@ impl AppShell {
                     "push --force".to_owned(),
                     resolved_auth,
                     move |bundle, context| {
-                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                        let write = remote_auth::write_service_for_ephemeral_auth(
                             &bundle,
                             op_auth.as_ref(),
                         );
@@ -121,7 +121,7 @@ impl AppShell {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
-                let Some(resolved_auth) =
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
                     self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
                 else {
                     return;
@@ -134,7 +134,7 @@ impl AppShell {
                     log_detail,
                     resolved_auth,
                     move |bundle, context| {
-                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                        let write = remote_auth::write_service_for_ephemeral_auth(
                             &bundle,
                             op_auth.as_ref(),
                         );
@@ -154,7 +154,7 @@ impl AppShell {
                     other => other,
                 };
                 let mode = action.to_pull_mode();
-                let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, None, cx)
                 else {
                     return;
                 };
@@ -166,7 +166,7 @@ impl AppShell {
                     action.log_label().to_owned(),
                     resolved_auth,
                     move |bundle, context| {
-                        let write = ephemeral_auth::write_service_for_ephemeral_auth(
+                        let write = remote_auth::write_service_for_ephemeral_auth(
                             &bundle,
                             op_auth.as_ref(),
                         );
@@ -318,7 +318,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("pull {remote} {remote_branch}");
-        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
         else {
             return;
         };
@@ -331,7 +331,7 @@ impl AppShell {
             resolved_auth,
             move |bundle, context| {
                 let write =
-                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                    remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move {
                     write
                         .pull_from_remote_branch_and_track(
@@ -358,7 +358,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let log_detail = format!("push -u {remote} {local_branch}:{remote_branch}");
-        let Some(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+        let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) = self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
         else {
             return;
         };
@@ -371,7 +371,7 @@ impl AppShell {
             resolved_auth,
             move |bundle, context| {
                 let write =
-                    ephemeral_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
+                    remote_auth::write_service_for_ephemeral_auth(&bundle, op_auth.as_ref());
                 Box::pin(async move {
                     write
                         .push_to_remote_branch_and_track(

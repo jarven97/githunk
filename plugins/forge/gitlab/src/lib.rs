@@ -183,6 +183,10 @@ impl ForgeProvider for GitLabForgeProvider {
         format!("refs/merge-requests/{number}/head")
     }
 
+    fn http_git_username(&self) -> &'static str {
+        "oauth2"
+    }
+
     fn build_pkce_authorize_url(
         &self,
         host: &str,

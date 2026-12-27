@@ -1077,7 +1077,11 @@ inline_blame.changes_between: "Changes %{from} ↔ %{to}"
 inline_blame.loading_details: Loading commit details…
 inline_blame.copied: Copied
 ephemeral_auth_failed.title: Bound Account Token Rejected
+ephemeral_auth_failed.title_blocked: Bound Account Unavailable
 ephemeral_auth_failed.description: "Authentication failed (401/403) using bound account @%{account} (%{host}). To avoid using the wrong account, GitHunk did not silently fall back to another account or system GCM."
+ephemeral_auth_failed.description_token_expired: "The token for bound account @%{account} (%{host}) has expired. To avoid using the wrong account, GitHunk blocked this Git operation locally instead of silently falling back to another account or system GCM."
+ephemeral_auth_failed.description_signed_out: "Bound account @%{account} (%{host}) is currently signed out. To avoid using the wrong account, GitHunk blocked this Git operation locally instead of silently falling back to another account or system GCM."
+ephemeral_auth_failed.description_missing_token: "No saved token was found in Keychain for bound account @%{account} (%{host}). To avoid using the wrong account, GitHunk blocked this Git operation locally instead of silently falling back to another account or system GCM."
 ephemeral_auth_failed.update_token: Update Token
 ephemeral_auth_failed.unbind_gcm: Unbind & Use System GCM
 ephemeral_auth_failed.unbound_notice: "Unbound repository from @%{account}. Future Git operations will use system GCM."

@@ -228,8 +228,8 @@ impl Render for AppShell {
         if let Some(pending) = self.pending_missing_git_lfs.take() {
             self.open_missing_git_lfs_dialog(pending, window, cx);
         }
-        if let Some(pending) = self.pending_ephemeral_auth_failure.take() {
-            self.open_ephemeral_auth_failure_dialog(pending, window, cx);
+        if let Some(pending) = self.pending_bound_remote_auth_prompt.take() {
+            self.open_bound_remote_auth_dialog(pending, window, cx);
         }
         if let Some(pending) = self.pending_force_remove_worktree.take() {
             self.open_force_remove_worktree_dialog(pending, window, cx);

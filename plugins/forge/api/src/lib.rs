@@ -73,6 +73,12 @@ pub trait ForgeProvider: 'static {
         format!("refs/pull/{number}/head")
     }
 
+    /// Username paired with an OAuth/PAT token for ephemeral HTTPS Git transport
+    /// authentication (`x-access-token` for GitHub, `oauth2` for GitLab).
+    fn http_git_username(&self) -> &'static str {
+        "x-access-token"
+    }
+
     // ---- OAuth 2.0 Flows ----
 
     fn start_device_flow(&self, host: &str) -> ForgeFuture<DeviceCodeChallenge> {

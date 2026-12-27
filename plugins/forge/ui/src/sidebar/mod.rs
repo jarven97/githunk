@@ -25,6 +25,7 @@ use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
     ForgeRepoRef, ForgeStateFilter, ForgeUser, IssueDetail, IssueSummary, PrCommitSummary,
     PullRequestDetail, PullRequestSummary, ResolvedForgeRemote, resolve_account_for_repo,
+    sort_accounts_for_repo_picker,
 };
 use gpui_kit::component::input::{
     InlineToken, InlineTokenClickEvent, InputEvent, InputState, TextareaState,
@@ -569,8 +570,8 @@ impl ForgeSidebarPanelView {
         };
         let config = load_forge_config(&self.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
-        self.host_accounts = config
-            .accounts_for_host(provider.id(), &repo.host)
+        let host_account_refs = config.accounts_for_host(provider.id(), &repo.host);
+        self.host_accounts = sort_accounts_for_repo_picker(&host_account_refs, repo)
             .into_iter()
             .cloned()
             .collect();

@@ -27,7 +27,7 @@ impl AppShell {
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some()
             || self.pending_missing_git_lfs.is_some()
-            || self.pending_ephemeral_auth_failure.is_some()
+            || self.pending_bound_remote_auth_prompt.is_some()
             || self.pending_force_remove_worktree.is_some();
 
         let win_w_bits = win_size.0.to_bits();

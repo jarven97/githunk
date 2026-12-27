@@ -1,11 +1,47 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    BlockedBoundRemoteAuth, BoundRemoteAuthResolution, GitHttpAuthProvider, GitHttpAuthServiceKey,
-    ResolvedGitHttpAuth,
+    BlockedBoundRemoteAuth, BlockedBoundRemoteAuthReason, BoundRemoteAuthResolution,
+    GitHttpAuthProvider, GitHttpAuthServiceKey, ResolvedGitHttpAuth,
 };
 
 use super::*;
+
+/// Outcome of preparing ephemeral HTTPS auth for an interactive Git operation.
+pub(crate) enum PreparedRemoteAuth {
+    /// Proceed with the Git operation (`Some` injects single-shot `GIT_ASKPASS`,
+    /// `None` delegates to system Git / GCM / SSH).
+    Proceed(Option<ResolvedGitHttpAuth>),
+    /// Blocked locally because the explicitly bound account is unavailable
+    /// (guidance dialog has already been queued).
+    Blocked,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RemoteBadgesCacheKey {
+    tab_id: u64,
+    generation: u64,
+    auth_revision: u64,
+    remotes_len: usize,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CommitEmailHintCacheKey {
+    tab_id: u64,
+    generation: u64,
+    auth_revision: u64,
+    locale: String,
+}
+
+/// Per-frame UI cache for derived remote account badges and commit email
+/// mismatch hints so `AppShell::render` never performs synchronous `.git/config`
+/// disk reads or Forge JSON deserialization on steady-state frames.
+#[derive(Default)]
+pub(crate) struct RemoteAuthUiCache {
+    badges: Option<(RemoteBadgesCacheKey, BTreeMap<String, String>)>,
+    commit_email_hint: Option<(CommitEmailHintCacheKey, Option<String>)>,
+}
 
 pub(crate) fn write_service_for_ephemeral_auth(
     bundle: &Rc<githunk_backend::RepoServiceBundle>,
@@ -60,27 +96,45 @@ impl AppShell {
     }
 
     /// Computes muted `@login` badges for the branch tree's Remote group headers.
-    /// Shown only when multiple remotes exist, or a remote is explicitly bound to
-    /// a non-default account, or its resolved account needs attention (`SignedOut` / `TokenExpired`).
+    /// Cached by `(tab_id, generation, auth_revision, remotes_len)` so render
+    /// frames only deserialize account settings when the tab or auth state changes.
     pub(crate) fn remote_account_badges_for_tab(
         &self,
         tab: Option<&Entity<RepoTab>>,
         cx: &gpui_kit::App,
-    ) -> std::collections::BTreeMap<String, String> {
-        let mut badges = std::collections::BTreeMap::new();
+    ) -> BTreeMap<String, String> {
         let Some(tab) = tab else {
-            return badges;
+            return BTreeMap::new();
         };
         let Some(service) = self.git_http_auth_service() else {
-            return badges;
+            return BTreeMap::new();
         };
         let tab_ref = tab.read(cx);
         let Some(snapshot) = tab_ref.snapshot.as_ref() else {
-            return badges;
+            return BTreeMap::new();
         };
+        let cache_key = RemoteBadgesCacheKey {
+            tab_id: tab_ref.id,
+            generation: tab_ref.generation,
+            auth_revision: service.auth_revision(),
+            remotes_len: snapshot.remotes.len(),
+        };
+        if let Some((cached_key, cached_badges)) = &self.remote_auth_ui_cache.borrow().badges
+            && *cached_key == cache_key
+        {
+            return cached_badges.clone();
+        }
+
+        let mut badges = BTreeMap::new();
         let multi_remote = snapshot.remotes.len() > 1;
-        for remote in &snapshot.remotes {
-            if let Some(badge) = service.resolve_remote_account_badge(&remote.fetch_url)
+        let urls: Vec<&str> = snapshot
+            .remotes
+            .iter()
+            .map(|r| r.fetch_url.as_str())
+            .collect();
+        let resolved_badges = service.resolve_remote_account_badges(&urls);
+        for (remote, badge) in snapshot.remotes.iter().zip(resolved_badges) {
+            if let Some(badge) = badge
                 && (multi_remote
                     || (badge.is_explicit_binding && !badge.is_default)
                     || badge.needs_attention)
@@ -93,12 +147,14 @@ impl AppShell {
                 badges.insert(remote.name.clone(), label);
             }
         }
+        self.remote_auth_ui_cache.borrow_mut().badges = Some((cache_key, badges.clone()));
         badges
     }
 
     /// Returns a non-blocking hint near the Commit button when the repository is
-    /// explicitly bound to a Forge account whose known emails do not include the
+    /// explicitly bound to an account whose known emails do not include the
     /// local repository's `.git/config` `user.email`.
+    /// Cached by `(tab_id, generation, auth_revision, locale)` to avoid per-frame disk I/O.
     pub(crate) fn commit_email_mismatch_hint_for_tab(
         &self,
         tab: &Entity<RepoTab>,
@@ -110,21 +166,38 @@ impl AppShell {
         if snapshot.remotes.is_empty() {
             return None;
         }
-        let local_email = read_local_repo_git_email(&snapshot.context.git_dir)?;
-        let remotes: Vec<(String, String)> = snapshot
-            .remotes
-            .iter()
-            .map(|r| (r.name.clone(), r.fetch_url.clone()))
-            .collect();
-        let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
-        Some(
-            t!(
-                "commit.email_mismatch_hint",
-                email = hint.local_email.as_str(),
-                account = hint.account_login.as_str()
+        let cache_key = CommitEmailHintCacheKey {
+            tab_id: tab_ref.id,
+            generation: tab_ref.generation,
+            auth_revision: service.auth_revision(),
+            locale: i18n::current(),
+        };
+        if let Some((cached_key, cached_hint)) =
+            &self.remote_auth_ui_cache.borrow().commit_email_hint
+            && *cached_key == cache_key
+        {
+            return cached_hint.clone();
+        }
+
+        let computed = read_local_repo_git_email(&snapshot.context.git_dir).and_then(|local_email| {
+            let remotes: Vec<(String, String)> = snapshot
+                .remotes
+                .iter()
+                .map(|r| (r.name.clone(), r.fetch_url.clone()))
+                .collect();
+            let hint = service.check_commit_email_mismatch(&remotes, &local_email)?;
+            Some(
+                t!(
+                    "commit.email_mismatch_hint",
+                    email = hint.local_email.as_str(),
+                    account = hint.account_login.as_str()
+                )
+                .to_string(),
             )
-            .to_string(),
-        )
+        });
+        self.remote_auth_ui_cache.borrow_mut().commit_email_hint =
+            Some((cache_key, computed.clone()));
+        computed
     }
 
     pub(crate) fn resolve_https_auth_for_clone(&self, url: &str) -> Option<ResolvedGitHttpAuth> {
@@ -187,21 +260,22 @@ impl AppShell {
     }
 
     /// Blocks an interactive Git operation locally when an explicitly bound
-    /// HTTPS remote's Forge account is `TokenExpired`, `SignedOut`, or missing
-    /// its Keychain token — preventing silent fallback to system GCM.
-    /// Returns `Some(auth)` to proceed, or `None` when blocked (dialog queued).
+    /// HTTPS remote's account is `TokenExpired`, `SignedOut`, or missing its
+    /// Keychain token — preventing silent fallback to system GCM.
     pub(crate) fn prepare_https_auth_for_tab_remote(
         &mut self,
         tab: &Entity<RepoTab>,
         explicit_remote: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> Option<Option<ResolvedGitHttpAuth>> {
+    ) -> PreparedRemoteAuth {
         match self.resolve_https_auth_for_tab_remote(tab, explicit_remote, cx) {
-            BoundRemoteAuthResolution::UseSystemGit => Some(None),
-            BoundRemoteAuthResolution::Inject(resolved) => Some(Some(resolved)),
+            BoundRemoteAuthResolution::UseSystemGit => PreparedRemoteAuth::Proceed(None),
+            BoundRemoteAuthResolution::Inject(resolved) => {
+                PreparedRemoteAuth::Proceed(Some(resolved))
+            }
             BoundRemoteAuthResolution::Blocked(blocked) => {
                 self.queue_blocked_bound_remote_auth_dialog(Some(tab), blocked, cx);
-                None
+                PreparedRemoteAuth::Blocked
             }
         }
     }
@@ -218,23 +292,28 @@ impl AppShell {
                 cx.notify();
             });
         }
-        self.pending_ephemeral_auth_failure = Some(PendingEphemeralAuthFailure {
+        let manage_accounts_command_id = self
+            .git_http_auth_service()
+            .and_then(|s| s.manage_accounts_command_id());
+        self.pending_bound_remote_auth_prompt = Some(PendingBoundRemoteAuthPrompt {
             tab: tab.cloned(),
             account_login: blocked.account_login,
             host: blocked.host,
             binding_key: blocked.binding_key,
             is_explicit_binding: true,
+            reason: BoundRemoteAuthPromptReason::Blocked(blocked.reason),
+            manage_accounts_command_id,
         });
         cx.notify();
     }
 
-    /// Handles HTTP 401/403 authentication failure when an ephemeral Forge token
-    /// was injected into a Git subprocess:
+    /// Handles HTTP 401/403 authentication failure when an ephemeral token was
+    /// injected into a Git subprocess:
     /// - Always marks the bound account as `TokenExpired` (preserving bindings)
     ///   without silently falling back to another account or system GCM.
     /// - For background fetches (`interactive == false`), fails silently with no popup.
     /// - For interactive operations (`interactive == true`), queues a dialog with
-    ///   two explicit actions: "Update Token" and "Unbind & Use System GCM".
+    ///   explicit actions: "Update Token" and "Unbind & Use System GCM".
     pub(crate) fn handle_ephemeral_http_auth_failure(
         &mut self,
         tab: Option<&Entity<RepoTab>>,
@@ -246,7 +325,8 @@ impl AppShell {
         if !githunk_core::is_http_auth_failure_stderr(stderr) {
             return false;
         }
-        if let Some(service) = self.git_http_auth_service() {
+        let service = self.git_http_auth_service();
+        if let Some(service) = service.as_ref() {
             service.mark_account_token_expired(&resolved.account_id);
         }
         if !interactive {
@@ -258,33 +338,68 @@ impl AppShell {
                 cx.notify();
             });
         }
-        self.pending_ephemeral_auth_failure = Some(PendingEphemeralAuthFailure {
+        let manage_accounts_command_id =
+            service.and_then(|s| s.manage_accounts_command_id());
+        self.pending_bound_remote_auth_prompt = Some(PendingBoundRemoteAuthPrompt {
             tab: tab.cloned(),
             account_login: resolved.account_login.clone(),
             host: resolved.host.clone(),
             binding_key: resolved.binding_key.clone(),
             is_explicit_binding: resolved.is_explicit_binding,
+            reason: BoundRemoteAuthPromptReason::HttpAuthRejected,
+            manage_accounts_command_id,
         });
         cx.notify();
         true
     }
 
-    pub fn open_ephemeral_auth_failure_dialog(
+    pub fn open_bound_remote_auth_dialog(
         &mut self,
-        pending: PendingEphemeralAuthFailure,
+        pending: PendingBoundRemoteAuthPrompt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 
         let app = cx.weak_entity();
-        let title = t!("ephemeral_auth_failed.title").to_string();
-        let description = t!(
-            "ephemeral_auth_failed.description",
-            account = &pending.account_login,
-            host = &pending.host
-        )
-        .to_string();
+        let (title, description) = match pending.reason {
+            BoundRemoteAuthPromptReason::HttpAuthRejected => (
+                t!("ephemeral_auth_failed.title").to_string(),
+                t!(
+                    "ephemeral_auth_failed.description",
+                    account = &pending.account_login,
+                    host = &pending.host
+                )
+                .to_string(),
+            ),
+            BoundRemoteAuthPromptReason::Blocked(BlockedBoundRemoteAuthReason::TokenExpired) => (
+                t!("ephemeral_auth_failed.title_blocked").to_string(),
+                t!(
+                    "ephemeral_auth_failed.description_token_expired",
+                    account = &pending.account_login,
+                    host = &pending.host
+                )
+                .to_string(),
+            ),
+            BoundRemoteAuthPromptReason::Blocked(BlockedBoundRemoteAuthReason::SignedOut) => (
+                t!("ephemeral_auth_failed.title_blocked").to_string(),
+                t!(
+                    "ephemeral_auth_failed.description_signed_out",
+                    account = &pending.account_login,
+                    host = &pending.host
+                )
+                .to_string(),
+            ),
+            BoundRemoteAuthPromptReason::Blocked(BlockedBoundRemoteAuthReason::MissingToken) => (
+                t!("ephemeral_auth_failed.title_blocked").to_string(),
+                t!(
+                    "ephemeral_auth_failed.description_missing_token",
+                    account = &pending.account_login,
+                    host = &pending.host
+                )
+                .to_string(),
+            ),
+        };
         let update_label = t!("ephemeral_auth_failed.update_token").to_string();
         let unbind_label = t!("ephemeral_auth_failed.unbind_gcm").to_string();
         let unbound_notice = t!(
@@ -296,6 +411,7 @@ impl AppShell {
         let tab = pending.tab;
         let binding_key = pending.binding_key;
         let show_unbind = pending.is_explicit_binding;
+        let manage_cmd = pending.manage_accounts_command_id;
 
         window.defer(cx, move |window, cx| {
             let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -340,13 +456,15 @@ impl AppShell {
                             }),
                     );
                 }
-                footer = footer.child(
-                    DialogAction::new().child(
-                        Button::new("ephemeral-auth-update-token")
-                            .primary()
-                            .label(update_label.clone()),
-                    ),
-                );
+                if manage_cmd.is_some() {
+                    footer = footer.child(
+                        DialogAction::new().child(
+                            Button::new("ephemeral-auth-update-token")
+                                .primary()
+                                .label(update_label.clone()),
+                        ),
+                    );
+                }
 
                 dialog
                     .width(gpui_kit::px(460.0))
@@ -359,9 +477,12 @@ impl AppShell {
                     )
                     .footer(footer)
                     .on_ok(move |_, window, cx| {
+                        let Some(cmd_id) = manage_cmd else {
+                            return true;
+                        };
                         update_app
                             .update(cx, |app, cx| {
-                                app.execute_plugin_command("forge.auth", window, cx);
+                                app.execute_plugin_command(cmd_id, window, cx);
                             })
                             .is_ok()
                     })

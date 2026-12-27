@@ -1,6 +1,6 @@
 mod branches;
 mod commit_ops;
-pub(crate) mod ephemeral_auth;
+pub(crate) mod remote_auth;
 mod lfs_and_toolbar;
 mod remote_sync;
 mod sidebar_and_remotes;

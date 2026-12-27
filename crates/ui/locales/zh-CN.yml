@@ -1077,7 +1077,11 @@ inline_blame.changes_between: "变更 %{from} ↔ %{to}"
 inline_blame.loading_details: 正在加载提交详情…
 inline_blame.copied: 已复制
 ephemeral_auth_failed.title: 绑定账号凭证已失效
+ephemeral_auth_failed.title_blocked: 绑定账号当前不可用
 ephemeral_auth_failed.description: "使用绑定账号 @%{account}（%{host}）访问远程仓库失败（401/403）。为避免串号，GitHunk 未静默回退到其他账号或系统凭证管理器。"
+ephemeral_auth_failed.description_token_expired: "绑定账号 @%{account}（%{host}）的 Token 已过期。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
+ephemeral_auth_failed.description_signed_out: "绑定账号 @%{account}（%{host}）当前已登出。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
+ephemeral_auth_failed.description_missing_token: "系统钥匙串中未找到绑定账号 @%{account}（%{host}）的有效 Token。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
 ephemeral_auth_failed.update_token: 更新 Token
 ephemeral_auth_failed.unbind_gcm: 解除绑定，改用系统 GCM
 ephemeral_auth_failed.unbound_notice: "已解除与 @%{account} 的仓库绑定，后续 Git 操作将改用系统 GCM。"

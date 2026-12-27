@@ -233,8 +233,8 @@ impl GitCli {
             }
         };
         if self.ephemeral_auth.is_some() {
-            output.stdout = self.redact_bytes(&output.stdout);
-            output.stderr = self.redact_bytes(&output.stderr);
+            self.redact_bytes_in_place(&mut output.stdout);
+            self.redact_bytes_in_place(&mut output.stderr);
         }
         crate::oplog::finish_command(
             log_id,

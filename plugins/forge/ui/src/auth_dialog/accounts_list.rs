@@ -94,6 +94,40 @@ pub(crate) fn apply_sign_out_account(
     next
 }
 
+/// Shared keychain-clear helper used by both non-destructive Sign Out and full Remove.
+fn clear_token_for_account(
+    providers: &[Rc<dyn ForgeProvider>],
+    host_api: &dyn githunk_platform::AppHost,
+    provider_id: &str,
+    host: &str,
+    account_id: &str,
+    login: &str,
+    action_label: &str,
+) -> Option<String> {
+    let provider = providers.iter().find(|p| p.id() == provider_id)?;
+    match clear_account_token_from_host(host_api, provider.as_ref(), host, account_id) {
+        Ok(()) => None,
+        Err(err) => {
+            log::warn!("Could not clear stored token on {action_label} for @{login}: {err}");
+            Some(err)
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AccountRowActions {
+    account_id: String,
+    provider: String,
+    host: String,
+    login: String,
+    settings: PluginSettingsScope,
+    providers: Rc<Vec<Rc<dyn ForgeProvider>>>,
+    host_api: Arc<dyn githunk_platform::AppHost>,
+    host_input: Entity<InputState>,
+    state: Entity<ForgeAuthDialogState>,
+    notify_auth_changed: Rc<dyn Fn(&mut App)>,
+}
+
 pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement {
     let AccountsSectionCtx {
         config,
@@ -143,49 +177,25 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
             == Some(acc.id.as_str());
         let is_updating_this = updating_account_id == Some(acc.id.as_str());
 
-        let acc_id_default = acc.id.clone();
-        let acc_id_bind = acc.id.clone();
-        let acc_id_update = acc.id.clone();
-        let acc_id_signout = acc.id.clone();
-        let acc_id_remove = acc.id.clone();
-        let acc_provider_update = acc.provider.clone();
-        let acc_provider_signout = acc.provider.clone();
-        let acc_provider_remove = acc.provider.clone();
-        let acc_host_update = acc.host.clone();
-        let acc_host_signout = acc.host.clone();
-        let acc_host_remove = acc.host.clone();
-        let acc_login_default = acc.login.clone();
-        let acc_login_bind = acc.login.clone();
-        let acc_login_update = acc.login.clone();
-        let acc_login_signout = acc.login.clone();
-        let acc_login_remove = acc.login.clone();
-
-        let settings_default = settings.clone();
-        let settings_bind = settings.clone();
-        let settings_signout = settings.clone();
-        let settings_remove = settings.clone();
-        let notify_default = Rc::clone(notify_auth_changed);
-        let notify_bind = Rc::clone(notify_auth_changed);
-        let notify_signout = Rc::clone(notify_auth_changed);
-        let notify_remove = Rc::clone(notify_auth_changed);
-        let state_default = state.clone();
-        let state_bind = state.clone();
-        let state_update = state.clone();
-        let state_signout = state.clone();
-        let state_remove = state.clone();
-        let providers_update = Rc::clone(providers_rc);
-        let providers_signout = Rc::clone(providers_rc);
-        let providers_remove = Rc::clone(providers_rc);
-        let host_api_signout = Arc::clone(host_api);
-        let host_api_remove = Arc::clone(host_api);
-        let host_input_update = host_input.clone();
+        let actions = AccountRowActions {
+            account_id: acc.id.clone(),
+            provider: acc.provider.clone(),
+            host: acc.host.clone(),
+            login: acc.login.clone(),
+            settings: settings.clone(),
+            providers: Rc::clone(providers_rc),
+            host_api: Arc::clone(host_api),
+            host_input: host_input.clone(),
+            state: state.clone(),
+            notify_auth_changed: Rc::clone(notify_auth_changed),
+        };
         let icon_path = provider_icon_path(&acc.provider);
 
-        let provider_label = match acc.provider.as_str() {
-            "github" => "GitHub",
-            "gitlab" => "GitLab",
-            other => other,
-        };
+        let provider_label = providers_rc
+            .iter()
+            .find(|p| p.id() == acc.provider)
+            .map(|p| p.display_name())
+            .unwrap_or(acc.provider.as_str());
         let mut subtitle = format!("{provider_label} · {}", acc.host);
         if acc.is_default {
             subtitle.push_str(&t!("forge.auth.default_suffix"));
@@ -312,15 +322,16 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 .then_some(binding_key_for_btn)
                                 .flatten(),
                             |row, binding_key| {
+                                let act = actions.clone();
                                 let label = if is_explicitly_bound_here {
                                     t!("forge.auth.unbind_repo").to_string()
                                 } else {
                                     t!("forge.auth.bind_repo").to_string()
                                 };
                                 let btn_id = if is_explicitly_bound_here {
-                                    format!("forge-account-unbind-{acc_id_bind}")
+                                    format!("forge-account-unbind-{}", act.account_id)
                                 } else {
-                                    format!("forge-account-bind-{acc_id_bind}")
+                                    format!("forge-account-bind-{}", act.account_id)
                                 };
                                 let btn = Button::new(SharedString::from(btn_id))
                                     .xsmall()
@@ -332,8 +343,8 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 };
                                 row.child(btn.on_click(move |_, window, cx| {
                                     if is_explicitly_bound_here {
-                                        apply_unbind_repo(&settings_bind, &binding_key);
-                                        state_bind.update(cx, |s, cx| {
+                                        apply_unbind_repo(&act.settings, &binding_key);
+                                        act.state.update(cx, |s, cx| {
                                             s.error = None;
                                             s.status = Some(
                                                 t!("forge.auth.unbind_repo_done").to_string(),
@@ -342,72 +353,77 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                         });
                                     } else {
                                         apply_bind_repo(
-                                            &settings_bind,
+                                            &act.settings,
                                             &binding_key,
-                                            &acc_id_bind,
+                                            &act.account_id,
                                         );
-                                        state_bind.update(cx, |s, cx| {
+                                        act.state.update(cx, |s, cx| {
                                             s.error = None;
                                             s.status = Some(
                                                 t!(
                                                     "forge.auth.bind_repo_done",
-                                                    login = acc_login_bind.as_str()
+                                                    login = act.login.as_str()
                                                 )
                                                 .to_string(),
                                             );
                                             cx.notify();
                                         });
                                     }
-                                    notify_bind(cx);
+                                    (act.notify_auth_changed)(cx);
                                     window.refresh();
                                 }))
                             },
                         )
                         .when(!acc.is_default, |row| {
+                            let act = actions.clone();
                             row.child(
                                 Button::new(SharedString::from(format!(
-                                    "forge-account-default-{acc_id_default}"
+                                    "forge-account-default-{}",
+                                    act.account_id
                                 )))
                                 .ghost()
                                 .xsmall()
                                 .label(t!("forge.auth.set_default").to_string())
                                 .on_click(
                                     move |_, window, cx| {
-                                        let mut next = load_forge_config(&settings_default);
-                                        next.set_default_account(&acc_id_default);
-                                        save_forge_config(&settings_default, &next);
-                                        state_default.update(cx, |s, cx| {
+                                        let mut next = load_forge_config(&act.settings);
+                                        next.set_default_account(&act.account_id);
+                                        save_forge_config(&act.settings, &next);
+                                        act.state.update(cx, |s, cx| {
                                             s.error = None;
                                             s.status = Some(
                                                 t!(
                                                     "forge.auth.set_default_done",
-                                                    login = acc_login_default.as_str()
+                                                    login = act.login.as_str()
                                                 )
                                                 .to_string(),
                                             );
                                             cx.notify();
                                         });
-                                        notify_default(cx);
+                                        (act.notify_auth_changed)(cx);
                                         window.refresh();
                                     },
                                 ),
                             )
                         })
-                        .child(
+                        .child({
+                            let act = actions.clone();
                             Button::new(SharedString::from(format!(
-                                "forge-account-update-token-{acc_id_update}"
+                                "forge-account-update-token-{}",
+                                act.account_id
                             )))
                             .ghost()
                             .xsmall()
                             .label(t!("forge.auth.update_token").to_string())
                             .on_click(move |_, window, cx| {
-                                let target_provider_idx = providers_update
+                                let target_provider_idx = act
+                                    .providers
                                     .iter()
-                                    .position(|p| p.id() == acc_provider_update);
-                                host_input_update.update(cx, |input, cx| {
-                                    input.set_value(acc_host_update.clone(), window, cx);
+                                    .position(|p| p.id() == act.provider);
+                                act.host_input.update(cx, |input, cx| {
+                                    input.set_value(act.host.clone(), window, cx);
                                 });
-                                state_update.update(cx, |s, cx| {
+                                act.state.update(cx, |s, cx| {
                                     if let Some(idx) = target_provider_idx {
                                         s.provider_idx = idx;
                                     }
@@ -415,42 +431,37 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                     s.error = None;
                                     s.status = None;
                                     s.updating_account = Some(UpdatingAccountTarget {
-                                        account_id: acc_id_update.clone(),
-                                        provider: acc_provider_update.clone(),
-                                        host: acc_host_update.clone(),
-                                        login: acc_login_update.clone(),
+                                        account_id: act.account_id.clone(),
+                                        provider: act.provider.clone(),
+                                        host: act.host.clone(),
+                                        login: act.login.clone(),
                                     });
                                     cx.notify();
                                 });
-                            }),
-                        )
+                            })
+                        })
                         .when(acc.is_active(), |row| {
+                            let act = actions.clone();
                             row.child(
                                 Button::new(SharedString::from(format!(
-                                    "forge-account-signout-{acc_id_signout}"
+                                    "forge-account-signout-{}",
+                                    act.account_id
                                 )))
                                 .ghost()
                                 .xsmall()
                                 .label(t!("forge.auth.sign_out").to_string())
                                 .on_click(move |_, window, cx| {
-                                    let mut token_clear_err = None;
-                                    if let Some(p) = providers_signout
-                                        .iter()
-                                        .find(|p| p.id() == acc_provider_signout)
-                                        && let Err(err) = clear_account_token_from_host(
-                                            host_api_signout.as_ref(),
-                                            p.as_ref(),
-                                            &acc_host_signout,
-                                            &acc_id_signout,
-                                        )
-                                    {
-                                        log::warn!(
-                                            "Could not clear stored token on sign-out for @{acc_login_signout}: {err}"
-                                        );
-                                        token_clear_err = Some(err);
-                                    }
-                                    apply_sign_out_account(&settings_signout, &acc_id_signout);
-                                    state_signout.update(cx, |s, cx| {
+                                    let token_clear_err = clear_token_for_account(
+                                        &act.providers,
+                                        act.host_api.as_ref(),
+                                        &act.provider,
+                                        &act.host,
+                                        &act.account_id,
+                                        &act.login,
+                                        "sign-out",
+                                    );
+                                    apply_sign_out_account(&act.settings, &act.account_id);
+                                    act.state.update(cx, |s, cx| {
                                         s.error = token_clear_err.map(|err| {
                                             t!(
                                                 "forge.auth.sign_out_token_error",
@@ -461,48 +472,43 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                         s.status = Some(
                                             t!(
                                                 "forge.auth.signed_out_done",
-                                                login = acc_login_signout.as_str()
+                                                login = act.login.as_str()
                                             )
                                             .to_string(),
                                         );
                                         cx.notify();
                                     });
-                                    notify_signout(cx);
+                                    (act.notify_auth_changed)(cx);
                                     window.refresh();
                                 }),
                             )
                         })
-                        .child(
+                        .child({
+                            let act = actions;
                             Button::new(SharedString::from(format!(
-                                "forge-account-remove-{acc_id_remove}"
+                                "forge-account-remove-{}",
+                                act.account_id
                             )))
                             .danger()
                             .xsmall()
                             .label(t!("forge.common.remove").to_string())
                             .on_click(move |_, window, cx| {
-                                let mut token_clear_err = None;
-                                if let Some(p) = providers_remove
-                                    .iter()
-                                    .find(|p| p.id() == acc_provider_remove)
-                                    && let Err(err) = clear_account_token_from_host(
-                                        host_api_remove.as_ref(),
-                                        p.as_ref(),
-                                        &acc_host_remove,
-                                        &acc_id_remove,
-                                    )
-                                {
-                                    log::warn!(
-                                        "Could not clear stored token for @{acc_login_remove}: {err}"
-                                    );
-                                    token_clear_err = Some(err);
-                                }
-                                let mut next = load_forge_config(&settings_remove);
-                                next.remove_account(&acc_id_remove);
-                                save_forge_config(&settings_remove, &next);
-                                state_remove.update(cx, |s, cx| {
+                                let token_clear_err = clear_token_for_account(
+                                    &act.providers,
+                                    act.host_api.as_ref(),
+                                    &act.provider,
+                                    &act.host,
+                                    &act.account_id,
+                                    &act.login,
+                                    "remove",
+                                );
+                                let mut next = load_forge_config(&act.settings);
+                                next.remove_account(&act.account_id);
+                                save_forge_config(&act.settings, &next);
+                                act.state.update(cx, |s, cx| {
                                     if s.updating_account
                                         .as_ref()
-                                        .is_some_and(|t| t.account_id == acc_id_remove)
+                                        .is_some_and(|t| t.account_id == act.account_id)
                                     {
                                         s.updating_account = None;
                                     }
@@ -516,16 +522,16 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                     s.status = Some(
                                         t!(
                                             "forge.auth.removed_done",
-                                            login = acc_login_remove.as_str()
+                                            login = act.login.as_str()
                                         )
                                         .to_string(),
                                     );
                                     cx.notify();
                                 });
-                                notify_remove(cx);
+                                (act.notify_auth_changed)(cx);
                                 window.refresh();
-                            }),
-                        ),
+                            })
+                        }),
                 ),
         );
     }

@@ -72,7 +72,7 @@ impl AppShell {
                     continue;
                 }
             };
-            let bg_write = super::git_ops::ephemeral_auth::write_service_for_ephemeral_auth(
+            let bg_write = super::git_ops::remote_auth::write_service_for_ephemeral_auth(
                 &bundle,
                 resolved_auth.as_ref(),
             );

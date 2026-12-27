@@ -733,16 +733,19 @@ fn restricted_fails_closed_on_unsafe_subsection_and_tracks_config_worktree() {
 }
 
 #[test]
-fn ephemeral_http_auth_debug_redacts_token_and_provider_usernames() {
+fn ephemeral_http_auth_debug_redacts_token_and_detects_auth_errors() {
     let secret = "ghp_super_secret_token_987654321";
-    let gh = EphemeralHttpAuth::for_provider("github", secret, Some("gh.example"));
+    let gh = EphemeralHttpAuth::new("x-access-token", secret).with_allowed_host("gh.example");
     assert_eq!(gh.username, "x-access-token");
     assert_eq!(gh.allowed_host.as_deref(), Some("gh.example"));
     let debug = format!("{gh:?}");
-    assert!(!debug.contains(secret), "Debug output must redact token: {debug}");
+    assert!(
+        !debug.contains(secret),
+        "Debug output must redact token: {debug}"
+    );
     assert!(debug.contains("REDACTED"));
 
-    let gl = EphemeralHttpAuth::for_provider("gitlab", secret, Some("gl.example"));
+    let gl = EphemeralHttpAuth::new("oauth2", secret).with_allowed_host("gl.example");
     assert_eq!(gl.username, "oauth2");
     assert_eq!(gl.allowed_host.as_deref(), Some("gl.example"));
 
@@ -763,7 +766,8 @@ fn ephemeral_http_auth_debug_redacts_token_and_provider_usernames() {
 
 #[test]
 fn ephemeral_http_auth_injects_credential_helper_only_on_auth_commands() {
-    let auth = EphemeralHttpAuth::for_provider("github", "tok_secret_xyz", Some("gh.example"));
+    let auth = EphemeralHttpAuth::new("x-access-token", "tok_secret_xyz")
+        .with_allowed_host("gh.example");
     let cli = GitCli::default().with_ephemeral_auth(Some(auth));
 
     let fetch_cmd = cli.command(Path::new("/"), &["fetch", "origin"]);
@@ -808,7 +812,7 @@ fn ephemeral_http_auth_injects_credential_helper_only_on_auth_commands() {
 #[test]
 fn askpass_guard_answers_matching_https_host_and_rejects_ssh_or_spoofed_host() {
     let secret = "ghp_askpass_secret_42";
-    let auth = EphemeralHttpAuth::for_provider("github", secret, Some("gh.example"));
+    let auth = EphemeralHttpAuth::new("x-access-token", secret).with_allowed_host("gh.example");
     let guard = AskpassGuard::create().expect("create askpass guard");
 
     let run_prompt = |prompt: &str| -> String {
@@ -851,7 +855,7 @@ fn askpass_guard_answers_matching_https_host_and_rejects_ssh_or_spoofed_host() {
 #[test]
 fn ephemeral_http_auth_redacts_token_from_cli_helpers() {
     let secret = "glpat_secret_998877";
-    let auth = EphemeralHttpAuth::for_provider("gitlab", secret, Some("gl.example"));
+    let auth = EphemeralHttpAuth::new("oauth2", secret).with_allowed_host("gl.example");
     let cli = GitCli::default().with_ephemeral_auth(Some(auth));
 
     let raw = format!("fatal: auth failed for https://oauth2:{secret}@gl.example/a/b.git");
@@ -863,4 +867,13 @@ fn ephemeral_http_auth_redacts_token_from_cli_helpers() {
     let redacted_utf8 = String::from_utf8_lossy(&redacted_bytes);
     assert!(!redacted_utf8.contains(secret));
     assert!(redacted_utf8.contains("[REDACTED]"));
+
+    let mut clean_buf = b"nothing sensitive here".to_vec();
+    let ptr_before = clean_buf.as_ptr();
+    cli.redact_bytes_in_place(&mut clean_buf);
+    assert_eq!(clean_buf.as_ptr(), ptr_before);
+
+    let mut dirty_buf = raw.into_bytes();
+    cli.redact_bytes_in_place(&mut dirty_buf);
+    assert!(!String::from_utf8_lossy(&dirty_buf).contains(secret));
 }
