@@ -20,7 +20,8 @@ pub use githunk_plugin_api::{
     ResolvedFileIcon, ServiceKey, ServiceRegistry, SettingFieldKind, SettingFieldSpec, SettingKey,
     SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigator, TextDecoration,
     TextDecorationRegistry, TextDecorationServiceKey, TextDecorator, UiItemContribution, UiSlot,
-    ViewActivateFn, ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn, WorkbenchDiffHost,
+    ViewActivateFn, ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn, WindowOverlay,
+    WindowOverlayActiveCallback, WindowOverlayHost, WindowOverlayHostKey, WorkbenchDiffHost,
     WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary, plugin_secret_key,
 };
 

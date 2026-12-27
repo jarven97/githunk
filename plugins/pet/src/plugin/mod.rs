@@ -11,20 +11,21 @@ use githunk_plugin_api::{
     PluginError, PluginManifest, PluginRegistrar, PluginSettingsRead, PluginSettingsScope,
     PluginSettingsView, ServiceKey, ServiceRegistryView, SettingFieldKind, SettingFieldSpec,
     SettingKey, SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey,
-    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin, WorkspaceAlertState,
+    ViewContribution, ViewSlot, WindowOverlay, WindowOverlayHostKey, WorkbenchEvent,
+    WorkbenchPlugin, WorkspaceAlertState,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Subscription, div, px};
+use gpui_kit::{App, Entity, Subscription, WindowId, div, px};
 
 use crate::{
-    PetActivityDay, PetActivityScope, PetActivitySummary, PetController, PetControllerEvent,
-    PetFacing, PetGitEvent, PetGrowthCardView, PetGrowthSnapshot, PetHabitatMode, PetMotion,
-    PetPreviewStageView, PetRepoAlertState, PetRoamOverlayView, PetSettings, PetSpecies,
-    PetSpriteParams, PetStatusBarView, PetWanderZone, PetWorkspaceContext, compute_pet_growth,
-    render_pet_canvas,
+    PetActivityDay, PetActivityScope, PetActivitySummary, PetContextMenuHost, PetController,
+    PetControllerEvent, PetFacing, PetFloatingWindowManager, PetGitEvent, PetGrowthCardView,
+    PetGrowthSnapshot, PetHabitatMode, PetMotion, PetPreviewStageView, PetRepoAlertState,
+    PetRoamOverlayView, PetSettings, PetSpecies, PetSpriteParams, PetStatusBarView, PetWanderZone,
+    PetWindowOverlay, PetWorkspaceContext, compute_pet_growth, render_pet_canvas,
 };
 
 pub struct PetToggleVisibleCommand;
@@ -121,10 +122,63 @@ impl ServiceKey for PetRuntimeServiceKey {
 
 struct MountedPetState {
     runtime: Rc<PetRuntimeService>,
+    services: ServiceRegistryView,
+    context_menu_host: Entity<PetContextMenuHost>,
+    floating_manager: Option<(WindowId, Entity<PetFloatingWindowManager>)>,
     settings: PetSettings,
     growth: PetGrowthSnapshot,
     activity_summary: PetActivitySummary,
     _controller_subscription: Subscription,
+}
+
+impl MountedPetState {
+    fn attach_to_host_window(&mut self, cx: &mut App) {
+        let Some(overlay_host) = self.services.get::<WindowOverlayHostKey>() else {
+            return;
+        };
+        let controller_id = self.runtime.controller.entity_id();
+        if overlay_host.overlay_id(cx) != Some(controller_id) {
+            let overlay: Rc<dyn WindowOverlay> = Rc::new(PetWindowOverlay::new(
+                self.runtime.controller.clone(),
+                self.runtime.roam_overlay.clone(),
+                Some(self.context_menu_host.clone()),
+            ));
+            overlay_host.attach_overlay(overlay, cx);
+        }
+        let Some(main_window) = overlay_host.main_window() else {
+            return;
+        };
+        let main_window_id = main_window.window_id();
+        if self
+            .floating_manager
+            .as_ref()
+            .is_some_and(|(id, _)| *id == main_window_id)
+        {
+            return;
+        }
+        if let Some((_, old_manager)) = self.floating_manager.take() {
+            old_manager.update(cx, |mgr, cx| mgr.close_and_detach(cx));
+        }
+        let manager = PetFloatingWindowManager::install(
+            main_window,
+            self.runtime.controller.clone(),
+            self.runtime.roam_overlay.clone(),
+            self.context_menu_host.clone(),
+            cx,
+        );
+        self.floating_manager = Some((main_window_id, manager));
+    }
+
+    fn detach_from_host_window(&mut self, cx: &mut App) {
+        if let Some((_, manager)) = self.floating_manager.take() {
+            manager.update(cx, |mgr, cx| mgr.close_and_detach(cx));
+        }
+        if let Some(overlay_host) = self.services.get::<WindowOverlayHostKey>()
+            && overlay_host.overlay_id(cx) == Some(self.runtime.controller.entity_id())
+        {
+            overlay_host.detach_overlay(cx);
+        }
+    }
 }
 
 /// Standalone [`WorkbenchPlugin`] owning Desktop Pet's controller, views,
@@ -398,13 +452,19 @@ impl WorkbenchPlugin for PetPlugin {
                 }
             });
 
-        *self.mounted.borrow_mut() = Some(MountedPetState {
+        let context_menu_host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+        let mut mounted = MountedPetState {
             runtime: Rc::clone(&runtime),
+            services: services.clone(),
+            context_menu_host,
+            floating_manager: None,
             settings: initial_settings,
             growth: initial_growth,
             activity_summary: PetActivitySummary::default(),
             _controller_subscription: controller_sub,
-        });
+        };
+        mounted.attach_to_host_window(cx);
+        *self.mounted.borrow_mut() = Some(mounted);
 
         // 1. Status bar widget
         let sb = status_bar.clone();
@@ -457,8 +517,10 @@ impl WorkbenchPlugin for PetPlugin {
         Ok(())
     }
 
-    fn on_deactivate(&self, _cx: &mut App) {
-        self.mounted.borrow_mut().take();
+    fn on_deactivate(&self, cx: &mut App) {
+        if let Some(mut mounted) = self.mounted.borrow_mut().take() {
+            mounted.detach_from_host_window(cx);
+        }
         #[cfg(test)]
         self.observed_events.borrow_mut().clear();
     }
@@ -721,6 +783,9 @@ impl WorkbenchPlugin for PetPlugin {
                 if (was_none && next.species != PetSpecies::None) || scope_changed {
                     request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
                 }
+            }
+            WorkbenchEvent::HostWindowReady => {
+                mounted.attach_to_host_window(cx);
             }
             _ => {}
         }

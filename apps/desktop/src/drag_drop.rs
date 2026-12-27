@@ -9,31 +9,61 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+pub(crate) use githunk_workbench::plugin::{
+    WindowOverlay as DesktopWindowOverlay, WindowOverlayHost as DesktopWindowOverlayHost,
+    WindowOverlayHostKey as DesktopWindowOverlayHostKey,
+};
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, EntityId, ExternalPaths, InteractiveElement,
-    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    StyleRefinement, Styled, Subscription, Window, div,
+    App, AppContext, Context, Entity, EntityId, ExternalPaths, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    StyleRefinement, Styled, Subscription, WeakEntity, Window, WindowHandle, div,
 };
 
 type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
-pub(crate) type OverlayActiveCallback = Box<dyn Fn(bool, &mut App)>;
 
-/// Desktop-local contract for a window-level sibling overlay (such as the
-/// free-roam desktop pet) hosted by [`DropTarget`] without coupling `drag_drop`
-/// to any specific plugin crate.
-pub(crate) trait DesktopWindowOverlay: 'static {
-    fn overlay_id(&self) -> EntityId;
-    fn is_active_in_main_window(&self, cx: &App) -> bool;
-    fn observe_active_state(&self, on_change: OverlayActiveCallback, cx: &mut App) -> Subscription;
-    fn handle_mouse_move(
-        &self,
-        position: Point<Pixels>,
-        pressed_button: Option<MouseButton>,
-        window: &Window,
-        cx: &mut App,
-    );
-    fn handle_mouse_up(&self, position: Point<Pixels>, window: &Window, cx: &mut App);
-    fn render_layers(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
+pub(crate) struct DropTargetOverlayHost<V: Render> {
+    target: WeakEntity<DropTarget<V>>,
+    main_window: RefCell<Option<WindowHandle<gpui_kit::base::Root>>>,
+}
+
+impl<V: Render> DropTargetOverlayHost<V> {
+    pub(crate) fn set_main_window(&self, window: WindowHandle<gpui_kit::base::Root>) {
+        *self.main_window.borrow_mut() = Some(window);
+    }
+}
+
+impl<V: Render> DesktopWindowOverlayHost for DropTargetOverlayHost<V> {
+    fn main_window(&self) -> Option<WindowHandle<gpui_kit::base::Root>> {
+        *self.main_window.borrow()
+    }
+
+    fn overlay_id(&self, cx: &App) -> Option<EntityId> {
+        self.target
+            .upgrade()
+            .and_then(|dt| dt.read(cx).overlay_id())
+    }
+
+    fn attach_overlay(&self, overlay: Rc<dyn DesktopWindowOverlay>, cx: &mut App) {
+        if let Some(dt) = self.target.upgrade() {
+            dt.update(cx, |dt, cx| dt.attach_overlay(overlay, cx));
+        }
+    }
+
+    fn detach_overlay(&self, cx: &mut App) {
+        if let Some(dt) = self.target.upgrade() {
+            dt.update(cx, |dt, cx| dt.detach_overlay(cx));
+        }
+    }
+}
+
+/// Builds a generic [`DropTargetOverlayHost`] handle backed by `target`.
+pub(crate) fn overlay_host<V: Render>(
+    target: &Entity<DropTarget<V>>,
+) -> Rc<DropTargetOverlayHost<V>> {
+    Rc::new(DropTargetOverlayHost {
+        target: target.downgrade(),
+        main_window: RefCell::new(None),
+    })
 }
 
 /// A full-window drop target that owns the application content it wraps.
@@ -104,7 +134,6 @@ impl<V: Render> DropTarget<V> {
         target
     }
 
-    #[cfg_attr(not(any(test, feature = "plugin-pet")), allow(dead_code))]
     pub(crate) fn overlay_id(&self) -> Option<EntityId> {
         self.overlay.as_ref().map(|overlay| overlay.overlay_id())
     }
@@ -133,7 +162,6 @@ impl<V: Render> DropTarget<V> {
         cx.notify();
     }
 
-    #[cfg_attr(not(any(test, feature = "plugin-pet")), allow(dead_code))]
     pub(crate) fn detach_overlay(&mut self, cx: &mut Context<Self>) {
         if self.overlay.is_none() {
             return;
@@ -285,7 +313,10 @@ fn insert_shallowest(directories: &mut Vec<PathBuf>, path: PathBuf) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DesktopWindowOverlay, DropTarget, insert_shallowest, normalize_directories_with};
+    use super::{
+        DesktopWindowOverlay, DesktopWindowOverlayHost as _, DropTarget, insert_shallowest,
+        normalize_directories_with,
+    };
     use std::path::{Path, PathBuf};
 
     fn paths(paths: &[&str]) -> Vec<PathBuf> {
@@ -401,7 +432,7 @@ mod tests {
 
             fn observe_active_state(
                 &self,
-                on_change: super::OverlayActiveCallback,
+                on_change: githunk_workbench::plugin::WindowOverlayActiveCallback,
                 cx: &mut App,
             ) -> Subscription {
                 cx.observe(&self.0, move |overlay, cx| {
@@ -561,5 +592,17 @@ mod tests {
             inner_before_redraw,
             "inner .cached() child must resume reusing its cache once overlay is inactive"
         );
+
+        // Generic DesktopWindowOverlayHost service exposes overlay_id / detach / attach.
+        let host = super::overlay_host(&drop_target);
+        let expected_id = overlay_entity.entity_id();
+        cx.update(|_, cx| {
+            assert_eq!(host.overlay_id(cx), Some(expected_id));
+            host.detach_overlay(cx);
+            assert_eq!(host.overlay_id(cx), None);
+            assert!(!drop_target.read(cx).is_caching_content());
+            host.attach_overlay(Rc::new(FakeWindowOverlay(overlay_entity.clone())), cx);
+            assert_eq!(host.overlay_id(cx), Some(expected_id));
+        });
     }
 }

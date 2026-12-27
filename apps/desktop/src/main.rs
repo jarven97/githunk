@@ -12,10 +12,6 @@ mod dock;
 mod drag_drop;
 mod events;
 mod global_hotkey;
-#[cfg(feature = "plugin-pet")]
-mod pet_window;
-#[cfg(feature = "plugin-pet")]
-mod pet_window_platform;
 mod platform_host;
 mod secrets;
 #[cfg(feature = "plugin-terminal")]
@@ -54,8 +50,6 @@ struct MainWindowState {
     app: Option<Entity<GitHunk>>,
     opening: bool,
     pending: Vec<MainWindowReadyCallback>,
-    #[cfg(feature = "plugin-pet")]
-    pet_host: Option<pet_window::DesktopPetHost>,
 }
 
 impl Global for MainWindowState {}
@@ -268,14 +262,8 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
     let app_view_for_build = app_view.clone();
     let build_timings = std::rc::Rc::new(std::cell::Cell::new(WindowBuildTimings::default()));
     let build_timings_for_cb = build_timings.clone();
-    #[cfg(feature = "plugin-pet")]
-    let pet_parts = std::rc::Rc::new(std::cell::RefCell::new(None));
-    #[cfg(feature = "plugin-pet")]
-    let pet_parts_for_build = pet_parts.clone();
-    #[cfg(feature = "plugin-pet")]
-    let drop_target_holder = std::rc::Rc::new(std::cell::RefCell::new(None));
-    #[cfg(feature = "plugin-pet")]
-    let drop_target_for_build = drop_target_holder.clone();
+    let overlay_host = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let overlay_host_for_build = overlay_host.clone();
     let window_task = cx.open_window(options, move |window, cx| {
         let app_new_started = Instant::now();
         let startup = startup
@@ -304,59 +292,25 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         let app_new_ms = app_new_started.elapsed().as_millis() as u64;
         let root_started = Instant::now();
         let app_for_drop = app.downgrade();
-        #[cfg(feature = "plugin-pet")]
-        let initial_overlay = {
-            let created = pet_window::create_initial_overlay(&app, cx);
-            let (overlay, parts) = match created {
-                Some((overlay, parts)) => (Some(overlay), Some(parts)),
-                None => (None, None),
-            };
-            *pet_parts_for_build.borrow_mut() = parts;
-            overlay
-        };
-        #[cfg(not(feature = "plugin-pet"))]
-        let initial_overlay: Option<std::rc::Rc<dyn drag_drop::DesktopWindowOverlay>> = None;
-        let drop_target = drag_drop::install(
-            app.clone(),
-            initial_overlay,
-            window,
-            cx,
-            move |paths, cx| {
-                if let Some(app) = app_for_drop.upgrade() {
-                    app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
-                }
-            },
-        );
-        #[cfg(feature = "plugin-pet")]
-        {
-            *drop_target_for_build.borrow_mut() = Some(drop_target.clone());
-        }
+        let drop_target = drag_drop::install(app.clone(), None, window, cx, move |paths, cx| {
+            if let Some(app) = app_for_drop.upgrade() {
+                app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
+            }
+        });
+        let host = drag_drop::overlay_host(&drop_target);
+        app.read(cx)
+            .plugins
+            .services()
+            .provide_protected::<drag_drop::DesktopWindowOverlayHostKey>(host.clone());
+        *overlay_host_for_build.borrow_mut() = Some(host);
         *app_view_for_build.borrow_mut() = Some(app);
         let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
         cx.observe_release(&root, move |_, cx| {
             if cx.has_global::<MainWindowState>() {
-                #[cfg(feature = "plugin-pet")]
-                let old_host = {
-                    let state = cx.global_mut::<MainWindowState>();
-                    if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
-                        state.window = None;
-                        state.app = None;
-                        state.pet_host.take()
-                    } else {
-                        None
-                    }
-                };
-                #[cfg(feature = "plugin-pet")]
-                if let Some(host) = old_host {
-                    host.close_and_detach(cx);
-                }
-                #[cfg(not(feature = "plugin-pet"))]
-                {
-                    let state = cx.global_mut::<MainWindowState>();
-                    if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
-                        state.window = None;
-                        state.app = None;
-                    }
+                let state = cx.global_mut::<MainWindowState>();
+                if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
+                    state.window = None;
+                    state.app = None;
                 }
             }
         })
@@ -374,23 +328,17 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
             .borrow_mut()
             .take()
             .expect("GitHunk window content was created");
-        #[cfg(feature = "plugin-pet")]
-        let drop_target = drop_target_holder
-            .borrow_mut()
-            .take()
-            .expect("GitHunk drop target was created");
         let timings = build_timings.get();
-        #[cfg(feature = "plugin-pet")]
-        let initial_pet_parts = pet_parts.borrow_mut().take();
+        if let Some(host) = overlay_host.borrow_mut().take() {
+            host.set_main_window(handle);
+        }
         cx.update(|cx| {
-            #[cfg(feature = "plugin-pet")]
-            let pet_host = pet_window::DesktopPetHost::install(
-                handle,
-                &app,
-                &drop_target,
-                initial_pet_parts,
-                cx,
-            );
+            app.update(cx, |app, cx| {
+                app.emit_plugin_event(
+                    githunk_workbench::plugin::WorkbenchEvent::HostWindowReady,
+                    cx,
+                );
+            });
             let pending = if cx.has_global::<MainWindowState>() {
                 std::mem::take(&mut cx.global_mut::<MainWindowState>().pending)
             } else {
@@ -401,8 +349,6 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                 app: Some(app.clone()),
                 opening: false,
                 pending,
-                #[cfg(feature = "plugin-pet")]
-                pet_host: Some(pet_host),
             });
         });
         Ok((handle, app, timings))
@@ -479,27 +425,11 @@ fn with_main_window(
         cx.set_global(MainWindowState::default());
     }
     {
-        #[cfg(feature = "plugin-pet")]
-        let old_host = {
-            let state = cx.global_mut::<MainWindowState>();
-            state.window = None;
-            state.app = None;
-            state.opening = true;
-            state.pending.push(Box::new(on_ready));
-            state.pet_host.take()
-        };
-        #[cfg(feature = "plugin-pet")]
-        if let Some(host) = old_host {
-            host.close_and_detach(cx);
-        }
-        #[cfg(not(feature = "plugin-pet"))]
-        {
-            let state = cx.global_mut::<MainWindowState>();
-            state.window = None;
-            state.app = None;
-            state.opening = true;
-            state.pending.push(Box::new(on_ready));
-        }
+        let state = cx.global_mut::<MainWindowState>();
+        state.window = None;
+        state.app = None;
+        state.opening = true;
+        state.pending.push(Box::new(on_ready));
     }
     let open_task = create_main_window(None, cx);
     cx.spawn(async move |cx| {

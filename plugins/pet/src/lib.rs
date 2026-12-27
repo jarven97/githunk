@@ -5,6 +5,8 @@ pub mod growth;
 pub mod model;
 pub mod overlay;
 pub mod painter;
+mod pet_window;
+mod pet_window_platform;
 pub mod physics;
 pub mod plugin;
 pub mod rig;
@@ -12,6 +14,7 @@ pub mod runtime;
 pub mod sprites;
 pub mod status_bar;
 
+pub use pet_window::{PetFloatingWindowManager, PetWindowOverlay};
 pub use plugin::{
     PetHabitatSetting, PetPlugin, PetQuietModeSetting, PetRuntimeService, PetRuntimeServiceKey,
     PetToggleHabitatCommand, PetToggleQuietCommand, PetToggleVisibleCommand,

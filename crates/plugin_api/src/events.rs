@@ -247,6 +247,10 @@ pub enum WorkbenchEvent {
     AppFocusChanged {
         focused: bool,
     },
+    /// Broadcast once the host shell's main window handle and overlay host are
+    /// ready, allowing plugins to attach window-level overlays or floating
+    /// companion windows without host-side plugin coupling.
+    HostWindowReady,
 }
 
 /// Inline decoration emitted by a plugin for commit messages or review text

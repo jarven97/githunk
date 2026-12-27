@@ -32,13 +32,13 @@ impl PetFloatingWindowManager {
         let pet_controller_for_menu = self.pet_controller.clone();
         let main_window = self.main_window;
         let context_menu_host = self.context_menu_host.downgrade();
-        let on_context_menu: githunk_pet::PetFloatingContextMenuFn = Rc::new(move |pos, cx| {
+        let on_context_menu: crate::PetFloatingContextMenuFn = Rc::new(move |pos, cx| {
             let Some(host) = context_menu_host.upgrade() else {
                 return;
             };
             let (menu_pos, anchor) = {
                 let ctrl = pet_controller_for_menu.read(cx);
-                let geom = githunk_pet::compute_pet_floating_geometry(
+                let geom = crate::compute_pet_floating_geometry(
                     &ctrl.runtime,
                     ctrl.window_size_px,
                     ctrl.rem_scale,
@@ -66,7 +66,7 @@ impl PetFloatingWindowManager {
         });
 
         let main_win_for_pos = self.main_window;
-        let to_main_pos: githunk_pet::PetFloatingToMainPosFn =
+        let to_main_pos: crate::PetFloatingToMainPosFn =
             Rc::new(move |local_pos, pet_window, cx| {
                 let pos = (f32::from(local_pos.x), f32::from(local_pos.y));
                 cx.update_window(main_win_for_pos.into(), |_, main_win, _| {
@@ -77,13 +77,13 @@ impl PetFloatingWindowManager {
             });
 
         self.opening = true;
-        let opened_view: Rc<std::cell::Cell<Option<Entity<githunk_pet::PetFloatingWindowView>>>> =
+        let opened_view: Rc<std::cell::Cell<Option<Entity<crate::PetFloatingWindowView>>>> =
             Rc::new(std::cell::Cell::new(None));
         let opened_view_for_win = Rc::clone(&opened_view);
         let open_task = cx.open_window(options, move |window, cx| {
             window.set_rem_size(px(16.0 * rem_scale));
             let view = cx.new(|cx| {
-                let mut v = githunk_pet::PetFloatingWindowView::new(
+                let mut v = crate::PetFloatingWindowView::new(
                     pet_controller,
                     on_context_menu,
                     to_main_pos,
@@ -116,7 +116,7 @@ impl PetFloatingWindowManager {
     pub(super) fn finish_open(
         &mut self,
         opened: Option<WindowHandle<gpui_kit::base::Root>>,
-        floating_view: Option<Entity<githunk_pet::PetFloatingWindowView>>,
+        floating_view: Option<Entity<crate::PetFloatingWindowView>>,
         cx: &mut Context<Self>,
     ) -> Option<PendingPetSync> {
         self.opening = false;
@@ -156,7 +156,7 @@ impl PetFloatingWindowManager {
         self.prepare_sync_live_pet_window(cx)
     }
 
-    pub(super) fn frame_key(geom: &githunk_pet::PetFloatingGeometry) -> (i32, i32, i32, i32) {
+    pub(super) fn frame_key(geom: &crate::PetFloatingGeometry) -> (i32, i32, i32, i32) {
         (
             geom.win_origin_x.round() as i32,
             geom.win_origin_y.round() as i32,
@@ -169,7 +169,7 @@ impl PetFloatingWindowManager {
     /// background so `gpui_component`'s `WindowState` root plugin cannot paint
     /// an opaque theme background over the transparent popup window.
     pub(super) fn build_pet_root(
-        view: Entity<githunk_pet::PetFloatingWindowView>,
+        view: Entity<crate::PetFloatingWindowView>,
         window: &mut Window,
         cx: &mut Context<gpui_kit::base::Root>,
     ) -> gpui_kit::base::Root {

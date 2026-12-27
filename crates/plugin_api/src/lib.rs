@@ -21,6 +21,7 @@ pub mod handle;
 pub mod remote_web_url;
 pub mod services;
 pub mod settings;
+pub mod window_overlay;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -99,6 +100,9 @@ pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
     PluginSettingsView, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
+};
+pub use window_overlay::{
+    WindowOverlay, WindowOverlayActiveCallback, WindowOverlayHost, WindowOverlayHostKey,
 };
 
 /// Determines when a plugin becomes active after being mounted.

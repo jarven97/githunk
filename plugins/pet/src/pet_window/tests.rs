@@ -12,13 +12,13 @@ impl Render for EmptyView {
     }
 }
 
-fn make_test_controller(cx: &mut App) -> Entity<githunk_pet::PetController> {
-    let settings = githunk_pet::PetSettings {
-        species: githunk_pet::PetSpecies::Cat,
-        habitat: githunk_pet::PetHabitatMode::FreeRoam,
+fn make_test_controller(cx: &mut App) -> Entity<crate::PetController> {
+    let settings = crate::PetSettings {
+        species: crate::PetSpecies::Cat,
+        habitat: crate::PetHabitatMode::FreeRoam,
         ..Default::default()
     };
-    cx.new(|_| githunk_pet::PetController::new(settings, githunk_pet::PetGrowthSnapshot::default()))
+    cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()))
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn floating_pet_root_overrides_theme_background_with_transparent_black() {
     let root_bg = cx.add_window(|window, cx| {
         let controller = make_test_controller(cx);
         let view = cx.new(|cx| {
-            githunk_pet::PetFloatingWindowView::new(
+            crate::PetFloatingWindowView::new(
                 controller,
                 Rc::new(|_, _| {}),
                 Rc::new(|_, _, _| None),
@@ -57,7 +57,7 @@ fn floating_pet_hides_while_any_main_window_popup_menu_is_open() {
     });
     let (controller, overlay, host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -135,7 +135,7 @@ fn dismissing_popup_menu_with_retained_submenus_restores_floating_pet() {
     });
     let (_controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -207,7 +207,7 @@ fn sync_live_pet_window_keeps_overlay_visible_when_native_show_fails() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -259,7 +259,7 @@ fn floating_pet_sync_applies_native_ops_outside_active_app_borrow() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -327,7 +327,7 @@ fn floating_pet_hands_off_to_overlay_during_dialog_and_restores_on_close() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -398,7 +398,7 @@ fn stationary_pet_animation_ticks_skip_redundant_floating_window_sync() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -472,7 +472,7 @@ fn pet_window_activation_keeps_controller_active_and_restores_main_focus() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -525,7 +525,7 @@ fn hiding_floating_pet_window_skips_offscreen_refresh() {
     });
     let (controller, overlay, _host, manager) = cx.update(|cx| {
         let controller = make_test_controller(cx);
-        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
         let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
         let manager = PetFloatingWindowManager::install(
             main_window,
@@ -540,7 +540,7 @@ fn hiding_floating_pet_window_skips_offscreen_refresh() {
 
     cx.update(|cx| {
         let floating_view = cx.new(|cx| {
-            githunk_pet::PetFloatingWindowView::new(
+            crate::PetFloatingWindowView::new(
                 controller.clone(),
                 Rc::new(|_, _| {}),
                 Rc::new(|_, _, _| None),

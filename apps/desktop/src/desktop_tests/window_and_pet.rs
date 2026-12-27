@@ -119,7 +119,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
         };
         app_slot = Some(app.clone());
         let overlay: std::rc::Rc<dyn crate::drag_drop::DesktopWindowOverlay> = std::rc::Rc::new(
-            crate::pet_window::PetWindowOverlay::new(pet_controller, pet_overlay, None),
+            githunk_pet::PetWindowOverlay::new(pet_controller, pet_overlay, None),
         );
         crate::drag_drop::DropTarget::new_with_overlay(app, overlay, |_, _| {}, cx)
     });
@@ -245,7 +245,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
         });
         let status_bar = cx.new(|cx| githunk_pet::PetStatusBarView::new(controller.clone(), cx));
         let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
-        let menu_host = cx.new(|_| crate::pet_window::PetContextMenuHost::new(controller.clone()));
+        let menu_host = cx.new(|_| githunk_pet::PetContextMenuHost::new(controller.clone()));
         let shell = cx.new(|_| ShellView {
             renders: renders.clone(),
             status_bar,
@@ -262,7 +262,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
         ));
         let drop_target = cx.new(|cx| {
             let window_overlay: std::rc::Rc<dyn crate::drag_drop::DesktopWindowOverlay> =
-                std::rc::Rc::new(crate::pet_window::PetWindowOverlay::new(
+                std::rc::Rc::new(githunk_pet::PetWindowOverlay::new(
                     controller,
                     overlay,
                     Some(menu_host),
@@ -301,7 +301,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     // Installing PetFloatingWindowManager and toggling a Root dialog must not
     // trigger a Root entity double-lease panic.
     let _manager = cx.update(|_, cx| {
-        crate::pet_window::PetFloatingWindowManager::install(
+        githunk_pet::PetFloatingWindowManager::install(
             root_handle,
             controller,
             overlay,
@@ -362,13 +362,23 @@ fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
     });
     let app = app_slot.expect("GitHunk created with PetPlugin disabled");
 
+    // Register the generic overlay host service just like main.rs does.
+    cx.update(|_, cx| {
+        let host = crate::drag_drop::overlay_host(&drop_target);
+        app.read(cx)
+            .plugins
+            .services()
+            .provide_protected::<crate::drag_drop::DesktopWindowOverlayHostKey>(host);
+    });
+
     // Rendering with no pet attached must not panic.
     cx.update(|window, cx| window.render_frame(cx));
     cx.update(|_, cx| {
         assert!(drop_target.read(cx).overlay_id().is_none());
     });
 
-    // Re-enabling PetPlugin at runtime activates its service and lets DropTarget attach it.
+    // Re-enabling PetPlugin at runtime activates its service and automatically
+    // attaches its overlay through the generic WindowOverlayHost service.
     app.update(cx, |app, cx| {
         app.set_plugin_enabled(githunk_pet::PetPlugin::ID, true, cx);
     });
@@ -379,26 +389,14 @@ fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
             .services()
             .get::<githunk_pet::PetRuntimeServiceKey>()
             .expect("re-enabled PetPlugin must register PetRuntimeService");
-        let controller = pet.controller.clone();
-        let overlay = pet.roam_overlay.clone();
-        let menu_host = cx.new(|_| crate::pet_window::PetContextMenuHost::new(controller.clone()));
-        let window_overlay: std::rc::Rc<dyn crate::drag_drop::DesktopWindowOverlay> =
-            std::rc::Rc::new(crate::pet_window::PetWindowOverlay::new(
-                controller.clone(),
-                overlay,
-                Some(menu_host),
-            ));
-        drop_target.update(cx, |dt, cx| {
-            dt.attach_overlay(window_overlay, cx);
-        });
         assert_eq!(
             drop_target.read(cx).overlay_id(),
-            Some(controller.entity_id())
+            Some(pet.controller.entity_id())
         );
     });
     cx.update(|window, cx| window.render_frame(cx));
 
-    // Disabling PetPlugin again removes the service and cleanly detaches DropTarget.
+    // Disabling PetPlugin again removes the service and automatically detaches DropTarget.
     app.update(cx, |app, cx| {
         app.set_plugin_enabled(githunk_pet::PetPlugin::ID, false, cx);
     });
@@ -410,7 +408,6 @@ fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
                 .get::<githunk_pet::PetRuntimeServiceKey>()
                 .is_none()
         );
-        drop_target.update(cx, |dt, cx| dt.detach_overlay(cx));
         assert!(drop_target.read(cx).overlay_id().is_none());
         assert!(!drop_target.read(cx).is_caching_content());
     });

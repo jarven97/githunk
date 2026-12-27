@@ -11,9 +11,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) use overlay::PetWindowOverlay;
-pub(crate) use overlay::{DesktopPetHost, create_initial_overlay};
+pub use overlay::PetWindowOverlay;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,17 +26,17 @@ use gpui_kit::{
 
 use crate::pet_window_platform;
 
-pub(crate) use githunk_pet::PetContextMenuHost;
+pub(crate) use crate::PetContextMenuHost;
 
 /// Manages the lifecycle and screen placement of the independent transparent
 /// floating pet window attached to the main application window.
-pub(crate) struct PetFloatingWindowManager {
+pub struct PetFloatingWindowManager {
     main_window: WindowHandle<gpui_kit::base::Root>,
-    pet_controller: Entity<githunk_pet::PetController>,
-    pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+    pet_controller: Entity<crate::PetController>,
+    pet_overlay: Entity<crate::PetRoamOverlayView>,
     context_menu_host: Entity<PetContextMenuHost>,
     pet_window: Option<WindowHandle<gpui_kit::base::Root>>,
-    pet_floating_view: Option<Entity<githunk_pet::PetFloatingWindowView>>,
+    pet_floating_view: Option<Entity<crate::PetFloatingWindowView>>,
     opening: bool,
     /// Set once the platform refuses a floating window (for example headless
     /// test windows), so the pet stays in the in-window overlay instead of
@@ -144,10 +142,10 @@ impl PendingPetSync {
 }
 
 impl PetFloatingWindowManager {
-    pub(crate) fn install(
+    pub fn install(
         main_window: WindowHandle<gpui_kit::base::Root>,
-        pet_controller: Entity<githunk_pet::PetController>,
-        pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+        pet_controller: Entity<crate::PetController>,
+        pet_overlay: Entity<crate::PetRoamOverlayView>,
         context_menu_host: Entity<PetContextMenuHost>,
         cx: &mut App,
     ) -> Entity<Self> {
@@ -169,10 +167,8 @@ impl PetFloatingWindowManager {
                 }),
                 cx.subscribe(
                     &pet_controller,
-                    |this: &mut Self, _, event: &githunk_pet::PetControllerEvent, cx| {
-                        if let githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) =
-                            event
-                        {
+                    |this: &mut Self, _, event: &crate::PetControllerEvent, cx| {
+                        if let crate::PetControllerEvent::FloatingPointerOverChanged(_) = event {
                             this.schedule_sync(cx);
                         }
                     },
@@ -311,7 +307,7 @@ impl PetFloatingWindowManager {
 
     /// Tears down all observers and closes any live floating pet window so
     /// disabling `PetPlugin` at runtime leaves no orphaned native popup.
-    pub(crate) fn close_and_detach(&mut self, cx: &mut Context<Self>) {
+    pub fn close_and_detach(&mut self, cx: &mut Context<Self>) {
         self.detached = true;
         self._subscriptions.clear();
         self.active_popup_menus.clear();
@@ -416,7 +412,7 @@ impl PetFloatingWindowManager {
         }
         let ctrl = self.pet_controller.read(cx);
         ctrl.settings.species.is_visible()
-            && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam
+            && ctrl.runtime.habitat == crate::PetHabitatMode::FreeRoam
             && self.main_window_open(cx)
     }
 
@@ -480,13 +476,9 @@ impl PetFloatingWindowManager {
         self.last_ignores_mouse != Some(ignores_mouse)
     }
 
-    fn current_geometry(&self, cx: &App) -> githunk_pet::PetFloatingGeometry {
+    fn current_geometry(&self, cx: &App) -> crate::PetFloatingGeometry {
         let ctrl = self.pet_controller.read(cx);
-        githunk_pet::compute_pet_floating_geometry(
-            &ctrl.runtime,
-            ctrl.window_size_px,
-            ctrl.rem_scale,
-        )
+        crate::compute_pet_floating_geometry(&ctrl.runtime, ctrl.window_size_px, ctrl.rem_scale)
     }
 
     fn prepare_sync_now(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
