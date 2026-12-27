@@ -237,8 +237,8 @@ fn new_test_review_app(
         window,
         cx,
     )
-    .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
-    .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()))
+    .with_plugin(Rc::new(githunk_plugin_activity::ActivityPlugin::new()))
+    .with_plugin(Rc::new(githunk_plugin_terminal::TerminalPlugin::new()))
     .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
         review_store,
     )));

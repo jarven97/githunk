@@ -99,15 +99,15 @@ jobs:
           -p githunk-comment-ui
           -p githunk-shell-services
           -p githunk-plugin-log-panel
-          -p githunk-terminal
+          -p githunk-plugin-terminal
           -p githunk-file-tree
-          -p githunk-pet
-          -p githunk-activity
+          -p githunk-plugin-pet
+          -p githunk-plugin-activity
           -p githunk-platform
           -p githunk-plugin-api
           -p githunk-plugin-remote-api
-          -p githunk-plugin-remote-proto
-          -p githunk-plugin-remote-client
+          -p githunk-remote-proto
+          -p githunk-remote-client
           -p githunk-plugin-remote-ui
           -p githunk-ui
           -p githunk-workbench
@@ -135,15 +135,15 @@ jobs:
           -p githunk-comment-ui
           -p githunk-shell-services
           -p githunk-plugin-log-panel
-          -p githunk-terminal
+          -p githunk-plugin-terminal
           -p githunk-file-tree
-          -p githunk-pet
-          -p githunk-activity
+          -p githunk-plugin-pet
+          -p githunk-plugin-activity
           -p githunk-platform
           -p githunk-plugin-api
           -p githunk-plugin-remote-api
-          -p githunk-plugin-remote-proto
-          -p githunk-plugin-remote-client
+          -p githunk-remote-proto
+          -p githunk-remote-client
           -p githunk-plugin-remote-ui
           -p githunk-ui
           -p githunk-workbench

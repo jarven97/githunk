@@ -1,4 +1,4 @@
-//! Generic commit-output report contract shared between `githunk-activity`
+//! Generic commit-output report contract shared between `githunk-plugin-activity`
 //! and reporting plugins (such as Code Review) without coupling activity to
 //! any review types or ledger storage.
 
@@ -31,7 +31,7 @@ impl std::fmt::Display for ActivityReportDate {
     }
 }
 
-/// Canonicalized author identity returned by `githunk-activity`'s resolver.
+/// Canonicalized author identity returned by `githunk-plugin-activity`'s resolver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityResolvedAuthor {
     pub canonical_id: String,
@@ -80,7 +80,7 @@ pub struct ActivityMemberOutput {
     pub daily_commits: Vec<u32>,
 }
 
-/// Commit-only output snapshot passed from `githunk-activity` to report plugins.
+/// Commit-only output snapshot passed from `githunk-plugin-activity` to report plugins.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityOutputReport {
     pub revision: u64,
@@ -142,9 +142,9 @@ impl ServiceKey for ActivityReportRendererServiceKey {
     type Service = dyn ActivityReportRendererService;
 }
 
-/// Host surface provided by `githunk-activity` so report plugins (such as Code
+/// Host surface provided by `githunk-plugin-activity` so report plugins (such as Code
 /// Review) can activate and render the monthly report page inside Activity's
-/// shared view without depending on `githunk-activity`.
+/// shared view without depending on `githunk-plugin-activity`.
 pub trait ActivityMonthlyReportHostService: 'static {
     fn activate_monthly_report(&self, window: &mut Window, cx: &mut App);
     fn render_monthly_report_page(&self, window: &mut Window, cx: &mut App) -> AnyElement;

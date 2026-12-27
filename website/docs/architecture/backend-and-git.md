@@ -16,7 +16,7 @@ GitHunk isolates **what Git operations mean** from **where and how they run**. T
 | --- | --- | --- | --- |
 | `githunk-local-backend` | `RepoOrigin::Local` | Native | Adapts `githunk-git-core` to `githunk-backend` (`LocalRepoBackend`, `LocalAsyncGitService`, `LocalAsyncActivityBackend`, `LocalFileAsyncPersistenceStore`). |
 | `githunk-demo-backend` | `RepoOrigin::Demo` | WASM & tests | Pure in-memory repository backend (`DemoRepoBackend`, `DemoAsyncGitService`, `fixtures`). Restricted to `githunk-web` and `[dev-dependencies]`. |
-| `githunk-plugin-remote-client` | `RepoOrigin::RemoteSsh` / `RemoteWeb` | Native & WASM | `RemoteClient` and `RemoteAsyncGitService` over UDS, SSH stdio, desktop WS, or browser WebSocket RPC. |
+| `githunk-remote-client` | `RepoOrigin::RemoteSsh` / `RemoteWeb` | Native & WASM | `RemoteClient` and `RemoteAsyncGitService` over UDS, SSH stdio, desktop WS, or browser WebSocket RPC. |
 | `githunk-plugin-forge-vfs` | Forge VFS | Headless | Clone-free virtual repository backend backed by GitHub / GitLab APIs. |
 
 ## Pure Git Engine (`githunk-git-core`)

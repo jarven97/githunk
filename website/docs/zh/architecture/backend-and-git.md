@@ -16,7 +16,7 @@ GitHunk 将 **Git 操作的语义契约** 与 **执行位置及实现方式** �
 | --- | --- | --- | --- |
 | `githunk-local-backend` | `RepoOrigin::Local` | 原生 | 将 `githunk-git-core` 适配为 `githunk-backend`（`LocalRepoBackend`、`LocalAsyncGitService`、`LocalAsyncActivityBackend`、`LocalFileAsyncPersistenceStore`）。 |
 | `githunk-demo-backend` | `RepoOrigin::Demo` | WASM 与测试 | 纯内存演示仓库后端（`DemoRepoBackend`、`DemoAsyncGitService`、`fixtures`），仅允许被 `githunk-web` 与 `[dev-dependencies]` 引入。 |
-| `githunk-plugin-remote-client` | `RepoOrigin::RemoteSsh` / `RemoteWeb` | 原生与 WASM | 通过 UDS、SSH stdio、桌面 WS 或浏览器 WebSocket RPC 驱动的 `RemoteClient` / `RemoteAsyncGitService`。 |
+| `githunk-remote-client` | `RepoOrigin::RemoteSsh` / `RemoteWeb` | 原生与 WASM | 通过 UDS、SSH stdio、桌面 WS 或浏览器 WebSocket RPC 驱动的 `RemoteClient` / `RemoteAsyncGitService`。 |
 | `githunk-plugin-forge-vfs` | Forge VFS | 无头 | 基于 GitHub / GitLab API 的免克隆虚拟仓库后端。 |
 
 ## 纯 Git 引擎（`githunk-git-core`）

@@ -412,7 +412,7 @@ impl AppShell {
             bottom_panel_tab: dock_settings.bottom_tab,
             ..BottomPanelState::default()
         };
-        let plugins = crate::plugin::PluginRegistry::new();
+        let plugins = crate::plugin::PluginHost::new();
         let nav = Rc::new(plugins_and_nav::AppShellNavigator::new(cx.weak_entity()));
         plugins
             .services()

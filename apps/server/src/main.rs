@@ -127,6 +127,15 @@ fn raise_file_descriptor_headroom() {
     }
 }
 
+fn attach_server_plugins(#[allow(unused_mut)] mut state: ServerState) -> ServerState {
+    #[cfg(feature = "plugin-review")]
+    {
+        state =
+            state.with_plugin_rpc(githunk_plugin_review_remote::LocalServerReviewRpcHandler::new());
+    }
+    state
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -147,13 +156,13 @@ async fn main() -> Result<()> {
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
             let effective_allow_terminal =
                 resolve_effective_allow_terminal(read_only, allow_terminal, disable_terminal, None);
-            let state = ServerState::new(ServerConfig {
+            let state = attach_server_plugins(ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
                 auth_token: resolved_token,
                 trust_repo_hooks,
                 allow_terminal: effective_allow_terminal,
-            });
+            }));
             daemon::run_daemon(&socket, state).await
         }
         Command::Web {
@@ -188,13 +197,13 @@ async fn main() -> Result<()> {
                 disable_terminal,
                 Some(listen),
             );
-            let state = ServerState::new(ServerConfig {
+            let state = attach_server_plugins(ServerState::new(ServerConfig {
                 allowed_root,
                 read_only,
                 auth_token: resolved.token,
                 trust_repo_hooks,
                 allow_terminal: effective_allow_terminal,
-            });
+            }));
             web::run_web(listen, state, trust_proxy).await
         }
     }

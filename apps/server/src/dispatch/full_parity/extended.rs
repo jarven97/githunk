@@ -554,27 +554,26 @@ impl ServerState {
                 Ok(RpcResponse::Unit)
             }
 
-            // --- Review Ledger persistence ---
-            req @ (RpcRequest::ReviewQueryRecords { .. }
-            | RpcRequest::ReviewSaveRecord { .. }
-            | RpcRequest::ReviewDeleteRecord { .. }
-            | RpcRequest::ReviewLoadAllRecords
-            | RpcRequest::ReviewFindLatestForTarget { .. }
-            | RpcRequest::ReviewLoadBookmarks
-            | RpcRequest::ReviewBookmarkFor { .. }
-            | RpcRequest::ReviewUpsertBookmark { .. }
-            | RpcRequest::ReviewRemoveBookmark { .. }
-            | RpcRequest::ReviewStats) => {
-                let Some(dispatcher) = self.review_dispatcher.as_deref() else {
+            // --- Generic plugin-owned RPC extensions ---
+            RpcRequest::PluginRpc {
+                plugin_id,
+                method,
+                payload,
+            } => {
+                let Some(handler) = self.plugin_rpc_handlers.get(plugin_id.as_str()) else {
                     return Err(RpcError::new(
                         RpcErrorCode::InvalidRequest,
-                        "review plugin is disabled on this server",
+                        format!("plugin '{plugin_id}' is not enabled on this server"),
                     ));
                 };
-                dispatcher.handle_request(
-                    req,
-                    self.config.allowed_root.as_deref(),
-                    self.config.read_only,
+                handler.handle(
+                    &method,
+                    &payload,
+                    PluginRpcContext {
+                        scoped_data_dir: self.scoped_data_dir.as_path(),
+                        allowed_root: self.config.allowed_root.as_deref(),
+                        read_only: self.config.read_only,
+                    },
                 )
             }
 

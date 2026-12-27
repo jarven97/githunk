@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::{
     CompressionMode, RequestEnvelope, ResponseEnvelope, RpcErrorCode, RpcRequest, RpcResponse,
     decode_frame, encode_frame_with,
 };
@@ -78,7 +78,7 @@ fn load_merge_message_rejects_symlink_escape() {
         RequestEnvelope {
             id: 1,
             request: RpcRequest::LoadMergeMessage {
-                context: githunk_plugin_remote_proto::WireRepoContext {
+                context: githunk_remote_proto::WireRepoContext {
                     work_dir: repo.to_string_lossy().into_owned(),
                     git_dir: repo.join(".git").to_string_lossy().into_owned(),
                     common_dir: repo.join(".git").to_string_lossy().into_owned(),
@@ -546,13 +546,13 @@ fn server_gates_editor_reveal_and_caps_batch_diff_targets() {
             unstaged: Some(githunk_core::ChangeKind::Modified),
         })
         .collect();
-    let changes_bytes = githunk_plugin_remote_proto::encode_payload(&too_many).unwrap();
+    let changes_bytes = githunk_remote_proto::encode_payload(&too_many).unwrap();
     let batch = state.handle_request(
         &session,
         RequestEnvelope {
             id: 3,
             request: RpcRequest::LoadWorktreeFileDiffs {
-                context: githunk_plugin_remote_proto::WireRepoContext {
+                context: githunk_remote_proto::WireRepoContext {
                     work_dir: repo.to_string_lossy().into_owned(),
                     git_dir: repo.join(".git").to_string_lossy().into_owned(),
                     common_dir: repo.join(".git").to_string_lossy().into_owned(),
@@ -611,8 +611,8 @@ async fn ws_compressed_frames_reserve_worst_case_and_release_excess_budget() {
             )
             .unwrap();
             assert!(
-                frame.len() >= githunk_plugin_remote_proto::FRAME_HEADER_LEN
-                    && (frame[4] & githunk_plugin_remote_proto::FLAG_DEFLATE) != 0,
+                frame.len() >= githunk_remote_proto::FRAME_HEADER_LEN
+                    && (frame[4] & githunk_remote_proto::FLAG_DEFLATE) != 0,
                 "expected compressed deflate frame"
             );
 

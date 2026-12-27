@@ -33,7 +33,7 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 三条核心运行链路：
 
 1. **桌面本地模式**：`apps/desktop` 作为组合根组装 `DesktopAppHost`、`CompositeBackendRouter`（注册 `StaticOriginBackendProvider` + `crates/git_core`）并向共享 `AppShell` 通过 `.with_plugin(...)` 注入 `PetPlugin`、`ActivityPlugin`、`TerminalPlugin`、`LogPanelPlugin`、`SshRemotePlugin` 与 `ForgePlugin`（`apps/web` 按平台能力注入跨平台插件，无需核心 `#[cfg]` 耦合），驱动原生 `terminal`、托盘/Dock 与独立桌宠浮窗。
-2. **桌面远程模式（SSH / UDS）**：`plugins/remote/ui` 的 `RemotePlugin`（`SshRemotePlugin`）自动向 `CompositeBackendRouter` 注册 `RemoteRegistry`（含 `SshOriginBackendProvider`）并自注册 `RemoteSessionKey`，经 `plugins/remote/client`（强制 `StrictHostKeyChecking=yes`、`BatchMode=yes`）通过 SSH 启动远端 `githunk-server proxy`，以 stdin/stdout 桥接本机受限 UDS（`0700`/`0600` + `peer_cred().uid()`）与常驻 `daemon` 通信，远端不开放 TCP 端口，帧传输使用 `FrameDecoder` + `zstd`。
+2. **桌面远程模式（SSH / UDS）**：`plugins/remote/ui` 的 `RemotePlugin`（`SshRemotePlugin`）自动向 `CompositeBackendRouter` 注册 `RemoteRegistry`（含 `SshOriginBackendProvider`）并自注册 `RemoteSessionKey`，经 `crates/remote_client`（强制 `StrictHostKeyChecking=yes`、`BatchMode=yes`）通过 SSH 启动远端 `githunk-server proxy`，以 stdin/stdout 桥接本机受限 UDS（`0700`/`0600` + `peer_cred().uid()`）与常驻 `daemon` 通信，远端不开放 TCP 端口，帧传输使用 `FrameDecoder` + `zstd`。
 3. **浏览器 Web 模式与演示仓库**：`githunk-server web`（`axum 0.8` + `tokio-tungstenite`）提供静态 WASM 资源、`/api/auth`（256-bit 令牌 + 限流 + `HttpOnly; SameSite=Strict` Cookie）及 `/ws`（CSWSH `Origin` 校验 + `SessionAuth` + `deflate` + `path_safety` + `GitCli::restricted()`）；浏览器内的 `apps/web` 直接运行共享 `AppShell`（`syntect` 语法高亮），可登录连接真实仓库，或切换至纯内存 `DemoRepoBackend` 本地运行演示仓库。
 
 ## Workspace 结构
@@ -62,9 +62,9 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `plugins/remote/proto` | `githunk-plugin-remote-proto` | 纯 RPC 二进制帧协议、`FrameDecoder`、压缩、消息转换与路径安全校验（供 `apps/server` 与客户端共用，零 GUI 依赖） |
+| `crates/remote_proto` | `githunk-remote-proto` | 纯 RPC 二进制帧协议、`FrameDecoder`、压缩、消息转换与路径安全校验（供 `apps/server` 与客户端共用，零 GUI 依赖） |
 | `plugins/remote/api` | `githunk-plugin-remote-api` | 传输无关远程契约层（`RemoteTransportProvider`、`RemoteRegistry`、`RemoteSessionProvider`、`RemoteSessionKey`） |
-| `plugins/remote/client` | `githunk-plugin-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
+| `crates/remote_client` | `githunk-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
 | `plugins/remote/ui` | `githunk-plugin-remote-ui` | 可插拔 Remote 工作台插件（`RemotePlugin` / `SshRemotePlugin` + `SshOriginBackendProvider`，自注册 `RemoteSessionKey`） |
 | `plugins/forge/api` | `githunk-plugin-forge-api` | 托管平台无关抽象（`ForgeProvider`、`ForgeRegistry`、`ForgeContextProvider`、`ForgeContextKey`、OAuth Device Flow / PKCE、Autolink 解析与 Git Data API） |
 | `plugins/forge/github` | `githunk-plugin-forge-github` | GitHub / GitHub Enterprise 适配器（REST + GraphQL、OAuth Device Flow、Git Data 原子提交） |
@@ -73,9 +73,9 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 | `plugins/forge/ui` | `githunk-plugin-forge-ui` | 可插拔 Forge 工作台插件（`ForgePlugin`：OAuth 认证、PR/MR 与 Issues 弹窗、审阅账本推送、自动链接装饰与自注册 `ForgeContextKey`） |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件追踪、评论存储与 Markdown 导出 |
 | `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |
-| `crates/activity` | `githunk-activity` | 跨仓库提交扫描、磁盘缓存、热力图、统计图表与月度报告视图 |
-| `crates/pet` | `githunk-pet` | 桌面宠物状态机、物理/骨骼动画、成长系统、浮窗与状态栏视图 |
-| `crates/terminal` | `githunk-terminal` | 基于 `alacritty_terminal` 的内嵌 PTY 终端会话与视图 |
+| `plugins/activity` | `githunk-plugin-activity` | 跨仓库提交扫描、磁盘缓存、热力图、统计图表与月度报告视图 |
+| `crates/pet` | `githunk-plugin-pet` | 桌面宠物状态机、物理/骨骼动画、成长系统、浮窗与状态栏视图 |
+| `plugins/terminal` | `githunk-plugin-terminal` | 基于 `alacritty_terminal` 的内嵌 PTY 终端会话与视图 |
 | `crates/executor` | `githunk-executor` | 后台任务池、取消令牌、最新任务槽与仓库写操作互斥门控 |
 | `crates/external_apps` | `githunk-external-apps` | 检测并调用外部编辑器/终端打开仓库或文件 |
 | `crates/updater` | `githunk-updater` | 自动更新检查、下载校验与安装编排 |

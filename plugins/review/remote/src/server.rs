@@ -1,120 +1,129 @@
 use std::path::{Path, PathBuf};
 
-use githunk_plugin_remote_proto::{
-    PathSafetyError, RpcError, RpcErrorCode, RpcRequest, RpcResponse, canonicalize_within_root,
-    validate_repo_relative_path, validate_root_path,
+use githunk_remote_proto::{
+    PathSafetyError, PluginRpcContext, PluginRpcHandler, RpcError, RpcErrorCode, RpcResponse,
+    canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
 use githunk_plugin_review_ledger::{
     BranchReviewBookmark, LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource,
-    ReviewTarget,
 };
 
-/// Server-side RPC handler for the review ledger plugin.
-pub struct LocalServerReviewRpcHandler {
-    store: LocalReviewStore,
-}
+use crate::protocol::{
+    BookmarkKeyParams, DeleteRecordParams, FindLatestParams, METHOD_BOOKMARK_FOR,
+    METHOD_DELETE_RECORD, METHOD_FIND_LATEST_FOR_TARGET, METHOD_LOAD_ALL_RECORDS,
+    METHOD_LOAD_BOOKMARKS, METHOD_QUERY_RECORDS, METHOD_REMOVE_BOOKMARK, METHOD_SAVE_RECORD,
+    METHOD_STATS, METHOD_UPSERT_BOOKMARK, REVIEW_PLUGIN_RPC_ID,
+};
+
+/// Server-side [`PluginRpcHandler`] for the review ledger plugin.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalServerReviewRpcHandler;
 
 impl LocalServerReviewRpcHandler {
-    pub fn new(reviews_dir: PathBuf) -> Self {
-        Self {
-            store: LocalReviewStore::new(reviews_dir),
-        }
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl PluginRpcHandler for LocalServerReviewRpcHandler {
+    fn plugin_id(&self) -> &'static str {
+        REVIEW_PLUGIN_RPC_ID
     }
 
-    pub fn handle_request(
+    fn handle(
         &self,
-        request: RpcRequest,
-        allowed_root: Option<&Path>,
-        read_only: bool,
+        method: &str,
+        payload: &[u8],
+        ctx: PluginRpcContext<'_>,
     ) -> Result<RpcResponse, RpcError> {
-        match request {
-            RpcRequest::ReviewQueryRecords { query_json } => {
-                let query: ReviewQuery = decode_json(&query_json, "ReviewQuery")?;
-                let records = self.store.query_records(&query).map_err(io_err)?;
+        let store = LocalReviewStore::new(ctx.scoped_data_dir.join("reviews"));
+        match method {
+            METHOD_QUERY_RECORDS => {
+                let query: ReviewQuery = decode_json(payload, "ReviewQuery")?;
+                let records = store.query_records(&query).map_err(io_err)?;
                 encode_json(&records)
             }
-            RpcRequest::ReviewSaveRecord { record_json } => {
-                ensure_writable(read_only)?;
-                let record: ReviewRecord = decode_json(&record_json, "ReviewRecord")?;
+            METHOD_SAVE_RECORD => {
+                ensure_writable(ctx.read_only)?;
+                let record: ReviewRecord = decode_json(payload, "ReviewRecord")?;
                 validate_review_record_id(&record.id)?;
                 if let Some(sub) = record.submodule_path.as_deref() {
                     validate_repo_relative_path(sub).map_err(map_path_error)?;
                 }
-                self.store.save_record(&record).map_err(io_err)?;
+                store.save_record(&record).map_err(io_err)?;
                 Ok(RpcResponse::Unit)
             }
-            RpcRequest::ReviewDeleteRecord { id, created_at } => {
-                ensure_writable(read_only)?;
-                validate_review_record_id(&id)?;
-                let deleted = self.store.delete_record(&id, created_at).map_err(io_err)?;
+            METHOD_DELETE_RECORD => {
+                ensure_writable(ctx.read_only)?;
+                let params: DeleteRecordParams = decode_json(payload, "DeleteRecordParams")?;
+                validate_review_record_id(&params.id)?;
+                let deleted = store
+                    .delete_record(&params.id, params.created_at)
+                    .map_err(io_err)?;
                 Ok(RpcResponse::Bool(deleted))
             }
-            RpcRequest::ReviewLoadAllRecords => {
-                let records = self.store.load_all_records().map_err(io_err)?;
+            METHOD_LOAD_ALL_RECORDS => {
+                let records = store.load_all_records().map_err(io_err)?;
                 encode_json(&records)
             }
-            RpcRequest::ReviewFindLatestForTarget {
-                repo_id,
-                submodule_path,
-                target_json,
-            } => {
-                if let Some(sub) = submodule_path.as_deref() {
+            METHOD_FIND_LATEST_FOR_TARGET => {
+                let params: FindLatestParams = decode_json(payload, "FindLatestParams")?;
+                if let Some(sub) = params.submodule_path.as_deref() {
                     validate_repo_relative_path(sub).map_err(map_path_error)?;
                 }
-                let target: ReviewTarget = decode_json(&target_json, "ReviewTarget")?;
-                let found = self
-                    .store
-                    .find_latest_record_for_target(&repo_id, submodule_path.as_deref(), &target)
+                let found = store
+                    .find_latest_record_for_target(
+                        &params.repo_id,
+                        params.submodule_path.as_deref(),
+                        &params.target,
+                    )
                     .map_err(io_err)?;
                 encode_json(&found)
             }
-            RpcRequest::ReviewLoadBookmarks => {
-                let mut bookmarks = self.store.load_bookmarks().map_err(io_err)?;
-                if let Some(root) = allowed_root {
+            METHOD_LOAD_BOOKMARKS => {
+                let mut bookmarks = store.load_bookmarks().map_err(io_err)?;
+                if let Some(root) = ctx.allowed_root {
                     bookmarks
                         .retain(|b| canonicalize_within_root(root, &b.repo_common_dir).is_ok());
                 }
                 encode_json(&bookmarks)
             }
-            RpcRequest::ReviewBookmarkFor {
-                common_dir,
-                branch_ref,
-            } => {
-                let canon_dir = validate_and_canonicalize_dir(allowed_root, &common_dir)?;
-                let found = self
-                    .store
-                    .bookmark_for(&canon_dir, &branch_ref)
+            METHOD_BOOKMARK_FOR => {
+                let params: BookmarkKeyParams = decode_json(payload, "BookmarkKeyParams")?;
+                let canon_dir =
+                    validate_and_canonicalize_dir(ctx.allowed_root, &params.common_dir)?;
+                let found = store
+                    .bookmark_for(&canon_dir, &params.branch_ref)
                     .map_err(io_err)?;
                 encode_json(&found)
             }
-            RpcRequest::ReviewUpsertBookmark { bookmark_json } => {
-                ensure_writable(read_only)?;
+            METHOD_UPSERT_BOOKMARK => {
+                ensure_writable(ctx.read_only)?;
                 let mut bookmark: BranchReviewBookmark =
-                    decode_json(&bookmark_json, "BranchReviewBookmark")?;
-                let canon_dir = canonicalize_allowed_path(allowed_root, &bookmark.repo_common_dir)?;
+                    decode_json(payload, "BranchReviewBookmark")?;
+                let canon_dir =
+                    canonicalize_allowed_path(ctx.allowed_root, &bookmark.repo_common_dir)?;
                 bookmark.repo_common_dir = canon_dir;
-                self.store.upsert_bookmark(bookmark).map_err(io_err)?;
+                store.upsert_bookmark(bookmark).map_err(io_err)?;
                 Ok(RpcResponse::Unit)
             }
-            RpcRequest::ReviewRemoveBookmark {
-                common_dir,
-                branch_ref,
-            } => {
-                ensure_writable(read_only)?;
-                let canon_dir = validate_and_canonicalize_dir(allowed_root, &common_dir)?;
-                let removed = self
-                    .store
-                    .remove_bookmark(&canon_dir, &branch_ref)
+            METHOD_REMOVE_BOOKMARK => {
+                ensure_writable(ctx.read_only)?;
+                let params: BookmarkKeyParams = decode_json(payload, "BookmarkKeyParams")?;
+                let canon_dir =
+                    validate_and_canonicalize_dir(ctx.allowed_root, &params.common_dir)?;
+                let removed = store
+                    .remove_bookmark(&canon_dir, &params.branch_ref)
                     .map_err(io_err)?;
                 Ok(RpcResponse::Bool(removed))
             }
-            RpcRequest::ReviewStats => {
-                let stats = self.store.stats();
+            METHOD_STATS => {
+                let stats = store.stats();
                 encode_json(&stats)
             }
             other => Err(RpcError::new(
-                RpcErrorCode::Internal,
-                format!("unhandled review RPC request: {other:?}"),
+                RpcErrorCode::InvalidRequest,
+                format!("unknown review RPC method: {other}"),
             )),
         }
     }
@@ -137,8 +146,8 @@ fn encode_json<T: serde::Serialize>(val: &T) -> Result<RpcResponse, RpcError> {
         .map_err(|e| RpcError::new(RpcErrorCode::Internal, format!("encode json failed: {e}")))
 }
 
-fn decode_json<T: serde::de::DeserializeOwned>(raw: &str, label: &str) -> Result<T, RpcError> {
-    serde_json::from_str(raw).map_err(|e| {
+fn decode_json<T: serde::de::DeserializeOwned>(raw: &[u8], label: &str) -> Result<T, RpcError> {
+    serde_json::from_slice(raw).map_err(|e| {
         RpcError::new(
             RpcErrorCode::InvalidRequest,
             format!("decode {label} json failed: {e}"),
@@ -199,7 +208,8 @@ mod tests {
     use std::sync::Arc;
 
     use githunk_backend::{BackendError, BoxFuture};
-    use githunk_plugin_remote_client::AsyncRpcCaller;
+    use githunk_remote_client::AsyncRpcCaller;
+    use githunk_remote_proto::RpcRequest;
     use githunk_plugin_review_ledger::AsyncReviewStore;
 
     use super::*;
@@ -208,6 +218,7 @@ mod tests {
     #[derive(Clone)]
     struct LoopbackReviewCaller {
         handler: Arc<LocalServerReviewRpcHandler>,
+        scoped_data_dir: PathBuf,
         allowed_root: Option<PathBuf>,
         read_only: bool,
     }
@@ -218,11 +229,29 @@ mod tests {
             request: RpcRequest,
         ) -> BoxFuture<'static, Result<RpcResponse, BackendError>> {
             let handler = Arc::clone(&self.handler);
+            let data_dir = self.scoped_data_dir.clone();
             let root = self.allowed_root.clone();
             let ro = self.read_only;
             Box::pin(async move {
+                let RpcRequest::PluginRpc {
+                    plugin_id,
+                    method,
+                    payload,
+                } = request
+                else {
+                    return Err(BackendError::Transport("expected PluginRpc".to_owned()));
+                };
+                assert_eq!(plugin_id, handler.plugin_id());
                 handler
-                    .handle_request(request, root.as_deref(), ro)
+                    .handle(
+                        &method,
+                        &payload,
+                        PluginRpcContext {
+                            scoped_data_dir: &data_dir,
+                            allowed_root: root.as_deref(),
+                            read_only: ro,
+                        },
+                    )
                     .map_err(|e| BackendError::Transport(e.message))
             })
         }
@@ -244,11 +273,12 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("githunk-review-remote-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let handler = Arc::new(LocalServerReviewRpcHandler::new(dir.clone()));
+        let handler = Arc::new(LocalServerReviewRpcHandler::new());
 
         let store = RpcAsyncReviewStore::new_with_caller(
             LoopbackReviewCaller {
                 handler: Arc::clone(&handler),
+                scoped_data_dir: dir.clone(),
                 allowed_root: None,
                 read_only: false,
             },
@@ -257,6 +287,7 @@ mod tests {
         let ro_store = RpcAsyncReviewStore::new_with_caller(
             LoopbackReviewCaller {
                 handler,
+                scoped_data_dir: dir.clone(),
                 allowed_root: None,
                 read_only: true,
             },

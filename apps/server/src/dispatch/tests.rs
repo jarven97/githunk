@@ -206,4 +206,55 @@ mod bg_fetch_dedup_tests {
             .expect_err("read-only server must reject FetchBackground");
         assert_eq!(err.code, RpcErrorCode::ReadOnly);
     }
+
+    #[test]
+    fn plugin_rpc_routes_registered_handler_and_rejects_unknown_plugin() {
+        struct EchoPlugin;
+
+        impl PluginRpcHandler for EchoPlugin {
+            fn plugin_id(&self) -> &'static str {
+                "echo"
+            }
+
+            fn handle(
+                &self,
+                method: &str,
+                payload: &[u8],
+                ctx: PluginRpcContext<'_>,
+            ) -> Result<RpcResponse, RpcError> {
+                let body = String::from_utf8_lossy(payload);
+                Ok(RpcResponse::Text(format!(
+                    "{method}:{body}:ro={}",
+                    ctx.read_only
+                )))
+            }
+        }
+
+        let state = test_server_state(true).with_plugin_rpc(EchoPlugin);
+        let session = state.new_session();
+
+        let ok = state
+            .dispatch(
+                &session,
+                RpcRequest::PluginRpc {
+                    plugin_id: "echo".into(),
+                    method: "ping".into(),
+                    payload: b"hello".to_vec(),
+                },
+            )
+            .expect("registered plugin handler should respond");
+        assert_eq!(ok, RpcResponse::Text("ping:hello:ro=true".into()));
+
+        let err = state
+            .dispatch(
+                &session,
+                RpcRequest::PluginRpc {
+                    plugin_id: "missing".into(),
+                    method: "ping".into(),
+                    payload: Vec::new(),
+                },
+            )
+            .expect_err("unregistered plugin must be rejected");
+        assert_eq!(err.code, RpcErrorCode::InvalidRequest);
+    }
 }

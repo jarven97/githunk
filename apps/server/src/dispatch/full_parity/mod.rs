@@ -7,8 +7,8 @@ use githunk_core::{
     RepoContext, RepoSnapshot, Rewrite, SubmoduleConflictResolution, WatchScope,
 };
 use githunk_git_core::RepoContextExt;
-use githunk_plugin_remote_proto::convert::pull_mode_from_wire;
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::convert::pull_mode_from_wire;
+use githunk_remote_proto::{
     RpcError, RpcErrorCode, RpcRequest, RpcResponse, decode_payload, encode_payload,
     validate_repo_relative_path,
 };
@@ -89,7 +89,7 @@ impl ServerState {
     /// `worktree add`) by verifying its nearest existing ancestor against
     /// `allowed_root` and rejecting `..` traversal components.
     pub(super) fn validate_new_target_path(&self, raw: &str) -> Result<PathBuf, RpcError> {
-        githunk_plugin_remote_proto::validate_root_path(raw).map_err(map_path_error)?;
+        githunk_remote_proto::validate_root_path(raw).map_err(map_path_error)?;
         let path = PathBuf::from(raw);
         if self.config.allowed_root.is_some() && !path.is_absolute() {
             return Err(RpcError::new(

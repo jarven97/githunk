@@ -1,0 +1,30 @@
+[package]
+name = "githunk-remote-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Remote RPC client backends (native UDS/SSH and wasm32 WebSocket) for GitHunk"
+
+[dependencies]
+futures.workspace = true
+githunk-backend.workspace = true
+githunk-executor.workspace = true
+githunk-core.workspace = true
+githunk-logger.workspace = true
+githunk-remote-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "ErrorEvent", "MessageEvent", "WebSocket"] }
+
+[lints]
+workspace = true

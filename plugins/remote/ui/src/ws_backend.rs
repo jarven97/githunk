@@ -13,7 +13,7 @@ use githunk_backend::{
 use githunk_core::RepoOrigin;
 use githunk_executor::{GitExecutor, GitExecutorPool};
 use githunk_plugin_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
-use githunk_plugin_remote_client::{
+use githunk_remote_client::{
     RemoteAsyncGitService, RemoteClient, ServerCapabilities, WebSocketConnectConfig,
     WebSocketTransport,
 };
@@ -340,7 +340,7 @@ impl RemoteTransportProvider for WebSocketOriginBackendProvider {
 mod tests {
     use super::*;
     use githunk_demo_backend::DemoAsyncGitService;
-    use githunk_plugin_remote_client::proto::{MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION};
+    use githunk_remote_client::proto::{MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION};
 
     fn fake_caps() -> ServerCapabilities {
         ServerCapabilities {

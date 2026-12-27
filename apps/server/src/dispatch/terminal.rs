@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::{
     RpcError, RpcErrorCode, WireTerminalOutput, canonicalize_within_root,
 };
 

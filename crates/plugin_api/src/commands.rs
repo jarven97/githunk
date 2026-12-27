@@ -499,8 +499,6 @@ pub struct CommandRegistry {
     owner_by_command_id: RefCell<HashMap<String, &'static str>>,
 }
 
-/// Compatibility alias pointing at [`CommandRegistry`].
-pub type CommandBus = CommandRegistry;
 
 impl CommandRegistry {
     pub fn new() -> Self {

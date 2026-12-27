@@ -14,7 +14,7 @@ use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusC
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use githunk_plugin_remote_proto::{MAX_IN_FLIGHT, PROTOCOL_VERSION, validate_repo_relative_path};
+use githunk_remote_proto::{MAX_IN_FLIGHT, PROTOCOL_VERSION, validate_repo_relative_path};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;

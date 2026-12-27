@@ -7,16 +7,13 @@ macro_rules! t {
 }
 pub(crate) use t;
 
-pub mod cli_plugin;
 pub mod mru;
 pub mod plugin;
 pub mod shell;
 mod shell_ui;
-
-pub use cli_plugin::{GIT_CLI_COMMANDS, GitCliPlugin};
 pub use plugin::{
     ActiveRepoInfo, CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, PluginContext,
-    PluginReadContext, PluginRegistry, ShellNavigator, TextDecoration, UiSlot, WorkbenchPlugin,
+    PluginReadContext, PluginHost, ShellNavigator, TextDecoration, UiSlot, WorkbenchPlugin,
     WorkspaceSummary,
 };
 pub use shell::AppShell;

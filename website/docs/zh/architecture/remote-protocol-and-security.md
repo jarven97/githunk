@@ -10,7 +10,7 @@
 | SSH Proxy | `githunk-server proxy` | SSH stdin/stdout 桥接至 daemon UDS | 无（复用 SSH 端口） |
 | Web 服务 | `githunk-server web` | `axum` HTTP + WebSocket（`/ws`） | 默认仅 `127.0.0.1:4173` |
 
-## 二进制帧协议（`githunk-plugin-remote-proto`）
+## 二进制帧协议（`githunk-remote-proto`）
 
 - 增量零拷贝 `FrameDecoder`，最大帧 `MAX_FRAME_SIZE = 64 MiB`，最大并发 `MAX_IN_FLIGHT = 128`。
 - 未认证阶段强制 `MAX_UNAUTH_FRAME_SIZE = 64 KiB`。
@@ -19,7 +19,7 @@
 
 ## 纵深防御安全控制
 
-### SSH 客户端（`githunk-plugin-remote-client`）
+### SSH 客户端（`githunk-remote-client`）
 
 - `SshProxyConfig` 校验目标主机、远端二进制路径、socket 路径与私钥路径，拦截参数注入（如 `-oProxyCommand=...`）与控制字符。
 - 强制 `-T`、`BatchMode=yes`、`StrictHostKeyChecking=yes` 并在目标主机前加 `--`。
@@ -36,7 +36,7 @@
 
 ### 路径与子进程安全
 
-- 所有远端和 Web 路径均经由 `githunk-plugin-remote-proto::path_safety`（`validate_repo_relative_path`、`validate_root_path`、`canonicalize_within_root`）校验。
+- 所有远端和 Web 路径均经由 `githunk-remote-proto::path_safety`（`validate_repo_relative_path`、`validate_root_path`、`canonicalize_within_root`）校验。
 - 服务端与不受信任仓库上下文默认使用 `GitCli::restricted()`，禁用不受信任的 hooks、外部 diff/fsmonitor、`protocol.ext` 及仓库级凭证/SSH 命令覆盖。
 - 服务端 `CloneRepository` 拒绝非空 `options.custom_flags`。
 

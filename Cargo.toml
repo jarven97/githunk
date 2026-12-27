@@ -2,8 +2,12 @@
 members = [
     "apps/*",
     "crates/*",
+    "plugins/activity",
+    "plugins/git_cli",
     "plugins/log_panel",
     "plugins/pet",
+    "plugins/terminal",
+    "plugins/terminal_pty",
     "plugins/forge/*",
     "plugins/remote/*",
     "plugins/review/*",
@@ -20,7 +24,7 @@ license = "Apache-2.0"
 # Internal workspace crates
 githunk-commit-graph = { path = "crates/commit_graph" }
 githunk-diff = { path = "crates/diff" }
-githunk-activity = { path = "crates/activity" }
+githunk-plugin-activity = { path = "plugins/activity" }
 githunk-backend = { path = "crates/backend" }
 githunk-command-palette = { path = "crates/command_palette" }
 githunk-comment-ui = { path = "crates/comment_ui" }
@@ -33,7 +37,7 @@ githunk-git-core = { path = "crates/git_core" }
 githunk-local-backend = { path = "crates/local_backend" }
 githunk-logger = { path = "crates/logger" }
 githunk-motion = { path = "crates/motion" }
-githunk-pet = { path = "plugins/pet" }
+githunk-plugin-pet = { path = "plugins/pet" }
 githunk-platform = { path = "crates/platform" }
 githunk-plugin-api = { path = "crates/plugin_api" }
 githunk-plugin-core = { path = "crates/plugin_core" }
@@ -42,18 +46,19 @@ githunk-plugin-forge-github = { path = "plugins/forge/github" }
 githunk-plugin-forge-gitlab = { path = "plugins/forge/gitlab" }
 githunk-plugin-forge-ui = { path = "plugins/forge/ui" }
 githunk-plugin-forge-vfs = { path = "plugins/forge/vfs" }
+githunk-plugin-git-cli = { path = "plugins/git_cli" }
 githunk-plugin-log-panel = { path = "plugins/log_panel" }
 githunk-plugin-remote-api = { path = "plugins/remote/api" }
-githunk-plugin-remote-client = { path = "plugins/remote/client" }
-githunk-plugin-remote-proto = { path = "plugins/remote/proto" }
+githunk-remote-client = { path = "crates/remote_client" }
+githunk-remote-proto = { path = "crates/remote_proto" }
 githunk-plugin-remote-ui = { path = "plugins/remote/ui" }
 githunk-plugin-review-api = { path = "plugins/review/api" }
 githunk-plugin-review-ledger = { path = "plugins/review/ledger" }
 githunk-plugin-review-remote = { path = "plugins/review/remote" }
 githunk-plugin-review-ui = { path = "plugins/review/ui" }
 githunk-shell-services = { path = "crates/shell_services" }
-githunk-terminal = { path = "crates/terminal" }
-githunk-terminal-pty = { path = "crates/terminal_pty" }
+githunk-plugin-terminal = { path = "plugins/terminal" }
+githunk-plugin-terminal-pty = { path = "plugins/terminal_pty" }
 githunk-ui = { path = "crates/ui" }
 githunk-updater = { path = "crates/updater" }
 githunk-util = { path = "crates/util" }

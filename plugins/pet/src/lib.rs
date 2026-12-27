@@ -13,6 +13,7 @@ pub mod rig;
 pub mod runtime;
 pub mod sprites;
 pub mod status_bar;
+mod web_canvas;
 
 pub use pet_window::{PetFloatingWindowManager, PetWindowOverlay};
 pub use plugin::{

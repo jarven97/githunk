@@ -149,7 +149,7 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let view = app
                         .plugins
                         .services()
-                        .get::<githunk_terminal::TerminalTestServiceKey>()
+                        .get::<githunk_plugin_terminal::TerminalTestServiceKey>()
                         .expect("terminal test service")
                         .active_view(scope, dir, cx);
                     view.update(cx, |v, _| {
@@ -160,7 +160,7 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     assert_eq!(findings.blockers.len(), 1);
                     assert_eq!(
                         findings.blockers[0].source_id,
-                        githunk_terminal::TerminalPlugin::ID
+                        githunk_plugin_terminal::TerminalPlugin::ID
                     );
                     assert!(findings.blockers[0].message.contains("cargo test"));
 
@@ -235,7 +235,7 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
                     let both = app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
                     assert_eq!(both.blockers.len(), 2);
                     assert!(both.blockers.iter().any(|b| {
-                        b.source_id == githunk_terminal::TerminalPlugin::ID
+                        b.source_id == githunk_plugin_terminal::TerminalPlugin::ID
                             && b.message.contains("npm run dev")
                     }));
                     assert!(both

@@ -28,8 +28,6 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 use rust_i18n::t;
 
-/// Backwards-compatible alias for [`RemotePlugin`].
-pub type SshRemotePlugin = RemotePlugin;
 
 /// Pluggable Remote plugin implementing [`WorkbenchPlugin`], aggregating
 /// [`RemoteTransportProvider`] backends in [`RemoteRegistry`], and
@@ -120,7 +118,7 @@ struct RemoteCommandProvider {
 
 impl CommandProvider for RemoteCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        SshRemotePlugin::build_commands()
+        RemotePlugin::build_commands()
     }
 
     fn execute(
@@ -130,7 +128,7 @@ impl CommandProvider for RemoteCommandProvider {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        if command_id != SshRemotePlugin::CMD_CONNECT {
+        if command_id != RemotePlugin::CMD_CONNECT {
             return false;
         }
         #[cfg(not(target_family = "wasm"))]
@@ -151,7 +149,7 @@ impl githunk_plugin_api::OriginExtension for RemoteOriginExtension {
     }
 }
 
-impl WorkbenchPlugin for SshRemotePlugin {
+impl WorkbenchPlugin for RemotePlugin {
     fn id(&self) -> &'static str {
         Self::ID
     }
@@ -212,7 +210,7 @@ impl WorkbenchPlugin for SshRemotePlugin {
     }
 }
 
-impl SshRemotePlugin {
+impl RemotePlugin {
     pub(crate) fn build_commands() -> Vec<CommandSpec> {
         vec![
             CommandSpec::for_marker::<RemoteSshConnectCommand>(

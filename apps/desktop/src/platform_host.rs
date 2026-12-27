@@ -13,7 +13,10 @@ use githunk_platform::{
 pub(crate) fn desktop_cli_commands() -> Vec<githunk_workbench::CliCommandSpec> {
     #[cfg(feature = "plugin-git-cli")]
     {
-        githunk_workbench::GIT_CLI_COMMANDS.to_vec()
+        use githunk_workbench::WorkbenchPlugin as _;
+        githunk_plugin_git_cli::GitCliPlugin
+            .static_cli_commands()
+            .to_vec()
     }
     #[cfg(not(feature = "plugin-git-cli"))]
     {
@@ -22,22 +25,9 @@ pub(crate) fn desktop_cli_commands() -> Vec<githunk_workbench::CliCommandSpec> {
 }
 
 fn default_activity_cache_dir() -> PathBuf {
-    #[cfg(feature = "plugin-activity")]
-    {
-        githunk_activity::cache::default_activity_cache_dir()
-    }
-    #[cfg(not(feature = "plugin-activity"))]
-    {
-        crate::settings::default_path()
-            .parent()
-            .map(|dir| dir.join("activity-cache"))
-            .unwrap_or_else(|| std::env::temp_dir().join("githunk-activity-cache"))
-    }
-}
-
-#[cfg(feature = "plugin-review")]
-fn default_reviews_dir() -> PathBuf {
-    githunk_plugin_review_api::default_reviews_dir()
+    githunk_platform::default_app_data_dir()
+        .join("cache")
+        .join("activity")
 }
 
 pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
@@ -166,7 +156,7 @@ pub(crate) fn new_desktop_app(
                 workspaces_path: None,
             },
             base.join("activity-cache"),
-            base.join("reviews"),
+            Some(base.join("reviews")),
             base,
         )
     } else {
@@ -177,10 +167,7 @@ pub(crate) fn new_desktop_app(
                 workspaces_path: Some(crate::workspaces::default_path()),
             },
             default_activity_cache_dir(),
-            #[cfg(feature = "plugin-review")]
-            default_reviews_dir(),
-            #[cfg(not(feature = "plugin-review"))]
-            PathBuf::new(),
+            None,
             crate::settings::default_path()
                 .parent()
                 .map(Path::to_path_buf)
@@ -200,16 +187,10 @@ pub(crate) fn new_desktop_app(
         .workspaces_path
         .clone()
         .unwrap_or_else(|| settings_store_path.with_file_name("workspaces.json"));
-    #[cfg(feature = "plugin-review")]
-    let review_ledger_store = githunk_plugin_review_api::LocalReviewStore::new(review_dir);
-    #[cfg(not(feature = "plugin-review"))]
-    let _ = review_dir;
 
     struct DesktopBackendParts {
         delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
         local_git_service: Rc<githunk_local_backend::LocalAsyncGitService>,
-        #[cfg(feature = "plugin-review")]
-        review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
         persistence_store: Rc<dyn githunk_backend::AsyncPersistenceStore>,
     }
 
@@ -228,13 +209,6 @@ pub(crate) fn new_desktop_app(
                 githunk_git_core::GitCli::default(),
                 Arc::clone(&runner),
             )),
-            #[cfg(feature = "plugin-review")]
-            review_store: Rc::new(
-                githunk_plugin_review_api::LocalAsyncReviewStore::with_runner(
-                    review_ledger_store,
-                    Arc::clone(&runner),
-                ),
-            ),
             persistence_store: Rc::new(
                 githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
                     settings_store_path,
@@ -250,10 +224,6 @@ pub(crate) fn new_desktop_app(
         delivery_runner: None,
         local_git_service: Rc::new(githunk_local_backend::LocalAsyncGitService::new(
             githunk_git_core::GitCli::default(),
-        )),
-        #[cfg(feature = "plugin-review")]
-        review_store: Rc::new(githunk_plugin_review_api::LocalAsyncReviewStore::new(
-            review_ledger_store,
         )),
         persistence_store: Rc::new(
             githunk_local_backend::local_stores::LocalFileAsyncPersistenceStore::new(
@@ -292,39 +262,40 @@ pub(crate) fn new_desktop_app(
         cx,
     );
 
+    let _ = (&activity_cache_dir, &review_dir, &parts.delivery_runner);
+
     #[cfg(feature = "plugin-pet")]
-    let app = app.with_plugin(Rc::new(githunk_pet::PetPlugin::new()));
+    let app = app.with_plugin(Rc::new(githunk_plugin_pet::PetPlugin::new()));
 
     #[cfg(feature = "plugin-activity")]
     let app = app.with_plugin(Rc::new(
-        githunk_activity::ActivityPlugin::new().with_cache_dir(activity_cache_dir),
+        githunk_plugin_activity::ActivityPlugin::new().with_cache_dir(activity_cache_dir),
     ));
-    #[cfg(not(feature = "plugin-activity"))]
-    let _ = activity_cache_dir;
 
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(Rc::new(
-        githunk_terminal::TerminalPlugin::new()
-            .with_backend_factory(Rc::new(crate::terminal_pty_host::PtyTerminalFactory)),
+        githunk_plugin_terminal::TerminalPlugin::new()
+            .with_backend_factory(Rc::new(githunk_plugin_terminal::PtyTerminalFactory)),
     ));
 
     #[cfg(feature = "plugin-log-panel")]
     let app = app.with_plugin(Rc::new(githunk_plugin_log_panel::LogPanelPlugin::new()));
 
     #[cfg(feature = "plugin-git-cli")]
-    let app = app.with_plugin(Rc::new(githunk_workbench::GitCliPlugin));
+    let app = app.with_plugin(Rc::new(githunk_plugin_git_cli::GitCliPlugin));
 
     #[cfg(feature = "plugin-review")]
-    let app = app.with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
-        parts.review_store,
-    )));
+    let app = app.with_plugin(Rc::new(
+        githunk_plugin_review_ui::ReviewPlugin::with_local_dir(
+            review_dir,
+            parts.delivery_runner.clone(),
+        ),
+    ));
 
     #[cfg(feature = "plugin-remote")]
-    let app = app.with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(
+    let app = app.with_plugin(Rc::new(githunk_plugin_remote_ui::RemotePlugin::new(
         parts.delivery_runner,
     )));
-    #[cfg(not(feature = "plugin-remote"))]
-    let _ = parts.delivery_runner;
 
     #[cfg(any(feature = "plugin-github", feature = "plugin-gitlab"))]
     let app = {

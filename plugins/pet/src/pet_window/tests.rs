@@ -570,3 +570,117 @@ fn hiding_floating_pet_window_skips_offscreen_refresh() {
         let _ = overlay.read(cx);
     });
 }
+
+#[gpui_kit::test]
+fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{AppContext as _, ParentElement as _};
+
+    struct ShellView {
+        renders: Rc<Cell<usize>>,
+        status_bar: Entity<crate::PetStatusBarView>,
+    }
+
+    impl Render for ShellView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().size_full().child(self.status_bar.clone())
+        }
+    }
+
+    struct OverlayHostShell {
+        content: Entity<ShellView>,
+        overlay: Rc<dyn githunk_plugin_api::WindowOverlay>,
+    }
+
+    impl Render for OverlayHostShell {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(self.content.clone())
+                .children(self.overlay.render_layers(window, cx))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+    });
+
+    let renders = Rc::new(Cell::new(0usize));
+    let mut parts = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let settings = crate::PetSettings {
+            habitat: crate::PetHabitatMode::FreeRoam,
+            ..Default::default()
+        };
+        let controller =
+            cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+        let status_bar = cx.new(|cx| crate::PetStatusBarView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| crate::PetRoamOverlayView::new(controller.clone(), cx));
+        let menu_host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+        let shell = cx.new(|_| ShellView {
+            renders: renders.clone(),
+            status_bar,
+        });
+        let root_handle = window
+            .window_handle()
+            .downcast::<gpui_kit::base::Root>()
+            .expect("test window root is gpui_kit::base::Root");
+        parts = Some((
+            root_handle,
+            controller.clone(),
+            overlay.clone(),
+            menu_host.clone(),
+        ));
+        let window_overlay: Rc<dyn githunk_plugin_api::WindowOverlay> =
+            Rc::new(PetWindowOverlay::new(controller, overlay, Some(menu_host)));
+        let host = cx.new(|_| OverlayHostShell {
+            content: shell,
+            overlay: window_overlay,
+        });
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+    let (root_handle, controller, overlay, menu_host) =
+        parts.expect("floating pet test parts created");
+
+    overlay.update(cx, |overlay, cx| {
+        overlay.set_floating_window_active(true, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let renders_before = renders.get();
+
+    for step in 1..=10 {
+        controller.update(cx, |ctrl, cx| {
+            ctrl.runtime.pos_norm = (0.2 + step as f32 * 0.05, 0.5);
+            ctrl.runtime.anim_tick = ctrl.runtime.anim_tick.wrapping_add(1);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    assert_eq!(
+        renders.get(),
+        renders_before,
+        "floating pet controller ticks must not invalidate or redraw the main window"
+    );
+
+    // Installing PetFloatingWindowManager and toggling a Root dialog must not
+    // trigger a Root entity double-lease panic.
+    let _manager = cx.update(|_, cx| {
+        PetFloatingWindowManager::install(root_handle, controller, overlay, menu_host, cx)
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.open_dialog(cx, |dialog, _, _| dialog.title("Test"));
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+    });
+    cx.run_until_parked();
+}

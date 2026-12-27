@@ -1,0 +1,18 @@
+[package]
+name = "githunk-plugin-terminal-pty"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless native OS PTY terminal engine powered by alacritty_terminal"
+
+[features]
+test-support = []
+
+[dependencies]
+alacritty_terminal.workspace = true
+futures.workspace = true
+githunk-logger.workspace = true
+
+[lints]
+workspace = true

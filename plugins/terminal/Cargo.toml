@@ -1,0 +1,39 @@
+[package]
+name = "githunk-plugin-terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+pty = ["dep:githunk-plugin-terminal-pty", "dep:futures"]
+test-support = []
+
+[dependencies]
+githunk-backend.workspace = true
+githunk-plugin-api.workspace = true
+githunk-shell-services.workspace = true
+gpui-kit.workspace = true
+rust-i18n.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+futures = { workspace = true, optional = true }
+githunk-plugin-terminal-pty = { workspace = true, optional = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+githunk-core.workspace = true
+githunk-git-core.workspace = true
+githunk-local-backend.workspace = true
+githunk-logger.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-log-panel.workspace = true
+githunk-plugin-terminal = { path = ".", features = ["test-support"] }
+githunk-ui.workspace = true
+githunk-workbench = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -105,7 +105,7 @@ impl SettingKey for PetHabitatSetting {
 /// Runtime GPUI entities owned by [`PetPlugin`] and exposed through
 /// [`githunk_plugin_api::ServiceRegistry`] so platform shells (Desktop floating
 /// window and Web DOM canvas host) can attach to the pet without coupling
-/// `githunk-workbench` to `githunk-pet`.
+/// `githunk-workbench` to `githunk-plugin-pet`.
 pub struct PetRuntimeService {
     pub controller: Entity<PetController>,
     pub roam_overlay: Entity<PetRoamOverlayView>,
@@ -125,6 +125,8 @@ struct MountedPetState {
     services: ServiceRegistryView,
     context_menu_host: Entity<PetContextMenuHost>,
     floating_manager: Option<(WindowId, Entity<PetFloatingWindowManager>)>,
+    #[cfg(target_family = "wasm")]
+    web_canvas_host: Option<(WindowId, crate::web_canvas::WebPetCanvasRuntime)>,
     settings: PetSettings,
     growth: PetGrowthSnapshot,
     activity_summary: PetActivitySummary,
@@ -144,6 +146,26 @@ impl MountedPetState {
                 Some(self.context_menu_host.clone()),
             ));
             overlay_host.attach_overlay(overlay, cx);
+        }
+        #[cfg(target_family = "wasm")]
+        if !overlay_host.is_embedded()
+            && let Some(window_handle) = overlay_host.window_handle()
+        {
+            let win_id = window_handle.window_id();
+            if !self
+                .web_canvas_host
+                .as_ref()
+                .is_some_and(|(id, _)| *id == win_id)
+            {
+                self.web_canvas_host = crate::web_canvas::WebPetCanvasRuntime::mount(
+                    window_handle,
+                    self.runtime.controller.clone(),
+                    self.runtime.roam_overlay.clone(),
+                    self.context_menu_host.clone(),
+                    cx,
+                )
+                .map(|runtime| (win_id, runtime));
+            }
         }
         let Some(main_window) = overlay_host.main_window() else {
             return;
@@ -170,6 +192,10 @@ impl MountedPetState {
     }
 
     fn detach_from_host_window(&mut self, cx: &mut App) {
+        #[cfg(target_family = "wasm")]
+        {
+            self.web_canvas_host = None;
+        }
         if let Some((_, manager)) = self.floating_manager.take() {
             manager.update(cx, |mgr, cx| mgr.close_and_detach(cx));
         }
@@ -459,6 +485,8 @@ impl WorkbenchPlugin for PetPlugin {
             services: services.clone(),
             context_menu_host,
             floating_manager: None,
+            #[cfg(target_family = "wasm")]
+            web_canvas_host: None,
             settings: initial_settings,
             growth: initial_growth,
             activity_summary: PetActivitySummary::default(),

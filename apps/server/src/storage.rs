@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use githunk_backend::CommitLineStats;
-use githunk_plugin_remote_proto::canonicalize_within_root;
+use githunk_remote_proto::canonicalize_within_root;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -34,10 +34,10 @@ pub fn activity_cache_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cache").join("activity")
 }
 
-/// Computes an isolated data directory for settings, keymap, and review ledger
+/// Computes an isolated data directory for settings, keymap, and plugin state
 /// when the server is scoped with `--root`, preventing remote clients from
 /// reading or overwriting host-global desktop configuration or out-of-root
-/// review records.
+/// plugin records.
 pub fn scoped_data_dir(base_data_dir: &Path, allowed_root: Option<&Path>) -> PathBuf {
     let Some(root) = allowed_root else {
         return base_data_dir.to_path_buf();
@@ -336,7 +336,7 @@ pub fn save_line_stats_cache(
 mod tests {
     use super::*;
     use crate::dispatch::{ServerConfig, ServerState};
-    use githunk_plugin_remote_proto::{RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse};
+    use githunk_remote_proto::{RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse};
 
     fn make_temp_dir(label: &str) -> PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};

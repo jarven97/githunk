@@ -17,48 +17,14 @@ use githunk_backend::{ActivityBackend, CommitLineStats, RepoBackend};
 use githunk_core::{CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_git_core::{GitCli, RepoContextExt};
 use githunk_local_backend::{LocalActivityBackend, LocalRepoBackend};
-use githunk_plugin_remote_proto::{
-    MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
-    RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,
-    WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
+use githunk_remote_proto::{
+    MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, PluginRpcContext, PluginRpcHandler,
+    RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest, RpcResponse,
+    ServerCapabilities, WireBatchFileDiffTarget, WireRepoContext, canonicalize_within_root,
+    validate_repo_relative_path, validate_root_path,
 };
 
-pub trait ReviewRpcDispatcher: Send + Sync {
-    fn handle_request(
-        &self,
-        request: RpcRequest,
-        allowed_root: Option<&Path>,
-        read_only: bool,
-    ) -> Result<RpcResponse, RpcError>;
-}
-
-#[cfg(feature = "plugin-review")]
-impl ReviewRpcDispatcher for githunk_plugin_review_remote::LocalServerReviewRpcHandler {
-    fn handle_request(
-        &self,
-        request: RpcRequest,
-        allowed_root: Option<&Path>,
-        read_only: bool,
-    ) -> Result<RpcResponse, RpcError> {
-        Self::handle_request(self, request, allowed_root, read_only)
-    }
-}
-
-fn build_review_dispatcher(reviews_dir: PathBuf) -> Option<Arc<dyn ReviewRpcDispatcher>> {
-    #[cfg(feature = "plugin-review")]
-    {
-        Some(Arc::new(
-            githunk_plugin_review_remote::LocalServerReviewRpcHandler::new(reviews_dir),
-        ))
-    }
-    #[cfg(not(feature = "plugin-review"))]
-    {
-        let _ = reviews_dir;
-        None
-    }
-}
-
-use githunk_plugin_remote_proto::convert::{
+use githunk_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
     commit_detail_to_wire, commit_history_to_wire, commit_summary_to_wire, conflict_stages_to_wire,
     file_change_to_wire, file_diff_data_to_wire, header_scan_outcome_to_wire,
@@ -184,7 +150,7 @@ pub struct ServerState {
     config: Arc<ServerConfig>,
     cli: GitCli,
     activity: Arc<LocalActivityBackend>,
-    review_dispatcher: Option<Arc<dyn ReviewRpcDispatcher>>,
+    plugin_rpc_handlers: HashMap<&'static str, Arc<dyn PluginRpcHandler>>,
     data_dir: Arc<PathBuf>,
     scoped_data_dir: Arc<PathBuf>,
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
@@ -205,12 +171,11 @@ impl ServerState {
         let data_dir = crate::storage::default_data_dir();
         let scoped_data_dir =
             crate::storage::scoped_data_dir(&data_dir, config.allowed_root.as_deref());
-        let review_dispatcher = build_review_dispatcher(scoped_data_dir.join("reviews"));
         Self {
             config: Arc::new(config),
             cli,
             activity,
-            review_dispatcher,
+            plugin_rpc_handlers: HashMap::new(),
             data_dir: Arc::new(data_dir),
             scoped_data_dir: Arc::new(scoped_data_dir),
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
@@ -219,6 +184,14 @@ impl ServerState {
             bg_fetch_state: Arc::new(Mutex::new(HashMap::new())),
             repo_write_locks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Registers a server-side plugin RPC handler routed by its `plugin_id()`.
+    #[allow(dead_code)]
+    pub fn with_plugin_rpc(mut self, handler: impl PluginRpcHandler + 'static) -> Self {
+        self.plugin_rpc_handlers
+            .insert(handler.plugin_id(), Arc::new(handler));
+        self
     }
 
     /// Returns the per-repository write mutex keyed by canonical `common_dir`.
@@ -312,7 +285,6 @@ impl ServerState {
     pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
         let scoped =
             crate::storage::scoped_data_dir(&data_dir, self.config.allowed_root.as_deref());
-        self.review_dispatcher = build_review_dispatcher(scoped.join("reviews"));
         self.scoped_data_dir = Arc::new(scoped);
         self.data_dir = Arc::new(data_dir);
         self

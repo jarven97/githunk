@@ -75,7 +75,7 @@ pub(super) fn open_connect_dialog(
 
     #[cfg(not(target_family = "wasm"))]
     let ssh_config_hosts_state: Entity<
-        Option<Vec<githunk_plugin_remote_client::SshConfigHost>>,
+        Option<Vec<githunk_remote_client::SshConfigHost>>,
     > = cx.new(|_| None);
     #[cfg(not(target_family = "wasm"))]
     {
@@ -84,7 +84,7 @@ pub(super) fn open_connect_dialog(
             .spawn(cx, async move |cx| {
                 let hosts = cx
                     .background_executor()
-                    .spawn(async { githunk_plugin_remote_client::load_ssh_config_hosts() })
+                    .spawn(async { githunk_remote_client::load_ssh_config_hosts() })
                     .await;
                 let _ = cx.update(|window, cx| {
                     hosts_entity.update(cx, |slot, cx| {
@@ -187,7 +187,7 @@ pub(super) fn open_connect_dialog(
                                     return;
                                 }
                                 let endpoint =
-                                    match githunk_plugin_remote_client::normalize_ws_endpoint(
+                                    match githunk_remote_client::normalize_ws_endpoint(
                                         &raw_url,
                                     ) {
                                         Ok(url) => url,
@@ -347,7 +347,7 @@ pub(super) fn open_connect_dialog(
                                                         ),
                                                         None => (None, Some(destination.clone())),
                                                     };
-                                                let entry = githunk_plugin_remote_client::SshConfigHost {
+                                                let entry = githunk_remote_client::SshConfigHost {
                                                     alias: alias_text.clone(),
                                                     host_name,
                                                     user,
@@ -357,7 +357,7 @@ pub(super) fn open_connect_dialog(
                                                     source_file: None,
                                                 };
                                                 if let Err(err) =
-                                                    githunk_plugin_remote_client::append_ssh_config_host(
+                                                    githunk_remote_client::append_ssh_config_host(
                                                         &entry,
                                                     )
                                                 {

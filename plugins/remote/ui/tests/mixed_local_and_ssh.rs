@@ -16,15 +16,15 @@ use githunk_core::{
 use githunk_git_core::GitCli;
 use githunk_local_backend::LocalAsyncGitService;
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
-use githunk_plugin_remote_client::proto::messages::{
+use githunk_remote_client::proto::messages::{
     WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
     WireRefKind, WireWorktreeInfo,
 };
-use githunk_plugin_remote_client::proto::{
+use githunk_remote_client::proto::{
     MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest,
     RpcResponse, WireChangeKind, WireFileChange, WireRepoContext, decode_payload, encode_payload,
 };
-use githunk_plugin_remote_client::{
+use githunk_remote_client::{
     RemoteAsyncGitService, RemoteClient, RpcTransport, ServerCapabilities,
 };
 use githunk_ui::AppTabId;

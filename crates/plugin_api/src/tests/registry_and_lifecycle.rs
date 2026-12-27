@@ -264,7 +264,7 @@ fn event_bus_records_bounded_history_and_typed_command_markers() {
     }
 
     let host = PluginHost::new();
-    let bus = CommandBus::new();
+    let bus = CommandRegistry::new();
     bus.register_static_provider("demo", Rc::new(DemoProvider));
     let ctx = dummy_plugin_context(&host);
     let read_ctx = ctx.read();

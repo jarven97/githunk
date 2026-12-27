@@ -87,3 +87,67 @@ fn pet_plugin_skips_activation_when_species_none_and_cleans_up_on_deactivate(
     assert!(host.views_for_slot(ViewSlot::ActivityExtraCard).is_empty());
     assert_eq!(host.settings_page_header_views().len(), 1);
 }
+
+#[gpui_kit::test]
+fn pet_plugin_attaches_and_detaches_overlay_on_host_toggle(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::RefCell;
+
+    use githunk_plugin_api::{WindowOverlay, WindowOverlayHost, WindowOverlayHostKey};
+    use gpui_kit::{App, EntityId, WindowHandle};
+
+    struct MockOverlayHost {
+        attached: RefCell<Option<EntityId>>,
+    }
+
+    impl WindowOverlayHost for MockOverlayHost {
+        fn main_window(&self) -> Option<WindowHandle<gpui_kit::base::Root>> {
+            None
+        }
+
+        fn overlay_id(&self, _cx: &App) -> Option<EntityId> {
+            *self.attached.borrow()
+        }
+
+        fn attach_overlay(&self, overlay: Rc<dyn WindowOverlay>, _cx: &mut App) {
+            *self.attached.borrow_mut() = Some(overlay.overlay_id());
+        }
+
+        fn detach_overlay(&self, _cx: &mut App) {
+            *self.attached.borrow_mut() = None;
+        }
+    }
+
+    let mut host = githunk_plugin_api::PluginHost::new();
+    let overlay_host = Rc::new(MockOverlayHost {
+        attached: RefCell::new(None),
+    });
+    host.services()
+        .provide_protected::<WindowOverlayHostKey>(overlay_host.clone());
+    host.register(Rc::new(PetPlugin::new()));
+
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+        let pet = host
+            .services()
+            .get::<PetRuntimeServiceKey>()
+            .expect("PetPlugin must publish PetRuntimeService when active");
+        assert_eq!(
+            overlay_host.overlay_id(cx),
+            Some(pet.controller.entity_id())
+        );
+
+        assert!(host.deactivate_plugin(PetPlugin::ID, cx));
+        assert_eq!(overlay_host.overlay_id(cx), None);
+        assert!(host.services().get::<PetRuntimeServiceKey>().is_none());
+
+        assert!(host.activate_plugin(PetPlugin::ID, cx).unwrap());
+        let pet = host
+            .services()
+            .get::<PetRuntimeServiceKey>()
+            .expect("re-activated PetPlugin must re-publish PetRuntimeService");
+        assert_eq!(
+            overlay_host.overlay_id(cx),
+            Some(pet.controller.entity_id())
+        );
+    });
+}

@@ -2617,7 +2617,6 @@ dependencies = [
  "embed-resource",
  "futures",
  "getrandom 0.3.4",
- "githunk-activity",
  "githunk-backend",
  "githunk-core",
  "githunk-executor",
@@ -2625,20 +2624,19 @@ dependencies = [
  "githunk-git-core",
  "githunk-local-backend",
  "githunk-logger",
- "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-activity",
  "githunk-plugin-api",
  "githunk-plugin-forge-github",
  "githunk-plugin-forge-gitlab",
  "githunk-plugin-forge-ui",
+ "githunk-plugin-git-cli",
  "githunk-plugin-log-panel",
- "githunk-plugin-remote-client",
+ "githunk-plugin-pet",
  "githunk-plugin-remote-ui",
- "githunk-plugin-review-api",
  "githunk-plugin-review-ui",
+ "githunk-plugin-terminal",
  "githunk-shell-services",
- "githunk-terminal",
- "githunk-terminal-pty",
  "githunk-ui",
  "githunk-updater",
  "githunk-util",
@@ -2656,32 +2654,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tray-icon",
-]
-
-[[package]]
-name = "githunk-activity"
-version = "0.0.1-beta.1"
-dependencies = [
- "chrono",
- "futures",
- "githunk-backend",
- "githunk-core",
- "githunk-git-core",
- "githunk-local-backend",
- "githunk-platform",
- "githunk-plugin-api",
- "githunk-shell-services",
- "githunk-ui",
- "githunk-util",
- "githunk-workbench",
- "gpui-kit",
- "jiff 1.1.1",
- "log",
- "rust-i18n",
- "serde",
- "serde_json",
- "sha2",
- "web-time",
 ]
 
 [[package]]
@@ -2833,29 +2805,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "githunk-pet"
-version = "0.0.1-beta.1"
-dependencies = [
- "chrono",
- "githunk-plugin-api",
- "gpui-kit",
- "log",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "raw-window-handle",
- "rust-i18n",
- "serde",
- "serde_json",
- "web-time",
-]
-
-[[package]]
 name = "githunk-platform"
 version = "0.0.1-beta.1"
 dependencies = [
  "githunk-util",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "githunk-plugin-activity"
+version = "0.0.1-beta.1"
+dependencies = [
+ "chrono",
+ "futures",
+ "githunk-backend",
+ "githunk-core",
+ "githunk-git-core",
+ "githunk-local-backend",
+ "githunk-platform",
+ "githunk-plugin-api",
+ "githunk-shell-services",
+ "githunk-ui",
+ "githunk-util",
+ "githunk-workbench",
+ "gpui-kit",
+ "jiff 1.1.1",
+ "log",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "sha2",
+ "web-time",
 ]
 
 [[package]]
@@ -2958,6 +2938,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-plugin-git-cli"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-plugin-api",
+ "gpui-kit",
+]
+
+[[package]]
 name = "githunk-plugin-log-panel"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2977,6 +2965,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-plugin-pet"
+version = "0.0.1-beta.1"
+dependencies = [
+ "chrono",
+ "futures",
+ "githunk-plugin-api",
+ "gpui-kit",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
 name = "githunk-plugin-remote-api"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2986,39 +2995,6 @@ dependencies = [
  "githunk-plugin-core",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "githunk-plugin-remote-client"
-version = "0.0.1-beta.1"
-dependencies = [
- "futures",
- "githunk-backend",
- "githunk-core",
- "githunk-executor",
- "githunk-logger",
- "githunk-plugin-remote-proto",
- "js-sys",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tungstenite",
- "wasm-bindgen",
- "web-sys",
- "web-time",
-]
-
-[[package]]
-name = "githunk-plugin-remote-proto"
-version = "0.0.1-beta.1"
-dependencies = [
- "flate2",
- "githunk-backend",
- "githunk-core",
- "postcard",
- "serde",
- "thiserror 2.0.21",
- "zstd",
 ]
 
 [[package]]
@@ -3036,7 +3012,7 @@ dependencies = [
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-remote-api",
- "githunk-plugin-remote-client",
+ "githunk-remote-client",
  "githunk-ui",
  "githunk-workbench",
  "gpui-kit",
@@ -3077,9 +3053,9 @@ version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-backend",
- "githunk-plugin-remote-client",
- "githunk-plugin-remote-proto",
  "githunk-plugin-review-ledger",
+ "githunk-remote-client",
+ "githunk-remote-proto",
  "serde",
  "serde_json",
 ]
@@ -3090,7 +3066,6 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "futures",
- "githunk-activity",
  "githunk-backend",
  "githunk-comment-ui",
  "githunk-core",
@@ -3098,16 +3073,82 @@ dependencies = [
  "githunk-local-backend",
  "githunk-logger",
  "githunk-platform",
+ "githunk-plugin-activity",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
+ "githunk-plugin-terminal",
  "githunk-shell-services",
- "githunk-terminal",
  "githunk-ui",
  "githunk-workbench",
  "gpui-kit",
  "rust-i18n",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "githunk-plugin-terminal"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-backend",
+ "githunk-core",
+ "githunk-git-core",
+ "githunk-local-backend",
+ "githunk-logger",
+ "githunk-platform",
+ "githunk-plugin-api",
+ "githunk-plugin-log-panel",
+ "githunk-plugin-terminal",
+ "githunk-plugin-terminal-pty",
+ "githunk-shell-services",
+ "githunk-ui",
+ "githunk-workbench",
+ "gpui-kit",
+ "rust-i18n",
+ "web-time",
+]
+
+[[package]]
+name = "githunk-plugin-terminal-pty"
+version = "0.0.1-beta.1"
+dependencies = [
+ "alacritty_terminal",
+ "futures",
+ "githunk-logger",
+]
+
+[[package]]
+name = "githunk-remote-client"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-backend",
+ "githunk-core",
+ "githunk-executor",
+ "githunk-logger",
+ "githunk-remote-proto",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tungstenite",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "githunk-remote-proto"
+version = "0.0.1-beta.1"
+dependencies = [
+ "flate2",
+ "githunk-backend",
+ "githunk-core",
+ "postcard",
+ "serde",
+ "thiserror 2.0.21",
+ "zstd",
 ]
 
 [[package]]
@@ -3125,8 +3166,8 @@ dependencies = [
  "githunk-git-core",
  "githunk-local-backend",
  "githunk-platform",
- "githunk-plugin-remote-proto",
  "githunk-plugin-review-remote",
+ "githunk-remote-proto",
  "githunk-util",
  "http-body-util",
  "hyper",
@@ -3150,36 +3191,6 @@ dependencies = [
  "githunk-plugin-api",
  "gpui-kit",
  "web-time",
-]
-
-[[package]]
-name = "githunk-terminal"
-version = "0.0.1-beta.1"
-dependencies = [
- "githunk-backend",
- "githunk-core",
- "githunk-git-core",
- "githunk-local-backend",
- "githunk-logger",
- "githunk-platform",
- "githunk-plugin-api",
- "githunk-plugin-log-panel",
- "githunk-shell-services",
- "githunk-terminal",
- "githunk-ui",
- "githunk-workbench",
- "gpui-kit",
- "rust-i18n",
- "web-time",
-]
-
-[[package]]
-name = "githunk-terminal-pty"
-version = "0.0.1-beta.1"
-dependencies = [
- "alacritty_terminal",
- "futures",
- "githunk-logger",
 ]
 
 [[package]]
@@ -3237,19 +3248,19 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "futures",
- "githunk-activity",
  "githunk-backend",
  "githunk-core",
  "githunk-demo-backend",
- "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-activity",
  "githunk-plugin-api",
  "githunk-plugin-log-panel",
- "githunk-plugin-remote-client",
+ "githunk-plugin-pet",
  "githunk-plugin-review-api",
  "githunk-plugin-review-remote",
  "githunk-plugin-review-ui",
- "githunk-terminal",
+ "githunk-plugin-terminal",
+ "githunk-remote-client",
  "githunk-ui",
  "githunk-workbench",
  "gpui-kit",

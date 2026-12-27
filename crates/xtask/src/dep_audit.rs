@@ -42,13 +42,13 @@ impl std::fmt::Display for AuditViolation {
 
 fn plugin_family(pkg_name: &str) -> Option<&str> {
     match pkg_name {
-        "githunk-pet" => return Some("pet"),
-        "githunk-activity" => return Some("activity"),
-        "githunk-terminal" => return Some("terminal"),
+        "githunk-plugin-pet" => return Some("pet"),
+        "githunk-plugin-activity" => return Some("activity"),
+        "githunk-plugin-terminal" => return Some("terminal"),
         _ => {}
     }
     let rest = pkg_name.strip_prefix("githunk-plugin-")?;
-    if rest == "core" || rest == "api" {
+    if matches!(rest, "core" | "api") {
         return None;
     }
     if rest == "log-panel" {
@@ -63,7 +63,7 @@ const HEADLESS_CRATES: &[&str] = &[
     "githunk-executor",
     "githunk-external-apps",
     "githunk-updater",
-    "githunk-terminal-pty",
+    "githunk-plugin-terminal-pty",
     "githunk-core",
     "githunk-backend",
     "githunk-local-backend",
@@ -75,8 +75,8 @@ const HEADLESS_CRATES: &[&str] = &[
     "githunk-plugin-forge-gitlab",
     "githunk-plugin-forge-vfs",
     "githunk-plugin-remote-api",
-    "githunk-plugin-remote-proto",
-    "githunk-plugin-remote-client",
+    "githunk-remote-proto",
+    "githunk-remote-client",
     "githunk-plugin-review-api",
     "githunk-plugin-review-ledger",
     "githunk-plugin-review-remote",
@@ -165,8 +165,8 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                     dep_name,
                     "githunk-shell-services"
                         | "githunk-ui"
-                        | "githunk-activity"
-                        | "githunk-terminal"
+                        | "githunk-plugin-activity"
+                        | "githunk-plugin-terminal"
                         | "githunk-workbench"
                 ) || (dep_name.starts_with("githunk-plugin-")
                     && dep_name != "githunk-plugin-core"))
@@ -180,9 +180,9 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                 });
             }
 
-            // Rule 6: githunk-ui, githunk-pet, forge/*, and remote/* must not depend on githunk-shell-services.
+            // Rule 6: githunk-ui, githunk-plugin-pet, forge/*, and remote/* must not depend on githunk-shell-services.
             if dep_name == "githunk-shell-services"
-                && (matches!(name, "githunk-ui" | "githunk-pet")
+                && (matches!(name, "githunk-ui" | "githunk-plugin-pet")
                     || name.starts_with("githunk-plugin-forge-")
                     || name.starts_with("githunk-plugin-remote-"))
             {
@@ -218,21 +218,14 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                     (plugin_family(name), plugin_family(dep_name))
                 && src_family != dst_family
             {
-                let allowed_bridge = name == "githunk-plugin-review-remote"
-                    && matches!(
-                        dep_name,
-                        "githunk-plugin-remote-client" | "githunk-plugin-remote-proto"
-                    );
-                if !allowed_bridge {
-                    violations.push(AuditViolation {
-                        rule: "R8-cross-plugin-family",
-                        package: pkg.name.clone(),
-                        dependency: dep.name.clone(),
-                        detail: format!(
-                            "forbidden cross-plugin-family dependency ({src_family} -> {dst_family})"
-                        ),
-                    });
-                }
+                violations.push(AuditViolation {
+                    rule: "R8-cross-plugin-family",
+                    package: pkg.name.clone(),
+                    dependency: dep.name.clone(),
+                    detail: format!(
+                        "forbidden cross-plugin-family dependency ({src_family} -> {dst_family})"
+                    ),
+                });
             }
 
             // Rule 10: githunk-plugin-review-api must stay headless (no gpui-kit, plugin-api, or shell-services).
@@ -286,18 +279,18 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                 });
             }
 
-            // Rule 14: githunk-terminal-pty must stay a pure headless OS PTY engine.
-            if name == "githunk-terminal-pty"
+            // Rule 14: githunk-plugin-terminal-pty must stay a pure headless OS PTY engine.
+            if name == "githunk-plugin-terminal-pty"
                 && matches!(
                     dep_name,
-                    "gpui-kit" | "githunk-terminal" | "githunk-backend"
+                    "gpui-kit" | "githunk-plugin-terminal" | "githunk-backend"
                 )
             {
                 violations.push(AuditViolation {
                     rule: "R14-terminal-pty-headless",
                     package: pkg.name.clone(),
                     dependency: dep.name.clone(),
-                    detail: "githunk-terminal-pty must stay headless without gpui-kit, githunk-terminal, or githunk-backend"
+                    detail: "githunk-plugin-terminal-pty must stay headless without gpui-kit, githunk-plugin-terminal, or githunk-backend"
                         .to_owned(),
                 });
             }
@@ -306,7 +299,7 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
             if name == "githunk-workbench"
                 && (matches!(
                     dep_name,
-                    "githunk-activity" | "githunk-terminal" | "githunk-pet"
+                    "githunk-plugin-activity" | "githunk-plugin-terminal" | "githunk-plugin-pet"
                 ) || (dep_name.starts_with("githunk-plugin-")
                     && !matches!(dep_name, "githunk-plugin-core" | "githunk-plugin-api")))
             {
@@ -369,9 +362,9 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                         | "githunk-backend"
                         | "githunk-local-backend"
                         | "githunk-demo-backend"
-                        | "githunk-activity"
-                        | "githunk-terminal"
-                        | "githunk-pet"
+                        | "githunk-plugin-activity"
+                        | "githunk-plugin-terminal"
+                        | "githunk-plugin-pet"
                 ) || (dep_name.starts_with("githunk-plugin-")
                     && !matches!(dep_name, "githunk-plugin-api" | "githunk-plugin-core")))
             {
@@ -390,7 +383,7 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
     if pkg_map.contains_key("githunk-web") {
         let forbidden_native = [
             "githunk-local-backend",
-            "githunk-terminal-pty",
+            "githunk-plugin-terminal-pty",
             "githunk-git-core",
             "alacritty_terminal",
         ];

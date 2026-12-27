@@ -79,4 +79,8 @@ impl WindowOverlay for PetWindowOverlay {
         }
         layers
     }
+
+    fn set_embedded_bounds(&self, origin: (f32, f32), size: (f32, f32), cx: &App) {
+        self.controller.read(cx).set_embedded_bounds(origin, size);
+    }
 }

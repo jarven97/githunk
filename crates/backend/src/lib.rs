@@ -64,7 +64,7 @@ impl From<std::io::Error> for BackendError {
 
 /// Abstract backend for activity scanning and commit-range analytics.
 ///
-/// Implemented locally in `githunk-git-core` and remotely in `githunk-plugin-remote-client`.
+/// Implemented locally in `githunk-git-core` and remotely in `githunk-remote-client`.
 pub trait ActivityBackend: Send + Sync {
     fn resolve_repositories(&self, roots: &[PathBuf]) -> Vec<ActivityRepoEntry>;
 

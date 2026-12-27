@@ -1,8 +1,4 @@
 pub mod assets;
-#[cfg(feature = "plugin-pet")]
-mod pet_canvas;
-#[cfg(feature = "plugin-terminal")]
-mod terminal_command;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -32,10 +28,6 @@ pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TaskExt, Window,
     WindowOptions, div,
-};
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::{
-    InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement,
 };
 
 mod demo;
@@ -112,30 +104,58 @@ pub(crate) fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
     }
 }
 
+#[cfg(target_family = "wasm")]
+pub(crate) type WsConnectedHook =
+    Rc<dyn Fn(Rc<githunk_remote_client::WebSocketRpcClient>, bool)>;
+
+/// Generic lifecycle hooks populated by compiled-in web plugins during
+/// [`attach_web_plugins`] without coupling `WebShellHost` to specific plugins.
+#[derive(Default)]
+pub(crate) struct WebPluginHooks {
+    #[cfg(target_family = "wasm")]
+    pub(crate) on_ws_connected: Vec<WsConnectedHook>,
+}
+
 /// Attaches compiled-in web plugins to an `AppShell`.
-pub(crate) fn attach_web_plugins(
-    app: AppShell,
-    #[cfg(feature = "plugin-review")] review_store: Rc<
-        dyn githunk_plugin_review_api::AsyncReviewStore,
-    >,
-) -> AppShell {
+pub(crate) fn attach_web_plugins(app: AppShell, hooks: &mut WebPluginHooks) -> AppShell {
+    let _ = hooks;
     #[cfg(feature = "plugin-pet")]
-    let app = app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()));
+    let app = app.with_plugin(std::rc::Rc::new(githunk_plugin_pet::PetPlugin::new()));
     #[cfg(feature = "plugin-activity")]
-    let app = app.with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()));
+    let app = app.with_plugin(std::rc::Rc::new(githunk_plugin_activity::ActivityPlugin::new()));
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(std::rc::Rc::new(
-        githunk_terminal::TerminalPlugin::new()
-            .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
+        githunk_plugin_terminal::TerminalPlugin::new()
+            .with_backend_factory(std::rc::Rc::new(githunk_plugin_terminal::CommandTerminalFactory)),
     ));
     #[cfg(feature = "plugin-log-panel")]
     let app = app.with_plugin(std::rc::Rc::new(
         githunk_plugin_log_panel::LogPanelPlugin::new(),
     ));
     #[cfg(feature = "plugin-review")]
-    let app = app.with_plugin(std::rc::Rc::new(
-        githunk_plugin_review_ui::ReviewPlugin::new(review_store),
-    ));
+    let app = {
+        let store = Rc::new(githunk_plugin_review_api::SwappableAsyncReviewStore::new(
+            Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default()),
+        ));
+        #[cfg(target_family = "wasm")]
+        {
+            let store_for_ws = Rc::clone(&store);
+            hooks
+                .on_ws_connected
+                .push(Rc::new(move |client, read_only| {
+                    store_for_ws.replace(Rc::new(
+                        githunk_plugin_review_remote::WebSocketAsyncReviewStore::new(
+                            client, read_only,
+                        ),
+                    ));
+                }));
+        }
+        let store_dyn: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
+            Rc::clone(&store) as Rc<dyn githunk_plugin_review_api::AsyncReviewStore>;
+        app.with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
+            store_dyn,
+        )))
+    };
     app
 }
 
@@ -155,9 +175,7 @@ pub fn create_demo_app_shell_with_callbacks(
     let paths = web_bootstrap_paths();
     let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
     cx.new(|cx| {
-        #[cfg(feature = "plugin-review")]
-        let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
-            Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
+        let mut hooks = WebPluginHooks::default();
         let mut app = attach_web_plugins(
             AppShell::new_with_services(
                 startup,
@@ -168,8 +186,7 @@ pub fn create_demo_app_shell_with_callbacks(
                 window,
                 cx,
             ),
-            #[cfg(feature = "plugin-review")]
-            review_store,
+            &mut hooks,
         );
         app.mount_plugins(cx);
         app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use githunk_plugin_remote_proto::{RpcError, RpcErrorCode};
+use githunk_remote_proto::{RpcError, RpcErrorCode};
 
 pub(super) fn reveal_path_on_host(target: &Path) -> Result<(), RpcError> {
     githunk_external_apps::reveal_in_file_manager(target)

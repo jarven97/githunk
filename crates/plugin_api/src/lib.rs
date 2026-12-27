@@ -45,7 +45,7 @@ pub use cli::{
     ShellNavigator, ShellNavigatorKey, WorkspaceSummary,
 };
 pub use commands::{
-    CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
+    CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
     KeybindingContext, KeybindingSpec, MenuTarget, PluginShortcutSpec, UiItemContribution, UiSlot,
     ViewActivateFn, ViewContribution, ViewHeaderParts, ViewHeaderRenderFn, ViewPaneParts,
     ViewPaneRenderFn, ViewRenderFn, ViewSlot, ViewVisibilityFn,
@@ -656,6 +656,12 @@ pub trait WorkbenchPlugin: 'static {
 
     fn manifest(&self) -> PluginManifest {
         PluginManifest::simple(self.id(), self.id())
+    }
+
+    /// Static CLI subcommands contributed by this plugin, readable before
+    /// GPUI initialization so `--help` and subcommand parsing stay instant.
+    fn static_cli_commands(&self) -> &'static [CliCommandSpec] {
+        &[]
     }
 
     /// Static mount hook executed once in dependency topological order.

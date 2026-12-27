@@ -6,13 +6,13 @@ GitHunk uses a unified plugin entry point (`githunk-plugin-api`) so built-in pan
 
 | Plugin / Module | Crate | Role | WebAssembly |
 | --- | --- | --- | --- |
-| Activity | `githunk-activity` | Cross-repo commit scanning, binary cache, heatmaps, charts, monthly reports, and Activity settings page | Yes |
-| Terminal | `githunk-terminal` + `githunk-terminal-pty` | Embedded multi-tab terminal UI (`alacritty_terminal` OS PTY on desktop, command executor on Web) | UI yes; PTY desktop only |
+| Activity | `githunk-plugin-activity` | Cross-repo commit scanning, binary cache, heatmaps, charts, monthly reports, and Activity settings page | Yes |
+| Terminal | `githunk-plugin-terminal` + `githunk-plugin-terminal-pty` | Embedded multi-tab terminal UI (`alacritty_terminal` OS PTY on desktop, command executor on Web) | UI yes; PTY desktop only |
 | Log Panel | `githunk-plugin-log-panel` | Bottom console panel hosting Repo Log, App Log, Reflog, and terminal tab bridging | Yes |
 | Code Review | `githunk-plugin-review-*` | Persistent `review_ledger`, inline diff review cards, inspector section, monthly report merge, and Markdown export | Yes |
 | Remote SSH / WS | `githunk-plugin-remote-*` | Zero-port SSH stdio-to-UDS tunnel, WebSocket RPC client, and remote connection dialog | Client yes; SSH native only |
 | Forge (GitHub / GitLab) | `githunk-plugin-forge-*` | OAuth PKCE / PAT auth, PR/MR & Issue inspection, `#123` / `!45` autolinks, and clone-free VFS backend | Headless API/VFS |
-| Desktop Pet | `githunk-pet` | Optional free-roam or status-bar companion reacting to commits and focus sessions | Yes |
+| Desktop Pet | `githunk-plugin-pet` | Optional free-roam or status-bar companion reacting to commits and focus sessions | Yes |
 
 ## Per-Plugin Settings Isolation
 

@@ -1,4 +1,5 @@
 mod client;
+mod protocol;
 #[cfg(not(target_family = "wasm"))]
 mod server;
 

@@ -1,0 +1,14 @@
+[package]
+name = "githunk-plugin-git-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Built-in Git CLI subcommand plugin (show, blame, log, ws) for GitHunk"
+
+[dependencies]
+githunk-plugin-api.workspace = true
+gpui-kit.workspace = true
+
+[lints]
+workspace = true

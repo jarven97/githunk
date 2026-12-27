@@ -6,13 +6,13 @@ GitHunk 采用统一的插件入口（`githunk-plugin-api`），让内置面板�
 
 | 插件 / 模块 | Crate | 核心职责 | WebAssembly |
 | --- | --- | --- | --- |
-| Activity | `githunk-activity` | 跨仓库提交扫描、二进制缓存、热力图、统计图表、月度报告与独立设置页 | 支持 |
-| Terminal | `githunk-terminal` + `githunk-terminal-pty` | 多标签内嵌终端 UI（桌面端为 `alacritty_terminal` OS PTY，Web 端为命令执行器） | UI 支持；PTY 仅桌面 |
+| Activity | `githunk-plugin-activity` | 跨仓库提交扫描、二进制缓存、热力图、统计图表、月度报告与独立设置页 | 支持 |
+| Terminal | `githunk-plugin-terminal` + `githunk-plugin-terminal-pty` | 多标签内嵌终端 UI（桌面端为 `alacritty_terminal` OS PTY，Web 端为命令执行器） | UI 支持；PTY 仅桌面 |
 | Log Panel | `githunk-plugin-log-panel` | 底部控制台面板（Repo Log、App Log、Reflog 与终端标签宿主桥接） | 支持 |
 | Code Review | `githunk-plugin-review-*` | 持久化审阅账本（`review_ledger`）、行内审阅卡片、Inspector 区段、月报合并与 Markdown 导出 | 支持 |
 | Remote SSH / WS | `githunk-plugin-remote-*` | 零端口 SSH stdio-to-UDS 隧道、WebSocket RPC 客户端与远程连接对话框 | 客户端支持；SSH 仅原生 |
 | Forge（GitHub / GitLab） | `githunk-plugin-forge-*` | OAuth PKCE / PAT 认证、PR/MR 与 Issues 查看、`#123` / `!45` autolink 与免克隆 VFS 后端 | 无头 API/VFS |
-| Desktop Pet | `githunk-pet` | 可选的自由漫游或状态栏桌宠，响应提交与专注状态 | 支持 |
+| Desktop Pet | `githunk-plugin-pet` | 可选的自由漫游或状态栏桌宠，响应提交与专注状态 | 支持 |
 
 ## 插件设置隔离
 

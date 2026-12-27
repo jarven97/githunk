@@ -8,8 +8,8 @@ description = "Remote RPC client and server adapters for the GitHunk review ledg
 
 [dependencies]
 githunk-backend.workspace = true
-githunk-plugin-remote-client.workspace = true
-githunk-plugin-remote-proto = { workspace = true, features = ["git-types"] }
+githunk-remote-client.workspace = true
+githunk-remote-proto.workspace = true
 githunk-plugin-review-ledger.workspace = true
 serde.workspace = true
 serde_json.workspace = true

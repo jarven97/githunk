@@ -207,7 +207,7 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
             dependencies: vec![
                 dep("githunk-workbench", DepKind::Normal, None),
                 dep("githunk-local-backend", DepKind::Normal, None),
-                dep("githunk-terminal-pty", DepKind::Normal, None),
+                dep("githunk-plugin-terminal-pty", DepKind::Normal, None),
             ],
         },
         WorkspacePackage {
@@ -227,8 +227,8 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
         WorkspacePackage {
             name: "githunk-plugin-review-remote".to_owned(),
             dependencies: vec![
-                dep("githunk-plugin-remote-client", DepKind::Normal, None),
-                dep("githunk-plugin-remote-proto", DepKind::Normal, None),
+                dep("githunk-remote-client", DepKind::Normal, None),
+                dep("githunk-remote-proto", DepKind::Normal, None),
             ],
         },
     ];
@@ -303,11 +303,11 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
             name: "githunk-workbench".to_owned(),
             dependencies: vec![
                 dep("tree-sitter", DepKind::Normal, None),
-                dep("githunk-activity", DepKind::Dev, None),
+                dep("githunk-plugin-activity", DepKind::Dev, None),
             ],
         },
         WorkspacePackage {
-            name: "githunk-terminal-pty".to_owned(),
+            name: "githunk-plugin-terminal-pty".to_owned(),
             dependencies: vec![dep("gpui-kit", DepKind::Normal, None)],
         },
         WorkspacePackage {

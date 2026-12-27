@@ -17,18 +17,18 @@ default = [
     "plugin-gitlab",
     "plugin-review",
 ]
-plugin-pet = ["dep:githunk-pet"]
-plugin-activity = ["dep:githunk-activity"]
-plugin-terminal = ["dep:githunk-terminal", "dep:githunk-terminal-pty"]
+plugin-pet = ["dep:githunk-plugin-pet"]
+plugin-activity = ["dep:githunk-plugin-activity"]
+plugin-terminal = ["dep:githunk-plugin-terminal", "githunk-plugin-terminal/pty"]
 plugin-log-panel = ["dep:githunk-plugin-log-panel"]
-plugin-git-cli = []
-plugin-remote = ["dep:githunk-plugin-remote-client", "dep:githunk-plugin-remote-ui"]
+plugin-git-cli = ["dep:githunk-plugin-git-cli"]
+plugin-remote = ["dep:githunk-plugin-remote-ui"]
 plugin-github = ["dep:githunk-plugin-forge-ui", "dep:githunk-plugin-forge-github"]
 plugin-gitlab = ["dep:githunk-plugin-forge-ui", "dep:githunk-plugin-forge-gitlab"]
-plugin-review = ["dep:githunk-plugin-review-api", "dep:githunk-plugin-review-ui"]
+plugin-review = ["dep:githunk-plugin-review-ui"]
 
 [dependencies]
-githunk-activity = { workspace = true, optional = true }
+githunk-plugin-activity = { workspace = true, optional = true }
 githunk-backend.workspace = true
 githunk-executor.workspace = true
 githunk-external-apps.workspace = true
@@ -39,15 +39,13 @@ githunk-git-core.workspace = true
 githunk-local-backend.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
-githunk-pet = { workspace = true, optional = true }
+githunk-plugin-pet = { workspace = true, optional = true }
 githunk-platform.workspace = true
+githunk-plugin-git-cli = { workspace = true, optional = true }
 githunk-plugin-log-panel = { workspace = true, optional = true }
-githunk-plugin-remote-client = { workspace = true, optional = true }
 githunk-plugin-remote-ui = { workspace = true, optional = true }
-githunk-plugin-review-api = { workspace = true, optional = true }
 githunk-plugin-review-ui = { workspace = true, optional = true }
-githunk-terminal = { workspace = true, optional = true }
-githunk-terminal-pty = { workspace = true, optional = true }
+githunk-plugin-terminal = { workspace = true, optional = true }
 githunk-updater.workspace = true
 githunk-ui.workspace = true
 githunk-util.workspace = true
@@ -82,11 +80,11 @@ embed-resource = "3"
 
 [dev-dependencies]
 githunk-plugin-api.workspace = true
+githunk-plugin-git-cli.workspace = true
 githunk-shell-services.workspace = true
 githunk-workbench = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
-githunk-terminal = { workspace = true, features = ["test-support"] }
-githunk-terminal-pty = { workspace = true, features = ["test-support"] }
+githunk-plugin-terminal = { workspace = true, features = ["test-support"] }
 githunk-updater = { workspace = true, features = ["test-support"] }
 
 [lints.rust]

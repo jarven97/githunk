@@ -385,7 +385,7 @@ impl AppShell {
     }
 
     /// Dispatches a CLI subcommand invocation to the owning plugin registered in
-    /// the shell's [`crate::plugin::PluginRegistry`].
+    /// the shell's [`crate::plugin::PluginHost`].
     ///
     /// Takes `&Entity<Self>` rather than `&mut self` so the `AppShell` entity
     /// lease is released before plugin execution, allowing [`githunk_plugin_api::ShellNavigator`]

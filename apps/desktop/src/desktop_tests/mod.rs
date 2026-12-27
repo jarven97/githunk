@@ -3,15 +3,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::component::Theme;
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::test::TestWindowExt as _;
-#[cfg(feature = "plugin-pet")]
-use gpui_kit::{AppContext as _, Entity};
-
-#[cfg(feature = "plugin-pet")]
-use crate::app::AppTabId;
 use crate::app::StartupConfig;
 
 static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
@@ -101,4 +92,5 @@ fn desktop_app_opens_and_renders_repository_with_configured_plugins() {
     );
 }
 
-mod window_and_pet;
+mod plugin_host;
+mod window_bounds;

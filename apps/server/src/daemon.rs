@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::{
     FrameDecoder, MAX_FRAME_SIZE, MAX_IN_FLIGHT, RequestEnvelope, ResponseEnvelope, encode_frame,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -30,8 +30,8 @@ pub async fn dispatch_blocking_encoded(
     .unwrap_or_else(|e| {
         let response = ResponseEnvelope {
             id: req_id,
-            result: Err(githunk_plugin_remote_proto::RpcError::new(
-                githunk_plugin_remote_proto::RpcErrorCode::Internal,
+            result: Err(githunk_remote_proto::RpcError::new(
+                githunk_remote_proto::RpcErrorCode::Internal,
                 format!("worker join error: {e}"),
             )),
         };
@@ -51,8 +51,8 @@ pub async fn dispatch_blocking(
         .await
         .unwrap_or_else(|e| ResponseEnvelope {
             id: req_id,
-            result: Err(githunk_plugin_remote_proto::RpcError::new(
-                githunk_plugin_remote_proto::RpcErrorCode::Internal,
+            result: Err(githunk_remote_proto::RpcError::new(
+                githunk_remote_proto::RpcErrorCode::Internal,
                 format!("worker join error: {e}"),
             )),
         })
@@ -282,8 +282,8 @@ async fn handle_connection(
                 break 'read;
             };
             let is_compressed = (flags
-                & (githunk_plugin_remote_proto::FLAG_ZSTD
-                    | githunk_plugin_remote_proto::FLAG_DEFLATE))
+                & (githunk_remote_proto::FLAG_ZSTD
+                    | githunk_remote_proto::FLAG_DEFLATE))
                 != 0;
             let reserve_units = if is_compressed {
                 max_len
@@ -305,7 +305,7 @@ async fn handle_connection(
                     break 'read;
                 }
                 let request: RequestEnvelope = match tokio::task::spawn_blocking(move || {
-                    githunk_plugin_remote_proto::decode_payload_with_limit(flags, &payload, max_len)
+                    githunk_remote_proto::decode_payload_with_limit(flags, &payload, max_len)
                 })
                 .await
                 {
@@ -340,7 +340,7 @@ async fn handle_connection(
                 let _mem_permit = mem_permit;
                 let encoded = tokio::task::spawn_blocking(move || {
                     let request: RequestEnvelope =
-                        githunk_plugin_remote_proto::decode_payload_with_limit(
+                        githunk_remote_proto::decode_payload_with_limit(
                             flags, &payload, max_len,
                         )
                         .map_err(|e| anyhow::anyhow!("failed to decode RPC frame: {e}"))?;

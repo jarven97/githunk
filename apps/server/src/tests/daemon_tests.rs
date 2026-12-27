@@ -65,9 +65,9 @@ async fn wait_for_socket(sock_path: &std::path::Path, timeout: std::time::Durati
 #[cfg(unix)]
 async fn read_rpc_frame(
     stream: &mut tokio::net::UnixStream,
-) -> githunk_plugin_remote_proto::ResponseEnvelope {
+) -> githunk_remote_proto::ResponseEnvelope {
     use tokio::io::AsyncReadExt;
-    let mut header = [0u8; githunk_plugin_remote_proto::FRAME_HEADER_LEN];
+    let mut header = [0u8; githunk_remote_proto::FRAME_HEADER_LEN];
     stream.read_exact(&mut header).await.unwrap();
     let payload_len = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
     let mut body = vec![0u8; payload_len];
@@ -75,7 +75,7 @@ async fn read_rpc_frame(
     let mut full = Vec::with_capacity(header.len() + payload_len);
     full.extend_from_slice(&header);
     full.extend_from_slice(&body);
-    githunk_plugin_remote_proto::decode_frame(&full).unwrap()
+    githunk_remote_proto::decode_frame(&full).unwrap()
 }
 
 #[cfg(unix)]
@@ -120,7 +120,7 @@ async fn daemon_enforces_socket_permissions_auth_and_chunked_rpc() {
     assert_eq!(sock_mode, 0o600);
 
     let mut stream = UnixStream::connect(&sock_path).await.unwrap();
-    let hs = githunk_plugin_remote_proto::encode_frame(
+    let hs = githunk_remote_proto::encode_frame(
         &RequestEnvelope {
             id: 1,
             request: RpcRequest::Handshake {
@@ -139,7 +139,7 @@ async fn daemon_enforces_socket_permissions_auth_and_chunked_rpc() {
     let resp = read_rpc_frame(&mut stream).await;
     assert!(matches!(resp.result, Ok(RpcResponse::Handshake(_))));
 
-    let ping = githunk_plugin_remote_proto::encode_frame(
+    let ping = githunk_remote_proto::encode_frame(
         &RequestEnvelope {
             id: 2,
             request: RpcRequest::Ping,
@@ -207,7 +207,7 @@ async fn daemon_rejects_world_writable_parent_dir_and_unauth_oversized_frame() {
     wait_for_socket(&sock_path, std::time::Duration::from_secs(3)).await;
     let mut stream = UnixStream::connect(&sock_path).await.unwrap();
     let oversized_len = (crate::dispatch::MAX_UNAUTH_FRAME_SIZE + 1) as u32;
-    let mut header = [0u8; githunk_plugin_remote_proto::FRAME_HEADER_LEN];
+    let mut header = [0u8; githunk_remote_proto::FRAME_HEADER_LEN];
     header[..4].copy_from_slice(&oversized_len.to_le_bytes());
     let _ = stream.write_all(&header).await;
     let _ = stream.flush().await;

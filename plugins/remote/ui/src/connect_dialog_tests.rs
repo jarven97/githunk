@@ -41,7 +41,7 @@ fn make_plugin_context(opened_count: Rc<Cell<usize>>) -> PluginContext {
         host,
         router,
         services: services.read_view(),
-        settings: settings.scoped(crate::SshRemotePlugin::ID),
+        settings: settings.scoped(crate::RemotePlugin::ID),
         open_repository: Rc::new(move |_, _, _| opened_count.set(opened_count.get() + 1)),
         refresh_active_tab: Rc::new(|_| {}),
         notify: Rc::new(|_| {}),

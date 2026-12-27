@@ -10,7 +10,7 @@ pub use githunk_plugin_api::{
     CliCommandServiceKey, CliCommandSpec, CliInvocation, CliOutcome, CloseBlocker, CloseGuard,
     CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey,
     CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,
-    CommandBus, CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
+    CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
     DiffAnchor, DiffOverlayLayer, DiffSide, EventBus, FileIconProvider, FileIconQuery,
     FileIconRegistry, GutterMarkerRenderFn, KeybindingContext, KeybindingSpec, LocalizedText,
     MenuTarget, NoopShellNavigator, OriginExtension, OriginExtensionRegistry,
@@ -27,8 +27,6 @@ pub use githunk_plugin_api::{
 
 use githunk_ui::ui::{PluginActionItem, PluginCommandItem};
 
-/// Compatibility alias pointing at the v2 microkernel [`PluginHost`].
-pub type PluginRegistry = PluginHost;
 
 /// Converts a [`CommandSpec`] from `githunk-plugin-api` into a UI Command
 /// Palette entry.

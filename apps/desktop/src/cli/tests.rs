@@ -1,5 +1,5 @@
 use super::*;
-use githunk_workbench::GIT_CLI_COMMANDS;
+use githunk_plugin_git_cli::GIT_CLI_COMMANDS;
 
 #[test]
 fn parse_cli_args_handles_version_help_flags_and_relative_paths() {

@@ -1,4 +1,4 @@
-use githunk_activity::{
+use githunk_plugin_activity::{
     ACTIVITY_PLUGIN_ID, ActivityControllerServiceKey, ActivityDimension, ActivityLaunchTarget,
 };
 use githunk_plugin_review_api::{

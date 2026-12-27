@@ -11,7 +11,7 @@ use axum::http::header::{
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::{
     CompressionMode, FLAG_DEFLATE, FLAG_ZSTD, FRAME_HEADER_LEN, MAX_FRAME_SIZE, MAX_IN_FLIGHT,
     RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest, RpcResponse,
     decode_frame_with_limit_measured, encode_frame_with, encode_payload,
@@ -396,7 +396,7 @@ pub(crate) async fn serve_ws_stream<S>(
                     let auth_failed = !session.is_authenticated()
                         && matches!(
                             &response.result,
-                            Err(e) if e.code == githunk_plugin_remote_proto::RpcErrorCode::Unauthorized
+                            Err(e) if e.code == githunk_remote_proto::RpcErrorCode::Unauthorized
                         );
                     if let Ok(encoded) = encode_frame_with(&response, CompressionMode::Deflate) {
                         let _ = tokio::time::timeout(

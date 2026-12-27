@@ -46,7 +46,7 @@ pub struct OpenRecentRepository {
 }
 
 /// Unified microkernel command dispatch action used by UI buttons and plugin
-/// keybindings to route discrete commands through `CommandBus` / `PluginHost`.
+/// keybindings to route discrete commands through `CommandRegistry` / `PluginHost`.
 #[derive(Clone, PartialEq, Eq, Debug, gpui_kit::Action)]
 #[action(namespace = githunk, no_json)]
 pub struct DispatchCommand {

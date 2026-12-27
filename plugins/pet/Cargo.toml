@@ -1,5 +1,5 @@
 [package]
-name = "githunk-pet"
+name = "githunk-plugin-pet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,6 +22,28 @@ raw-window-handle.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSColor", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { workspace = true, features = ["NSGeometry"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+futures.workspace = true
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "CanvasGradient",
+    "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlDivElement",
+    "HtmlElement",
+    "MouseEvent",
+    "Node",
+    "PointerEvent",
+    "UiEvent",
+    "WheelEvent",
+    "Window",
+] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

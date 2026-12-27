@@ -102,6 +102,22 @@ impl ReviewPlugin {
         Self::new(Rc::new(MemoryAsyncReviewStore::default()))
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub fn with_local_dir(
+        review_dir: Option<std::path::PathBuf>,
+        runner: Option<githunk_backend::AsyncDeliveryRunner>,
+    ) -> Self {
+        let dir = review_dir.unwrap_or_else(githunk_plugin_review_api::default_reviews_dir);
+        let ledger = githunk_plugin_review_api::LocalReviewStore::new(dir);
+        let store: Rc<dyn AsyncReviewStore> = match runner {
+            Some(runner) => Rc::new(
+                githunk_plugin_review_api::LocalAsyncReviewStore::with_runner(ledger, runner),
+            ),
+            None => Rc::new(githunk_plugin_review_api::LocalAsyncReviewStore::new(ledger)),
+        };
+        Self::new(store)
+    }
+
     pub fn store(&self) -> Rc<dyn AsyncReviewStore> {
         Rc::clone(&self.store)
     }

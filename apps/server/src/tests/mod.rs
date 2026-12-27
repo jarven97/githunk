@@ -1,6 +1,6 @@
 use std::process::Command as StdCommand;
 
-use githunk_plugin_remote_proto::{
+use githunk_remote_proto::{
     PROTOCOL_VERSION, RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse,
 };
 
@@ -754,11 +754,11 @@ fn batch_file_diffs_returns_multiple_diffs_in_one_rpc() {
             request: RpcRequest::BatchFileDiffs {
                 repo_path: repo.to_string_lossy().into_owned(),
                 targets: vec![
-                    githunk_plugin_remote_proto::WireBatchFileDiffTarget::Worktree {
+                    githunk_remote_proto::WireBatchFileDiffTarget::Worktree {
                         relative_path: "hello.txt".to_owned(),
                         staged: false,
                     },
-                    githunk_plugin_remote_proto::WireBatchFileDiffTarget::Worktree {
+                    githunk_remote_proto::WireBatchFileDiffTarget::Worktree {
                         relative_path: "second.txt".to_owned(),
                         staged: false,
                     },

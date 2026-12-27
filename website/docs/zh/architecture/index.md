@@ -16,17 +16,17 @@ Layer 1（领域模型 / 异步原语 / 纯 UI 积木）
 Layer 2（纯契约 / 原生 Git 引擎 / 独立组件）
   githunk-backend · githunk-git-core · githunk-commit-graph
   githunk-external-apps · githunk-updater
-  githunk-plugin-remote-proto · githunk-plugin-forge-{github,gitlab}
+  githunk-remote-proto · githunk-plugin-forge-{github,gitlab}
 
 Layer 3（4 个对称后端 / 统一插件入口 / 审阅账本）
   githunk-local-backend · githunk-demo-backend
-  githunk-plugin-remote-client · githunk-plugin-forge-vfs
+  githunk-remote-client · githunk-plugin-forge-vfs
   githunk-plugin-api · githunk-plugin-review-ledger · githunk-plugin-remote-api
 
 Layer 4（共享 UI / 内置宿主契约 / 插件 UI / 原生 PTY）
   githunk-shell-services · githunk-ui
-  githunk-activity · githunk-terminal · githunk-terminal-pty
-  githunk-pet · githunk-plugin-log-panel · githunk-plugin-remote-ui · githunk-plugin-forge-ui
+  githunk-plugin-activity · githunk-plugin-terminal · githunk-plugin-terminal-pty
+  githunk-plugin-pet · githunk-plugin-log-panel · githunk-plugin-remote-ui · githunk-plugin-forge-ui
   githunk-plugin-review-api · githunk-plugin-review-remote
 
 Layer 5（工作台 / 无头服务端 / 审阅 UI）
@@ -47,7 +47,7 @@ Layer 6（组合根）
 
 | 边界 | 约束规则 |
 | --- | --- |
-| 无 GPUI 依赖 crate | `githunk-util`、`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-updater`、`githunk-terminal-pty`、`githunk-core`、`githunk-backend`、`githunk-local-backend`、`githunk-demo-backend`、`githunk-platform`、`githunk-plugin-core`、`githunk-plugin-forge-{api,github,gitlab,vfs}`、`githunk-plugin-remote-{api,proto,client}`、`githunk-plugin-review-{api,ledger,remote}`、`githunk-git-core`、`githunk-xtask` 与 `githunk-server` 不依赖 `gpui-kit`。 |
+| 无 GPUI 依赖 crate | `githunk-util`、`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-updater`、`githunk-plugin-terminal-pty`、`githunk-core`、`githunk-backend`、`githunk-local-backend`、`githunk-demo-backend`、`githunk-platform`、`githunk-plugin-core`、`githunk-plugin-forge-{api,github,gitlab,vfs}`、`githunk-plugin-remote-{api,proto,client}`、`githunk-plugin-review-{api,ledger,remote}`、`githunk-git-core`、`githunk-xtask` 与 `githunk-server` 不依赖 `gpui-kit`。 |
 | GPUI 封装边界 | UI crate 仅通过 `gpui-kit` 使用 GPUI，禁止直接依赖 `gpui`。 |
 | Unsafe 策略 | Workspace 默认强制 `unsafe_code = "forbid"`；仅 `apps/desktop` 因局部 macOS/Windows 平台 FFI 放宽为 `"deny"`。 |
 | 文件模块化 | 所有 `.rs` 源文件控制在 `1,000` 行以内，按语义职责拆分子模块。 |
