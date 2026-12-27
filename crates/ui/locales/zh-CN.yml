@@ -450,7 +450,6 @@ workspace.color.pink: 粉色
 workspace.color.purple: 紫色
 workspace.color.cyan: 青色
 workspace.color.orange: 橙色
-workspace.export_reviews: 合并导出本工作区批注…
 navigation.switch_branch: 切换分支
 navigation.search_branch: 搜索分支
 navigation.search_repository: 搜索仓库
@@ -951,8 +950,6 @@ rebase.continuing: 正在继续变基…
 rebase.continued: 已继续变基
 rebase.skipping: 正在跳过当前变基提交…
 rebase.skipped: 已跳过当前变基提交
-reflog.recovering: 正在从 Reflog 恢复…
-reflog.recovered: 已从 Reflog 恢复提交
 bisect.menu_start_good: "开始二分排错（标记为 Good）"
 bisect.banner_title: "正在二分排错 @ %{oid}"
 bisect.good: 正常 (Good)

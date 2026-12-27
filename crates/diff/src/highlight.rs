@@ -617,11 +617,8 @@ diff --git a/b.rs b/b.rs
         let custom_cache = new_custom_highlighter_cache();
 
         // Revision 1: creating the container does no work until a visible line is queried.
-        let hl1 = prepare_diff_highlighters(
-            &theme,
-            Some(Rc::clone(&custom)),
-            Rc::clone(&custom_cache),
-        );
+        let hl1 =
+            prepare_diff_highlighters(&theme, Some(Rc::clone(&custom)), Rc::clone(&custom_cache));
         assert_eq!(calls.get(), 0);
 
         // Querying file 0 builds only file 0's Modified side; file 1 stays unparsed.
@@ -636,11 +633,8 @@ diff --git a/b.rs b/b.rs
 
         // Revision 2 (simulating a batch append / reorder shifting file_ix to 1):
         // reusing `custom_cache` avoids re-invoking the custom highlighter.
-        let hl2 = prepare_diff_highlighters(
-            &theme,
-            Some(Rc::clone(&custom)),
-            Rc::clone(&custom_cache),
-        );
+        let hl2 =
+            prepare_diff_highlighters(&theme, Some(Rc::clone(&custom)), Rc::clone(&custom_cache));
         assert_eq!(calls.get(), 1);
         let spans_rev2 = hl2.styles_for_line(1, &files[0], DiffSide::Modified, 1, "let a = 2;");
         assert_eq!(spans_rev2.len(), 1);
@@ -653,6 +647,8 @@ diff --git a/b.rs b/b.rs
 
     #[test]
     fn highlighter_cache_capacity_covers_max_multi_file_diff_sides() {
-        assert!(MAX_CACHED_FILE_HIGHLIGHTERS >= 64 * 2);
+        const {
+            assert!(MAX_CACHED_FILE_HIGHLIGHTERS >= 64 * 2);
+        }
     }
 }

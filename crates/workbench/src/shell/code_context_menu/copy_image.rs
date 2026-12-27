@@ -2,7 +2,9 @@ use std::ops::Range;
 use std::path::Path;
 
 use githunk_diff::{DiffLineRange, DiffSide, DisplayRowKind, LineKind, ProjectedDiff};
-use gpui_kit::{ClipboardItem, Context, Hsla, Image, ImageFormat};
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::{ClipboardItem, Image, ImageFormat};
+use gpui_kit::{Context, Hsla};
 
 use crate::shell::AppShell;
 
@@ -311,7 +313,11 @@ impl AppShell {
         {
             let _ = payload;
             self.notify_code_image_status(
-                crate::t!("code_menu.copy_as_image_failed").to_string(),
+                crate::t!(
+                    "code_menu.copy_as_image_failed",
+                    error = "unsupported on web"
+                )
+                .to_string(),
                 cx,
             );
         }
@@ -327,15 +333,12 @@ impl AppShell {
             Ok(png_bytes) => {
                 let image = Image::from_bytes(ImageFormat::Png, png_bytes);
                 cx.write_to_clipboard(ClipboardItem::new_image(&image));
-                self.notify_code_image_status(
-                    crate::t!("code_menu.copied_image").to_string(),
-                    cx,
-                );
+                self.notify_code_image_status(crate::t!("code_menu.copied_image").to_string(), cx);
             }
             Err(err) => {
                 log::warn!("failed to render code snapshot image: {err}");
                 self.notify_code_image_status(
-                    crate::t!("code_menu.copy_as_image_failed").to_string(),
+                    crate::t!("code_menu.copy_as_image_failed", error = &err).to_string(),
                     cx,
                 );
             }
@@ -352,6 +355,7 @@ impl AppShell {
     }
 }
 
+#[cfg(any(not(target_family = "wasm"), test))]
 fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -370,6 +374,7 @@ fn escape_xml(input: &str) -> String {
 }
 
 /// Estimates display width in em-units for monospace code sizing (CJK chars count as ~2 cols).
+#[cfg(any(not(target_family = "wasm"), test))]
 fn estimate_monospace_columns(text: &str) -> usize {
     text.chars()
         .map(|ch| {
@@ -384,6 +389,7 @@ fn estimate_monospace_columns(text: &str) -> usize {
         .sum()
 }
 
+#[cfg(any(not(target_family = "wasm"), test))]
 fn format_line_tspans(
     line: &str,
     line_byte_start: usize,
@@ -443,6 +449,7 @@ fn format_line_tspans(
     out
 }
 
+#[cfg(any(not(target_family = "wasm"), test))]
 pub(crate) fn build_code_snapshot_svg(payload: &CodeImagePayload) -> (String, u32, u32) {
     let palette = &payload.palette;
     let empty_fallback;
@@ -645,9 +652,7 @@ fn render_code_snapshot_png(payload: &CodeImagePayload) -> Result<Vec<u8>, Strin
         .ok_or_else(|| format!("allocate pixmap {pixel_w}x{pixel_h}"))?;
     let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    pixmap
-        .encode_png()
-        .map_err(|e| format!("encode png: {e}"))
+    pixmap.encode_png().map_err(|e| format!("encode png: {e}"))
 }
 
 #[cfg(test)]
@@ -684,7 +689,7 @@ mod tests {
                 line_no: 10,
                 kind: LineKind::Added,
                 text: "let x = 2;".to_owned(),
-                word_highlights: vec![8..9],
+                word_highlights: vec![Range { start: 8, end: 9 }],
             }],
             palette: test_palette(),
             highlights: Vec::new(),
@@ -726,13 +731,13 @@ mod tests {
                 line_no: 1,
                 kind: LineKind::Removed,
                 text: "fn old() {".to_owned(),
-                word_highlights: vec![3..6],
+                word_highlights: vec![Range { start: 3, end: 6 }],
             },
             CodeImageLine {
                 line_no: 1,
                 kind: LineKind::Added,
                 text: "fn greet() {".to_owned(),
-                word_highlights: vec![3..8],
+                word_highlights: vec![Range { start: 3, end: 8 }],
             },
             CodeImageLine {
                 line_no: 2,
@@ -741,7 +746,8 @@ mod tests {
                 word_highlights: Vec::new(),
             },
         ];
-        let highlights = compute_code_image_highlights("crates/demo/lib.rs", &lines, theme.as_ref());
+        let highlights =
+            compute_code_image_highlights("crates/demo/lib.rs", &lines, theme.as_ref());
         assert!(
             !highlights.is_empty(),
             "rust code should produce highlight spans"

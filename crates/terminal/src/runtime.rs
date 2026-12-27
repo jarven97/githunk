@@ -806,35 +806,6 @@ impl TerminalRuntimeController {
     }
 }
 
-#[cfg(test)]
-mod alert_tests {
-    use super::*;
-
-    #[test]
-    fn terminal_command_alert_throttles_and_suppresses_when_focused() {
-        let last = Cell::new(None);
-        let t0 = Instant::now();
-        assert!(!should_emit_terminal_command_alert(true, &last, t0));
-        assert!(last.get().is_none());
-
-        assert!(should_emit_terminal_command_alert(false, &last, t0));
-        assert_eq!(last.get(), Some(t0));
-
-        // Within 15s cooldown: suppressed.
-        assert!(!should_emit_terminal_command_alert(
-            false,
-            &last,
-            t0 + Duration::from_secs(10)
-        ));
-        assert_eq!(last.get(), Some(t0));
-
-        // After 15s cooldown: allowed again.
-        let t2 = t0 + TERMINAL_COMMAND_ALERT_COOLDOWN;
-        assert!(should_emit_terminal_command_alert(false, &last, t2));
-        assert_eq!(last.get(), Some(t2));
-    }
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub trait TerminalTestService: 'static {
     fn active_view(&self, scope: TerminalScope, dir: PathBuf, cx: &mut App)
@@ -879,4 +850,33 @@ pub struct TerminalTestServiceKey;
 #[cfg(any(test, feature = "test-support"))]
 impl githunk_plugin_api::ServiceKey for TerminalTestServiceKey {
     type Service = dyn TerminalTestService;
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_command_alert_throttles_and_suppresses_when_focused() {
+        let last = Cell::new(None);
+        let t0 = Instant::now();
+        assert!(!should_emit_terminal_command_alert(true, &last, t0));
+        assert!(last.get().is_none());
+
+        assert!(should_emit_terminal_command_alert(false, &last, t0));
+        assert_eq!(last.get(), Some(t0));
+
+        // Within 15s cooldown: suppressed.
+        assert!(!should_emit_terminal_command_alert(
+            false,
+            &last,
+            t0 + Duration::from_secs(10)
+        ));
+        assert_eq!(last.get(), Some(t0));
+
+        // After 15s cooldown: allowed again.
+        let t2 = t0 + TERMINAL_COMMAND_ALERT_COOLDOWN;
+        assert!(should_emit_terminal_command_alert(false, &last, t2));
+        assert_eq!(last.get(), Some(t2));
+    }
 }

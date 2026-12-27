@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod commit;
 pub mod compact;
 pub mod context;
@@ -17,6 +18,12 @@ pub use githunk_util::url as url_util;
 pub mod visibility;
 pub mod workbench;
 pub mod workspace;
+
+pub use activity::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
+    RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+};
 
 pub use commit::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,

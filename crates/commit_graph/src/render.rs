@@ -377,7 +377,7 @@ pub fn render(
                     err
                 } else if search_query_active {
                     search_position.map_or_else(
-                        || rust_i18n::t!("graph.search_empty", count = 0).to_string(),
+                        || rust_i18n::t!("graph.search_empty").to_string(),
                         |position| {
                             rust_i18n::t!(
                                 "graph.search_position",

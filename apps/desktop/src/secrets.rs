@@ -190,6 +190,7 @@ mod win_cred {
         // SAFETY: `target` is NUL-terminated UTF-16 and lives across the call.
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred_ptr) };
         if ok == 0 {
+            // SAFETY: `GetLastError` reads the calling thread's last Win32 error code.
             let err = unsafe { GetLastError() };
             if err == ERROR_NOT_FOUND {
                 return Ok(None);
@@ -262,6 +263,7 @@ mod win_cred {
         // the duration of `CredWriteW`.
         let ok = unsafe { CredWriteW(&cred, 0) };
         if ok == 0 {
+            // SAFETY: `GetLastError` reads the calling thread's last Win32 error code.
             let err = unsafe { GetLastError() };
             return Err(PlatformError::Failed(format!(
                 "Windows CredWriteW failed (error {err})"
@@ -276,6 +278,7 @@ mod win_cred {
         // SAFETY: `target` is NUL-terminated UTF-16 and lives across the call.
         let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
         if ok == 0 {
+            // SAFETY: `GetLastError` reads the calling thread's last Win32 error code.
             let err = unsafe { GetLastError() };
             if err == ERROR_NOT_FOUND {
                 return Ok(());

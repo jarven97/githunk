@@ -692,13 +692,12 @@ fn multi_file_compare_uses_inline_patch_without_blob_requests() {
         ForgeHttpResponse {
             status: 200,
             headers: Vec::new(),
-            body: format!(
-                r#"{{"files":[{{"filename":"a.rs","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-old a\n+new a"}},{{"filename":"b.rs","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1,2 @@\n stay\n+new b"}}]}}"#
-            ),
+            body: r#"{"files":[{"filename":"a.rs","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-old a\n+new a"},{"filename":"b.rs","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1,2 @@\n stay\n+new b"}]}"#
+                .to_owned(),
         },
     ]));
     let provider = Rc::new(GitHubForgeProvider::with_transport(
-        Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
+        Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>
     ));
     let mut registry = ForgeRegistry::new();
     registry.register(provider);

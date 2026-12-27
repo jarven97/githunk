@@ -302,7 +302,7 @@ pub fn build_stash_context_menu(
         action: SidebarStashAction::Drop,
     };
     menu.separator().item(sidebar_menu_action(
-        crate::t!("sidebar_menu.drop_stash", reference = &reference).to_string(),
+        crate::t!("sidebar_menu.drop_stash").to_string(),
         AssetIconName::TriangleAlert,
         &target,
         drop.clone(),
@@ -561,11 +561,7 @@ pub(super) fn build_sidebar_context_menu(
                 )
                 .separator()
                 .item(sidebar_menu_action(
-                    crate::t!(
-                        "sidebar_menu.remove_worktree",
-                        path = path.display().to_string()
-                    )
-                    .to_string(),
+                    crate::t!("sidebar_menu.remove_worktree").to_string(),
                     AssetIconName::TriangleAlert,
                     target,
                     remove.clone(),

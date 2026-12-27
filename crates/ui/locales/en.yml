@@ -450,7 +450,6 @@ workspace.color.pink: Pink
 workspace.color.purple: Purple
 workspace.color.cyan: Cyan
 workspace.color.orange: Orange
-workspace.export_reviews: Export Workspace Reviews…
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches
 navigation.search_repository: Search repositories
@@ -951,8 +950,6 @@ rebase.continuing: Continuing rebase…
 rebase.continued: Rebase continued
 rebase.skipping: Skipping rebase commit…
 rebase.skipped: Rebase commit skipped
-reflog.recovering: Recovering from reflog…
-reflog.recovered: Recovered commit from reflog
 bisect.menu_start_good: "Start Bisect (Mark as Good)"
 bisect.banner_title: "Bisect active @ %{oid}"
 bisect.good: Good

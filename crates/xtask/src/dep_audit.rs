@@ -210,9 +210,12 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
                 });
             }
 
-            // Rule 8: No forbidden cross-plugin-family dependencies.
-            if let (Some(src_family), Some(dst_family)) =
-                (plugin_family(name), plugin_family(dep_name))
+            // Rule 8: No forbidden cross-plugin-family normal dependencies.
+            // Integration tests in dev-dependencies may mount sibling plugins together
+            // against AppShell without introducing any production cross-plugin coupling.
+            if dep.kind == DepKind::Normal
+                && let (Some(src_family), Some(dst_family)) =
+                    (plugin_family(name), plugin_family(dep_name))
                 && src_family != dst_family
             {
                 let allowed_bridge = name == "githunk-plugin-review-remote"

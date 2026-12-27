@@ -2791,7 +2791,6 @@ name = "githunk-git-core"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
- "githunk-backend",
  "githunk-core",
  "githunk-executor",
  "githunk-logger",

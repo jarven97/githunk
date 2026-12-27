@@ -56,6 +56,8 @@ pub(crate) fn apply_runtime_app_icon() {
     };
     let app = NSApplication::sharedApplication(mtm);
     #[allow(unsafe_code)]
+    // SAFETY: `mtm` guarantees execution on the main thread, and `image` is a
+    // valid `NSImage` decoded above.
     unsafe {
         app.setApplicationIconImage(Some(&image));
     }
