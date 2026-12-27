@@ -1,12 +1,12 @@
 use githunk_backend::{
-    AsyncRepoReadService, BackendError, BoxFuture, GitUserIdentity, RefreshSnapshotRequest,
-    RefreshSnapshotSmartOutcome,
+    AsyncRepoReadService, BackendError, BoxFuture, CommitLineStats, GitUserIdentity,
+    RangeAuthorSummary, RefreshSnapshotRequest, RefreshSnapshotSmartOutcome,
 };
 use githunk_core::{
-    CommitHistory, CommitLineStats, CommitPair, CommitPatchKind, ConflictStages, FileChange,
-    FileDiff, HistoryLoadTimings, HistoryVisibility, LocalRefsSnapshot, RangeAuthorSummary,
-    RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoFilePreview, RepoSnapshot,
-    ResolvedRepoTarget, SnapshotRefreshTimings, WatchScope,
+    CommitHistory, CommitPair, CommitPatchKind, ConflictStages, FileChange, FileDiff,
+    HistoryLoadTimings, HistoryVisibility, LocalRefsSnapshot, RemoteAndTagRefsSnapshot,
+    RepoBadgeStatus, RepoContext, RepoFilePreview, RepoSnapshot, ResolvedRepoTarget,
+    SnapshotRefreshTimings, WatchScope,
 };
 use githunk_executor::{GitExecutorPool, MutationGate};
 use githunk_git_core::error::SnapshotError;

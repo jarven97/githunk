@@ -29,7 +29,7 @@ pub use types::{
 #[derive(Clone, Debug)]
 pub struct RepoTab {
     pub id: u64,
-    /// Origin of this repository tab (`Local`, `RemoteSsh`, `RemoteWeb`, `Demo`).
+    /// Origin of this repository tab (`Local`, `Plugin`, `RemoteWeb`, `Virtual`, `Demo`).
     pub origin: RepoOrigin,
     /// Stable top-level tab identifier persisted across restarts.
     pub session_id: String,

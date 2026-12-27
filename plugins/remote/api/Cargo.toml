@@ -11,6 +11,8 @@ futures.workspace = true
 githunk-backend.workspace = true
 githunk-core.workspace = true
 githunk-plugin-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

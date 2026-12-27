@@ -1,13 +1,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_core::{
+use githunk_backend::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, ChangeKind, CommitHistory, CommitInfo, CommitLineStats, CommitRefs,
-    CommitSummary, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp, ConflictStages,
-    FileChange, FileDiffData, HistoryVisibility, IncrementalHeaderScanOutcome, PullMode,
-    RawActivityAuthor, RefInfo, RefKind, ReflogEntry, RepoActivityHeaderScan, RepoContext,
-    RepoSummary, ResetMode, StashEntry, SubmoduleInfo, VisibilityTarget, WorkbenchWorktreeEntry,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RawActivityAuthor,
+    RepoActivityHeaderScan,
+};
+use githunk_core::{
+    ChangeKind, CommitHistory, CommitInfo, CommitRefs, CommitSummary, CompactAuthor, CompactBody,
+    CompactSubject, CompactTimestamp, ConflictStages, FileChange, FileDiffData, HistoryVisibility,
+    PullMode, RefInfo, RefKind, ReflogEntry, RepoContext, RepoSummary, ResetMode, StashEntry,
+    SubmoduleInfo, VisibilityTarget, WorkbenchWorktreeEntry,
 };
 
 use crate::messages::{

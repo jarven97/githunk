@@ -1,4 +1,5 @@
-use githunk_core::{ActivityBranchScope, ActivityRepoStatus, RepoActivityHeaderScan, RepoContext};
+use githunk_backend::{ActivityBranchScope, ActivityRepoStatus, RepoActivityHeaderScan};
+use githunk_core::RepoContext;
 
 use super::*;
 use std::cell::Cell;
@@ -21,7 +22,7 @@ impl ActivityBackend for TestActivityBackend {
         _scope: &ActivityBranchScope,
         _use_mailmap: bool,
         _cached: Option<&RepoActivityHeaderScan>,
-    ) -> Result<githunk_core::IncrementalHeaderScanOutcome, githunk_backend::BackendError> {
+    ) -> Result<githunk_backend::IncrementalHeaderScanOutcome, githunk_backend::BackendError> {
         Err(githunk_backend::BackendError::Unsupported("test".into()))
     }
 
@@ -29,7 +30,7 @@ impl ActivityBackend for TestActivityBackend {
         &self,
         _context: &RepoContext,
         _oids: &[[u8; 20]],
-    ) -> Result<HashMap<[u8; 20], githunk_core::CommitLineStats>, githunk_backend::BackendError>
+    ) -> Result<HashMap<[u8; 20], githunk_backend::CommitLineStats>, githunk_backend::BackendError>
     {
         Ok(HashMap::new())
     }
@@ -39,7 +40,7 @@ impl ActivityBackend for TestActivityBackend {
         _context: &RepoContext,
         _scope: &ActivityBranchScope,
         _since_ts: Option<i64>,
-    ) -> Result<HashMap<[u8; 20], githunk_core::CommitLineStats>, githunk_backend::BackendError>
+    ) -> Result<HashMap<[u8; 20], githunk_backend::CommitLineStats>, githunk_backend::BackendError>
     {
         Ok(HashMap::new())
     }
@@ -49,7 +50,7 @@ impl ActivityBackend for TestActivityBackend {
         _context: &RepoContext,
         _oids: &[[u8; 20]],
         _use_mailmap: bool,
-    ) -> Result<Vec<githunk_core::ActivityCommitDetail>, githunk_backend::BackendError> {
+    ) -> Result<Vec<githunk_backend::ActivityCommitDetail>, githunk_backend::BackendError> {
         Ok(Vec::new())
     }
 }

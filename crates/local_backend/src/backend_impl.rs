@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
+use githunk_backend::{
+    ActivityBackend, ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BackendError,
+    CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan, RepoBackend,
+};
 use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, ChangeKind, CommitLineStats,
-    CommitSummary, FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RefKind,
-    RepoActivityHeaderScan, RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
+    ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, StashEntry,
+    SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 
 use githunk_git_core::activity::{

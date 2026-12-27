@@ -1,5 +1,3 @@
-pub mod activity;
-pub mod activity_cache;
 pub mod commit;
 pub mod compact;
 pub mod context;
@@ -20,17 +18,6 @@ pub mod visibility;
 pub mod workbench;
 pub mod workspace;
 
-pub use activity::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityDateBasis,
-    ActivityPreferences, ActivityRepoEntry, ActivityRepoStatus, ActivityWeekStart,
-    AliasEmailConflict, AuthorAliasGroupConfig, CommitLineStats, DiskCacheSummary,
-    IncrementalHeaderScanOutcome, RangeAuthorInfo, RangeAuthorSummary, RawActivityAuthor,
-    RepoActivityHeaderScan, parse_alias_emails, validate_alias_groups,
-};
-pub use activity_cache::{
-    LINE_STATS_CACHE_MAGIC, LINE_STATS_HEADER_BYTES, LINE_STATS_RECORD_BYTES,
-    decode_line_stats_cache, encode_line_stats_cache,
-};
 pub use commit::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
     HistoryLoadTimings, matching_commit_indexes, matching_commit_indexes_with_options,

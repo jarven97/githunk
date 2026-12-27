@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use githunk_backend::{AsyncActivityBackend, NoopActivityBackend};
-use githunk_core::{ActivityPreferences, AuthorAliasGroupConfig, DiskCacheSummary};
+use crate::preferences::{ActivityPreferences, AuthorAliasGroupConfig, DiskCacheSummary};
 use githunk_plugin_api::{
     ActivitySummarySnapshot, PluginSettingsScope, ServiceRegistryView, ShellNavigatorKey,
 };

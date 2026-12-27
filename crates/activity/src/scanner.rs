@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use githunk_backend::ActivityBackend;
-use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
-    RepoContext,
+use githunk_backend::{
+    ActivityBackend, ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord,
+    ActivityRepoEntry, ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome,
+    RepoActivityHeaderScan,
 };
+use githunk_core::RepoContext;
 
 #[cfg(not(target_family = "wasm"))]
 use crate::cache::{

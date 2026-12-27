@@ -1,5 +1,6 @@
 use super::*;
-use githunk_core::{ActivityRepoEntry, ActivityRepoStatus, RepoContext};
+use githunk_backend::{ActivityRepoEntry, ActivityRepoStatus};
+use githunk_core::RepoContext;
 
 #[test]
 fn ascii_and_unicode_case_insensitive_search() {

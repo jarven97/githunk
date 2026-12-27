@@ -13,14 +13,12 @@ use std::sync::Arc;
 
 use futures::channel::mpsc;
 use githunk_backend::{
-    AsyncActivityBackend, AsyncDeliveryRunner, AsyncRepoAdvancedService, AsyncRepoReadService,
-    AsyncRepoWatchService, AsyncRepoWriteService, BackendError, BoxFuture, GitBackendCapabilities,
-    RepoServiceBundle, WatchSubscription,
+    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, AsyncActivityBackend,
+    AsyncDeliveryRunner, AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWatchService,
+    AsyncRepoWriteService, BackendError, BoxFuture, CommitLineStats, GitBackendCapabilities,
+    IncrementalHeaderScanOutcome, RepoServiceBundle, WatchSubscription,
 };
-use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-    IncrementalHeaderScanOutcome, RepoContext, RepoOrigin, ResolvedRepoTarget,
-};
+use githunk_core::{RepoContext, RepoOrigin, ResolvedRepoTarget};
 use githunk_executor::{GitExecutor, GitExecutorPool, LatestTaskSlot, MutationGate};
 use parking_lot::{Mutex, RwLock};
 

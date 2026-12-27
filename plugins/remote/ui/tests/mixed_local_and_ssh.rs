@@ -352,13 +352,14 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
     let commit_calls = Arc::new(AtomicUsize::new(0));
     let staged = Arc::new(AtomicBool::new(false));
 
-    let ssh_origin = RepoOrigin::RemoteSsh {
+    let ssh_origin = githunk_plugin_remote_api::SshOriginSpec {
         destination: "dev@buildbox".to_owned(),
         port: None,
         remote_binary: None,
         remote_socket: None,
         identity_file: None,
-    };
+    }
+    .to_origin();
 
     let build_services = |bg: gpui_kit::BackgroundExecutor,
                           stage_calls: Arc<AtomicUsize>,

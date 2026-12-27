@@ -165,12 +165,11 @@ mod submodule_path_tests {
             None
         );
 
-        let remote = RepoOrigin::RemoteSsh {
-            destination: "dev@remote".to_owned(),
-            port: None,
-            remote_binary: None,
-            remote_socket: None,
-            identity_file: None,
+        let remote = RepoOrigin::Plugin {
+            kind: "remote_ssh".to_owned(),
+            connection_key: "ssh://dev@remote".to_owned(),
+            display_name: Some("SSH · dev@remote".to_owned()),
+            payload: r#"{"destination":"dev@remote"}"#.to_owned(),
         };
         assert_eq!(
             AppShell::resolve_submodule_entry_path(

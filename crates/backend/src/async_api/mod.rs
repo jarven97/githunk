@@ -20,14 +20,15 @@ use std::path::PathBuf;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-    IncrementalHeaderScanOutcome, RepoContext, RepoSnapshot, SnapshotRefreshTimings, WatchEvent,
-    WatchScope,
+    RepoContext, RepoSnapshot, SnapshotRefreshTimings, WatchEvent, WatchScope,
 };
 use githunk_executor::CancellationToken;
 pub use githunk_executor::{AsyncDeliveryRunner, BoxFuture};
 
-use crate::BackendError;
+use crate::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BackendError, CommitLineStats,
+    IncrementalHeaderScanOutcome,
+};
 
 pub type GitUserIdentity = (Option<String>, Option<String>);
 

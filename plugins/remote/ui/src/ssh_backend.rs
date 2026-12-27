@@ -35,10 +35,10 @@ struct RemoteOriginSlot {
     intentional_disconnect: Arc<AtomicBool>,
 }
 
-/// [`OriginBackendProvider`] managing Remote-SSH connections and transport
-/// lifecycle for [`RepoOrigin::RemoteSsh`].
 type DropEventReceiver = Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>;
 
+/// [`OriginBackendProvider`] managing Remote-SSH connections and transport
+/// lifecycle for [`RepoOrigin::Plugin`] (`remote_ssh`) origins.
 pub struct SshOriginBackendProvider {
     remotes: Rc<RefCell<HashMap<String, RemoteOriginSlot>>>,
     ssh_connector: SshConnectorFn,
@@ -69,13 +69,13 @@ fn default_ssh_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> SshCon
         let origin_owned = origin.clone();
         let runner = delivery_runner.clone();
         Box::pin(async move {
-            let RepoOrigin::RemoteSsh {
+            let Some(githunk_plugin_remote_api::SshOriginSpec {
                 destination,
                 port,
                 remote_binary,
                 remote_socket,
                 identity_file,
-            } = origin_owned.clone()
+            }) = githunk_plugin_remote_api::SshOriginSpec::from_origin(&origin_owned)
             else {
                 return Err(BackendError::Unsupported(format!(
                     "origin {} is not an SSH target",
@@ -136,11 +136,11 @@ impl OriginBackendProvider for SshOriginBackendProvider {
     }
 
     fn supports(&self, origin: &RepoOrigin) -> bool {
-        origin.is_ssh()
+        githunk_plugin_remote_api::is_ssh_origin(origin)
     }
 
     fn resolve(&self, origin: &RepoOrigin) -> Option<Rc<RepoServiceBundle>> {
-        if !origin.is_ssh() {
+        if !githunk_plugin_remote_api::is_ssh_origin(origin) {
             return None;
         }
         let key = origin.connection_key();
@@ -154,7 +154,7 @@ impl OriginBackendProvider for SshOriginBackendProvider {
         &self,
         origin: RepoOrigin,
     ) -> BoxFuture<'_, Result<Rc<RepoServiceBundle>, BackendError>> {
-        if !origin.is_ssh() {
+        if !githunk_plugin_remote_api::is_ssh_origin(&origin) {
             return Box::pin(async move {
                 Err(BackendError::Unsupported(format!(
                     "origin {} is not supported by remote-ssh provider",
@@ -230,7 +230,7 @@ impl OriginBackendProvider for SshOriginBackendProvider {
     }
 
     fn disconnect(&self, origin: &RepoOrigin) {
-        if !origin.is_ssh() {
+        if !githunk_plugin_remote_api::is_ssh_origin(origin) {
             return;
         }
         if let Some(slot) = self.remotes.borrow_mut().remove(&origin.connection_key()) {
@@ -239,7 +239,7 @@ impl OriginBackendProvider for SshOriginBackendProvider {
     }
 
     fn connection_state(&self, origin: &RepoOrigin) -> OriginConnectionState {
-        if !origin.is_ssh() {
+        if !githunk_plugin_remote_api::is_ssh_origin(origin) {
             return OriginConnectionState::Disconnected;
         }
         let key = origin.connection_key();
@@ -329,13 +329,14 @@ mod tests {
     }
 
     fn make_ssh_origin(host: &str) -> RepoOrigin {
-        RepoOrigin::RemoteSsh {
+        githunk_plugin_remote_api::SshOriginSpec {
             destination: host.to_owned(),
             port: None,
             remote_binary: None,
             remote_socket: None,
             identity_file: None,
         }
+        .to_origin()
     }
 
     #[test]

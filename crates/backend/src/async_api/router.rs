@@ -478,12 +478,11 @@ mod tests {
         futures::executor::block_on(async {
             let demo = router.connect(RepoOrigin::Demo).await.unwrap();
             assert_eq!(demo.origin, RepoOrigin::Demo);
-            let ssh = RepoOrigin::RemoteSsh {
-                destination: "dev@missing".to_owned(),
-                port: None,
-                remote_binary: None,
-                remote_socket: None,
-                identity_file: None,
+            let ssh = RepoOrigin::Plugin {
+                kind: "remote_ssh".to_owned(),
+                connection_key: "ssh://dev@missing".to_owned(),
+                display_name: Some("SSH · dev@missing".to_owned()),
+                payload: r#"{"destination":"dev@missing"}"#.to_owned(),
             };
             assert!(matches!(
                 router.connect(ssh).await,

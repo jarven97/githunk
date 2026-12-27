@@ -30,7 +30,7 @@ pub(super) fn open_connect_dialog(
         .router
         .connected_origins()
         .into_iter()
-        .filter(|origin| origin.is_ssh())
+        .filter(githunk_plugin_remote_api::is_ssh_origin)
         .collect();
     #[cfg(not(target_family = "wasm"))]
     let connected_web_origins: Vec<githunk_core::RepoOrigin> = connect_ctx
@@ -309,13 +309,14 @@ pub(super) fn open_connect_dialog(
                                 return;
                             }
 
-                            let origin = githunk_core::RepoOrigin::RemoteSsh {
+                            let origin = githunk_plugin_remote_api::SshOriginSpec {
                                 destination: destination.clone(),
                                 port,
                                 remote_binary: None,
                                 remote_socket,
                                 identity_file: identity_file.clone(),
-                            };
+                            }
+                            .to_origin();
 
                             connecting_for_ok.update(cx, |busy, cx| {
                                 *busy = true;
@@ -461,13 +462,13 @@ pub(super) fn open_connect_dialog(
         let connected_section = (!is_ws_mode && !connected_ssh_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
             for origin in &connected_ssh_origins {
-                let githunk_core::RepoOrigin::RemoteSsh {
+                let Some(githunk_plugin_remote_api::SshOriginSpec {
                     destination,
                     port,
                     remote_socket,
                     identity_file,
                     ..
-                } = origin
+                }) = githunk_plugin_remote_api::SshOriginSpec::from_origin(origin)
                 else {
                     continue;
                 };

@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use githunk_backend::{ActivityBackend, RepoBackend};
-use githunk_core::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
+use githunk_backend::{ActivityBackend, CommitLineStats, RepoBackend};
+use githunk_core::{CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_git_core::{GitCli, RepoContextExt};
 use githunk_local_backend::{LocalActivityBackend, LocalRepoBackend};
 use githunk_plugin_remote_proto::{

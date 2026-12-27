@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_core::{ActivityRepoEntry, CompiledSearchQuery, SearchOptions};
+use githunk_backend::ActivityRepoEntry;
+use githunk_core::{CompiledSearchQuery, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{ElementExt as _, HandleEdge};
 use gpui_kit::component::button::{Button, ButtonVariants as _};

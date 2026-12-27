@@ -1,15 +1,25 @@
+pub mod activity;
+pub mod activity_cache;
 pub mod async_api;
 pub mod snapshot_builder;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+pub use activity::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
+    RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+};
+pub use activity_cache::{
+    LINE_STATS_CACHE_MAGIC, LINE_STATS_HEADER_BYTES, LINE_STATS_RECORD_BYTES,
+    decode_line_stats_cache, encode_line_stats_cache,
+};
 pub use async_api::*;
 pub use githunk_core::workspace;
 use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
-    FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
-    RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
+    CommitSummary, FileChange, FileDiffData, RefInfo, RepoContext, StashEntry, SubmoduleInfo,
+    WorkbenchWorktreeEntry,
 };
 use serde::{Deserialize, Serialize};
 pub use snapshot_builder::{

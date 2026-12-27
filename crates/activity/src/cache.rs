@@ -2,11 +2,11 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
+use githunk_backend::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
 
 const MAX_CACHED_REPOS: usize = 16;
 
-pub use githunk_core::DiskCacheSummary;
+pub use crate::preferences::DiskCacheSummary;
 
 #[derive(Default)]
 pub struct ActivityMemoryCache {
@@ -128,7 +128,7 @@ impl ActivityMemoryCache {
 #[cfg(not(target_family = "wasm"))]
 mod disk {
     use super::*;
-    use githunk_core::{ActivityCommitRecord, RawActivityAuthor};
+    use githunk_backend::{ActivityCommitRecord, RawActivityAuthor};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File};
     use std::io::{self, ErrorKind, Read};
@@ -205,7 +205,7 @@ mod disk {
                 return HashMap::new();
             }
         };
-        githunk_core::decode_line_stats_cache(&bytes).unwrap_or_else(|| {
+        githunk_backend::decode_line_stats_cache(&bytes).unwrap_or_else(|| {
             log::warn!(
                 "Corrupt or outdated activity cache {}, rebuilding on demand",
                 path.display()
@@ -220,7 +220,7 @@ mod disk {
         stats: &HashMap<[u8; 20], CommitLineStats>,
     ) -> io::Result<()> {
         let path = repo_cache_file_path(cache_dir, common_dir);
-        let buffer = githunk_core::encode_line_stats_cache(stats);
+        let buffer = githunk_backend::encode_line_stats_cache(stats);
         githunk_platform::write_atomic_bytes(&path, &buffer)
     }
 
@@ -474,9 +474,9 @@ mod disk {
             let bytes = meta.len();
             summary.files += 1;
             summary.total_bytes = summary.total_bytes.saturating_add(bytes);
-            if ext == Some("bin") && bytes >= githunk_core::LINE_STATS_HEADER_BYTES as u64 {
-                summary.commits += ((bytes - githunk_core::LINE_STATS_HEADER_BYTES as u64)
-                    / githunk_core::LINE_STATS_RECORD_BYTES as u64)
+            if ext == Some("bin") && bytes >= githunk_backend::LINE_STATS_HEADER_BYTES as u64 {
+                summary.commits += ((bytes - githunk_backend::LINE_STATS_HEADER_BYTES as u64)
+                    / githunk_backend::LINE_STATS_RECORD_BYTES as u64)
                     as usize;
             }
         }

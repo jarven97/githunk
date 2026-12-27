@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{Days, NaiveDate, Weekday};
-use githunk_core::{CommitLineStats, RepoActivityHeaderScan};
+use githunk_backend::{CommitLineStats, RepoActivityHeaderScan};
 
-pub use githunk_core::{
+pub use crate::preferences::{
     ActivityDateBasis, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
     parse_alias_emails, validate_alias_groups,
 };

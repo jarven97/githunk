@@ -4,7 +4,8 @@
 
 use std::rc::Rc;
 
-use githunk_core::{AuthorAliasGroupConfig, DiskCacheSummary, format_bytes_human};
+use githunk_core::format_bytes_human;
+use crate::preferences::{AuthorAliasGroupConfig, DiskCacheSummary, parse_alias_emails, validate_alias_groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tag::Tag;
@@ -142,7 +143,7 @@ impl ActivitySettingsPanelView {
             .map(|row| AuthorAliasGroupConfig {
                 id: row.id.clone(),
                 display_name: row.display_name.read(cx).value().to_string(),
-                emails: githunk_core::parse_alias_emails(row.emails.read(cx).value().as_ref()),
+                emails: parse_alias_emails(row.emails.read(cx).value().as_ref()),
             })
             .collect();
         self.controller.save_alias_groups(groups, cx);
@@ -166,10 +167,10 @@ impl Render for ActivitySettingsPanelView {
             .map(|row| AuthorAliasGroupConfig {
                 id: row.id.clone(),
                 display_name: row.display_name.read(cx).value().to_string(),
-                emails: githunk_core::parse_alias_emails(row.emails.read(cx).value().as_ref()),
+                emails: parse_alias_emails(row.emails.read(cx).value().as_ref()),
             })
             .collect();
-        let alias_conflicts = githunk_core::validate_alias_groups(&alias_configs);
+        let alias_conflicts = validate_alias_groups(&alias_configs);
         let has_groups = !self.rows.is_empty();
         let cache = self.cache_summary;
 

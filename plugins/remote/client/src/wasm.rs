@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::channel::{mpsc, oneshot};
-use githunk_backend::{BackendError, WatchSubscription};
-use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-    IncrementalHeaderScanOutcome, RepoContext, RepoSummary, WatchEvent,
+use githunk_backend::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BackendError, CommitLineStats,
+    IncrementalHeaderScanOutcome, WatchSubscription,
 };
+use githunk_core::{RepoContext, RepoSummary, WatchEvent};
 use githunk_plugin_remote_proto::{
     CompressionMode, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest, RpcResponse,
     ServerCapabilities, decode_frame, encode_frame_with,

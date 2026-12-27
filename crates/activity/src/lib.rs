@@ -3,6 +3,7 @@ pub mod charts;
 pub mod heatmap;
 pub mod model;
 pub mod plugin;
+pub mod preferences;
 mod runtime;
 pub mod scanner;
 pub mod settings;
@@ -60,7 +61,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use chrono::{Datelike, Local, NaiveDate, TimeZone};
-    use githunk_core::{
+    use githunk_backend::{
         ActivityCommitRecord, CommitLineStats, RawActivityAuthor, RepoActivityHeaderScan,
     };
 

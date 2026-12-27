@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use githunk_core::CommitLineStats;
+use githunk_backend::CommitLineStats;
 use githunk_plugin_remote_proto::canonicalize_within_root;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -322,7 +322,7 @@ pub fn load_line_stats_cache(
     {
         return HashMap::new();
     }
-    githunk_core::decode_line_stats_cache(&bytes).unwrap_or_default()
+    githunk_backend::decode_line_stats_cache(&bytes).unwrap_or_default()
 }
 
 /// Persists Desktop-compatible `GHACT001` line stats cache for a repository.
@@ -332,7 +332,7 @@ pub fn save_line_stats_cache(
     stats: &HashMap<[u8; 20], CommitLineStats>,
 ) -> io::Result<()> {
     let path = repo_line_stats_cache_path(cache_dir, common_dir);
-    let buffer = githunk_core::encode_line_stats_cache(stats);
+    let buffer = githunk_backend::encode_line_stats_cache(stats);
     write_atomic_bytes(&path, &buffer)
 }
 

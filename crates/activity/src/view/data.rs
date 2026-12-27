@@ -12,7 +12,8 @@ use crate::scanner::{
 };
 use chrono::{Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
-use githunk_core::{ActivityRepoStatus, RepoActivityHeaderScan, RepoContext};
+use githunk_backend::{ActivityRepoStatus, RepoActivityHeaderScan};
+use githunk_core::RepoContext;
 use gpui_kit::Context;
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use githunk_backend::{AsyncActivityBackend, BackendError, BoxFuture};
-use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-    IncrementalHeaderScanOutcome, RepoContext,
+use githunk_backend::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, AsyncActivityBackend,
+    BackendError, BoxFuture, CommitLineStats, IncrementalHeaderScanOutcome,
 };
+use githunk_core::RepoContext;
 use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_from_wire, branch_scope_to_wire, commit_detail_from_wire,
     header_scan_outcome_from_wire, line_stats_from_wire, repo_context_to_wire,

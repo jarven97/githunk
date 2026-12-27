@@ -3,9 +3,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_core::{
-    ActivityBranchScope, ActivityDateBasis, ActivityPreferences, ActivityWeekStart,
-    AuthorAliasGroupConfig,
+use githunk_backend::ActivityBranchScope;
+use crate::preferences::{
+    ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
 };
 use githunk_plugin_api::{
     LocalizedText, PluginRegistrar, PluginSettingsRead, PluginSettingsScope, SettingFieldKind,

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::future::select_all;
@@ -7,6 +8,64 @@ use githunk_backend::{
 };
 use githunk_core::RepoOrigin;
 use githunk_plugin_core::ServiceKey;
+use serde::{Deserialize, Serialize};
+
+/// Stable [`RepoOrigin::Plugin`] kind identifier owned by the Remote-SSH plugin.
+pub const REMOTE_SSH_ORIGIN_KIND: &str = "remote_ssh";
+
+/// Plugin-owned SSH connection specification serialized into [`RepoOrigin::Plugin`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshOriginSpec {
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_socket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<PathBuf>,
+}
+
+impl SshOriginSpec {
+    pub fn connection_key(&self) -> String {
+        let mut key = format!("ssh://{}", self.destination);
+        if let Some(port) = self.port {
+            key.push_str(&format!(":{port}"));
+        }
+        if let Some(socket) = self.remote_socket.as_deref()
+            && !socket.is_empty()
+        {
+            key.push('#');
+            key.push_str(socket);
+        }
+        key
+    }
+
+    pub fn to_origin(&self) -> RepoOrigin {
+        let payload = serde_json::to_string(self).unwrap_or_default();
+        RepoOrigin::Plugin {
+            kind: REMOTE_SSH_ORIGIN_KIND.to_owned(),
+            connection_key: self.connection_key(),
+            display_name: Some(format!("SSH · {}", self.destination)),
+            payload,
+        }
+    }
+
+    pub fn from_origin(origin: &RepoOrigin) -> Option<Self> {
+        let RepoOrigin::Plugin { kind, payload, .. } = origin else {
+            return None;
+        };
+        if kind != REMOTE_SSH_ORIGIN_KIND {
+            return None;
+        }
+        serde_json::from_str(payload).ok()
+    }
+}
+
+pub fn is_ssh_origin(origin: &RepoOrigin) -> bool {
+    origin.is_plugin_kind(REMOTE_SSH_ORIGIN_KIND)
+}
 
 /// Snapshot of a single remote transport session managed by a
 /// [`RemoteTransportProvider`].
@@ -25,7 +84,7 @@ pub struct RemoteSessionInfo {
 /// Transport-agnostic contract implemented by each remote access backend
 /// (SSH, WebSocket, WSL, Docker, DevBox, etc.).
 ///
-/// Mirrors [`githunk_plugin_forge_api::ForgeProvider`]: each concrete remote transport
+/// Mirrors `githunk_plugin_forge_api::ForgeProvider`: each concrete remote transport
 /// implements this trait and registers into [`RemoteRegistry`], while
 /// `plugins/remote/ui` exposes a single unified [`OriginBackendProvider`] and
 /// [`RemoteSessionKey`] service to the rest of GitHunk.
@@ -273,13 +332,19 @@ mod tests {
 
     #[test]
     fn remote_registry_routes_and_exposes_service_key_without_remote_ui() {
-        let ssh_origin = RepoOrigin::RemoteSsh {
+        let ssh_origin = SshOriginSpec {
             destination: "dev@box".to_owned(),
             port: None,
             remote_binary: None,
             remote_socket: None,
             identity_file: None,
-        };
+        }
+        .to_origin();
+        assert!(is_ssh_origin(&ssh_origin));
+        assert_eq!(
+            SshOriginSpec::from_origin(&ssh_origin).map(|spec| spec.destination),
+            Some("dev@box".to_owned())
+        );
         let connected_state = OriginConnectionState::Connected {
             server_version: "1.0.0".to_owned(),
             read_only: false,

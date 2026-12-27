@@ -47,8 +47,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
-    use githunk_backend::{ActivityBackend, RepoBackend};
-    use githunk_core::{ActivityBranchScope, RepoContext};
+    use githunk_backend::{ActivityBackend, ActivityBranchScope, RepoBackend};
+    use githunk_core::RepoContext;
     use githunk_plugin_remote_proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
         RpcRequest, RpcResponse, ServerCapabilities, WireChangeKind, WireFileChange,
@@ -153,7 +153,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             scan,
-            githunk_core::IncrementalHeaderScanOutcome::Unchanged
+            githunk_backend::IncrementalHeaderScanOutcome::Unchanged
         ));
     }
 
@@ -316,12 +316,11 @@ mod tests {
             commits: Mutex::new(Vec::new()),
         });
         let client = RemoteClient::new(transport.clone());
-        let origin = RepoOrigin::RemoteSsh {
-            destination: "dev@example.com".to_owned(),
-            port: None,
-            remote_binary: None,
-            remote_socket: None,
-            identity_file: None,
+        let origin = RepoOrigin::Plugin {
+            kind: "remote_ssh".to_owned(),
+            connection_key: "ssh://dev@example.com".to_owned(),
+            display_name: Some("SSH · dev@example.com".to_owned()),
+            payload: r#"{"destination":"dev@example.com"}"#.to_owned(),
         };
         let bundle = Rc::new(RemoteAsyncGitService::new(
             origin.clone(),

@@ -488,13 +488,11 @@ pub(super) fn push_git_recent_pet_theme_groups(
                 githunk_core::RepoOrigin::Local | githunk_core::RepoOrigin::Demo => {
                     shorten_path_for_display(&repo.path)
                 }
-                githunk_core::RepoOrigin::RemoteSsh { destination, .. } => {
-                    format!("SSH · {destination} · {path_display}")
-                }
                 githunk_core::RepoOrigin::RemoteWeb { endpoint } => {
                     format!("{endpoint} · {path_display}")
                 }
-                githunk_core::RepoOrigin::Virtual { .. } => {
+                githunk_core::RepoOrigin::Plugin { .. }
+                | githunk_core::RepoOrigin::Virtual { .. } => {
                     if let Some(badge) = repo.origin.short_badge_label() {
                         format!("{badge} · {path_display}")
                     } else {

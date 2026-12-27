@@ -3,14 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
-use githunk_backend::AsyncActivityBackend;
-use githunk_core::{
-    ActivityBranchScope, ActivityDateBasis, ActivityPreferences, ActivityRepoStatus,
-    AuthorAliasGroupConfig, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
+use githunk_backend::{
+    ActivityBranchScope, ActivityRepoStatus, AsyncActivityBackend, IncrementalHeaderScanOutcome,
+    RepoActivityHeaderScan,
 };
 use githunk_plugin_api::{ActivityDaySummary, ActivitySummarySnapshot};
 
 use crate::model::AuthorIdentityResolver;
+use crate::preferences::{ActivityDateBasis, ActivityPreferences, AuthorAliasGroupConfig};
 
 /// Compact per-repository activity digest retained in memory for plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -377,10 +377,10 @@ mod tests {
         author_ix: u32,
         ts: i64,
         is_merge: bool,
-    ) -> githunk_core::ActivityCommitRecord {
+    ) -> githunk_backend::ActivityCommitRecord {
         let mut oid = [0u8; 20];
         oid[0] = oid_byte;
-        githunk_core::ActivityCommitRecord {
+        githunk_backend::ActivityCommitRecord {
             oid,
             author_ix,
             authored_ts: ts,
@@ -409,11 +409,11 @@ mod tests {
             refs_fingerprint: 111,
             tip_oids: Vec::new(),
             authors: vec![
-                githunk_core::RawActivityAuthor {
+                githunk_backend::RawActivityAuthor {
                     name: "Me".into(),
                     email: "me@example.com".into(),
                 },
-                githunk_core::RawActivityAuthor {
+                githunk_backend::RawActivityAuthor {
                     name: "Other".into(),
                     email: "other@example.com".into(),
                 },
@@ -431,7 +431,7 @@ mod tests {
             common_dir: PathBuf::from("/tmp/repo-b/.git"),
             refs_fingerprint: 222,
             tip_oids: Vec::new(),
-            authors: vec![githunk_core::RawActivityAuthor {
+            authors: vec![githunk_backend::RawActivityAuthor {
                 name: "Me".into(),
                 email: "me@example.com".into(),
             }],
@@ -501,10 +501,10 @@ mod tests {
             fn resolve_repositories(
                 &self,
                 _roots: Vec<PathBuf>,
-            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_core::ActivityRepoEntry>> {
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_backend::ActivityRepoEntry>> {
                 let context = self.context.clone();
                 Box::pin(async move {
-                    vec![githunk_core::ActivityRepoEntry {
+                    vec![githunk_backend::ActivityRepoEntry {
                         input_path: context.work_dir.clone(),
                         status: ActivityRepoStatus::Ready {
                             context,
@@ -549,7 +549,7 @@ mod tests {
             ) -> githunk_backend::BoxFuture<
                 '_,
                 Result<
-                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
+                    HashMap<[u8; 20], githunk_backend::CommitLineStats>,
                     githunk_backend::BackendError,
                 >,
             > {
@@ -564,7 +564,7 @@ mod tests {
             ) -> githunk_backend::BoxFuture<
                 '_,
                 Result<
-                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
+                    HashMap<[u8; 20], githunk_backend::CommitLineStats>,
                     githunk_backend::BackendError,
                 >,
             > {
@@ -578,7 +578,7 @@ mod tests {
                 _use_mailmap: bool,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<Vec<githunk_core::ActivityCommitDetail>, githunk_backend::BackendError>,
+                Result<Vec<githunk_backend::ActivityCommitDetail>, githunk_backend::BackendError>,
             > {
                 Box::pin(async { Ok(Vec::new()) })
             }
@@ -605,7 +605,7 @@ mod tests {
                 common_dir: common_dir.clone(),
                 refs_fingerprint: 777,
                 tip_oids: Vec::new(),
-                authors: vec![githunk_core::RawActivityAuthor {
+                authors: vec![githunk_backend::RawActivityAuthor {
                     name: "Me".into(),
                     email: "me@example.com".into(),
                 }],

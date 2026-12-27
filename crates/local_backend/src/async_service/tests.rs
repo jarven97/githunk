@@ -192,7 +192,7 @@ fn set_cli_propagates_to_linked_activity_backend_and_discovery_works() {
         let entries = activity.resolve_repositories(vec![repo.0.clone()]).await;
         assert_eq!(entries.len(), 1);
         let ctx = match &entries[0].status {
-            githunk_core::ActivityRepoStatus::Ready { context, .. } => context.clone(),
+            githunk_backend::ActivityRepoStatus::Ready { context, .. } => context.clone(),
             other => panic!("expected Ready entry, got {other:?}"),
         };
         let first = activity

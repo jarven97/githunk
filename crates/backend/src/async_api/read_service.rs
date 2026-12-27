@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use githunk_core::{
-    CommitHistory, CommitLineStats, CommitPair, CommitPatchKind, ConflictStages, FileChange,
-    FileDiff, HistoryVisibility, LocalRefsSnapshot, RangeAuthorSummary, RemoteAndTagRefsSnapshot,
-    RepoBadgeStatus, RepoContext, RepoFilePreview, RepoSnapshot, RepoSummary, ResolvedRepoTarget,
-    SnapshotRefreshTimings, WatchScope,
+    CommitHistory, CommitPair, CommitPatchKind, ConflictStages, FileChange, FileDiff,
+    HistoryVisibility, LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext,
+    RepoFilePreview, RepoSnapshot, RepoSummary, ResolvedRepoTarget, SnapshotRefreshTimings,
+    WatchScope,
 };
 
-use crate::BackendError;
+use crate::{BackendError, CommitLineStats, RangeAuthorSummary};
 
 use super::*;
 

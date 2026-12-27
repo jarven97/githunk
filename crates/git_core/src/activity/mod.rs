@@ -27,7 +27,7 @@ const DETAIL_FORMAT_RAW: &str = "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e";
 const DETAIL_FORMAT_MAILMAP: &str = "--format=%H%x1f%aN%x1f%aE%x1f%at%x1f%s%x1e";
 const OID_BATCH_SIZE: usize = 512;
 
-pub use githunk_core::{
+pub use githunk_backend::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
     RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,

@@ -15,7 +15,8 @@ use std::sync::Arc;
 use chrono::{Datelike, Local, NaiveDate};
 #[cfg(test)]
 use githunk_backend::ActivityBackend;
-use githunk_core::{ActivityRepoEntry, SearchOptions};
+use githunk_backend::ActivityRepoEntry;
+use githunk_core::SearchOptions;
 use githunk_shell_services::{ActivityOutputReport, ActivityResolvedAuthor};
 use gpui_kit::component::calendar::Date as PickerDate;
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};

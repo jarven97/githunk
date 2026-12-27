@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
+use githunk_backend::{
+    ActivityBackend, ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BackendError,
+    CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan, RepoBackend,
+};
 use githunk_core::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
-    FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
-    RepoContext, RepoSummary, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
+    CommitSummary, FileChange, FileDiffData, RefInfo, RepoContext, RepoSummary, StashEntry,
+    SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 use githunk_plugin_remote_proto::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,

@@ -9,10 +9,11 @@ license.workspace = true
 default = ["git-types"]
 compression = ["dep:zstd"]
 deflate = ["dep:flate2"]
-git-types = ["dep:githunk-core"]
+git-types = ["dep:githunk-core", "dep:githunk-backend"]
 
 [dependencies]
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+githunk-backend = { workspace = true, optional = true }
 githunk-core = { workspace = true, optional = true }
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 serde.workspace = true

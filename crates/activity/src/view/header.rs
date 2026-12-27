@@ -3,7 +3,7 @@ use crate::model::{
 };
 use crate::scanner::ScanPhase;
 use chrono::{Datelike, Local};
-use githunk_core::ActivityBranchScope;
+use githunk_backend::ActivityBranchScope;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::date_picker::{DatePicker, DateRangePreset};

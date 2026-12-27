@@ -219,12 +219,11 @@ fn last_fetched_at_round_trips_and_guards_against_clock_rollback() {
 fn mixed_local_and_ssh_origins_do_not_collide_on_identical_paths() {
     let mut store = WorkspaceStore::default();
     let shared_path = PathBuf::from("/srv/code/githunk");
-    let ssh_origin = RepoOrigin::RemoteSsh {
-        destination: "devbox".to_owned(),
-        port: Some(2222),
-        remote_binary: None,
-        remote_socket: None,
-        identity_file: None,
+    let ssh_origin = RepoOrigin::Plugin {
+        kind: "remote_ssh".to_owned(),
+        connection_key: "ssh://devbox:2222".to_owned(),
+        display_name: Some("SSH · devbox".to_owned()),
+        payload: r#"{"destination":"devbox","port":2222}"#.to_owned(),
     };
 
     let local_id = store.ensure_repository(&shared_path);
@@ -309,12 +308,11 @@ fn pure_git_types_helpers_classify_urls_scopes_and_stderr() {
 #[test]
 fn remove_repository_with_origin_preserves_other_origins_at_same_path() {
     let shared_path = Path::new("/shared/repo");
-    let ssh_origin = RepoOrigin::RemoteSsh {
-        destination: "dev@buildbox".to_owned(),
-        port: None,
-        remote_binary: None,
-        remote_socket: None,
-        identity_file: None,
+    let ssh_origin = RepoOrigin::Plugin {
+        kind: "remote_ssh".to_owned(),
+        connection_key: "ssh://dev@buildbox".to_owned(),
+        display_name: Some("SSH · dev@buildbox".to_owned()),
+        payload: r#"{"destination":"dev@buildbox"}"#.to_owned(),
     };
     let mut store = WorkspaceStore::default();
     let local_id = store
@@ -365,12 +363,11 @@ fn open_or_create_for_folder_with_origin_isolates_local_and_remote_same_path() {
     let root = PathBuf::from("/srv/projects");
     let repo_a = PathBuf::from("/srv/projects/repo-a");
     let repo_b = PathBuf::from("/srv/projects/repo-b");
-    let ssh_origin = RepoOrigin::RemoteSsh {
-        destination: "dev@buildbox".to_owned(),
-        port: Some(2222),
-        remote_binary: None,
-        remote_socket: None,
-        identity_file: None,
+    let ssh_origin = RepoOrigin::Plugin {
+        kind: "remote_ssh".to_owned(),
+        connection_key: "ssh://dev@buildbox:2222".to_owned(),
+        display_name: Some("SSH · dev@buildbox".to_owned()),
+        payload: r#"{"destination":"dev@buildbox","port":2222}"#.to_owned(),
     };
 
     let (local_ws_id, local_created) = store.open_or_create_for_folder_with_origin(

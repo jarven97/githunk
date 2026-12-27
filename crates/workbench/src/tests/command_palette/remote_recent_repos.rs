@@ -9,12 +9,11 @@ fn command_palette_displays_https_url_and_origin_for_remote_recent_repositories(
         locator: "github/github.com/jarven97/githunk".into(),
         display_name: Some("GitHub".into()),
     };
-    let ssh_origin = githunk_core::RepoOrigin::RemoteSsh {
-        destination: "dev@box".into(),
-        port: None,
-        remote_binary: None,
-        remote_socket: None,
-        identity_file: None,
+    let ssh_origin = githunk_core::RepoOrigin::Plugin {
+        kind: "remote_ssh".into(),
+        connection_key: "ssh://dev@box".into(),
+        display_name: Some("SSH · dev@box".into()),
+        payload: r#"{"destination":"dev@box"}"#.into(),
     };
     let virtual_path = PathBuf::from("/github.com/jarven97/githunk");
     let shared_path = PathBuf::from("/srv/app");

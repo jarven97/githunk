@@ -32,7 +32,10 @@ impl PluginHost {
                 .iter()
                 .filter(|e| {
                     e.status == PluginStatus::Mounted
-                        && e.manifest.activation == ActivationPolicy::OnOriginKind(kind)
+                        && matches!(
+                            e.manifest.activation,
+                            ActivationPolicy::OnOriginKind(expected) if expected == kind
+                        )
                         && !self.disabled_plugins.contains(e.plugin.id())
                         && Self::run_isolated(e.plugin.id(), "should_activate", || {
                             e.plugin

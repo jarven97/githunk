@@ -712,12 +712,11 @@ fn remote_web_bootstrap_restores_desktop_tabs_skips_ssh_and_normalizes_save(
     let alpha = PathBuf::from("/srv/repos/alpha");
     let beta = PathBuf::from("/srv/repos/beta");
     let ssh_repo = PathBuf::from("/remote/gamma");
-    let ssh_origin = githunk_core::RepoOrigin::RemoteSsh {
-        destination: "dev@example.invalid".to_owned(),
-        port: Some(22),
-        remote_binary: None,
-        remote_socket: None,
-        identity_file: None,
+    let ssh_origin = githunk_core::RepoOrigin::Plugin {
+        kind: "remote_ssh".to_owned(),
+        connection_key: "ssh://dev@example.invalid:22".to_owned(),
+        display_name: Some("SSH · dev@example.invalid".to_owned()),
+        payload: r#"{"destination":"dev@example.invalid","port":22}"#.to_owned(),
     };
 
     let mut desktop_store = crate::workspaces::WorkspaceStore::default();
