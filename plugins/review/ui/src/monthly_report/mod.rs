@@ -389,6 +389,7 @@ impl TableDelegate for MonthlyReportTableDelegate {
 type ReportRuntimeHandle = (
     std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
     githunk_plugin_api::PluginSettingsScope,
+    githunk_plugin_api::ServiceRegistryView,
     Entity<crate::controller::ReviewController>,
 );
 
@@ -403,9 +404,10 @@ impl PluginMonthlyReportRenderer {
         &self,
         store: std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
         settings: githunk_plugin_api::PluginSettingsScope,
+        services: githunk_plugin_api::ServiceRegistryView,
         controller: Entity<crate::controller::ReviewController>,
     ) {
-        *self.runtime.borrow_mut() = Some((store, settings, controller));
+        *self.runtime.borrow_mut() = Some((store, settings, services, controller));
     }
 
     pub(crate) fn reset(&self) {
@@ -419,42 +421,51 @@ impl githunk_shell_services::ActivityReportRendererService for PluginMonthlyRepo
         &self,
         props: ActivityReportProps<'_>,
         activity_callbacks: ActivityReportHostCallbacks,
-        host_bridge: githunk_shell_services::ActivityReportHostBridge,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         use std::rc::Rc;
-        let Some((store, settings, controller)) = self.runtime.borrow().clone() else {
+        let Some((store, settings, services, controller)) = self.runtime.borrow().clone() else {
             return gpui_kit::div().into_any_element();
         };
-        let resolve_name_bridge = host_bridge.clone();
-        let resolve_id_bridge = host_bridge.clone();
-        let format_sync_bridge = host_bridge.clone();
+        let services_name = services.clone();
+        let services_id = services.clone();
+        let services_sync = services.clone();
         let format_sync_settings = settings.clone();
-        let format_async_bridge = host_bridge.clone();
+        let services_async = services.clone();
         let format_async_settings = settings;
-        let open_target_bridge = host_bridge;
+        let services_open = services;
         let open_target_ctrl = controller;
 
         let review_callbacks = ReviewReportHostCallbacks {
             ledger_store: Rc::new(|_| None),
             async_review_store: Some(Rc::new(move |_| Some(Rc::clone(&store)))),
-            resolve_review_repo_name: Rc::new(move |record, cx| {
-                (resolve_name_bridge.resolve_repo_display_name)(
-                    &record.repo_id,
-                    record.submodule_path.as_deref(),
-                    cx,
-                )
+            resolve_review_repo_name: Rc::new(move |record, _cx| {
+                services_name
+                    .get::<githunk_plugin_api::HostWorkspaceCatalogKey>()
+                    .map(|catalog| {
+                        catalog.resolve_repo_display_name(
+                            &record.repo_id,
+                            record.submodule_path.as_deref(),
+                        )
+                    })
+                    .unwrap_or_else(|| record.repo_id.clone())
             }),
-            resolve_repo_id_for_path: Rc::new(move |path, cx| {
-                (resolve_id_bridge.resolve_repo_id_for_path)(path, cx)
+            resolve_repo_id_for_path: Rc::new(move |path, _cx| {
+                services_id
+                    .get::<githunk_plugin_api::HostWorkspaceCatalogKey>()
+                    .and_then(|catalog| catalog.resolve_repo_id_for_path(path))
             }),
-            format_review_markdown: Rc::new(move |record, cx| {
-                let display_name = (format_sync_bridge.resolve_repo_display_name)(
-                    &record.repo_id,
-                    record.submodule_path.as_deref(),
-                    cx,
-                );
+            format_review_markdown: Rc::new(move |record, _cx| {
+                let display_name = services_sync
+                    .get::<githunk_plugin_api::HostWorkspaceCatalogKey>()
+                    .map(|catalog| {
+                        catalog.resolve_repo_display_name(
+                            &record.repo_id,
+                            record.submodule_path.as_deref(),
+                        )
+                    })
+                    .unwrap_or_else(|| record.repo_id.clone());
                 let excerpts = std::collections::HashMap::new();
                 let options = crate::markdown_export_options_from_settings(
                     &format_sync_settings.read_only(),
@@ -472,17 +483,23 @@ impl githunk_shell_services::ActivityReportRendererService for PluginMonthlyRepo
                 );
                 (display_name, filename, markdown)
             }),
-            format_review_markdown_async: Some(Rc::new(move |record, cx| {
-                let display_name = (format_async_bridge.resolve_repo_display_name)(
-                    &record.repo_id,
-                    record.submodule_path.as_deref(),
-                    cx,
-                );
-                let resolved = (format_async_bridge.resolve_repo_work_dir_and_bundle)(
-                    &record.repo_id,
-                    record.submodule_path.as_deref(),
-                    cx,
-                );
+            format_review_markdown_async: Some(Rc::new(move |record, _cx| {
+                let catalog = services_async.get::<githunk_plugin_api::HostWorkspaceCatalogKey>();
+                let display_name = catalog
+                    .as_ref()
+                    .map(|c| {
+                        c.resolve_repo_display_name(
+                            &record.repo_id,
+                            record.submodule_path.as_deref(),
+                        )
+                    })
+                    .unwrap_or_else(|| record.repo_id.clone());
+                let resolved = catalog.and_then(|c| {
+                    c.resolve_repo_work_dir_and_bundle(
+                        &record.repo_id,
+                        record.submodule_path.as_deref(),
+                    )
+                });
                 let options = crate::markdown_export_options_from_settings(
                     &format_async_settings.read_only(),
                     &rust_i18n::locale(),
@@ -514,10 +531,13 @@ impl githunk_shell_services::ActivityReportRendererService for PluginMonthlyRepo
                 })
             })),
             on_open_review_target: Rc::new(move |record, first_path, _, cx| {
-                let bridge = open_target_bridge.clone();
+                let services = services_open.clone();
                 let ctrl = open_target_ctrl.clone();
                 cx.defer(move |cx| {
-                    if let Some((tab_id, has_history)) = (bridge.open_repo_for_target)(
+                    let Some(nav) = services.get::<githunk_plugin_api::ShellNavigatorKey>() else {
+                        return;
+                    };
+                    if let Some((tab_id, has_history)) = nav.0.open_repo_for_target(
                         &record.repo_id,
                         record.submodule_path.as_deref(),
                         cx,

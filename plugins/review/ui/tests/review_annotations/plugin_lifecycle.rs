@@ -5,7 +5,10 @@ use githunk_plugin_review_ui::{
     ReviewAddCommentCommand, ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand,
     ReviewStartBranchIncrementalCommand, ReviewToggleAnnotationsCommand,
 };
-use githunk_shell_services::{ActivityDimension, ActivityLaunchTarget, ActivityRuntimeServiceKey};
+use githunk_activity::{
+    ACTIVITY_PLUGIN_ID, ActivityControllerServiceKey, ActivityDimension, ActivityLaunchTarget,
+};
+use githunk_shell_services::BuiltinPanelNavigatorKey;
 use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
 
 use super::*;
@@ -50,7 +53,11 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 );
                 assert!(
                     shell
-                        .enabled_hub_navigation_dimensions()
+                        .plugins
+                        .services()
+                        .get::<ActivityControllerServiceKey>()
+                        .expect("activity controller mounted")
+                        .enabled_dimensions()
                         .contains(&ActivityDimension::MonthlyReport)
                 );
                 let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
@@ -135,7 +142,11 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 );
                 assert!(
                     !shell
-                        .enabled_hub_navigation_dimensions()
+                        .plugins
+                        .services()
+                        .get::<ActivityControllerServiceKey>()
+                        .expect("activity controller mounted")
+                        .enabled_dimensions()
                         .contains(&ActivityDimension::MonthlyReport)
                 );
                 assert!(
@@ -245,7 +256,11 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 );
                 assert!(
                     shell
-                        .enabled_hub_navigation_dimensions()
+                        .plugins
+                        .services()
+                        .get::<ActivityControllerServiceKey>()
+                        .expect("activity controller mounted")
+                        .enabled_dimensions()
                         .contains(&ActivityDimension::MonthlyReport)
                 );
                 let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
@@ -284,17 +299,28 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
 
             // Open Hub -> Activity -> MonthlyReport.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
+                let (panel_nav, activity_ctrl) = app.update(cx, |app, cx| {
                     app.open_hub(cx);
-                    app.open_activity(
-                        Some(ActivityLaunchTarget::MonthlyReport {
-                            year: 2026,
-                            month: 12,
-                        }),
-                        window,
-                        cx,
-                    );
+                    (
+                        app.plugins
+                            .services()
+                            .get::<BuiltinPanelNavigatorKey>()
+                            .expect("panel navigator mounted"),
+                        app.plugins
+                            .services()
+                            .get::<ActivityControllerServiceKey>()
+                            .expect("activity controller mounted"),
+                    )
                 });
+                panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
+                activity_ctrl.open_target(
+                    Some(ActivityLaunchTarget::MonthlyReport {
+                        year: 2026,
+                        month: 12,
+                    }),
+                    window,
+                    cx,
+                );
             });
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
@@ -303,8 +329,8 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                 app.read(cx)
                     .plugins
                     .services()
-                    .get::<ActivityRuntimeServiceKey>()
-                    .expect("activity runtime service mounted")
+                    .get::<ActivityControllerServiceKey>()
+                    .expect("activity controller mounted")
                     .current_dimension(cx)
                     .expect("activity view mounted")
             });
@@ -321,8 +347,8 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                 app.read(cx)
                     .plugins
                     .services()
-                    .get::<ActivityRuntimeServiceKey>()
-                    .expect("activity runtime service mounted")
+                    .get::<ActivityControllerServiceKey>()
+                    .expect("activity controller mounted")
                     .current_dimension(cx)
                     .expect("activity view mounted")
             });
@@ -335,7 +361,11 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                 let shell = app.read(cx);
                 assert!(
                     !shell
-                        .enabled_hub_navigation_dimensions()
+                        .plugins
+                        .services()
+                        .get::<ActivityControllerServiceKey>()
+                        .expect("activity controller mounted")
+                        .enabled_dimensions()
                         .contains(&ActivityDimension::MonthlyReport)
                 );
             });
@@ -351,7 +381,11 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                 let shell = app.read(cx);
                 assert!(
                     shell
-                        .enabled_hub_navigation_dimensions()
+                        .plugins
+                        .services()
+                        .get::<ActivityControllerServiceKey>()
+                        .expect("activity controller mounted")
+                        .enabled_dimensions()
                         .contains(&ActivityDimension::MonthlyReport)
                 );
             });

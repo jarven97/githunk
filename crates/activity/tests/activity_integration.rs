@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use githunk_activity::ACTIVITY_VIEW_IDLE_TTL;
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
 use githunk_ui::AppTabId;
 use githunk_workbench::AppShell;
-use githunk_workbench::shell::{ACTIVITY_VIEW_IDLE_TTL, AppBootstrapPaths, HubSection, StartupConfig};
+use githunk_workbench::shell::{AppBootstrapPaths, HubSection, StartupConfig};
 use gpui_kit::component::Theme;
 use gpui_kit::{AppContext as _, Entity, VisualTestContext};
 
@@ -224,16 +225,21 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
     cx.run_until_parked();
 
     app.update(cx, |app, cx| {
-        let svc = app
+        let ctrl = app
             .plugins
             .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-            .expect("activity runtime service mounted");
+            .get::<githunk_activity::ActivityControllerServiceKey>()
+            .expect("activity controller service mounted");
         assert!(
-            !svc.has_mounted_view(),
+            !ctrl.has_mounted_view(),
             "ActivityView must remain uncreated"
         );
-        app.request_activity_summary(
+        let summary_svc = app
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::ActivitySummaryServiceKey>()
+            .expect("activity summary service mounted");
+        summary_svc.request_summary(
             githunk_plugin_api::ActivitySummaryScope::AllRepositories,
             cx,
         );
@@ -241,14 +247,14 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
     cx.run_until_parked();
 
     app.read_with(cx, |app, _| {
-        let svc = app
+        let ctrl = app
             .plugins
             .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-            .expect("activity runtime service mounted");
-        assert!(!svc.has_mounted_view());
+            .get::<githunk_activity::ActivityControllerServiceKey>()
+            .expect("activity controller service mounted");
+        assert!(!ctrl.has_mounted_view());
         assert!(
-            svc.has_summary_cache(),
+            ctrl.has_summary_cache(),
             "background activity scan should populate header cache without opening ActivityView"
         );
     });
@@ -355,37 +361,30 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            app.tab_state.hub_section =
-                HubSection::Plugin(githunk_shell_services::ACTIVITY_PLUGIN_ID);
+            app.tab_state.hub_section = HubSection::Plugin(githunk_activity::ACTIVITY_PLUGIN_ID);
             let svc = app
-                .ensure_activity_configured(cx)
-                .expect("activity runtime service");
-            svc.select_dimension(
-                githunk_shell_services::ActivityDimension::Author,
-                window,
-                cx,
-            );
+                .plugins
+                .services()
+                .get::<githunk_activity::ActivityControllerServiceKey>()
+                .expect("activity controller service");
+            svc.select_dimension(githunk_activity::ActivityDimension::Author, window, cx);
             cx.notify();
         });
     });
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            let svc = app
-                .ensure_activity_configured(cx)
-                .expect("activity runtime service");
-            svc.set_sidebar_collapsed(true, window, cx);
+            app.plugins
+                .toggle_plugin_page_sidebar(githunk_activity::ACTIVITY_PLUGIN_ID, window, cx);
         });
     });
+    cx.run_until_parked();
 
     app.read_with(cx, |app, _| {
         assert_eq!(
             app.plugins
                 .settings_store()
-                .get(
-                    githunk_shell_services::ACTIVITY_PLUGIN_ID,
-                    "sidebar_collapsed",
-                )
+                .get(githunk_activity::ACTIVITY_PLUGIN_ID, "sidebar_collapsed")
                 .and_then(|v| v.as_bool()),
             Some(true)
         );
@@ -393,8 +392,13 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            app.open_activity(
-                Some(githunk_shell_services::ActivityLaunchTarget::AllRepositories),
+            let svc = app
+                .plugins
+                .services()
+                .get::<githunk_activity::ActivityControllerServiceKey>()
+                .expect("activity controller service");
+            svc.open_target(
+                Some(githunk_activity::ActivityLaunchTarget::AllRepositories),
                 window,
                 cx,
             );
@@ -403,32 +407,35 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
 
     app.update(cx, |app, cx| {
         app.plugins.settings_store().set(
-            githunk_shell_services::ACTIVITY_PLUGIN_ID,
+            githunk_activity::ACTIVITY_PLUGIN_ID,
             "sidebar_collapsed",
             serde_json::Value::Bool(false),
         );
-        app.sync_activity_view_preferences(cx);
+        app.emit_plugin_event(
+            githunk_workbench::plugin::WorkbenchEvent::PluginSettingsReloaded,
+            cx,
+        );
     });
     cx.run_until_parked();
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
             let svc = app
-                .ensure_activity_configured(cx)
-                .expect("activity runtime service");
-            let _ = app.activity_host_state.read(cx).repo_sources();
+                .plugins
+                .services()
+                .get::<githunk_activity::ActivityControllerServiceKey>()
+                .expect("activity controller service");
+            let _ = app.workspace_catalog.borrow().repo_sources();
             svc.select_dimension(
-                githunk_shell_services::ActivityDimension::MonthlyReport,
+                githunk_activity::ActivityDimension::MonthlyReport,
                 window,
                 cx,
             );
-            app.open_activity(
-                Some(
-                    githunk_shell_services::ActivityLaunchTarget::MonthlyReport {
-                        year: 2026,
-                        month: 12,
-                    },
-                ),
+            svc.open_target(
+                Some(githunk_activity::ActivityLaunchTarget::MonthlyReport {
+                    year: 2026,
+                    month: 12,
+                }),
                 window,
                 cx,
             );
@@ -440,10 +447,14 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
         let svc = app
             .plugins
             .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-            .expect("activity runtime service mounted");
+            .get::<githunk_activity::ActivityControllerServiceKey>()
+            .expect("activity controller service mounted");
         assert!(svc.has_mounted_view(), "activity view mounted");
-        assert_eq!(svc.is_sidebar_collapsed(cx), Some(false));
+        assert_eq!(
+            app.plugins
+                .plugin_page_sidebar_collapsed(githunk_activity::ACTIVITY_PLUGIN_ID, cx),
+            Some(false)
+        );
     });
 }
 
@@ -453,9 +464,23 @@ fn activity_view_idle_ttl_evicts_hidden_activity_view(cx: &mut gpui_kit::TestApp
     let (app, cx) = mount_repo_with_root(cx, &repo);
 
     cx.update(|window, cx| {
-        app.update(cx, |app, cx| {
-            app.open_activity(None, window, cx);
+        let (panel_nav, ctrl) = app.update(cx, |app, cx| {
+            app.open_hub(cx);
+            (
+                app.plugins
+                    .services()
+                    .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+                    .expect("panel navigator mounted"),
+                app.plugins
+                    .services()
+                    .get::<githunk_activity::ActivityControllerServiceKey>()
+                    .expect("activity controller service mounted"),
+            )
         });
+        panel_nav
+            .0
+            .open_hub_plugin_section(githunk_activity::ACTIVITY_PLUGIN_ID, cx);
+        ctrl.open_target(None, window, cx);
     });
     cx.run_until_parked();
 
@@ -471,8 +496,8 @@ fn activity_view_idle_ttl_evicts_hidden_activity_view(cx: &mut gpui_kit::TestApp
         let svc = app
             .plugins
             .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-            .expect("activity runtime service mounted");
+            .get::<githunk_activity::ActivityControllerServiceKey>()
+            .expect("activity controller service mounted");
         assert!(svc.has_mounted_view());
         let future = Instant::now() + ACTIVITY_VIEW_IDLE_TTL + Duration::from_secs(1);
         app.park_idle_inactive_repositories(future, cx);

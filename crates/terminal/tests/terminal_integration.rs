@@ -410,15 +410,13 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
     draw_frames(cx);
     let term_b_second = with_app(cx, |cx| {
         let services = app.read(cx).plugins.services();
-        let rt = services
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .expect("terminal runtime");
-        let scope = (tab_b_id, repo_b_dir.clone());
-        assert_eq!(rt.session_count(Some(&scope)), 2);
-        assert_eq!(rt.active_index(Some(&scope)), 1);
-        services
+        let test_svc = services
             .get::<githunk_terminal::TerminalTestServiceKey>()
-            .expect("terminal test service")
+            .expect("terminal test service");
+        let scope = (tab_b_id, repo_b_dir.clone());
+        assert_eq!(test_svc.session_count(Some(&scope)), 2);
+        assert_eq!(test_svc.active_index(Some(&scope)), 1);
+        test_svc
             .view_for_scope(Some(&scope))
             .expect("second terminal view")
     });
@@ -456,14 +454,14 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
     app.update(cx, |app, cx| app.close_tab(tab_b_index, cx));
     draw_frames(cx);
     with_app(cx, |cx| {
-        let rt = app
+        let test_svc = app
             .read(cx)
             .plugins
             .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            .expect("terminal runtime");
-        assert!(rt.session_count(Some(&(tab_a_id, repo_a_dir.clone()))) > 0);
-        assert_eq!(rt.session_count(Some(&(tab_b_id, repo_b_dir.clone()))), 0);
+            .get::<githunk_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service");
+        assert!(test_svc.session_count(Some(&(tab_a_id, repo_a_dir.clone()))) > 0);
+        assert_eq!(test_svc.session_count(Some(&(tab_b_id, repo_b_dir.clone()))), 0);
     });
 }
 

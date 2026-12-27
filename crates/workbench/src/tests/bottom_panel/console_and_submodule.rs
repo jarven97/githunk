@@ -326,8 +326,56 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
 
 #[test]
 fn status_bar_log_toggle_works_in_hub_and_settings() {
+    use crate::plugin::{PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin};
+    use gpui_kit::{IntoElement as _, div};
+    use std::rc::Rc;
+
+    struct StubBottomTabsPlugin;
+    impl WorkbenchPlugin for StubBottomTabsPlugin {
+        fn id(&self) -> &'static str {
+            "test.bottom_tabs"
+        }
+        fn display_name(&self) -> String {
+            "Stub Bottom Tabs".into()
+        }
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut gpui_kit::App,
+        ) -> Result<(), PluginError> {
+            registrar.register_view(
+                ViewContribution::new(
+                    "repo_log",
+                    ViewSlot::BottomPanelTab,
+                    "Repo Log",
+                    gpui_kit::assets::IconName::Terminal,
+                    Rc::new(|_, _, _| div().into_any_element()),
+                )
+                .with_order(20)
+                .with_visibility(|ctx| ctx.active_repo.is_some()),
+            );
+            registrar.register_view(
+                ViewContribution::new(
+                    "app_log",
+                    ViewSlot::BottomPanelTab,
+                    "App Log",
+                    gpui_kit::assets::IconName::FileText,
+                    Rc::new(|_, _, _| div().into_any_element()),
+                )
+                .with_order(40),
+            );
+            Ok(())
+        }
+    }
+
     with_test_context("status_bar_log_toggle_works_in_hub_and_settings", |cx| {
         let (app, cx) = mount_empty(cx);
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.plugins.register(Rc::new(StubBottomTabsPlugin));
+                app.mount_plugins(cx);
+            });
+        });
         let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
             cx.run_until_parked();
             cx.update(|window, cx| {
@@ -343,7 +391,7 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
             .expect("status-bar-log-toggle should be visible on hub page");
         assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_none());
 
-        // Clicking opens the bottom console panel and falls back from RepoLog to AppLog.
+        // Clicking opens the bottom console panel and falls back from repo-only tab to app_log.
         app.update(cx, |app, _| {
             app.bottom_panel.bottom_panel_tab = githunk_ui::BottomPanelTab::new("repo_log");
         });

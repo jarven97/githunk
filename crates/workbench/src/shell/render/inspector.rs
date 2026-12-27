@@ -305,363 +305,138 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn to_log_panel_tab(
-        tab: &BottomPanelTab,
-    ) -> githunk_shell_services::LogPanelTabKind {
-        githunk_shell_services::LogPanelTabKind::from_tab_id(tab.id())
-    }
-
-    pub(crate) fn from_log_panel_tab(
-        tab: githunk_shell_services::LogPanelTabKind,
-    ) -> BottomPanelTab {
-        BottomPanelTab::from_owned(tab.tab_id())
-    }
-
-    pub(crate) fn to_log_panel_drag_side(
-        side: DragInsertSide,
-    ) -> githunk_shell_services::LogPanelDragSide {
-        match side {
-            DragInsertSide::Before => githunk_shell_services::LogPanelDragSide::Before,
-            DragInsertSide::After => githunk_shell_services::LogPanelDragSide::After,
-        }
-    }
-
-    pub(crate) fn from_log_panel_drag_side(
-        side: githunk_shell_services::LogPanelDragSide,
-    ) -> DragInsertSide {
-        match side {
-            githunk_shell_services::LogPanelDragSide::Before => DragInsertSide::Before,
-            githunk_shell_services::LogPanelDragSide::After => DragInsertSide::After,
-        }
-    }
-
-    pub(crate) fn build_log_panel_callbacks(
-        app_weak: WeakEntity<AppShell>,
-        host: Arc<dyn githunk_platform::AppHost>,
-    ) -> ui::LogPanelCallbacks {
-        ui::LogPanelCallbacks {
-            on_select_tab: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |next, window, cx| {
-                    let next = Self::from_log_panel_tab(next);
-                    app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
-                        .ok();
-                }
-            }),
-            on_toggle_minimize: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |window, cx| {
-                    app.update(cx, |app, cx| app.toggle_log_panel_minimized(window, cx))
-                        .ok();
-                }
-            }),
-            on_close: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |window, cx| {
-                    app.update(cx, |app, cx| app.set_log_panel_open(false, window, cx))
-                        .ok();
-                }
-            }),
-            on_new_terminal: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |window, cx| {
-                    app.update(cx, |app, cx| app.add_terminal_session(window, cx))
-                        .ok();
-                }
-            }),
-            on_select_terminal: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |index, window, cx| {
-                    app.update(cx, |app, cx| app.select_terminal_session(index, window, cx))
-                        .ok();
-                }
-            }),
-            on_close_terminal: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |index, window, cx| {
-                    app.update(cx, |app, cx| app.close_terminal_session(index, window, cx))
-                        .ok();
-                }
-            }),
-            on_restart_terminal: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |window, cx| {
-                    app.update(cx, |app, cx| app.restart_active_terminal(window, cx))
-                        .ok();
-                }
-            }),
-            on_clear_terminal: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |window, cx| {
-                    app.update(cx, |app, cx| app.clear_active_terminal(window, cx))
-                        .ok();
-                }
-            }),
-            on_terminal_drag_indicator: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |indicator, cx| {
-                    let indicator =
-                        indicator.map(|(id, side)| (id, Self::from_log_panel_drag_side(side)));
-                    app.update(cx, |app, cx| {
-                        app.set_terminal_tab_drag_indicator(indicator, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_terminal_drag_auto_scroll: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |cursor, bounds, cx| {
-                    app.update(cx, |app, cx| {
-                        app.update_terminal_tab_drag_auto_scroll(cursor, bounds, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_terminal_drop: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |dragged_id, target_id, cx| {
-                    app.update(cx, |app, cx| {
-                        app.drop_terminal_session(dragged_id, target_id, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_terminal_drop_indicator: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |dragged_id, cx| {
-                    app.update(cx, |app, cx| {
-                        app.drop_terminal_session_at_indicator(dragged_id, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_set_repo_log_errors_only: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |errors_only, cx| {
-                    app.update(cx, |app, cx| {
-                        app.bottom_panel.log_panel_errors_only = errors_only;
-                        app.ensure_repo_log_loaded(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            on_toggle_repo_log_entry: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |entry_id, cx| {
-                    app.update(cx, |app, cx| {
-                        if app.bottom_panel.log_panel_expanded_entry == Some(entry_id) {
-                            app.bottom_panel.log_panel_expanded_entry = None;
-                        } else {
-                            app.bottom_panel.log_panel_expanded_entry = Some(entry_id);
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            on_clear_repo_log: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |_, cx| {
-                    app.update(cx, |app, cx| {
-                        app.bottom_panel.log_panel_expanded_entry = None;
-                        if let Some(svc) =
-                            app.plugins
-                                .services()
-                                .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-                        {
-                            svc.clear_repo_log_cache();
-                        }
-                        app.ensure_repo_log_loaded(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            on_refresh_reflog: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |cx| {
-                    app.update(cx, |app, cx| app.ensure_reflog_loaded(true, cx))
-                        .ok();
-                }
-            }),
-            on_reflog_action: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |oid, action, cx| {
-                    app.update(cx, |app, cx| app.recover_reflog_entry(oid, action, cx))
-                        .ok();
-                }
-            }),
-            on_set_app_log_filter: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |filter, cx| {
-                    app.update(cx, |app, cx| {
-                        app.bottom_panel.app_log_filter = filter;
-                        app.ensure_app_log_loaded(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            on_clear_app_log: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |cx| {
-                    githunk_logger::app_log::clear();
-                    app.update(cx, |app, cx| {
-                        if let Some(svc) =
-                            app.plugins
-                                .services()
-                                .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-                        {
-                            svc.clear_app_log_cache();
-                        }
-                        app.ensure_app_log_loaded(cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            on_open_dir: std::rc::Rc::new(move |dir| {
-                let _ = host.open_path_default(dir);
-            }),
-        }
-    }
-
-    pub fn render_log_panel_list_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let repo_tab = self.active_tab();
-        let active_tab = if repo_tab.is_none()
-            && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
-                || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab())
-        {
-            app_log_bottom_tab()
-        } else {
-            self.bottom_panel.bottom_panel_tab.clone()
-        };
-        let repo_log_directories = if active_tab == repo_log_bottom_tab() {
-            self.active_tab_log_directories(cx)
-        } else {
-            Vec::new()
-        };
-        let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
-        let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
-        let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
-        let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
-        let Some(service) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-        else {
-            return div().size_full().into_any_element();
-        };
-        let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
-        service.render_list_body(
-            ui::LogPanelProps {
-                active_tab: Self::to_log_panel_tab(&active_tab),
-                minimized: false,
-                has_repo: repo_tab.is_some(),
-                plugin_tabs: Vec::new(),
-                plugin_body: None,
-                terminal: None,
-                terminal_tabs: Vec::new(),
-                active_terminal_index: 0,
-                terminal_tabs_scroll,
-                terminal_tab_drag_indicator: None,
-                repo_log_directories,
-                repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
-                repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
-                repo_log_scroll,
-                reflog_entries: &self.bottom_panel.reflog_entries,
-                reflog_loading: self.bottom_panel.reflog_loading,
-                reflog_error: self.bottom_panel.reflog_error.as_deref(),
-                reflog_scroll,
-                app_log_filter: self.bottom_panel.app_log_filter,
-                app_log_scroll,
-                cached_list_body: None,
-            },
-            callbacks,
-            cx,
-        )
-    }
-
     pub fn render_workspace_log_panel(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let repo_tab = self.active_tab();
-        let active_tab = if repo_tab.is_none()
-            && (self.bottom_panel.bottom_panel_tab == repo_log_bottom_tab()
-                || self.bottom_panel.bottom_panel_tab == reflog_bottom_tab())
-        {
-            app_log_bottom_tab()
-        } else {
-            self.bottom_panel.bottom_panel_tab.clone()
-        };
-        let minimized = self.is_active_log_panel_minimized();
-        if !minimized {
-            match active_tab.id() {
-                githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => {
-                    self.ensure_reflog_loaded(false, cx)
-                }
-                githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => self.ensure_repo_log_loaded(cx),
-                githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => self.ensure_app_log_loaded(cx),
-                _ => {}
-            }
-        }
-        let locale = rust_i18n::locale();
+        use gpui_kit::TestSupportExt as _;
+        use gpui_kit::component::tab::{Tab, TabBar};
+
         let plugin_views =
             self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::BottomPanelTab, cx);
-        let plugin_tabs: Vec<githunk_shell_services::LogPanelPluginTab> = plugin_views
-            .iter()
-            .map(|view| githunk_shell_services::LogPanelPluginTab {
-                id: SharedString::from(view.id),
-                label: view.resolved_title(&locale).to_owned(),
-                icon: view.icon,
-            })
-            .collect();
-        let (terminal_tabs, active_terminal_index, terminal) =
-            if !minimized && is_terminal_bottom_tab(&active_tab) {
-                self.active_terminal_tabs(cx)
-            } else {
-                (Vec::new(), 0, None)
-            };
-        let plugin_body = if !minimized && terminal.is_none() && !is_log_panel_tab(&active_tab) {
-            plugin_views
-                .iter()
-                .find(|view| view.id == active_tab.id())
-                .map(|view| {
-                    let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
-                    view.render_isolated(&read_ctx, window, cx)
-                })
-        } else {
-            None
-        };
-        let repo_log_directories = if !minimized && active_tab == repo_log_bottom_tab() {
-            self.active_tab_log_directories(cx)
-        } else {
-            Vec::new()
-        };
-        let cached_list_body = if !minimized && is_log_panel_tab(&active_tab) {
-            self.bottom_panel
-                .log_body_view
-                .clone()
-                .map(|view| div().size_full().child(view).into_any_element())
-        } else {
-            None
-        };
-        let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
-        let terminal_tab_drag_indicator = self.bottom_panel.terminal_tab_drag_indicator;
-        let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
-        let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
-        let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
-        let Some(service) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-        else {
+        if plugin_views.is_empty() {
             return div().size_full().into_any_element();
+        }
+        let active_ix = plugin_views
+            .iter()
+            .position(|view| view.id == self.bottom_panel.bottom_panel_tab.id())
+            .unwrap_or(0);
+        let active_view = &plugin_views[active_ix];
+        let minimized = self.is_active_log_panel_minimized();
+        let colors = cx.theme().colors;
+        let locale = rust_i18n::locale();
+
+        let tab_ids: Vec<BottomPanelTab> = plugin_views
+            .iter()
+            .map(|view| BottomPanelTab::new(view.id))
+            .collect();
+        let app_for_tab = cx.weak_entity();
+        let tab_bar = TabBar::new("bottom-panel-tabs")
+            .segmented()
+            .selected_index(active_ix)
+            .on_click(move |ix, window, cx| {
+                if let Some(next) = tab_ids.get(*ix).cloned() {
+                    app_for_tab
+                        .update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
+                        .ok();
+                }
+            })
+            .children(plugin_views.iter().map(|view| {
+                let label = view.resolved_title(&locale).to_owned();
+                let selector = view
+                    .debug_selector
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("bottom-panel-tab-{}", view.id));
+                Tab::new().aria_label(label.clone()).child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(Icon::new(view.icon).size_3p5())
+                        .child(label),
+                )
+            }));
+
+        let minimize_icon = if minimized {
+            AssetIconName::ChevronUp
+        } else {
+            AssetIconName::ChevronDown
         };
-        let callbacks = Self::build_log_panel_callbacks(cx.weak_entity(), Arc::clone(&self.host));
+        let minimize_tooltip = if minimized {
+            t!("log_panel.restore").to_string()
+        } else {
+            t!("log_panel.minimize").to_string()
+        };
+        let app_for_min = cx.weak_entity();
+        let app_for_close = cx.weak_entity();
+
+        let header = div()
+            .id("log-panel-header")
+            .debug_selector(|| "log-panel-header".into())
+            .test_support()
+            .h_8()
+            .flex_shrink_0()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .when(!minimized, |d| d.border_b_1().border_color(colors.border))
+            .bg(colors.sidebar)
+            .child(tab_bar)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div().debug_selector(|| "log-panel-minimize".into()).child(
+                            Button::new("log-panel-minimize")
+                                .icon(Icon::new(minimize_icon).size_3p5())
+                                .tooltip(minimize_tooltip)
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    app_for_min
+                                        .update(cx, |app, cx| {
+                                            app.toggle_log_panel_minimized(window, cx)
+                                        })
+                                        .ok();
+                                }),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "log-panel-close".into()).child(
+                            Button::new("log-panel-close")
+                                .icon(Icon::new(AssetIconName::X).size_3p5())
+                                .tooltip(t!("log_panel.close").to_string())
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    app_for_close
+                                        .update(cx, |app, cx| {
+                                            app.set_log_panel_open(false, window, cx)
+                                        })
+                                        .ok();
+                                }),
+                        ),
+                    ),
+            );
+
+        let panel_body = (!minimized).then(|| {
+            let read_ctx = self.plugin_read_context_for(active_view.plugin_id, cx);
+            let body = active_view.render_isolated(&read_ctx, window, cx);
+            div()
+                .id("log-panel-body")
+                .debug_selector(|| "log-panel-body".into())
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .bg(colors.background)
+                .child(body)
+        });
+
         div()
             .size_full()
             .flex()
@@ -669,35 +444,19 @@ impl AppShell {
             .min_h_0()
             .key_context("BottomPanel")
             .child(
-                service.render_panel(
-                    ui::LogPanelProps {
-                        active_tab: Self::to_log_panel_tab(&active_tab),
-                        minimized,
-                        has_repo: repo_tab.is_some(),
-                        plugin_tabs,
-                        plugin_body,
-                        terminal: terminal
-                            .map(|view| div().size_full().child(view).into_any_element()),
-                        terminal_tabs,
-                        active_terminal_index,
-                        terminal_tabs_scroll,
-                        terminal_tab_drag_indicator: terminal_tab_drag_indicator
-                            .map(|(id, side)| (id, Self::to_log_panel_drag_side(side))),
-                        repo_log_directories,
-                        repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
-                        repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
-                        repo_log_scroll,
-                        reflog_entries: &self.bottom_panel.reflog_entries,
-                        reflog_loading: self.bottom_panel.reflog_loading,
-                        reflog_error: self.bottom_panel.reflog_error.as_deref(),
-                        reflog_scroll,
-                        app_log_filter: self.bottom_panel.app_log_filter,
-                        app_log_scroll,
-                        cached_list_body,
-                    },
-                    callbacks,
-                    cx,
-                ),
+                div()
+                    .id("log-panel")
+                    .debug_selector(|| "log-panel".into())
+                    .test_support()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .bg(colors.background)
+                    .child(header)
+                    .children(panel_body),
             )
             .into_any_element()
     }

@@ -16,7 +16,15 @@ pub use crate::preferences::{
     ActivityDateBasis, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
     parse_alias_emails, validate_alias_groups,
 };
-pub use githunk_shell_services::ActivityDimension;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivityDimension {
+    #[default]
+    AllRepositories,
+    Repository,
+    Author,
+    MonthlyReport,
+}
 
 pub trait ActivityWeekStartExt {
     fn first_weekday(self) -> Weekday;

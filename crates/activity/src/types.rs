@@ -9,11 +9,33 @@ pub use crate::preferences::ActivityPreferences;
 pub use githunk_shell_services::{
     ACTIVITY_REPORT_COLUMN_COUNT as REPORT_COLUMN_COUNT,
     ACTIVITY_REPORT_COLUMN_MAX_WIDTHS as REPORT_COLUMN_MAX_WIDTHS,
-    ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS, ActivityLaunchTarget,
-    ActivityRepoSnapshotInput,
+    ACTIVITY_REPORT_COLUMN_MIN_WIDTHS as REPORT_COLUMN_MIN_WIDTHS,
     DEFAULT_ACTIVITY_REPORT_COLUMN_WIDTHS as DEFAULT_REPORT_COLUMN_WIDTHS, RenderActivityReportFn,
 };
 use gpui_kit::{AnyElement, App, SharedString, Window};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivityLaunchTarget {
+    AllRepositories,
+    Repository(PathBuf),
+    Author { email: String, name: String },
+    MonthlyReport { year: i32, month: u32 },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityRepoSnapshotInput {
+    pub open_paths: Vec<PathBuf>,
+    pub recent_paths: Vec<PathBuf>,
+}
+
+impl From<githunk_plugin_api::WorkspaceRepoSources> for ActivityRepoSnapshotInput {
+    fn from(value: githunk_plugin_api::WorkspaceRepoSources) -> Self {
+        Self {
+            open_paths: value.open_paths,
+            recent_paths: value.recent_paths,
+        }
+    }
+}
 
 use crate::model::{ActivityMetric, ActivityTimeRange};
 

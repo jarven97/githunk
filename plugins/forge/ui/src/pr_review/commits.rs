@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, FontWeight, div, rems};
 use rust_i18n::t;
@@ -216,16 +216,18 @@ impl PrReviewWorkspaceView {
     }
 }
 
+pub(crate) type CommitActionCallback = Rc<dyn Fn(String, &mut App)>;
+
 pub(crate) fn render_pr_commit_card(
     id_prefix: &str,
     repo: &ForgeRepoRef,
     commit: &PrCommitSummary,
     selected: bool,
-    on_select: Rc<dyn Fn(String, &mut App)>,
-    on_open_url: Option<Rc<dyn Fn(String, &mut App)>>,
-    colors: ThemeColor,
+    on_select: CommitActionCallback,
+    on_open_url: Option<CommitActionCallback>,
     cx: &App,
 ) -> AnyElement {
+    let colors = cx.theme().colors;
     let mono_font = cx.theme().mono_font_family.clone();
     let sha_full = commit.sha.clone();
     let sha_for_click = commit.sha.clone();
@@ -507,7 +509,6 @@ pub(super) fn render_inspector_commits_body(
                 ws.update(cx, |v, cx| v.select_commit(Some(sha), cx));
             }),
             open_url_cb.clone(),
-            colors,
             cx,
         ));
     }

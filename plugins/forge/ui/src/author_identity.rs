@@ -97,7 +97,7 @@ fn schedule_notify_inner(inner_rc: &Rc<RefCell<ForgeAuthorIdentityInner>>, cx: &
         cx.background_executor()
             .timer(std::time::Duration::from_millis(80))
             .await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             notify_done.borrow_mut().notify_scheduled = false;
             listener(cx);
         });
@@ -156,7 +156,7 @@ impl ForgeAuthorIdentityService {
         let listener_notify = self.inner.clone();
         cx.spawn(async move |cx| {
             let res = provider.list_recent_commit_authors(&repo).await;
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let mut changed = false;
                 {
                     let mut inner = inner_rc.borrow_mut();
@@ -229,7 +229,7 @@ impl ForgeAuthorIdentityService {
                         .ok()
                 })
                 .await;
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 let loaded = decoded.is_some();
                 {
                     let mut inner = inner_rc.borrow_mut();

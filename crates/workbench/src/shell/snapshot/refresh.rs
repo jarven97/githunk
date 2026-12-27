@@ -481,7 +481,11 @@ impl AppShell {
                     }
                 });
                 if let Some(common_dir) = refreshed_common_dir {
-                    app.invalidate_activity_repo(&common_dir, cx);
+                    app.sync_workspace_catalog(cx);
+                    app.emit_plugin_event(
+                        crate::plugin::WorkbenchEvent::RepoDataChanged { common_dir },
+                        cx,
+                    );
                 }
                 if switched_branch {
                     let (parent_origin_key, parent_worktree, parent_worktrees) = {

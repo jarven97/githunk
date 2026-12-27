@@ -72,6 +72,12 @@ use sidebar::{ForgeSidebarMode, ForgeSidebarPanelView, render_or_create_sidebar_
 pub const GITHUB_ICON_PATH: &str = "icons/github.svg";
 pub const GITLAB_ICON_PATH: &str = "icons/gitlab.svg";
 
+const GITLAB_SVG: &[u8] = br#"<svg viewBox="0 0 24 24" fill="currentColor"><path d="M23.955 13.587l-1.342-4.135-2.664-8.189a.455.455 0 0 0-.867 0L16.418 9.45H7.582L4.918 1.263a.455.455 0 0 0-.867 0L1.387 9.452.045 13.587a.924.924 0 0 0 .331 1.023L12 23.054l11.624-8.443a.92.92 0 0 0 .331-1.024"/></svg>"#;
+
+fn register_forge_icons() {
+    githunk_plugin_api::register_extra_icon(GITLAB_ICON_PATH, GITLAB_SVG);
+}
+
 pub(crate) type AccountReposCache = Rc<RefCell<HashMap<String, Vec<ForgeRepositorySummary>>>>;
 
 pub(crate) fn open_repo_command_id(provider_id: &str) -> String {
@@ -152,6 +158,7 @@ impl ForgePlugin {
     pub const CONFIG_KEY: &'static str = "config";
 
     pub fn new() -> Self {
+        register_forge_icons();
         Self {
             registry: Rc::new(ForgeRegistry::new()),
             auth_revision: Rc::new(Cell::new(0)),
@@ -679,6 +686,7 @@ impl WorkbenchPlugin for ForgePlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        register_forge_icons();
         registrar.register_origin_extension(Rc::new(ForgeOriginExtension {
             registry: Rc::clone(&self.registry),
         }));
@@ -737,6 +745,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     order: 100,
                     pane_render: None,
                     is_visible: None,
+                    debug_selector: None,
                     on_activate: None,
                     render: Rc::new(move |ctx, window, cx| {
                         render_or_create_sidebar_view(
@@ -772,6 +781,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     order: 110,
                     pane_render: None,
                     is_visible: None,
+                    debug_selector: None,
                     on_activate: None,
                     render: Rc::new(move |ctx, window, cx| {
                         render_or_create_sidebar_view(

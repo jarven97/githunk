@@ -369,8 +369,12 @@ impl WorkbenchPlugin for ReviewPlugin {
         registrar.provide_service::<ReviewRuntimeServiceKey>(
             runtime_service as Rc<dyn ReviewRuntimeService>,
         );
-        self.monthly_report_renderer
-            .configure(Rc::clone(&self.store), settings, ctrl.clone());
+        self.monthly_report_renderer.configure(
+            Rc::clone(&self.store),
+            settings,
+            registrar.services(),
+            ctrl.clone(),
+        );
         registrar.provide_service::<ActivityReportRendererServiceKey>(Rc::clone(
             &self.monthly_report_renderer,
         )
@@ -605,6 +609,7 @@ impl WorkbenchPlugin for ReviewPlugin {
             }),
             pane_render: None,
             is_visible: None,
+            debug_selector: None,
             on_activate: None,
         });
 

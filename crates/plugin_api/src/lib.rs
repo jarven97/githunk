@@ -5,6 +5,7 @@ mod tests;
 
 pub use self::host::PluginHost;
 
+pub mod assets;
 pub mod author_identity;
 pub mod cli;
 pub mod commands;
@@ -32,6 +33,7 @@ use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
 
+pub use assets::{list_extra_icons, load_extra_icon, register_extra_icon};
 pub use author_identity::{
     AuthorIdentityNotifyCallback, AuthorIdentityProvider, AuthorIdentityServiceKey,
     ResolvedAuthorIdentity,
@@ -88,7 +90,10 @@ pub use handle::PluginHandle;
 pub use services::{
     ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, CloseBlocker,
     CloseGuard, CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope,
-    CloseGuardServiceKey, ServiceKey, ServiceRegistry, ServiceRegistryView,
+    CloseGuardServiceKey, HostActivityBackend, HostActivityBackendKey, HostTerminalExecutor,
+    HostTerminalExecutorKey, HostWorkspaceCatalog, HostWorkspaceCatalogKey, MailmapPreferenceKey,
+    MailmapPreferenceProvider, ServiceKey, ServiceRegistry, ServiceRegistryView,
+    WorkspaceRepoSources,
 };
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
@@ -174,6 +179,27 @@ pub struct ActiveRepoInfo {
     pub worktree_path: PathBuf,
     pub remotes: Vec<(String, String)>,
     pub head_branch: Option<String>,
+    pub repo_context: Option<githunk_core::RepoContext>,
+    pub worktree_paths: Vec<PathBuf>,
+}
+
+impl ActiveRepoInfo {
+    /// Returns deduplicated worktree/repository directories associated with
+    /// the active repository tab, always including `worktree_path`.
+    pub fn all_worktree_paths(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::with_capacity(self.worktree_paths.len().max(1));
+        if !self.worktree_paths.is_empty() {
+            for path in &self.worktree_paths {
+                if !dirs.contains(path) {
+                    dirs.push(path.clone());
+                }
+            }
+        }
+        if !dirs.contains(&self.worktree_path) {
+            dirs.insert(0, self.worktree_path.clone());
+        }
+        dirs
+    }
 }
 
 /// Context-menu metadata supplied to [`WorkbenchPlugin::ui_items`] and
@@ -674,6 +700,29 @@ pub trait WorkbenchPlugin: 'static {
     /// Called by [`PluginHost::set_locale`] at startup, whenever the user
     /// switches language, and automatically right before mounting a plugin.
     fn set_locale(&self, _locale: &str) {}
+
+    /// Refreshes any live GPUI views/inputs owned by the plugin after a locale
+    /// change (for example, updating localized input placeholders).
+    fn on_locale_changed(&self, _locale: &str, _window: &mut Window, _cx: &mut App) {}
+
+    /// Evicts any idle hidden views owned by the plugin during the host's
+    /// periodic idle sweep, returning the number of views evicted.
+    fn evict_idle_views(&self, _now: web_time::Instant, _cx: &mut App) -> usize {
+        0
+    }
+
+    /// Returns whether this plugin's standalone page currently has a
+    /// collapsible sidebar (`Some(collapsed)`), or `None` if the page does not
+    /// expose a status-bar sidebar toggle.
+    fn page_sidebar_collapsed(&self, _cx: &App) -> Option<bool> {
+        None
+    }
+
+    /// Toggles the collapsible sidebar on this plugin's standalone page.
+    /// Returns `true` if handled.
+    fn toggle_page_sidebar(&self, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
 
     /// React to read-only microkernel events (only invoked while active).
     fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {}

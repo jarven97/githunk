@@ -1,6 +1,7 @@
 pub mod backend;
 mod element;
 mod input;
+mod panel;
 pub mod plugin;
 mod runtime;
 #[cfg(test)]
@@ -11,6 +12,7 @@ pub use backend::{
     TerminalCursorShape, TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand,
     TerminalSelectionMode,
 };
+pub use panel::DraggedTerminalTab;
 pub use plugin::{TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand};
 #[cfg(any(test, feature = "test-support"))]
 pub use runtime::{TerminalTestService, TerminalTestServiceKey};

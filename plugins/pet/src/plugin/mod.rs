@@ -213,6 +213,7 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::House,
             order: 0,
             is_visible: None,
+            debug_selector: None,
             pane_render: None,
             on_activate: None,
             render: Rc::new(move |ctx, _, cx| {
@@ -416,6 +417,7 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::House,
             order: 0,
             is_visible: None,
+            debug_selector: None,
             pane_render: None,
             on_activate: None,
             render: Rc::new(move |_, _, _| sb.clone().into_any_element()),
@@ -432,6 +434,7 @@ impl WorkbenchPlugin for PetPlugin {
             icon: IconName::Sparkles,
             order: 0,
             is_visible: None,
+            debug_selector: None,
             pane_render: None,
             on_activate: None,
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),

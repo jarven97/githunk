@@ -186,6 +186,119 @@ impl ServiceKey for CloseGuardServiceKey {
     type Service = CloseGuardRegistry;
 }
 
+/// Host-provided mutable slot holding an optional remote/virtual
+/// [`githunk_backend::AsyncTerminalExecutor`].
+#[derive(Default)]
+pub struct HostTerminalExecutor {
+    executor: RefCell<Option<Rc<dyn githunk_backend::AsyncTerminalExecutor>>>,
+}
+
+impl HostTerminalExecutor {
+    pub fn new(executor: Option<Rc<dyn githunk_backend::AsyncTerminalExecutor>>) -> Self {
+        Self {
+            executor: RefCell::new(executor),
+        }
+    }
+
+    pub fn get(&self) -> Option<Rc<dyn githunk_backend::AsyncTerminalExecutor>> {
+        self.executor.borrow().clone()
+    }
+
+    pub fn set(&self, executor: Option<Rc<dyn githunk_backend::AsyncTerminalExecutor>>) {
+        *self.executor.borrow_mut() = executor;
+    }
+}
+
+/// [`ServiceKey`] for discovering the host's [`HostTerminalExecutor`].
+pub struct HostTerminalExecutorKey;
+impl ServiceKey for HostTerminalExecutorKey {
+    type Service = HostTerminalExecutor;
+}
+
+/// Host-provided mutable slot holding an optional
+/// [`githunk_backend::AsyncActivityBackend`].
+#[derive(Default)]
+pub struct HostActivityBackend {
+    backend: RefCell<Option<Rc<dyn githunk_backend::AsyncActivityBackend>>>,
+}
+
+impl HostActivityBackend {
+    pub fn new(backend: Option<Rc<dyn githunk_backend::AsyncActivityBackend>>) -> Self {
+        Self {
+            backend: RefCell::new(backend),
+        }
+    }
+
+    pub fn get(&self) -> Option<Rc<dyn githunk_backend::AsyncActivityBackend>> {
+        self.backend.borrow().clone()
+    }
+
+    pub fn set(&self, backend: Option<Rc<dyn githunk_backend::AsyncActivityBackend>>) {
+        *self.backend.borrow_mut() = backend;
+    }
+}
+
+/// [`ServiceKey`] for discovering the host's [`HostActivityBackend`].
+pub struct HostActivityBackendKey;
+impl ServiceKey for HostActivityBackendKey {
+    type Service = HostActivityBackend;
+}
+
+/// Optional plugin-provided preference controlling whether Git `.mailmap`
+/// resolution should be applied when aggregating author identities.
+pub trait MailmapPreferenceProvider: 'static {
+    fn use_mailmap(&self) -> bool;
+}
+
+/// [`ServiceKey`] for discovering the optional [`MailmapPreferenceProvider`].
+pub struct MailmapPreferenceKey;
+impl ServiceKey for MailmapPreferenceKey {
+    type Service = dyn MailmapPreferenceProvider;
+}
+
+/// Snapshot of open and recent repository paths for the host's default origin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceRepoSources {
+    pub open_paths: Vec<std::path::PathBuf>,
+    pub recent_paths: Vec<std::path::PathBuf>,
+}
+
+/// Read-only snapshot of open tabs, workspaces, and repository resolution
+/// metadata exposed by the workbench shell without borrowing `AppShell`.
+pub trait HostWorkspaceCatalog: 'static {
+    /// Returns open and recent repository paths for the host's default origin.
+    fn repo_sources(&self) -> WorkspaceRepoSources;
+
+    /// Returns `(open_local_roots_and_extra_worktrees, recent_local_paths)` for
+    /// background local repository scanning.
+    fn local_repo_sources(&self) -> (Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>, Vec<std::path::PathBuf>);
+
+    /// Returns the active local repository's `common_dir`, if the active tab is
+    /// a local repository.
+    fn active_local_repo_common_dir(&self) -> Option<std::path::PathBuf>;
+
+    /// Resolves a human-readable display name (including submodule breadcrumb)
+    /// for `repo_id`.
+    fn resolve_repo_display_name(&self, repo_id: &str, submodule_path: Option<&str>) -> String;
+
+    /// Resolves the stable workspace `repo_id` for a local repository path.
+    fn resolve_repo_id_for_path(&self, path: &std::path::Path) -> Option<String>;
+
+    /// Resolves the working directory and backend service bundle for `repo_id`
+    /// (and optional submodule path).
+    fn resolve_repo_work_dir_and_bundle(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+    ) -> Option<(std::path::PathBuf, Rc<githunk_backend::RepoServiceBundle>)>;
+}
+
+/// [`ServiceKey`] for discovering the host's [`HostWorkspaceCatalog`].
+pub struct HostWorkspaceCatalogKey;
+impl ServiceKey for HostWorkspaceCatalogKey {
+    type Service = dyn HostWorkspaceCatalog;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

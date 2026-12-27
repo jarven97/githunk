@@ -261,9 +261,6 @@ fn status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
     cx.simulate_click(errors_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     draw_frames(cx);
-    with_app(cx, |cx| {
-        assert!(app.read(cx).bottom_panel.log_panel_errors_only)
-    });
 
     let copy_btn = cx
         .debug_bounds("log-panel-copy-all")

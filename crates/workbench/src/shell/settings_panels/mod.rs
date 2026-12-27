@@ -1,7 +1,7 @@
 mod layout_and_logs;
 mod terminal;
 mod workspace_layout;
-pub use terminal::is_conflict_error_message;
+pub use layout_and_logs::is_conflict_error_message;
 
 use super::*;
 
@@ -314,13 +314,7 @@ impl AppShell {
                 }
             }
         }
-        if let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-        {
-            svc.refresh_locale(window, cx);
-        }
+        self.plugins.refresh_locale_views(&locale, window, cx);
     }
 
     pub(crate) fn apply_embedded_or_global_language(
@@ -717,16 +711,6 @@ impl AppShell {
             }
         } else if let Some(callback) = &self.platform_callbacks.on_save_keymap_json {
             callback(json);
-        }
-    }
-
-    pub fn sync_activity_view_preferences(&mut self, cx: &mut Context<Self>) {
-        if let Some(svc) = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-        {
-            svc.reload_preferences(cx);
         }
     }
 

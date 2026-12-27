@@ -324,6 +324,45 @@ pub trait ShellNavigator {
 
     /// Closes the active plugin center view (when `view_id` is `None` or matches the active id).
     fn close_center_view(&self, _view_id: Option<&str>, _cx: &mut App) {}
+
+    /// Triggers a refresh of the currently active repository tab (if any).
+    fn refresh_active_repository(&self, _cx: &mut App) {}
+
+    /// Switches to the Hub workspaces view.
+    fn open_hub(&self, _cx: &mut App) {}
+
+    /// Opens `repo_path` and filters its commit graph by the given author emails.
+    fn open_repo_and_filter_author(
+        &self,
+        _repo_path: PathBuf,
+        _emails: Vec<String>,
+        _cx: &mut App,
+    ) {
+    }
+
+    /// Opens or activates the repository tab identified by `repo_id` (and
+    /// optional `submodule_path`), returning `(tab_id, has_history)`.
+    fn open_repo_for_target(
+        &self,
+        _repo_id: &str,
+        _submodule_path: Option<&str>,
+        _cx: &mut App,
+    ) -> Option<(u64, bool)> {
+        None
+    }
+
+    /// Renders all currently visible plugin views registered for `slot`.
+    fn render_views_for_slot(
+        &self,
+        _slot: crate::ViewSlot,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Vec<gpui_kit::AnyElement> {
+        Vec::new()
+    }
+
+    /// Broadcasts a [`crate::WorkbenchEvent`] through the workbench plugin host.
+    fn emit_event(&self, _event: crate::WorkbenchEvent, _cx: &mut App) {}
 }
 
 /// Callback rendering a plugin-contributed view inside the main center pane.

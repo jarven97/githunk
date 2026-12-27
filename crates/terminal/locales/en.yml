@@ -1,3 +1,6 @@
+terminal.tab_title: Terminal
+terminal.new: New terminal
+terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
 terminal.copy: Copy

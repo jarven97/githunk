@@ -480,11 +480,14 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                 format!("RPC v{}", session.protocol_version),
                                                 session.read_only,
                                             );
-                                            app.services.activity = Some(Rc::new(
-                                                githunk_plugin_remote_client::WebSocketAsyncActivityBackend::new(
-                                                    Rc::clone(&session.client),
-                                                ),
-                                            ));
+                                            app.set_activity_backend(
+                                                Some(Rc::new(
+                                                    githunk_plugin_remote_client::WebSocketAsyncActivityBackend::new(
+                                                        Rc::clone(&session.client),
+                                                    ),
+                                                )),
+                                                cx,
+                                            );
                                             #[cfg(feature = "plugin-review")]
                                             review_store_for_connect.replace(Rc::new(
                                                 githunk_plugin_review_remote::WebSocketAsyncReviewStore::new(

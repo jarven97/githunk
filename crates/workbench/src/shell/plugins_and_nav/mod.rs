@@ -84,7 +84,7 @@ impl AppShell {
         }
         ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.apply_plugin_keybindings_only(cx);
-        self.sync_activity_host_state(cx);
+        self.sync_workspace_catalog(cx);
     }
 
     pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
@@ -170,7 +170,7 @@ impl AppShell {
                 self.tab_state.hub_section = HubSection::Workspaces;
             }
             if self.bottom_panel.bottom_panel_tab.is_plugin(plugin_id) {
-                self.bottom_panel.bottom_panel_tab = repo_log_bottom_tab();
+                self.bottom_panel.bottom_panel_tab = BottomPanelTab::default();
                 self.bottom_panel.log_panel_open = false;
                 self.bottom_panel.non_repo_log_panel_open = false;
             }
@@ -185,7 +185,7 @@ impl AppShell {
                 );
             }
         }
-        self.sync_activity_host_state(cx);
+        self.sync_workspace_catalog(cx);
         ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.reapply_all_keybindings(cx);
         self.save_settings();
@@ -214,16 +214,28 @@ impl AppShell {
     pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
-        let (remotes, head_branch) = tab_ref.snapshot.as_ref().map_or_else(
-            || (Vec::new(), None),
+        let mut worktree_paths = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            if !worktree_paths.contains(&path) {
+                worktree_paths.push(path);
+            }
+        };
+        push_unique(tab_ref.active_worktree.clone());
+        push_unique(tab_ref.path.clone());
+        let (remotes, head_branch, repo_context) = tab_ref.snapshot.as_ref().map_or_else(
+            || (Vec::new(), None, None),
             |snapshot| {
+                push_unique(snapshot.context.work_dir.clone());
+                for wt in &snapshot.worktrees {
+                    push_unique(wt.path.clone());
+                }
                 let remotes = snapshot
                     .remotes
                     .iter()
                     .map(|r| (r.name.clone(), r.fetch_url.clone()))
                     .collect();
                 let head_branch = (!snapshot.branch.is_empty()).then(|| snapshot.branch.clone());
-                (remotes, head_branch)
+                (remotes, head_branch, Some(snapshot.context.clone()))
             },
         );
         Some(crate::plugin::ActiveRepoInfo {
@@ -231,6 +243,8 @@ impl AppShell {
             worktree_path: tab_ref.active_worktree.clone(),
             remotes,
             head_branch,
+            repo_context,
+            worktree_paths,
         })
     }
 
@@ -368,7 +382,7 @@ impl AppShell {
     /// the shell's [`crate::plugin::PluginRegistry`].
     ///
     /// Takes `&Entity<Self>` rather than `&mut self` so the `AppShell` entity
-    /// lease is released before plugin execution, allowing [`ShellNavigator`]
+    /// lease is released before plugin execution, allowing [`githunk_plugin_api::ShellNavigator`]
     /// methods to safely read or update `AppShell` without re-entrant borrows.
     pub fn dispatch_cli_invocation(
         app: &Entity<Self>,

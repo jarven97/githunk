@@ -5,19 +5,25 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandProvider, CommandSpec,
-    KeybindingContext, KeybindingSpec, LocalizedText, MenuTarget, PluginContext, PluginError,
+    ActivationPolicy, ActivePluginRegistrar, ActivitySummaryService, ActivitySummaryServiceKey,
+    CommandMarker, CommandProvider, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
+    MailmapPreferenceKey, MailmapPreferenceProvider, MenuTarget, PluginContext, PluginError,
     PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec, UiItemContribution,
     UiSlot, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
-use githunk_shell_services::{
-    ACTIVITY_PLUGIN_ID, ActivityLaunchTarget, ActivityRuntimeServiceKey,
-};
-
-pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
-pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
 use gpui_kit::assets::IconName;
 use gpui_kit::{App, IntoElement as _, Window, div};
+
+use crate::ActivityLaunchTarget;
+use crate::runtime::{
+    ActivityControllerHandle, ActivityControllerService, ActivityControllerServiceKey,
+    ActivityRuntimeController,
+};
+
+pub const ACTIVITY_PLUGIN_ID: &str = "activity";
+pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
+pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
+pub const ACTIVITY_HUB_NAV_RAIL_VIEW_ID: &str = "activity.hub_nav_rail";
 
 pub struct ActivityOpenCommand;
 impl CommandMarker for ActivityOpenCommand {
@@ -39,7 +45,9 @@ impl CommandMarker for ActivityViewAuthorCommand {
     const ID: &'static str = "activity.view_author";
 }
 
-struct ActivityCommandProvider;
+struct ActivityCommandProvider {
+    controller: Rc<ActivityRuntimeController>,
+}
 
 impl CommandProvider for ActivityCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
@@ -122,13 +130,11 @@ impl CommandProvider for ActivityCommandProvider {
                     .menu_context
                     .target_commit_author_name
                     .unwrap_or_default();
-                if let Some(svc) = ctx.services.get::<ActivityRuntimeServiceKey>() {
-                    svc.open_target(
-                        Some(ActivityLaunchTarget::Author { email, name }),
-                        window,
-                        cx,
-                    );
-                }
+                self.controller.open_target(
+                    Some(ActivityLaunchTarget::Author { email, name }),
+                    window,
+                    cx,
+                );
                 if let Some(panel_nav) = ctx
                     .services
                     .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
@@ -151,7 +157,7 @@ impl CommandProvider for ActivityCommandProvider {
 #[derive(Default)]
 pub struct ActivityPlugin {
     cache_dir: Option<PathBuf>,
-    runtime: RefCell<Option<Rc<crate::runtime::ActivityRuntimeController>>>,
+    runtime: RefCell<Option<Rc<ActivityRuntimeController>>>,
     #[cfg(test)]
     invalidated_repos: RefCell<Vec<PathBuf>>,
 }
@@ -212,15 +218,22 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        let controller = Rc::new(crate::runtime::ActivityRuntimeController::new(
+        let controller = Rc::new(ActivityRuntimeController::new(
             registrar.settings(),
             registrar.services(),
             self.cache_dir.clone(),
         ));
         *self.runtime.borrow_mut() = Some(Rc::clone(&controller));
-        registrar.provide_service::<ActivityRuntimeServiceKey>(Rc::new(
-            crate::runtime::ActivityRuntimeHandle(Rc::clone(&controller)),
-        ));
+        let handle = Rc::new(ActivityControllerHandle(Rc::clone(&controller)));
+        registrar.provide_service::<ActivityControllerServiceKey>(
+            Rc::clone(&handle) as Rc<dyn ActivityControllerService>,
+        );
+        registrar.provide_service::<ActivitySummaryServiceKey>(
+            Rc::clone(&handle) as Rc<dyn ActivitySummaryService>,
+        );
+        registrar.provide_service::<MailmapPreferenceKey>(
+            handle as Rc<dyn MailmapPreferenceProvider>,
+        );
         let panel_ctrl = Rc::clone(&controller);
         registrar.register_view(ViewContribution::new(
             "activity.settings.panel",
@@ -229,6 +242,29 @@ impl WorkbenchPlugin for ActivityPlugin {
             IconName::Activity,
             Rc::new(move |_, window, cx| panel_ctrl.ensure_settings_panel_element(window, cx)),
         ));
+        let rail_ctrl = Rc::clone(&controller);
+        registrar.register_view(
+            ViewContribution::new(
+                ACTIVITY_HUB_NAV_RAIL_VIEW_ID,
+                ViewSlot::HubNavigationRail,
+                rust_i18n::t!("activity.title").into_owned(),
+                IconName::Activity,
+                Rc::new(move |_, _, cx| rail_ctrl.render_hub_navigation_rail(cx)),
+            )
+            .with_order(0),
+        );
+        let page_ctrl = Rc::clone(&controller);
+        registrar.register_view(
+            ViewContribution::new(
+                Self::ID,
+                ViewSlot::NavigationPage,
+                rust_i18n::t!("activity.title").into_owned(),
+                IconName::Activity,
+                Rc::new(move |_, window, cx| page_ctrl.ensure_view_element(window, cx)),
+            )
+            .with_localized_title(LocalizedText::bilingual("Activity", "活动统计"))
+            .with_order(0),
+        );
         registrar.register_view(
             ViewContribution::new(
                 ACTIVITY_ALL_REPOS_VIEW_ID,
@@ -251,7 +287,7 @@ impl WorkbenchPlugin for ActivityPlugin {
             .with_localized_title(LocalizedText::bilingual("Author", "按作者"))
             .with_order(20),
         );
-        registrar.register_command_provider(Rc::new(ActivityCommandProvider));
+        registrar.register_command_provider(Rc::new(ActivityCommandProvider { controller }));
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<ActivityOpenCommand>(
                 LocalizedText::bilingual("Navigation", "导航"),
@@ -273,11 +309,59 @@ impl WorkbenchPlugin for ActivityPlugin {
         self.invalidated_repos.borrow_mut().clear();
     }
 
+    fn on_locale_changed(&self, _locale: &str, window: &mut Window, cx: &mut App) {
+        if let Some(ctrl) = self.runtime.borrow().as_ref() {
+            ctrl.refresh_locale(window, cx);
+        }
+    }
+
+    fn evict_idle_views(&self, now: web_time::Instant, _cx: &mut App) -> usize {
+        if let Some(ctrl) = self.runtime.borrow().as_ref()
+            && ctrl.evict_if_idle(now, crate::runtime::ACTIVITY_VIEW_IDLE_TTL)
+        {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn page_sidebar_collapsed(&self, cx: &App) -> Option<bool> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .map(|ctrl| ctrl.page_sidebar_collapsed(cx))
+    }
+
+    fn toggle_page_sidebar(&self, window: &mut Window, cx: &mut App) -> bool {
+        let ctrl = self.runtime.borrow().as_ref().map(Rc::clone);
+        ctrl.is_some_and(|ctrl| ctrl.toggle_page_sidebar(window, cx))
+    }
+
     fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, cx: &mut App) {
         match event {
             WorkbenchEvent::PluginSettingChanged { plugin_id, .. } if plugin_id == Self::ID => {
                 if let Some(ctrl) = self.runtime.borrow().as_ref() {
                     ctrl.reload_preferences(cx);
+                }
+            }
+            WorkbenchEvent::PluginSettingsReloaded => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.reload_preferences(cx);
+                }
+            }
+            WorkbenchEvent::PluginTabClosed { plugin_id } if plugin_id == Self::ID => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.clear_view();
+                }
+            }
+            WorkbenchEvent::PluginPageVisibilityChanged { plugin_id, visible }
+                if plugin_id == Self::ID =>
+            {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.set_visible(*visible, cx);
+                    if *visible {
+                        ctrl.refresh_if_needed(cx);
+                    }
                 }
             }
             WorkbenchEvent::PluginActivated { .. } | WorkbenchEvent::PluginDeactivated { .. } => {
@@ -288,6 +372,11 @@ impl WorkbenchPlugin for ActivityPlugin {
             WorkbenchEvent::ActivityDataInvalidated { .. } => {
                 if let Some(ctrl) = self.runtime.borrow().as_ref() {
                     ctrl.notify_data_invalidated(cx);
+                }
+            }
+            WorkbenchEvent::RepoDataChanged { common_dir } => {
+                if let Some(ctrl) = self.runtime.borrow().as_ref() {
+                    ctrl.invalidate_repo(common_dir, cx);
                 }
             }
             #[cfg(test)]

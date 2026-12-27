@@ -193,6 +193,8 @@ fn decorate_text_supports_custom_gitlab_host_and_custom_autolink_rules() {
             format!("git@{custom_host}:team/service.git"),
         )],
         head_branch: Some("main".to_owned()),
+        repo_context: None,
+        worktree_paths: Vec::new(),
     };
     let ctx = PluginReadContext {
         active_repo: Some(active_repo),

@@ -12,9 +12,10 @@ use githunk_plugin_api::{
     SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec,
 };
 use githunk_shell_services::{
-    ACTIVITY_PLUGIN_ID, ACTIVITY_REPORT_COLUMN_COUNT, ACTIVITY_REPORT_COLUMN_MAX_WIDTHS,
+    ACTIVITY_REPORT_COLUMN_COUNT, ACTIVITY_REPORT_COLUMN_MAX_WIDTHS,
     ACTIVITY_REPORT_COLUMN_MIN_WIDTHS,
 };
+use crate::plugin::ACTIVITY_PLUGIN_ID;
 use gpui_kit::assets::IconName;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

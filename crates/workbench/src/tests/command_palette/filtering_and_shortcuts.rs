@@ -455,50 +455,15 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
             "git/review/typing pet signals must not steal focus"
         );
 
-        // Terminal alert fires when terminal is closed, then throttles for 15s.
+        // Terminal command finished event also preserves editor focus.
         cx.update(|_, cx| {
             app.update(cx, |app, cx| {
-                app.bottom_panel.log_panel_open = false;
-                app.bottom_panel.last_terminal_command_alert = None;
-                app.trigger_terminal_command_alert(cx);
+                app.emit_git_operation_event(
+                    githunk_plugin_api::GitOperationKind::TerminalCommandFinished,
+                    cx,
+                );
             });
         });
-        let first_alert_at = with_app(cx, |cx| {
-            app.read(cx).bottom_panel.last_terminal_command_alert
-        });
-        assert!(first_alert_at.is_some());
-        assert!(cx.update(|window, _| focus_handle.is_focused(window)));
-
-        // Immediate repeat inside 15s cooldown is throttled.
-        cx.update(|_, cx| {
-            app.update(cx, |app, cx| {
-                app.trigger_terminal_command_alert(cx);
-            });
-        });
-        let second_alert_at = with_app(cx, |cx| {
-            app.read(cx).bottom_panel.last_terminal_command_alert
-        });
-        assert_eq!(second_alert_at, first_alert_at);
-
-        // Suppressed when terminal panel is visible and focused.
-        cx.update(|_, cx| {
-            app.update(cx, |app, cx| {
-                app.bottom_panel.last_terminal_command_alert = None;
-                app.bottom_panel.log_panel_open = true;
-                app.bottom_panel.log_panel_minimized = false;
-                app.bottom_panel.bottom_panel_tab = BottomPanelTab::plugin("terminal");
-                app.bottom_panel.terminal_focused = true;
-                app.trigger_terminal_command_alert(cx);
-            });
-        });
-        assert!(
-            with_app(cx, |cx| app
-                .read(cx)
-                .bottom_panel
-                .last_terminal_command_alert)
-            .is_none(),
-            "terminal alert must be suppressed while terminal is visible and focused"
-        );
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
     });
 }

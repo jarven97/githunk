@@ -675,7 +675,6 @@ impl ForgeSidebarPanelView {
                                 }
                             }),
                             open_url_cb.clone(),
-                            *colors,
                             cx,
                         ));
                     }

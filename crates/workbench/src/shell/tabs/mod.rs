@@ -16,22 +16,23 @@ mod tests;
 use super::*;
 use githunk_core::workspace as workspaces;
 
-/// Independent GPUI entity holding read-only snapshots queried by `ActivityView`.
-/// Kept separate from `AppShell` so `ActivityHost` read callbacks never borrow
-/// `AppShell` while it holds an active `update` lease.
+/// Read-only snapshot of open tabs, workspaces, and repository resolution
+/// metadata exposed via [`githunk_plugin_api::HostWorkspaceCatalog`] so
+/// plugins never borrow `AppShell` while GPUI holds an active `update` lease.
 #[derive(Clone)]
-pub struct ActivityHostState {
+pub struct HostWorkspaceSnapshot {
     pub services: githunk_backend::AppServices,
-    pub(super) enabled_nav_dimensions: Vec<githunk_shell_services::ActivityDimension>,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)>,
+    pub local_open_paths: Vec<(PathBuf, Option<PathBuf>)>,
+    pub active_local_common_dir: Option<PathBuf>,
     pub workspaces: workspaces::WorkspaceStore,
 }
 
-impl ActivityHostState {
-    pub fn repo_sources(&self) -> githunk_shell_services::ActivityRepoSnapshotInput {
+impl HostWorkspaceSnapshot {
+    pub fn repo_sources(&self) -> githunk_plugin_api::WorkspaceRepoSources {
         let default_origin = self.services.router.default_origin();
-        githunk_shell_services::ActivityRepoSnapshotInput {
+        githunk_plugin_api::WorkspaceRepoSources {
             open_paths: self
                 .open_repo_tabs
                 .iter()
@@ -46,10 +47,6 @@ impl ActivityHostState {
                 .map(|entry| entry.path.clone())
                 .collect(),
         }
-    }
-
-    pub fn activity_backend(&self) -> std::sync::Arc<dyn githunk_backend::ActivityBackend> {
-        std::sync::Arc::new(githunk_backend::NoopActivityBackend)
     }
 
     pub fn resolve_repo_id_for_path(&self, path: &Path) -> Option<String> {
@@ -121,6 +118,60 @@ impl ActivityHostState {
         let origin = self.resolve_repo_origin(repo_id);
         let bundle = self.services.router.resolve(&origin)?;
         Some((work_dir, bundle))
+    }
+}
+
+/// [`githunk_plugin_api::HostWorkspaceCatalog`] backed by a shared
+/// [`HostWorkspaceSnapshot`].
+pub(crate) struct AppShellWorkspaceCatalog {
+    snapshot: Rc<std::cell::RefCell<HostWorkspaceSnapshot>>,
+}
+
+impl AppShellWorkspaceCatalog {
+    pub(crate) fn new(snapshot: Rc<std::cell::RefCell<HostWorkspaceSnapshot>>) -> Self {
+        Self { snapshot }
+    }
+}
+
+impl githunk_plugin_api::HostWorkspaceCatalog for AppShellWorkspaceCatalog {
+    fn repo_sources(&self) -> githunk_plugin_api::WorkspaceRepoSources {
+        self.snapshot.borrow().repo_sources()
+    }
+
+    fn local_repo_sources(&self) -> (Vec<(PathBuf, Option<PathBuf>)>, Vec<PathBuf>) {
+        let snap = self.snapshot.borrow();
+        let recent_paths = snap
+            .workspaces
+            .repositories()
+            .iter()
+            .filter(|entry| entry.origin.is_local())
+            .map(|entry| entry.path.clone())
+            .collect();
+        (snap.local_open_paths.clone(), recent_paths)
+    }
+
+    fn active_local_repo_common_dir(&self) -> Option<PathBuf> {
+        self.snapshot.borrow().active_local_common_dir.clone()
+    }
+
+    fn resolve_repo_display_name(&self, repo_id: &str, submodule_path: Option<&str>) -> String {
+        self.snapshot
+            .borrow()
+            .resolve_repo_display_name(repo_id, submodule_path)
+    }
+
+    fn resolve_repo_id_for_path(&self, path: &Path) -> Option<String> {
+        self.snapshot.borrow().resolve_repo_id_for_path(path)
+    }
+
+    fn resolve_repo_work_dir_and_bundle(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+    ) -> Option<(PathBuf, Rc<githunk_backend::RepoServiceBundle>)> {
+        self.snapshot
+            .borrow()
+            .resolve_repo_work_dir_and_bundle(repo_id, submodule_path)
     }
 }
 

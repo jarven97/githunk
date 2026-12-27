@@ -282,6 +282,128 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
             let _ = app.update(cx, |app, cx| app.set_plugin_enabled(plugin_id, enabled, cx));
         });
     }
+
+    fn refresh_active_repository(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                if let Some(tab) = app.active_tab() {
+                    app.refresh_tab(tab, cx);
+                }
+            });
+        });
+    }
+
+    fn open_hub(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                let prev_plugin = app.active_plugin_page_id();
+                app.tab_state.hub_section = HubSection::Workspaces;
+                app.ensure_hub_repo_statuses(false, cx);
+                if let Some(plugin_id) = prev_plugin {
+                    app.emit_plugin_event(
+                        crate::plugin::WorkbenchEvent::PluginPageVisibilityChanged {
+                            plugin_id: plugin_id.to_owned(),
+                            visible: false,
+                        },
+                        cx,
+                    );
+                }
+                app.open_hub(cx);
+            });
+        });
+    }
+
+    fn open_repo_and_filter_author(
+        &self,
+        repo_path: PathBuf,
+        emails: Vec<String>,
+        cx: &mut App,
+    ) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                if let Some(tab) = app.active_tab() {
+                    let lower_emails: HashSet<String> =
+                        emails.iter().map(|e| e.trim().to_lowercase()).collect();
+                    let identities: Vec<String> = tab
+                        .read(cx)
+                        .commit_authors()
+                        .iter()
+                        .filter(|author| {
+                            lower_emails.contains(&author.email.trim().to_lowercase())
+                        })
+                        .map(|author| author.identity.clone())
+                        .collect();
+                    if !identities.is_empty() {
+                        tab.update(cx, |tab, _| tab.set_commit_author_filter(&identities));
+                    }
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    fn open_repo_for_target(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        cx: &mut App,
+    ) -> Option<(u64, bool)> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repo_for_report_target(repo_id, submodule_path, cx)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn render_views_for_slot(
+        &self,
+        slot: crate::plugin::ViewSlot,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let Some(entity) = self.app.upgrade() else {
+            return Vec::new();
+        };
+        let (views, active_repo, host, router, services, settings_store) = {
+            let shell = entity.read(cx);
+            (
+                shell.visible_plugin_views_for_slot(slot, cx),
+                shell.active_repo_info(cx),
+                Arc::clone(&shell.host),
+                Rc::clone(&shell.services.router),
+                shell.plugins.services().read_view(),
+                Rc::clone(shell.plugins.settings_store()),
+            )
+        };
+        views
+            .into_iter()
+            .map(|view| {
+                let read_ctx = crate::plugin::PluginReadContext {
+                    active_repo: active_repo.clone(),
+                    host: &host,
+                    router: &router,
+                    services: services.clone(),
+                    settings: settings_store.read_view(view.plugin_id),
+                    menu_context: Default::default(),
+                };
+                view.render_isolated(&read_ctx, window, cx)
+            })
+            .collect()
+    }
+
+    fn emit_event(&self, event: crate::plugin::WorkbenchEvent, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.emit_plugin_event(event, cx);
+            });
+        });
+    }
 }
 
 fn parse_bottom_panel_tab_id(tab_id: &str) -> Option<BottomPanelTab> {

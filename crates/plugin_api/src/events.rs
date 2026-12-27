@@ -152,6 +152,11 @@ pub enum WorkbenchEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
     },
+    /// Broadcast when a repository's snapshot changed on disk or via a Git
+    /// operation, carrying its canonical `common_dir` so caches can invalidate.
+    RepoDataChanged {
+        common_dir: PathBuf,
+    },
     Committed {
         origin: RepoOrigin,
         worktree_path: PathBuf,
@@ -194,6 +199,41 @@ pub enum WorkbenchEvent {
         key: String,
         value: serde_json::Value,
     },
+    /// Broadcast after plugin settings are bulk-replaced (e.g. remote bootstrap)
+    /// or reset to defaults.
+    PluginSettingsReloaded,
+    /// Broadcast when a standalone plugin tab (`AppTabId::Plugin`) is closed.
+    PluginTabClosed {
+        plugin_id: String,
+    },
+    /// Broadcast when a plugin-hosted page (standalone tab or Hub section)
+    /// becomes visible or hidden.
+    PluginPageVisibilityChanged {
+        plugin_id: String,
+        visible: bool,
+    },
+    /// Broadcast when bottom panel visibility, active tab, or repository scope
+    /// changes.
+    BottomPanelVisibilityChanged {
+        visible: bool,
+        active_tab_id: String,
+        scope: Option<(u64, PathBuf)>,
+    },
+    /// Broadcast when the bottom panel is explicitly closed (not minimized).
+    BottomPanelClosed {
+        has_active_repo: bool,
+    },
+    /// Broadcast when a repository tab is closed, reporting remaining open
+    /// repository tab IDs.
+    RepositoryTabClosed {
+        tab_id: u64,
+        remaining_tab_ids: Vec<u64>,
+    },
+    /// Broadcast when optional host backend services (such as a remote
+    /// terminal executor) are installed or updated.
+    BackendServicesUpdated,
+    /// Broadcast after persisted disk logs are cleared from Settings.
+    DiskLogsCleared,
     PluginActivated {
         plugin_id: String,
     },

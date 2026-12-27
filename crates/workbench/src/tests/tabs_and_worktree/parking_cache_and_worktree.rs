@@ -375,11 +375,6 @@ fn show_graph_and_tab_parking_release_heavy_graph_and_editor_caches(
             "switching to Hub must clear CommitGraphBodyView retained history/layout"
         );
     });
-
-    assert_eq!(
-        crate::app::ACTIVITY_VIEW_IDLE_TTL,
-        Duration::from_secs(10 * 60)
-    );
 }
 
 #[gpui_kit::test]

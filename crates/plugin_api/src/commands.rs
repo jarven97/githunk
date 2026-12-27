@@ -249,6 +249,8 @@ impl UiItemContribution {
 pub enum ViewSlot {
     /// Full-page navigation destination reachable from the left navigation rail (e.g. Activity).
     NavigationPage,
+    /// Left-hand vertical navigation rail mounted alongside the Hub workspaces page.
+    HubNavigationRail,
     /// Collapsible section inside the repository sidebar (e.g. PRs, Issues).
     SidebarSection,
     /// Custom widget rendered on the right side of the status bar (e.g. Desktop Pet).
@@ -300,6 +302,7 @@ pub struct ViewContribution {
     pub slot: ViewSlot,
     pub title: String,
     pub localized_title: Option<LocalizedText>,
+    pub debug_selector: Option<&'static str>,
     pub icon: IconName,
     pub order: i32,
     pub render: ViewRenderFn,
@@ -322,6 +325,7 @@ impl ViewContribution {
             slot,
             title: title.into(),
             localized_title: None,
+            debug_selector: None,
             icon,
             order: 0,
             render,
@@ -329,6 +333,11 @@ impl ViewContribution {
             pane_render: None,
             is_visible: None,
         }
+    }
+
+    pub fn with_debug_selector(mut self, selector: &'static str) -> Self {
+        self.debug_selector = Some(selector);
+        self
     }
 
     pub fn with_on_activate(mut self, on_activate: ViewActivateFn) -> Self {

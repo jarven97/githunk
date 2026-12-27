@@ -2,7 +2,6 @@ _version: 1
 common.refresh: Refresh
 common.cancel: Cancel
 log_panel.tooltip: Toggle Console
-log_panel.tab_terminal: Terminal
 log_panel.tab_repo: Repo Log
 log_panel.tab_app: App Log
 log_panel.filter_all: All
@@ -27,10 +26,6 @@ log_panel.status_failed: failed
 log_panel.exit_terminated_by_signal: "Process was terminated by a signal without producing stdout or stderr output."
 log_panel.exit_no_output: "Process exited with code %{code} without producing stdout or stderr output."
 log_panel.exit_failed_no_output: "Command failed without producing stdout or stderr output."
-terminal.new: New terminal
-terminal.close: Close terminal
-terminal.restart: Restart
-terminal.clear: Clear
 command_palette.category.view: View
 command_palette.category.logs: Logs
 command_palette.action.toggle_log_panel: Toggle Console

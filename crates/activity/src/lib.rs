@@ -14,8 +14,11 @@ pub mod types;
 pub mod view;
 
 pub use plugin::{
-    ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID, ActivityOpenCommand, ActivityPlugin,
-    ActivityRefreshCommand,
+    ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID, ACTIVITY_HUB_NAV_RAIL_VIEW_ID,
+    ACTIVITY_PLUGIN_ID, ActivityOpenCommand, ActivityPlugin, ActivityRefreshCommand,
+};
+pub use runtime::{
+    ACTIVITY_VIEW_IDLE_TTL, ActivityControllerService, ActivityControllerServiceKey,
 };
 
 rust_i18n::i18n!("locales", fallback = "en");

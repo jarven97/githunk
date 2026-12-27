@@ -2,15 +2,6 @@ use super::*;
 
 impl AppShell {
     pub fn sync_plugin_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (term_scope, _) = self.active_terminal_scope(cx);
-        self.bottom_panel.terminal_focused = self.is_active_log_panel_open()
-            && !self.is_active_log_panel_minimized()
-            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
-            && self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-                .is_some_and(|svc| svc.is_active_terminal_focused(term_scope.as_ref(), window, cx));
 
         let win_size = if let Some((_, _, w, h)) = self.embedded_bounds.get()
             && w > 1.0
@@ -207,27 +198,6 @@ impl AppShell {
         self.emit_plugin_event(WorkbenchEvent::GitOperationCompleted { kind }, cx);
     }
 
-    pub fn trigger_terminal_command_alert(&mut self, cx: &mut Context<Self>) {
-        let terminal_visible_and_focused = self.is_active_log_panel_open()
-            && !self.is_active_log_panel_minimized()
-            && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab)
-            && self.bottom_panel.terminal_focused;
-        if terminal_visible_and_focused {
-            return;
-        }
-        let now = Instant::now();
-        if self
-            .bottom_panel
-            .last_terminal_command_alert
-            .is_some_and(|prev| {
-                now.saturating_duration_since(prev) < std::time::Duration::from_secs(15)
-            })
-        {
-            return;
-        }
-        self.bottom_panel.last_terminal_command_alert = Some(now);
-        self.emit_git_operation_event(GitOperationKind::TerminalCommandFinished, cx);
-    }
 
     pub fn notify_typing_pulse(&mut self, cx: &mut Context<Self>) {
         self.emit_plugin_event(WorkbenchEvent::TypingPulse, cx);

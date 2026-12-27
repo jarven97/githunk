@@ -134,25 +134,6 @@ impl Render for ChangedFilesSectionView {
     }
 }
 
-/// RepoLog / Reflog / AppLog body isolated from unrelated workspace updates.
-pub struct LogPanelBodyView {
-    app: WeakEntity<AppShell>,
-}
-
-impl LogPanelBodyView {
-    pub fn new(app: WeakEntity<AppShell>) -> Self {
-        Self { app }
-    }
-}
-
-impl Render for LogPanelBodyView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let app = self.app.clone();
-        app.update(cx, |app, cx| app.render_log_panel_list_body(cx))
-            .unwrap_or_else(|_| div().into_any_element())
-    }
-}
-
 /// Commit Detail / Comparison file tree body isolated from review and
 /// unrelated workspace updates.
 pub struct CommitDetailFilesView {
@@ -233,9 +214,6 @@ impl Render for AppShell {
             self.tab_state.tab_drag_indicator = None;
             self.tab_state.tab_drag_cursor_x = None;
             self.tab_state.tab_drag_auto_scroll_task = None;
-            self.bottom_panel.terminal_tab_drag_indicator = None;
-            self.bottom_panel.terminal_tab_drag_cursor_x = None;
-            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
             self.graph_ui.commit_graph_column_drag_indicator = None;
             self.activity_bar_drag_indicator = None;
         }
@@ -283,7 +261,7 @@ impl Render for AppShell {
             cx,
         );
         self.sync_plugin_runtime(window, cx);
-        self.sync_terminal_visibility(cx);
+        self.sync_bottom_panel_visibility(cx);
         let active = self.active_app_tab().map(|tab| tab.id);
         let colors = cx.theme().colors;
 
@@ -357,19 +335,8 @@ impl Render for AppShell {
             .then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
-                Some(ACTIVITY_PLUGIN_TAB) => self.render_activity_page(window, cx),
                 Some(AppTabId::Plugin(view_id)) => {
-                    let render_fn = self
-                        .visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx)
-                        .into_iter()
-                        .find(|v| v.id == view_id)
-                        .map(|v| std::rc::Rc::clone(&v.render));
-                    if let Some(render) = render_fn {
-                        let ctx = self.plugin_read_context(cx);
-                        render(&ctx, window, cx)
-                    } else {
-                        div().size_full().into_any_element()
-                    }
+                    self.render_plugin_navigation_page(view_id, window, cx)
                 }
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),

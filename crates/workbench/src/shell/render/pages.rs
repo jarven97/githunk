@@ -13,41 +13,31 @@ impl AppShell {
         let grouped = self.tab_state.workspaces.group_repositories(&recent);
         let open_error = self.tab_state.open_error.clone();
         let open_busy = self.tab_state.open_busy.clone();
-        if self
-            .tab_state
-            .hub_section
-            .is_plugin(githunk_shell_services::ACTIVITY_PLUGIN_ID)
+        if let HubSection::Plugin(plugin_id) = self.tab_state.hub_section {
+            return self.render_plugin_navigation_page(plugin_id, window, cx);
+        }
         {
-            self.render_activity_page(window, cx)
-        } else {
             let app_handle = cx.weak_entity();
-            let app_nav_activity = app_handle.clone();
-            let enabled_nav_dims = self.enabled_hub_navigation_dimensions();
-            let navigation_rail = self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                .map(|svc| {
-                    svc.render_navigation_rail(
-                        githunk_shell_services::ActivityDimension::AllRepositories,
-                        &enabled_nav_dims,
-                        std::rc::Rc::new(move |dim, window, cx| {
-                            app_nav_activity
-                                .update(cx, |app, cx| {
-                                    app.tab_state.hub_section = HubSection::Plugin(
-                                        githunk_shell_services::ACTIVITY_PLUGIN_ID,
-                                    );
-                                    if let Some(svc) = app.ensure_activity_configured(cx) {
-                                        svc.select_dimension(dim, window, cx);
-                                    }
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                        cx,
-                    )
-                })
-                .unwrap_or_else(|| gpui_kit::Empty.into_any_element());
+            let navigation_rail = {
+                let views = self
+                    .visible_plugin_views_for_slot(crate::plugin::ViewSlot::HubNavigationRail, cx);
+                if views.is_empty() {
+                    gpui_kit::Empty.into_any_element()
+                } else {
+                    let mut rendered: Vec<AnyElement> = views
+                        .into_iter()
+                        .map(|view| {
+                            let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
+                            view.render_isolated(&read_ctx, window, cx)
+                        })
+                        .collect();
+                    if rendered.len() == 1 {
+                        rendered.remove(0)
+                    } else {
+                        div().flex().flex_col().children(rendered).into_any_element()
+                    }
+                }
+            };
             let app_open_picker = app_handle.clone();
             let app_plugin_action = app_handle.clone();
             let app_clone_repo = app_handle.clone();

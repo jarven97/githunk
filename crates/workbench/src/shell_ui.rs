@@ -61,11 +61,6 @@ pub use file_tree::{
     selected_tree_item_id, set_global_file_icon_registry,
 };
 pub use githunk_diff::detect_language;
-pub use githunk_shell_services::{
-    LogPanelAppLogFilter as AppLogFilter, LogPanelHostCallbacks as LogPanelCallbacks,
-    LogPanelReflogAction as ReflogRecoveryAction, LogPanelRenderInput as LogPanelProps,
-    LogPanelTerminalTab as TerminalTabItem,
-};
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
     HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,

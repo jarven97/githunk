@@ -13,15 +13,13 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardBackgroundTask,
-    CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, KeybindingContext,
-    KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchPlugin,
-};
-use githunk_shell_services::{
-    TERMINAL_PLUGIN_ID, TerminalRuntimeService, TerminalRuntimeServiceKey,
+    CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, HostTerminalExecutorKey,
+    KeybindingContext, KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, IntoElement as _, Window, div};
+use gpui_kit::{App, Window};
 
 use crate::backend::{TerminalBackendFactory, TerminalBackendKey};
 use crate::runtime::TerminalRuntimeController;
@@ -116,11 +114,11 @@ impl CommandProvider for TerminalCommandProvider {
         };
         match command_id {
             "terminal.open" => {
-                panel_nav.0.open_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
                 true
             }
             TerminalToggleCommand::ID => {
-                panel_nav.0.toggle_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
+                panel_nav.0.toggle_bottom_panel_tab(TerminalPlugin::ID, cx);
                 true
             }
             TerminalNewSessionCommand::ID => {
@@ -131,7 +129,7 @@ impl CommandProvider for TerminalCommandProvider {
                     .or_else(|| ctx.host.home_dir())
                     .or_else(|| ctx.host.default_export_dir())
                     .unwrap_or_else(|| PathBuf::from("."));
-                panel_nav.0.open_bottom_panel_tab(TERMINAL_PLUGIN_ID, cx);
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
                 let runtime = Rc::clone(&self.runtime);
                 let win_handle = window.window_handle();
                 cx.defer(move |cx| {
@@ -143,7 +141,7 @@ impl CommandProvider for TerminalCommandProvider {
             }
             TerminalCloseCommand::ID => {
                 if !self.runtime.close_active_session_if_multiple(window, cx) {
-                    panel_nav.0.close_bottom_panel_if_tab(TERMINAL_PLUGIN_ID, cx);
+                    panel_nav.0.close_bottom_panel_if_tab(TerminalPlugin::ID, cx);
                 }
                 true
             }
@@ -165,7 +163,7 @@ fn format_terminal_close_blocker(commands: Vec<String>) -> Option<CloseBlocker> 
         format!("{count} terminal task(s) still running: {cmds}")
     };
     Some(CloseBlocker {
-        source_id: TERMINAL_PLUGIN_ID.to_owned(),
+        source_id: TerminalPlugin::ID.to_owned(),
         message,
     })
 }
@@ -217,7 +215,7 @@ pub struct TerminalPlugin {
 }
 
 impl TerminalPlugin {
-    pub const ID: &'static str = TERMINAL_PLUGIN_ID;
+    pub const ID: &'static str = "terminal";
 
     pub fn new() -> Self {
         Self {
@@ -266,14 +264,15 @@ impl WorkbenchPlugin for TerminalPlugin {
         if let Some(factory) = &self.backend_factory {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
-        let runtime = Rc::new(TerminalRuntimeController::new(self.backend_factory.clone()));
+        let runtime = Rc::new(TerminalRuntimeController::new(
+            self.backend_factory.clone(),
+            registrar.services(),
+        ));
         *self.runtime.borrow_mut() = Some(Rc::clone(&runtime));
-        registrar.provide_service::<TerminalRuntimeServiceKey>(
-            Rc::clone(&runtime) as Rc<dyn TerminalRuntimeService>
-        );
         registrar.register_close_guard(Rc::new(TerminalCloseGuard {
             runtime: Rc::clone(&runtime),
         }));
+        let runtime_for_render = Rc::clone(&runtime);
         let runtime_for_activate = Rc::clone(&runtime);
         let runtime_for_commands = Rc::clone(&runtime);
         #[cfg(any(test, feature = "test-support"))]
@@ -284,9 +283,23 @@ impl WorkbenchPlugin for TerminalPlugin {
             ViewContribution::new(
                 Self::ID,
                 ViewSlot::BottomPanelTab,
-                rust_i18n::t!("log_panel.tab_terminal").into_owned(),
+                rust_i18n::t!("terminal.tab_title").into_owned(),
                 IconName::Terminal,
-                Rc::new(|_, _, _| div().into_any_element()),
+                Rc::new(move |ctx, _window, cx| {
+                    let dir = runtime_for_render
+                        .last_scope()
+                        .as_ref()
+                        .map(|(_, dir)| dir.clone())
+                        .or_else(|| {
+                            ctx.active_repo
+                                .as_ref()
+                                .map(|repo| repo.worktree_path.clone())
+                        })
+                        .or_else(|| ctx.host.home_dir())
+                        .or_else(|| ctx.host.default_export_dir())
+                        .unwrap_or_else(|| PathBuf::from("."));
+                    crate::panel::render_terminal_panel(Rc::clone(&runtime_for_render), dir, cx)
+                }),
             )
             .with_on_activate(Rc::new(move |ctx, window, cx| {
                 let dir = ctx
@@ -313,6 +326,43 @@ impl WorkbenchPlugin for TerminalPlugin {
             .with_default_keybinding(toggle_kb),
         );
         Ok(())
+    }
+
+    fn on_event(&self, event: &WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
+        let Some(runtime) = self.runtime.borrow().clone() else {
+            return;
+        };
+        match event {
+            WorkbenchEvent::BottomPanelVisibilityChanged {
+                visible,
+                active_tab_id,
+                scope,
+            } => {
+                runtime.sync_visibility(*visible && active_tab_id == Self::ID, scope.clone(), cx);
+            }
+            WorkbenchEvent::BottomPanelClosed { has_active_repo } => {
+                if *has_active_repo {
+                    runtime.clear_all_repo_sessions();
+                } else {
+                    runtime.clear_fallback_sessions();
+                }
+            }
+            WorkbenchEvent::RepositoryTabClosed {
+                remaining_tab_ids,
+                ..
+            } => {
+                let open: HashSet<u64> = remaining_tab_ids.iter().copied().collect();
+                runtime.retain_open_tabs(&open);
+            }
+            WorkbenchEvent::BackendServicesUpdated => {
+                let exec = ctx
+                    .services
+                    .get::<HostTerminalExecutorKey>()
+                    .and_then(|slot| slot.get());
+                runtime.set_executor(exec, cx);
+            }
+            _ => {}
+        }
     }
 
     fn on_deactivate(&self, _cx: &mut App) {

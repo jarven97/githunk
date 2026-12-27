@@ -404,14 +404,12 @@ impl AppShell {
             window,
             cx,
         );
-        let log_app_weak = cx.weak_entity();
-        let log_body_view = cx.new(|_| render::LogPanelBodyView::new(log_app_weak.clone()));
-        let titlebar_view = cx.new(|_| render::TitlebarView::new(log_app_weak));
+        let titlebar_app_weak = cx.weak_entity();
+        let titlebar_view = cx.new(|_| render::TitlebarView::new(titlebar_app_weak));
         let bottom_panel = BottomPanelState {
             log_panel_open: false,
             log_panel_minimized: false,
             bottom_panel_tab: dock_settings.bottom_tab,
-            log_body_view: Some(log_body_view),
             ..BottomPanelState::default()
         };
         let plugins = crate::plugin::PluginRegistry::new();
@@ -440,25 +438,32 @@ impl AppShell {
             .provide_protected::<githunk_plugin_api::WorkbenchDiffHostKey>(
                 Rc::clone(&diff_host) as Rc<dyn githunk_plugin_api::WorkbenchDiffHost>
             );
-        if services.activity.is_some() {
-            plugins
-                .services()
-                .provide_protected::<githunk_plugin_api::ActivitySummaryServiceKey>(Rc::new(
-                    plugin_runtime::AppShellActivitySummaryService::new(cx.weak_entity()),
-                ));
-        }
-        let activity_host_state = cx.new(|_| tabs::ActivityHostState {
+        plugins
+            .services()
+            .provide_protected::<githunk_plugin_api::HostTerminalExecutorKey>(Rc::new(
+                githunk_plugin_api::HostTerminalExecutor::new(services.terminal.clone()),
+            ));
+        plugins
+            .services()
+            .provide_protected::<githunk_plugin_api::HostActivityBackendKey>(Rc::new(
+                githunk_plugin_api::HostActivityBackend::new(services.activity.clone()),
+            ));
+        let workspace_catalog = Rc::new(std::cell::RefCell::new(tabs::HostWorkspaceSnapshot {
             services: services.clone(),
-            enabled_nav_dimensions: Vec::new(),
             host: Arc::clone(&host),
             open_repo_tabs: Vec::new(),
+            local_open_paths: Vec::new(),
+            active_local_common_dir: None,
             workspaces: workspaces.clone(),
-        });
+        }));
+        plugins
+            .services()
+            .provide_protected::<githunk_plugin_api::HostWorkspaceCatalogKey>(Rc::new(
+                tabs::AppShellWorkspaceCatalog::new(Rc::clone(&workspace_catalog)),
+            ));
         let mut app = Self {
             tab_state: TabState::new_with(workspaces, workspaces_path),
             embedded_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            activity_summary_scan_gen: 0,
-            activity_summary_scan_task: None,
             last_plugin_runtime_sync: None,
             graph_ui,
             file_tree_diff,
@@ -489,7 +494,7 @@ impl AppShell {
             _activation_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
-            activity_host_state,
+            workspace_catalog,
             remote_connection_badge: None,
             command_palette_open: false,
             command_palette_dialog_id: None,

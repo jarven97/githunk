@@ -126,7 +126,6 @@ impl AppShell {
             .is_none_or(|active| active.read(cx).id == tab_id)
         {
             self.search_inputs.diff_search.clear_results();
-            self.bottom_panel.reflog_entries.clear();
             ui::clear_diff_viewer_caches();
             ui::clear_conflict_editor_caches();
             ui::clear_image_viewer_cache();
@@ -273,15 +272,7 @@ impl AppShell {
                 parked += 1;
             }
         }
-        if !self.is_activity_visible()
-            && self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                .is_some_and(|svc| svc.evict_if_idle(now, ACTIVITY_VIEW_IDLE_TTL))
-        {
-            parked += 1;
-        }
+        parked += self.plugins.evict_idle_views(now, cx);
         parked
     }
 
@@ -315,14 +306,13 @@ impl AppShell {
         }
         let was_active = self.tab_state.active_tab == Some(index);
         let closed = self.tab_state.tabs.remove(index);
-        if closed.id == ACTIVITY_PLUGIN_TAB {
-            if let Some(svc) = self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-            {
-                svc.clear_view();
-            }
+        if let AppTabId::Plugin(plugin_id) = closed.id {
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::PluginTabClosed {
+                    plugin_id: plugin_id.to_owned(),
+                },
+                cx,
+            );
         } else if closed.id == AppTabId::Settings {
             self.reset_settings_view_state();
         }
@@ -383,13 +373,13 @@ impl AppShell {
                 .collect::<HashSet<_>>();
             self.git_lfs_checked_repos
                 .retain(|path| open_worktrees.contains(path));
-            if let Some(svc) = self
-                .plugins
-                .services()
-                .get::<githunk_shell_services::TerminalRuntimeServiceKey>()
-            {
-                svc.retain_open_tabs(&open_tab_ids);
-            }
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::RepositoryTabClosed {
+                    tab_id,
+                    remaining_tab_ids: open_tab_ids.into_iter().collect(),
+                },
+                cx,
+            );
             self.graph_ui
                 .commit_graph_view
                 .update(cx, |view, cx| view.clear_if_tab(tab_id, cx));
@@ -425,7 +415,6 @@ impl AppShell {
                     .diff_center_view
                     .update(cx, |view, _| view.clear());
                 self.search_inputs.diff_search.clear_results();
-                self.bottom_panel.reflog_entries.clear();
                 self.file_tree_diff.expanded_tree_items.clear();
                 self.file_tree_diff.repo_file_expanded_items.clear();
                 ui::clear_diff_viewer_caches();
@@ -457,7 +446,7 @@ impl AppShell {
         self.sync_commit_file_tree(cx);
         self.sync_recent_repositories(cx);
         self.sync_remote_connection_badge(cx);
-        self.sync_terminal_visibility(cx);
+        self.sync_bottom_panel_visibility(cx);
         cx.notify();
     }
 

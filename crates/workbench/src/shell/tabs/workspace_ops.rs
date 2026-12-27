@@ -254,7 +254,7 @@ impl AppShell {
     }
 
     pub fn save_workspaces(&mut self, cx: &mut Context<Self>) -> bool {
-        self.sync_activity_host_state(cx);
+        self.sync_workspace_catalog(cx);
         if self.tab_state.last_saved_workspaces.as_ref() == Some(&self.tab_state.workspaces) {
             return false;
         }

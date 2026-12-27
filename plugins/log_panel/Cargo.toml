@@ -7,6 +7,7 @@ license.workspace = true
 description = "Bottom Log Panel (AppLog, RepoLog, Reflog, Terminal chrome) plugin for GitHunk"
 
 [dependencies]
+githunk-backend.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-plugin-api.workspace = true
@@ -16,7 +17,6 @@ gpui-kit.workspace = true
 rust-i18n.workspace = true
 
 [dev-dependencies]
-githunk-backend.workspace = true
 githunk-platform.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 

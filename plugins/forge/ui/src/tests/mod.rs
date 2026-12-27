@@ -9,6 +9,7 @@ use gpui_kit::AppContext as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+mod account_bindings;
 mod auth_sidebar_and_plugin;
 mod remote_repo_and_pagination;
 

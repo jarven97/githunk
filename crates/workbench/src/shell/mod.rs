@@ -103,11 +103,7 @@ pub const WARM_INACTIVE_REPO_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
 /// automatically.
 pub const WARM_INACTIVE_REMOTE_REPO_IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// Hidden Activity views untouched for this duration are evicted automatically
-/// to reclaim cached commit headers, aggregations, and monthly reports.
-pub const ACTIVITY_VIEW_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
-
-/// Sweep cadence for checking whether any warm inactive tab or hidden Activity
+/// Sweep cadence for checking whether any warm inactive tab or hidden plugin
 /// view has exceeded its idle TTL.
 const IDLE_PARK_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -505,60 +501,17 @@ impl Drop for WatcherState {
     }
 }
 
+pub type BottomPanelVisibilitySnapshot = (bool, String, Option<(u64, PathBuf)>);
+
+#[derive(Default)]
 pub struct BottomPanelState {
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
     pub non_repo_log_panel_open: bool,
     pub non_repo_log_panel_minimized: bool,
     pub bottom_panel_tab: BottomPanelTab,
-    pub log_panel_errors_only: bool,
-    pub log_panel_expanded_entry: Option<u64>,
-    pub log_panel_scroll: UniformListScrollHandle,
-    pub app_log_filter: ui::AppLogFilter,
-    pub app_log_scroll: UniformListScrollHandle,
-    pub terminal_tabs_scroll: ScrollHandle,
-    pub terminal_tab_drag_indicator: Option<(u64, DragInsertSide)>,
-    pub terminal_tab_drag_cursor_x: Option<f32>,
-    pub terminal_tab_drag_auto_scroll_task: Option<Task<()>>,
-    pub terminal_focused: bool,
-    pub last_terminal_command_alert: Option<Instant>,
+    pub last_bottom_panel_visibility: Option<BottomPanelVisibilitySnapshot>,
     pub last_handled_repo_error: Option<(u64, String)>,
-    pub reflog_entries: Vec<githunk_core::ReflogEntry>,
-    pub reflog_loading: bool,
-    pub reflog_error: Option<String>,
-    pub reflog_loaded_scope: Option<(u64, PathBuf, u64)>,
-    pub reflog_scroll: ScrollHandle,
-    pub log_body_view: Option<Entity<render::LogPanelBodyView>>,
-}
-
-impl Default for BottomPanelState {
-    fn default() -> Self {
-        Self {
-            log_panel_open: false,
-            log_panel_minimized: false,
-            non_repo_log_panel_open: false,
-            non_repo_log_panel_minimized: false,
-            bottom_panel_tab: repo_log_bottom_tab(),
-            log_panel_errors_only: false,
-            log_panel_expanded_entry: None,
-            log_panel_scroll: UniformListScrollHandle::new(),
-            app_log_filter: ui::AppLogFilter::All,
-            app_log_scroll: UniformListScrollHandle::new(),
-            terminal_tabs_scroll: ScrollHandle::new(),
-            terminal_tab_drag_indicator: None,
-            terminal_tab_drag_cursor_x: None,
-            terminal_tab_drag_auto_scroll_task: None,
-            terminal_focused: false,
-            last_terminal_command_alert: None,
-            last_handled_repo_error: None,
-            reflog_entries: Vec::new(),
-            reflog_loading: false,
-            reflog_error: None,
-            reflog_loaded_scope: None,
-            reflog_scroll: ScrollHandle::new(),
-            log_body_view: None,
-        }
-    }
 }
 
 pub struct SettingsFormState {
@@ -667,8 +620,6 @@ pub struct AppShell {
     pub tab_state: TabState,
     #[allow(clippy::type_complexity)]
     pub embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
-    pub activity_summary_scan_gen: u64,
-    pub activity_summary_scan_task: Option<Task<()>>,
     pub last_plugin_runtime_sync: Option<plugin_runtime::PluginRuntimeSyncKey>,
     pub graph_ui: CommitGraphUiState,
     pub file_tree_diff: FileTreeDiffState,
@@ -699,7 +650,7 @@ pub struct AppShell {
     pub _activation_subscription: Subscription,
     pub inspector_collapsed: bool,
     pub commit_box_collapsed: bool,
-    pub activity_host_state: Entity<tabs::ActivityHostState>,
+    pub workspace_catalog: std::rc::Rc<std::cell::RefCell<tabs::HostWorkspaceSnapshot>>,
     pub remote_connection_badge: Option<githunk_ui::ui::status_bar::RemoteConnectionBadge>,
     pub command_palette_open: bool,
     pub command_palette_dialog_id: Option<gpui_kit::component::dialog::DialogId>,

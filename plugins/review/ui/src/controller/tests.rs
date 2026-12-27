@@ -469,6 +469,7 @@ fn save_review_retains_draft_clears_dirty_and_clear_draft_resets(
         closing_tab_ids: Vec::new(),
         closing_active_tab: false,
         closing_repo_ids: vec!["repo-1".to_owned()],
+        closing_bottom_panel_has_repo: None,
     };
 
     ctrl.update(cx, |c, _| {

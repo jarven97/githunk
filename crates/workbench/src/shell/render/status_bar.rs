@@ -84,7 +84,13 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
-        let is_activity_tab = active == Some(ACTIVITY_PLUGIN_TAB);
+        let plugin_sidebar_toggle = match active {
+            Some(AppTabId::Plugin(plugin_id)) => self
+                .plugins
+                .plugin_page_sidebar_collapsed(plugin_id, cx)
+                .map(|collapsed| (plugin_id, collapsed)),
+            _ => None,
+        };
         let swapped = self
             .settings_form
             .settings
@@ -133,16 +139,7 @@ impl AppShell {
                             render_nav_sidebar_toggle(true, nav_collapsed, cx)
                         })
                     })
-                    .when(is_activity_tab, |left| {
-                        let collapsed = self
-                            .plugins
-                            .services()
-                            .get::<githunk_shell_services::ActivityRuntimeServiceKey>()
-                            .map(|svc| {
-                                svc.is_sidebar_collapsed(cx)
-                                    .unwrap_or_else(|| svc.stored_sidebar_collapsed())
-                            })
-                            .unwrap_or(false);
+                    .when_some(plugin_sidebar_toggle, |left, (plugin_id, collapsed)| {
                         let label = if collapsed {
                             t!("sidebar.expand").to_string()
                         } else {
@@ -166,13 +163,10 @@ impl AppShell {
                                     .toggled(!collapsed)
                                     .tooltip(label.clone())
                                     .accessibility_label(label)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        if let Some(svc) = app.ensure_activity_configured(cx) {
-                                            let collapsed = svc
-                                                .is_sidebar_collapsed(cx)
-                                                .unwrap_or_else(|| svc.stored_sidebar_collapsed());
-                                            svc.set_sidebar_collapsed(!collapsed, window, cx);
-                                        }
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.plugins.toggle_plugin_page_sidebar(
+                                            plugin_id, window, cx,
+                                        );
                                         cx.notify();
                                     })),
                             )

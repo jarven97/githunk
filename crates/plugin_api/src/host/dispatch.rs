@@ -390,4 +390,78 @@ impl PluginHost {
                 )
             })
     }
+
+    /// Invokes [`WorkbenchPlugin::on_locale_changed`] on all active plugins so
+    /// live plugin views/inputs can refresh localized labels and placeholders.
+    pub fn refresh_locale_views(&self, locale: &str, window: &mut Window, cx: &mut App) {
+        let active_plugins: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| e.status == PluginStatus::Active)
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        for plugin in active_plugins {
+            let id = plugin.id();
+            let _ = Self::run_isolated(id, "on_locale_changed", || {
+                plugin.on_locale_changed(locale, window, cx)
+            });
+        }
+    }
+
+    /// Invokes [`WorkbenchPlugin::evict_idle_views`] on all active plugins and
+    /// returns the total number of evicted views.
+    pub fn evict_idle_views(&self, now: web_time::Instant, cx: &mut App) -> usize {
+        let active_plugins: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| e.status == PluginStatus::Active)
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        let mut evicted = 0;
+        for plugin in active_plugins {
+            let id = plugin.id();
+            if let Ok(count) =
+                Self::run_isolated(id, "evict_idle_views", || plugin.evict_idle_views(now, cx))
+            {
+                evicted += count;
+            }
+        }
+        evicted
+    }
+
+    /// Queries whether the active plugin `plugin_id` exposes a collapsible page
+    /// sidebar and whether it is currently collapsed.
+    pub fn plugin_page_sidebar_collapsed(&self, plugin_id: &str, cx: &App) -> Option<bool> {
+        let plugin = self
+            .entries
+            .iter()
+            .find(|e| e.status == PluginStatus::Active && e.plugin.id() == plugin_id)
+            .map(|e| Rc::clone(&e.plugin))?;
+        Self::run_isolated(plugin.id(), "page_sidebar_collapsed", || {
+            plugin.page_sidebar_collapsed(cx)
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Toggles the collapsible page sidebar for active plugin `plugin_id`.
+    pub fn toggle_plugin_page_sidebar(
+        &self,
+        plugin_id: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(plugin) = self
+            .entries
+            .iter()
+            .find(|e| e.status == PluginStatus::Active && e.plugin.id() == plugin_id)
+            .map(|e| Rc::clone(&e.plugin))
+        else {
+            return false;
+        };
+        Self::run_isolated(plugin.id(), "toggle_page_sidebar", || {
+            plugin.toggle_page_sidebar(window, cx)
+        })
+        .unwrap_or(false)
+    }
 }

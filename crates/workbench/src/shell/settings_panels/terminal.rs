@@ -1,32 +1,6 @@
 use super::*;
 
 impl AppShell {
-    pub(crate) fn terminal_runtime(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<Rc<dyn githunk_shell_services::TerminalRuntimeService>> {
-        let svc = self
-            .plugins
-            .services()
-            .get::<githunk_shell_services::TerminalRuntimeServiceKey>()?;
-        if !svc.has_callbacks() {
-            let app_weak = cx.weak_entity();
-            let app_alert = cx.weak_entity();
-            svc.set_callbacks(
-                Rc::new(move |cx| {
-                    let _ = app_weak.update(cx, |_, cx| cx.notify());
-                }),
-                Rc::new(move |_entity_id, cx| {
-                    let _ = app_alert.update(cx, |app, cx| app.trigger_terminal_command_alert(cx));
-                }),
-            );
-            if self.services.terminal.is_some() {
-                svc.set_executor(self.services.terminal.clone(), cx);
-            }
-        }
-        Some(svc)
-    }
-
     pub fn set_bottom_panel_tab(
         &mut self,
         tab: BottomPanelTab,
@@ -45,37 +19,8 @@ impl AppShell {
             self.set_log_panel_minimized(false, window, cx);
             return;
         }
-        self.sync_terminal_visibility(cx);
-        match tab.id() {
-            githunk_shell_services::LOG_PANEL_REFLOG_TAB_ID => {
-                self.release_hidden_log_caches();
-                self.ensure_reflog_loaded(false, cx);
-            }
-            githunk_shell_services::LOG_PANEL_REPO_LOG_TAB_ID => {
-                if let Some(svc) = self
-                    .plugins
-                    .services()
-                    .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-                {
-                    svc.clear_app_log_cache();
-                }
-                self.ensure_repo_log_loaded(cx);
-            }
-            githunk_shell_services::LOG_PANEL_APP_LOG_TAB_ID => {
-                if let Some(svc) = self
-                    .plugins
-                    .services()
-                    .get::<githunk_shell_services::LogPanelRuntimeServiceKey>()
-                {
-                    svc.clear_repo_log_cache();
-                }
-                self.ensure_app_log_loaded(cx);
-            }
-            other => {
-                self.release_hidden_log_caches();
-                self.activate_bottom_panel_plugin_tab(other, window, cx);
-            }
-        }
+        self.sync_bottom_panel_visibility(cx);
+        self.activate_bottom_panel_plugin_tab(tab.id(), window, cx);
         cx.notify();
     }
 
@@ -109,18 +54,26 @@ impl AppShell {
         }
     }
 
-    pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
+    pub fn sync_bottom_panel_visibility(&mut self, cx: &mut Context<Self>) {
         let panel_visible = self.is_active_log_panel_open() && !self.is_active_log_panel_minimized();
-        if panel_visible && !is_log_panel_tab(&self.bottom_panel.bottom_panel_tab) {
-            let plugin_tab_id = self.bottom_panel.bottom_panel_tab.0.clone();
-            self.notify_plugin_view_opened(plugin_tab_id.as_ref(), cx);
+        let active_tab_id = self.bottom_panel.bottom_panel_tab.0.to_string();
+        if panel_visible {
+            self.notify_plugin_view_opened(&active_tab_id, cx);
         }
-        let terminal_visible =
-            panel_visible && is_terminal_bottom_tab(&self.bottom_panel.bottom_panel_tab);
         let (scope, _) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.sync_visibility(terminal_visible, scope, cx);
+        let next_key = (panel_visible, active_tab_id.clone(), scope.clone());
+        if self.bottom_panel.last_bottom_panel_visibility.as_ref() == Some(&next_key) {
+            return;
         }
+        self.bottom_panel.last_bottom_panel_visibility = Some(next_key);
+        self.emit_plugin_event(
+            crate::plugin::WorkbenchEvent::BottomPanelVisibilityChanged {
+                visible: panel_visible,
+                active_tab_id,
+                scope,
+            },
+            cx,
+        );
     }
 
     pub fn set_terminal_executor(
@@ -129,204 +82,31 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.services.terminal = executor.clone();
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.set_executor(executor, cx);
-        }
-    }
-
-    pub fn restart_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (scope, dir) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.restart_active(scope, dir, window, cx);
-        }
-    }
-
-    pub fn clear_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (scope, dir) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.clear_active(scope, dir, window, cx);
-        }
-    }
-
-    pub fn active_terminal_tabs(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> (Vec<ui::TerminalTabItem>, usize, Option<AnyElement>) {
-        let (scope, dir) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            let (tabs, active_index, view) = svc.active_tabs_and_view(scope, dir, cx);
-            (tabs, active_index, Some(view))
-        } else {
-            (Vec::new(), 0, None)
-        }
-    }
-
-    pub fn add_terminal_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (scope, dir) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            let active_index = svc.add_session(scope, dir, window, cx);
-            self.bottom_panel
-                .terminal_tabs_scroll
-                .scroll_to_item(active_index);
-        }
-        self.sync_terminal_visibility(cx);
-        cx.notify();
-    }
-
-    pub fn select_terminal_session(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (scope, _) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.select_session(scope, index, window, cx);
-            self.bottom_panel.terminal_tabs_scroll.scroll_to_item(index);
-        }
-        self.sync_terminal_visibility(cx);
-        cx.notify();
-    }
-
-    pub fn close_terminal_session(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (scope, _) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx) {
-            svc.close_session(scope, index, window, cx);
-        }
-        self.sync_terminal_visibility(cx);
-        cx.notify();
-    }
-
-    pub fn update_terminal_tab_drag_auto_scroll(
-        &mut self,
-        cursor: gpui_kit::Point<gpui_kit::Pixels>,
-        viewport_bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let within_y = cursor.y >= viewport_bounds.top() - gpui_kit::px(24.0)
-            && cursor.y <= viewport_bounds.bottom() + gpui_kit::px(24.0);
-        if !within_y {
-            self.bottom_panel.terminal_tab_drag_cursor_x = None;
-            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-            return;
-        }
-        self.bottom_panel.terminal_tab_drag_cursor_x = Some(f32::from(cursor.x));
-        if tabs::auto_scroll_horizontal_tab_bar(&self.bottom_panel.terminal_tabs_scroll, cursor.x) {
-            cx.notify();
-            if self
-                .bottom_panel
-                .terminal_tab_drag_auto_scroll_task
-                .is_none()
-            {
-                let task = cx.spawn(async move |app, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(16))
-                            .await;
-                        let keep_going = app
-                            .update(cx, |app, cx| {
-                                if !cx.has_active_drag() {
-                                    app.bottom_panel.terminal_tab_drag_cursor_x = None;
-                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-                                    return false;
-                                }
-                                let Some(cursor_x) = app.bottom_panel.terminal_tab_drag_cursor_x
-                                else {
-                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-                                    return false;
-                                };
-                                if tabs::auto_scroll_horizontal_tab_bar(
-                                    &app.bottom_panel.terminal_tabs_scroll,
-                                    gpui_kit::px(cursor_x),
-                                ) {
-                                    cx.notify();
-                                    true
-                                } else {
-                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-                                    false
-                                }
-                            })
-                            .unwrap_or(false);
-                        if !keep_going {
-                            break;
-                        }
-                    }
-                });
-                self.bottom_panel.terminal_tab_drag_auto_scroll_task = Some(task);
-            }
-        } else {
-            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-        }
-    }
-
-    pub fn set_terminal_tab_drag_indicator(
-        &mut self,
-        indicator: Option<(u64, DragInsertSide)>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.bottom_panel.terminal_tab_drag_indicator != indicator {
-            self.bottom_panel.terminal_tab_drag_indicator = indicator;
-            cx.notify();
-        }
-    }
-
-    pub fn drop_terminal_session(
-        &mut self,
-        dragged_id: u64,
-        target_id: u64,
-        cx: &mut Context<Self>,
-    ) {
-        self.bottom_panel.terminal_tab_drag_cursor_x = None;
-        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-        let indicator = self.bottom_panel.terminal_tab_drag_indicator.take();
-        if let Some((indicator_target, side)) = indicator
-            && indicator_target == target_id
+        if let Some(slot) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::HostTerminalExecutorKey>()
         {
-            self.move_terminal_session_with_side(dragged_id, target_id, side, cx);
-        } else {
-            self.move_terminal_session_with_side(dragged_id, target_id, DragInsertSide::Before, cx);
+            slot.set(executor);
         }
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::BackendServicesUpdated, cx);
     }
 
-    pub fn drop_terminal_session_at_indicator(&mut self, dragged_id: u64, cx: &mut Context<Self>) {
-        self.bottom_panel.terminal_tab_drag_cursor_x = None;
-        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-        if let Some((target_id, side)) = self.bottom_panel.terminal_tab_drag_indicator.take() {
-            self.move_terminal_session_with_side(dragged_id, target_id, side, cx);
-        }
-    }
-
-    pub fn move_terminal_session_with_side(
+    pub fn set_activity_backend(
         &mut self,
-        dragged_id: u64,
-        target_id: u64,
-        side: DragInsertSide,
+        backend: Option<Rc<dyn githunk_backend::AsyncActivityBackend>>,
         cx: &mut Context<Self>,
     ) {
-        self.bottom_panel.terminal_tab_drag_indicator = None;
-        self.bottom_panel.terminal_tab_drag_cursor_x = None;
-        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
-        let (scope, _) = self.active_terminal_scope(cx);
-        if let Some(svc) = self.terminal_runtime(cx)
-            && svc.reorder_session(
-                scope.clone(),
-                dragged_id,
-                target_id,
-                Self::to_log_panel_drag_side(side),
-                cx,
-            )
+        self.services.activity = backend.clone();
+        if let Some(slot) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_api::HostActivityBackendKey>()
         {
-            let active_index = svc.active_index(scope.as_ref());
-            self.bottom_panel
-                .terminal_tabs_scroll
-                .scroll_to_item(active_index);
-            cx.notify();
+            slot.set(backend);
         }
+        self.sync_workspace_catalog(cx);
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::BackendServicesUpdated, cx);
     }
 
     pub fn ensure_inspector_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -356,49 +136,4 @@ impl AppShell {
     pub fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_log_panel_open(!self.is_active_log_panel_open(), window, cx);
     }
-
-    pub fn active_tab_log_directories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
-        let Some(tab) = self.active_tab() else {
-            return Vec::new();
-        };
-        let tab = tab.read(cx);
-        let mut directories = Vec::new();
-        let mut push_unique = |path: PathBuf| {
-            if !directories.contains(&path) {
-                directories.push(path);
-            }
-        };
-        push_unique(tab.active_worktree.clone());
-        push_unique(tab.path.clone());
-        if let Some(snapshot) = &tab.snapshot {
-            push_unique(snapshot.context.work_dir.clone());
-            for worktree in &snapshot.worktrees {
-                push_unique(worktree.path.clone());
-            }
-        }
-        directories
-    }
-}
-
-pub fn is_conflict_error_message(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    const PATTERNS: &[&str] = &[
-        "conflict (",
-        "merge conflict",
-        "automatic merge failed",
-        "fix conflicts",
-        "resolve all conflicts",
-        "resolve any other conflicts",
-        "after resolving the conflicts",
-        "unresolved conflict",
-        "unmerged files",
-        "unmerged paths",
-        "needs merge",
-        "failed to merge submodule",
-        "conflicted submodule",
-        "submodulemergeconflict",
-        "could not apply",
-        "合并冲突",
-    ];
-    PATTERNS.iter().any(|pattern| lower.contains(pattern))
 }

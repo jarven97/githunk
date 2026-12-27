@@ -2,7 +2,6 @@ _version: 1
 common.refresh: 刷新
 common.cancel: 取消
 log_panel.tooltip: 切换控制台
-log_panel.tab_terminal: 终端
 log_panel.tab_repo: 仓库日志
 log_panel.tab_app: APP 日志
 log_panel.filter_all: 全部
@@ -27,10 +26,6 @@ log_panel.status_failed: 失败
 log_panel.exit_terminated_by_signal: "进程被信号终止，未输出任何 stdout 或 stderr 信息。"
 log_panel.exit_no_output: "进程以退出码 %{code} 结束，未输出任何 stdout 或 stderr 信息。"
 log_panel.exit_failed_no_output: "命令执行失败，未输出任何 stdout 或 stderr 信息。"
-terminal.new: 新建终端
-terminal.close: 关闭终端
-terminal.restart: 重启
-terminal.clear: 清屏
 command_palette.category.view: 视图
 command_palette.category.logs: 日志
 command_palette.action.toggle_log_panel: 切换控制台

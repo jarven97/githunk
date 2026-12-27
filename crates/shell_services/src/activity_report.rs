@@ -2,10 +2,9 @@
 //! and reporting plugins (such as Code Review) without coupling activity to
 //! any review types or ledger storage.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_backend::RepoServiceBundle;
 use githunk_plugin_api::ServiceKey;
 use gpui_kit::{AnyElement, App, Window};
 
@@ -126,29 +125,12 @@ pub type RenderActivityReportFn = Rc<
     ) -> Option<AnyElement>,
 >;
 
-pub type ResolveReportRepoNameFn = Rc<dyn Fn(&str, Option<&str>, &App) -> String>;
-pub type ResolveReportRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
-pub type ResolveReportWorkDirBundleFn =
-    Rc<dyn Fn(&str, Option<&str>, &App) -> Option<(PathBuf, Rc<RepoServiceBundle>)>>;
-pub type OpenReportRepoTargetFn = Rc<dyn Fn(&str, Option<&str>, &mut App) -> Option<(u64, bool)>>;
-
-/// Domain-neutral host callbacks passed from `AppShell` to report plugins so
-/// `githunk-workbench` never needs to import review-specific types.
-#[derive(Clone)]
-pub struct ActivityReportHostBridge {
-    pub resolve_repo_display_name: ResolveReportRepoNameFn,
-    pub resolve_repo_id_for_path: ResolveReportRepoIdForPathFn,
-    pub resolve_repo_work_dir_and_bundle: ResolveReportWorkDirBundleFn,
-    pub open_repo_for_target: OpenReportRepoTargetFn,
-}
-
 /// Plugin-provided renderer for the Hub Output & Report page.
 pub trait ActivityReportRendererService: 'static {
     fn render_report(
         &self,
         props: ActivityReportProps<'_>,
         activity_callbacks: ActivityReportHostCallbacks,
-        host_bridge: ActivityReportHostBridge,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement;

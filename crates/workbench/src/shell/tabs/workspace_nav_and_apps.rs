@@ -323,7 +323,7 @@ impl AppShell {
                 // `start_session` never re-entrantly lease `AppShell`.
                 cx.defer(move |cx| {
                     let _ = app_weak.update(cx, |app, cx| {
-                        app.sync_activity_host_state(cx);
+                        app.sync_workspace_catalog(cx);
                         cx.notify();
                     });
                 });

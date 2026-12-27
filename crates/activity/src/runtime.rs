@@ -1,38 +1,64 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use githunk_backend::{AsyncActivityBackend, NoopActivityBackend};
-use crate::preferences::{ActivityPreferences, AuthorAliasGroupConfig, DiskCacheSummary};
+use githunk_backend::NoopActivityBackend;
 use githunk_plugin_api::{
-    ActivitySummarySnapshot, PluginSettingsScope, ServiceRegistryView, ShellNavigatorKey,
+    ActivitySummaryScope, ActivitySummaryService, HostActivityBackendKey, HostWorkspaceCatalogKey,
+    MailmapPreferenceProvider, MarkdownPreviewLabels, PluginSettingsScope, ServiceKey,
+    ServiceRegistryView, ShellNavigatorKey, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent,
+    export_file_bytes_with_host, open_markdown_preview_dialog,
 };
-use githunk_shell_services::{
-    ACTIVITY_PLUGIN_ID, ActivityDimension, ActivityHostBridge, ActivityLaunchTarget,
-    ActivityReportRendererServiceKey, ActivityRuntimeService,
-};
+use githunk_shell_services::{ActivityReportRendererServiceKey, BuiltinPanelNavigatorKey};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Entity, IntoElement as _, ParentElement as _, Styled as _,
-    Window, div,
+    Task, Window, div,
 };
 use web_time::Instant;
 
+use crate::model::ActivityDimension;
+use crate::plugin::ACTIVITY_PLUGIN_ID;
+use crate::preferences::{ActivityPreferences, AuthorAliasGroupConfig, DiskCacheSummary};
 use crate::settings::{
     load_activity_preferences, new_alias_group_id, normalize_alias_groups,
     save_activity_preferences, save_author_alias_groups,
 };
 use crate::settings_view::ActivitySettingsPanelView;
 use crate::summary_cache::{ActivityHeaderCache, scan_activity_summary_with_cache_impl};
-use crate::{ActivityHost, ActivityLabels, ActivityView, render_navigation_rail};
+use crate::{
+    ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityRepoSnapshotInput, ActivityView,
+    render_navigation_rail,
+};
+
+pub const ACTIVITY_VIEW_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Crate-scoped runtime inspection and launch service exposed by
+/// [`crate::ActivityPlugin`] for sibling plugins and integration tests.
+pub trait ActivityControllerService: 'static {
+    fn open_target(&self, target: Option<ActivityLaunchTarget>, window: &mut Window, cx: &mut App);
+    fn select_dimension(&self, dimension: ActivityDimension, window: &mut Window, cx: &mut App);
+    fn current_dimension(&self, cx: &App) -> Option<ActivityDimension>;
+    fn enabled_dimensions(&self) -> Vec<ActivityDimension>;
+    fn has_mounted_view(&self) -> bool;
+    fn has_summary_cache(&self) -> bool;
+}
+
+/// [`ServiceKey`] for discovering [`ActivityControllerService`].
+pub struct ActivityControllerServiceKey;
+
+impl ServiceKey for ActivityControllerServiceKey {
+    type Service = dyn ActivityControllerService;
+}
 
 #[derive(Default)]
 struct ActivityRuntimeState {
-    configured: Option<ActivityHostBridge>,
     view: Option<Entity<ActivityView>>,
     settings_panel: Option<Entity<ActivitySettingsPanelView>>,
     last_active_at: Option<Instant>,
+    visible: bool,
     pending_target: Option<ActivityLaunchTarget>,
 }
 
@@ -42,6 +68,8 @@ pub(crate) struct ActivityRuntimeController {
     cache_dir: PathBuf,
     state: RefCell<ActivityRuntimeState>,
     summary_cache: Rc<RefCell<ActivityHeaderCache>>,
+    summary_scan_gen: Cell<u64>,
+    summary_scan_task: RefCell<Option<Task<()>>>,
 }
 
 impl ActivityRuntimeController {
@@ -56,7 +84,20 @@ impl ActivityRuntimeController {
             cache_dir: cache_dir.unwrap_or_else(Self::fallback_cache_dir),
             state: RefCell::new(ActivityRuntimeState::default()),
             summary_cache: Rc::new(RefCell::new(ActivityHeaderCache::default())),
+            summary_scan_gen: Cell::new(0),
+            summary_scan_task: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn enabled_dimensions(&self) -> Vec<ActivityDimension> {
+        let mut dims = vec![
+            ActivityDimension::AllRepositories,
+            ActivityDimension::Author,
+        ];
+        if self.services.has::<ActivityReportRendererServiceKey>() {
+            dims.push(ActivityDimension::MonthlyReport);
+        }
+        dims
     }
 
     pub(crate) fn sync_report_renderer_state(&self, cx: &mut App) {
@@ -73,6 +114,20 @@ impl ActivityRuntimeController {
         let view = self.state.borrow().view.clone();
         if let Some(view) = view {
             view.update(cx, |view, cx| view.notify_data_invalidated(cx));
+        }
+    }
+
+    pub(crate) fn invalidate_repo(&self, common_dir: &Path, cx: &mut App) {
+        let (view, visible) = {
+            let state = self.state.borrow();
+            (state.view.clone(), state.visible)
+        };
+        if let Some(view) = view {
+            if visible {
+                view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
+            } else {
+                view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
+            }
         }
     }
 
@@ -125,18 +180,72 @@ impl ActivityRuntimeController {
         div().w_full().child(panel).into_any_element()
     }
 
-    fn build_activity_host(self: &Rc<Self>, bridge: &ActivityHostBridge) -> ActivityHost {
+    fn build_activity_host(self: &Rc<Self>) -> ActivityHost {
+        let services_sources = self.services.clone();
+        let services_backend = self.services.clone();
+        let services_hub = self.services.clone();
+        let services_open_repo = self.services.clone();
+        let services_reveal = self.services.clone();
+        let services_filter = self.services.clone();
+        let services_export = self.services.clone();
+        let services_preview = self.services.clone();
+        let services_cards = self.services.clone();
+        let services_summary = self.services.clone();
+        let services_report = self.services.clone();
         let ctrl_open = Rc::clone(self);
         let ctrl_create = Rc::clone(self);
         let ctrl_update = Rc::clone(self);
+        let ctrl_dims = Rc::clone(self);
+
         ActivityHost {
-            repo_sources: Rc::clone(&bridge.repo_sources),
+            repo_sources: Rc::new(move |_| {
+                services_sources
+                    .get::<HostWorkspaceCatalogKey>()
+                    .map(|catalog| ActivityRepoSnapshotInput::from(catalog.repo_sources()))
+                    .unwrap_or_default()
+            }),
             activity_backend: Rc::new(|_| Arc::new(NoopActivityBackend)),
-            async_activity_backend: bridge.async_activity_backend.clone(),
-            on_open_hub: Rc::clone(&bridge.on_open_hub),
-            on_open_repo: Rc::clone(&bridge.on_open_repo),
-            on_reveal_commit: Rc::clone(&bridge.on_reveal_commit),
-            on_filter_author_in_repo: Rc::clone(&bridge.on_filter_author_in_repo),
+            async_activity_backend: Some(Rc::new(move |_| {
+                services_backend
+                    .get::<HostActivityBackendKey>()
+                    .and_then(|slot| slot.get())
+            })),
+            on_open_hub: Rc::new(move |_, cx| {
+                let services = services_hub.clone();
+                cx.defer(move |cx| {
+                    if let Some(nav) = services.get::<ShellNavigatorKey>() {
+                        nav.0.open_hub(cx);
+                    }
+                });
+            }),
+            on_open_repo: Rc::new(move |work_dir, _, cx| {
+                let services = services_open_repo.clone();
+                cx.defer(move |cx| {
+                    if let Some(nav) = services.get::<ShellNavigatorKey>() {
+                        nav.0.open_repositories(vec![work_dir], cx);
+                    }
+                });
+            }),
+            on_reveal_commit: Rc::new(move |work_dir, oid, _, cx| {
+                let services = services_reveal.clone();
+                let mut hex = String::with_capacity(40);
+                for byte in oid {
+                    let _ = write!(&mut hex, "{byte:02x}");
+                }
+                cx.defer(move |cx| {
+                    if let Some(nav) = services.get::<ShellNavigatorKey>() {
+                        let _ = nav.0.open_and_reveal_commit(work_dir, hex, cx);
+                    }
+                });
+            }),
+            on_filter_author_in_repo: Rc::new(move |work_dir, emails, _, cx| {
+                let services = services_filter.clone();
+                cx.defer(move |cx| {
+                    if let Some(nav) = services.get::<ShellNavigatorKey>() {
+                        nav.0.open_repo_and_filter_author(work_dir, emails, cx);
+                    }
+                });
+            }),
             on_open_alias_settings: Rc::new(move |_, cx| {
                 let ctrl = Rc::clone(&ctrl_open);
                 cx.defer(move |cx| {
@@ -176,34 +285,73 @@ impl ActivityRuntimeController {
                     }
                 });
             }),
-            on_export_file: Rc::clone(&bridge.on_export_file),
-            on_preview_markdown: Rc::clone(&bridge.on_preview_markdown),
-            on_notify_toast: Rc::clone(&bridge.on_notify_toast),
-            render_extra_cards: bridge.render_extra_cards.clone(),
-            on_activity_summary: bridge.on_activity_summary.clone(),
-            enabled_nav_dimensions: bridge.enabled_nav_dimensions.clone(),
-            render_monthly_report: bridge.render_monthly_report.clone(),
+            on_export_file: Rc::new(move |filename, bytes, _, cx| {
+                if let Some(diff_host) = services_export.get::<WorkbenchDiffHostKey>() {
+                    export_file_bytes_with_host(
+                        ACTIVITY_PLUGIN_ID,
+                        filename,
+                        bytes,
+                        diff_host.host(),
+                        cx,
+                    );
+                    diff_host.notify_shell(cx);
+                }
+            }),
+            on_preview_markdown: Rc::new(move |title, filename, markdown, window, cx| {
+                if let Some(diff_host) = services_preview.get::<WorkbenchDiffHostKey>() {
+                    open_markdown_preview_dialog(
+                        "activity",
+                        ACTIVITY_PLUGIN_ID,
+                        filename,
+                        markdown,
+                        MarkdownPreviewLabels {
+                            dialog_title: title,
+                            copy: rust_i18n::t!("common.copy").into_owned(),
+                            export: rust_i18n::t!("common.export").into_owned(),
+                            close: rust_i18n::t!("common.close").into_owned(),
+                        },
+                        diff_host.host(),
+                        window,
+                        cx,
+                    );
+                }
+            }),
+            on_notify_toast: Rc::new(move |msg, _, _| {
+                log::info!("[{ACTIVITY_PLUGIN_ID}] notice: {msg}");
+            }),
+            render_extra_cards: Some(Rc::new(move |window, cx| {
+                services_cards
+                    .get::<ShellNavigatorKey>()
+                    .map(|nav| nav.0.render_views_for_slot(ViewSlot::ActivityExtraCard, window, cx))
+                    .unwrap_or_default()
+            })),
+            on_activity_summary: Some(Rc::new(move |summary, cx| {
+                let services = services_summary.clone();
+                cx.defer(move |cx| {
+                    if let Some(nav) = services.get::<ShellNavigatorKey>() {
+                        nav.0
+                            .emit_event(WorkbenchEvent::ActivitySummaryUpdated { summary }, cx);
+                    }
+                });
+            })),
+            enabled_nav_dimensions: Some(Rc::new(move |_| ctrl_dims.enabled_dimensions())),
+            render_monthly_report: Some(Rc::new(move |props, activity_callbacks, window, cx| {
+                let renderer = services_report.get::<ActivityReportRendererServiceKey>()?;
+                Some(renderer.render_report(props, activity_callbacks, window, cx))
+            })),
         }
     }
 
-    fn ensure_view(
-        self: &Rc<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Entity<ActivityView>> {
+    fn ensure_view(self: &Rc<Self>, window: &mut Window, cx: &mut App) -> Entity<ActivityView> {
         let existing = {
             let mut state = self.state.borrow_mut();
             state.last_active_at = Some(Instant::now());
             state.view.clone()
         };
         if let Some(view) = existing {
-            return Some(view);
+            return view;
         }
-        let host = {
-            let state = self.state.borrow();
-            let bridge = state.configured.as_ref()?;
-            self.build_activity_host(bridge)
-        };
+        let host = self.build_activity_host();
         let prefs = self.current_preferences();
         let cache_dir = self.cache_dir.clone();
         let view = cx.new(|cx| ActivityView::new(prefs, cache_dir, host, window, cx));
@@ -220,201 +368,26 @@ impl ActivityRuntimeController {
                 view.open_target(target, cx);
             });
         }
-        Some(view)
+        view
     }
 
-    pub(crate) fn clear(&self) {
-        let mut state = self.state.borrow_mut();
-        state.view = None;
-        state.settings_panel = None;
-        state.last_active_at = None;
-        state.pending_target = None;
-        *self.summary_cache.borrow_mut() = ActivityHeaderCache::default();
-    }
-}
-
-pub(crate) struct ActivityRuntimeHandle(pub(crate) Rc<ActivityRuntimeController>);
-
-impl ActivityRuntimeService for ActivityRuntimeHandle {
-    fn is_configured(&self) -> bool {
-        self.0.state.borrow().configured.is_some()
-    }
-
-    fn configure_host(&self, bridge: ActivityHostBridge) {
-        self.0.state.borrow_mut().configured = Some(bridge);
-    }
-
-    fn reload_preferences(&self, cx: &mut App) {
-        let prefs = self.0.current_preferences();
-        let view = self.0.state.borrow().view.clone();
-        if let Some(view) = view {
-            view.update(cx, |view, cx| view.update_preferences(prefs, cx));
+    pub(crate) fn render_hub_navigation_rail(self: &Rc<Self>, cx: &App) -> AnyElement {
+        let enabled_dims = self.enabled_dimensions();
+        if enabled_dims.is_empty() {
+            return div().into_any_element();
         }
-    }
-
-    fn ensure_view_element(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        match self.0.ensure_view(window, cx) {
-            Some(view) => div().size_full().child(view).into_any_element(),
-            None => div().size_full().into_any_element(),
-        }
-    }
-
-    fn open_target(&self, target: Option<ActivityLaunchTarget>, window: &mut Window, cx: &mut App) {
-        if let Some(view) = self.0.ensure_view(window, cx) {
-            view.update(cx, |view, cx| {
-                view.set_visible(true, cx);
-                if let Some(target) = target {
-                    view.open_target(target, cx);
-                } else {
-                    view.refresh_if_needed(cx);
-                }
-            });
-        } else if let Some(target) = target {
-            self.0.state.borrow_mut().pending_target = Some(target);
-        }
-    }
-
-    fn select_dimension(&self, dimension: ActivityDimension, window: &mut Window, cx: &mut App) {
-        if let Some(view) = self.0.ensure_view(window, cx) {
-            view.update(cx, |view, cx| {
-                view.set_visible(true, cx);
-                view.select_dimension(dimension, window, cx);
-                view.refresh_if_needed(cx);
-            });
-        }
-    }
-
-    fn set_visible(&self, visible: bool, cx: &mut App) {
-        let view = {
-            let mut state = self.0.state.borrow_mut();
-            if visible {
-                state.last_active_at = Some(Instant::now());
-            }
-            state.view.clone()
-        };
-        if let Some(view) = view {
-            if !visible {
-                self.0.state.borrow_mut().last_active_at = Some(Instant::now());
-            }
-            view.update(cx, |view, cx| view.set_visible(visible, cx));
-        }
-    }
-
-    fn is_sidebar_collapsed(&self, cx: &App) -> Option<bool> {
-        let view = self.0.state.borrow().view.clone();
-        view.map(|v| v.read(cx).is_sidebar_collapsed())
-    }
-
-    fn stored_sidebar_collapsed(&self) -> bool {
-        self.0.current_preferences().sidebar_collapsed
-    }
-
-    fn use_mailmap(&self) -> bool {
-        self.0.current_preferences().use_mailmap
-    }
-
-    fn set_sidebar_collapsed(&self, collapsed: bool, window: &mut Window, cx: &mut App) {
-        if let Some(view) = self.0.ensure_view(window, cx) {
-            view.update(cx, |view, cx| {
-                view.set_sidebar_collapsed(collapsed, window, cx);
-            });
-        }
-    }
-
-    fn refresh_if_needed(&self, cx: &mut App) {
-        let view = self.0.state.borrow().view.clone();
-        if let Some(view) = view {
-            view.update(cx, |view, cx| view.refresh_if_needed(cx));
-        }
-    }
-
-    fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
-        let (view, panel) = {
-            let state = self.0.state.borrow();
-            (state.view.clone(), state.settings_panel.clone())
-        };
-        if let Some(view) = view {
-            view.update(cx, |view, cx| view.refresh_locale(window, cx));
-        }
-        if let Some(panel) = panel {
-            panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
-        }
-    }
-
-    fn invalidate_repo(&self, common_dir: &Path, is_visible: bool, cx: &mut App) {
-        let view = self.0.state.borrow().view.clone();
-        if let Some(view) = view {
-            if is_visible {
-                view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
-            } else {
-                view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
-            }
-        }
-    }
-
-
-
-    fn clear_view(&self) {
-        let mut state = self.0.state.borrow_mut();
-        state.view = None;
-        state.last_active_at = None;
-    }
-
-    fn evict_if_idle(&self, now: Instant, ttl: Duration) -> bool {
-        let mut state = self.0.state.borrow_mut();
-        if state.view.is_some()
-            && state
-                .last_active_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
-        {
-            state.view = None;
-            state.last_active_at = None;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn has_mounted_view(&self) -> bool {
-        self.0.state.borrow().view.is_some()
-    }
-
-    fn has_summary_cache(&self) -> bool {
-        !self.0.summary_cache.borrow().repos.is_empty()
-    }
-
-    fn current_dimension(&self, cx: &App) -> Option<ActivityDimension> {
-        let view = self.0.state.borrow().view.clone();
-        view.map(|v| v.read(cx).current_dimension())
-    }
-
-    fn resolve_navigation_dimensions(&self, nav_view_ids: &[&str]) -> Vec<ActivityDimension> {
-        let mut dims: Vec<ActivityDimension> = nav_view_ids
-            .iter()
-            .filter_map(|view_id| match *view_id {
-                crate::ACTIVITY_ALL_REPOS_VIEW_ID => Some(ActivityDimension::AllRepositories),
-                crate::ACTIVITY_AUTHOR_VIEW_ID => Some(ActivityDimension::Author),
-                _ => None,
-            })
-            .collect();
-        if self.0.services.has::<ActivityReportRendererServiceKey>() {
-            dims.push(ActivityDimension::MonthlyReport);
-        }
-        dims
-    }
-
-    fn render_navigation_rail(
-        &self,
-        active_dimension: ActivityDimension,
-        enabled_dimensions: &[ActivityDimension],
-        on_select: Rc<dyn Fn(ActivityDimension, &mut Window, &mut App)>,
-        cx: &App,
-    ) -> AnyElement {
         let labels = ActivityLabels::localized();
+        let ctrl = Rc::clone(self);
+        let on_select = Rc::new(move |dim: ActivityDimension, window: &mut Window, cx: &mut App| {
+            ctrl.select_dimension(dim, window, cx);
+            if let Some(panel_nav) = ctrl.services.get::<BuiltinPanelNavigatorKey>() {
+                panel_nav.0.open_hub_plugin_section(ACTIVITY_PLUGIN_ID, cx);
+            }
+        });
         render_navigation_rail(
             true,
-            active_dimension,
-            enabled_dimensions,
+            ActivityDimension::AllRepositories,
+            &enabled_dims,
             false,
             &labels,
             Rc::new(|_, _| {}),
@@ -423,26 +396,96 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
         )
     }
 
-    fn request_summary_scan(
-        &self,
-        backend: Rc<dyn AsyncActivityBackend>,
-        resolve_open_paths: Box<dyn FnOnce() -> Vec<PathBuf> + Send>,
-        recent_paths: Vec<PathBuf>,
-        scope_repo: Option<PathBuf>,
-        debounce: Option<Duration>,
-        on_done: Rc<dyn Fn(ActivitySummarySnapshot, &mut App)>,
+    pub(crate) fn open_target(
+        self: &Rc<Self>,
+        target: Option<ActivityLaunchTarget>,
+        window: &mut Window,
         cx: &mut App,
-    ) -> gpui_kit::Task<()> {
-        let prefs = self.0.current_preferences();
-        let cache_dir = (!self.0.cache_dir.as_os_str().is_empty()).then(|| self.0.cache_dir.clone());
-        let cache = self.0.summary_cache.borrow().clone();
-        let cache_slot = Rc::clone(&self.0.summary_cache);
-        cx.spawn(async move |cx| {
-            let bg = cx.background_executor().clone();
-            if let Some(delay) = debounce {
-                bg.timer(delay).await;
+    ) {
+        let view = self.ensure_view(window, cx);
+        self.state.borrow_mut().visible = true;
+        view.update(cx, |view, cx| {
+            view.set_visible(true, cx);
+            if let Some(target) = target {
+                view.open_target(target, cx);
+            } else {
+                view.refresh_if_needed(cx);
             }
-            let open_paths = bg.spawn(async move { resolve_open_paths() }).await;
+        });
+    }
+
+    pub(crate) fn select_dimension(
+        self: &Rc<Self>,
+        dimension: ActivityDimension,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let view = self.ensure_view(window, cx);
+        self.state.borrow_mut().visible = true;
+        view.update(cx, |view, cx| {
+            view.set_visible(true, cx);
+            view.select_dimension(dimension, window, cx);
+            view.refresh_if_needed(cx);
+        });
+    }
+
+    pub(crate) fn request_summary_scan(
+        self: &Rc<Self>,
+        scope: ActivitySummaryScope,
+        cx: &mut App,
+    ) {
+        let Some(backend) = self
+            .services
+            .get::<HostActivityBackendKey>()
+            .and_then(|slot| slot.get())
+        else {
+            *self.summary_scan_task.borrow_mut() = None;
+            return;
+        };
+        let Some(catalog) = self.services.get::<HostWorkspaceCatalogKey>() else {
+            *self.summary_scan_task.borrow_mut() = None;
+            return;
+        };
+        let (raw_open_paths, recent_paths) = catalog.local_repo_sources();
+        if raw_open_paths.is_empty() && recent_paths.is_empty() {
+            *self.summary_scan_task.borrow_mut() = None;
+            return;
+        }
+        let scope_repo = match scope {
+            ActivitySummaryScope::CurrentRepository => catalog.active_local_repo_common_dir(),
+            ActivitySummaryScope::AllRepositories => None,
+        };
+        let host = self
+            .services
+            .get::<WorkbenchDiffHostKey>()
+            .map(|diff_host| diff_host.host());
+        let scan_gen = self.summary_scan_gen.get().wrapping_add(1);
+        self.summary_scan_gen.set(scan_gen);
+
+        let prefs = self.current_preferences();
+        let cache_dir = (!self.cache_dir.as_os_str().is_empty()).then(|| self.cache_dir.clone());
+        let cache = self.summary_cache.borrow().clone();
+        let cache_slot = Rc::clone(&self.summary_cache);
+        let ctrl_weak = Rc::downgrade(self);
+
+        let task = cx.spawn(async move |cx| {
+            let bg = cx.background_executor().clone();
+            let open_paths = bg
+                .spawn(async move {
+                    let mut paths = Vec::with_capacity(raw_open_paths.len());
+                    for (root, extra_worktree) in raw_open_paths {
+                        let normalized = match host.as_ref() {
+                            Some(host) => host.normalize_path(&root),
+                            None => root,
+                        };
+                        paths.push(normalized);
+                        if let Some(worktree) = extra_worktree {
+                            paths.push(worktree);
+                        }
+                    }
+                    paths
+                })
+                .await;
             let (summary, next_cache, _rescanned) = scan_activity_summary_with_cache_impl(
                 backend.as_ref(),
                 cache_dir.as_deref(),
@@ -455,12 +498,121 @@ impl ActivityRuntimeService for ActivityRuntimeHandle {
             )
             .await;
             *cache_slot.borrow_mut() = next_cache;
-            cx.update(|cx| on_done(summary, cx));
-        })
+            cx.update(|cx| {
+                let Some(ctrl) = ctrl_weak.upgrade() else {
+                    return;
+                };
+                if ctrl.summary_scan_gen.get() != scan_gen {
+                    return;
+                }
+                if let Some(nav) = ctrl.services.get::<ShellNavigatorKey>() {
+                    nav.0
+                        .emit_event(WorkbenchEvent::ActivitySummaryUpdated { summary }, cx);
+                }
+            });
+        });
+        *self.summary_scan_task.borrow_mut() = Some(task);
     }
-}
 
-impl ActivityRuntimeController {
+    pub(crate) fn clear(&self) {
+        let mut state = self.state.borrow_mut();
+        state.view = None;
+        state.settings_panel = None;
+        state.last_active_at = None;
+        state.visible = false;
+        state.pending_target = None;
+        *self.summary_scan_task.borrow_mut() = None;
+        *self.summary_cache.borrow_mut() = ActivityHeaderCache::default();
+    }
+
+    pub(crate) fn ensure_view_element(
+        self: &Rc<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let view = self.ensure_view(window, cx);
+        div().size_full().child(view).into_any_element()
+    }
+
+    pub(crate) fn set_visible(&self, visible: bool, cx: &mut App) {
+        let view = {
+            let mut state = self.state.borrow_mut();
+            state.visible = visible;
+            if visible {
+                state.last_active_at = Some(Instant::now());
+            }
+            state.view.clone()
+        };
+        if let Some(view) = view {
+            if !visible {
+                self.state.borrow_mut().last_active_at = Some(Instant::now());
+            }
+            view.update(cx, |view, cx| view.set_visible(visible, cx));
+        }
+    }
+
+    pub(crate) fn refresh_if_needed(&self, cx: &mut App) {
+        let view = self.state.borrow().view.clone();
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.refresh_if_needed(cx));
+        }
+    }
+
+    pub(crate) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        let (view, panel) = {
+            let state = self.state.borrow();
+            (state.view.clone(), state.settings_panel.clone())
+        };
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.refresh_locale(window, cx));
+        }
+        if let Some(panel) = panel {
+            panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+        }
+    }
+
+    pub(crate) fn clear_view(&self) {
+        let mut state = self.state.borrow_mut();
+        state.view = None;
+        state.last_active_at = None;
+        state.visible = false;
+    }
+
+    pub(crate) fn evict_if_idle(&self, now: Instant, ttl: Duration) -> bool {
+        let mut state = self.state.borrow_mut();
+        if !state.visible
+            && state.view.is_some()
+            && state
+                .last_active_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= ttl)
+        {
+            state.view = None;
+            state.last_active_at = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn page_sidebar_collapsed(&self, cx: &App) -> bool {
+        let view = self.state.borrow().view.clone();
+        view.map(|v| v.read(cx).is_sidebar_collapsed())
+            .unwrap_or_else(|| self.current_preferences().sidebar_collapsed)
+    }
+
+    pub(crate) fn toggle_page_sidebar(
+        self: &Rc<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let collapsed = self.page_sidebar_collapsed(cx);
+        let view = self.ensure_view(window, cx);
+        view.update(cx, |view, cx| {
+            view.set_sidebar_collapsed(!collapsed, window, cx);
+        });
+        true
+    }
+
     pub(crate) fn reload_preferences(&self, cx: &mut App) {
         let prefs = self.current_preferences();
         let view = self.state.borrow().view.clone();
@@ -481,5 +633,47 @@ impl ActivityRuntimeController {
         if let Some(view) = view {
             view.update(cx, |view, cx| view.clear_caches(cx));
         }
+    }
+}
+
+pub(crate) struct ActivityControllerHandle(pub(crate) Rc<ActivityRuntimeController>);
+
+impl ActivityControllerService for ActivityControllerHandle {
+    fn open_target(&self, target: Option<ActivityLaunchTarget>, window: &mut Window, cx: &mut App) {
+        self.0.open_target(target, window, cx);
+    }
+
+    fn select_dimension(&self, dimension: ActivityDimension, window: &mut Window, cx: &mut App) {
+        self.0.select_dimension(dimension, window, cx);
+    }
+
+    fn current_dimension(&self, cx: &App) -> Option<ActivityDimension> {
+        let view = self.0.state.borrow().view.clone();
+        view.map(|v| v.read(cx).current_dimension())
+    }
+
+    fn enabled_dimensions(&self) -> Vec<ActivityDimension> {
+        self.0.enabled_dimensions()
+    }
+
+    fn has_mounted_view(&self) -> bool {
+        self.0.state.borrow().view.is_some()
+    }
+
+    fn has_summary_cache(&self) -> bool {
+        !self.0.summary_cache.borrow().repos.is_empty()
+    }
+}
+
+impl ActivitySummaryService for ActivityControllerHandle {
+    fn request_summary(&self, scope: ActivitySummaryScope, cx: &mut App) {
+        let ctrl = Rc::clone(&self.0);
+        cx.defer(move |cx| ctrl.request_summary_scan(scope, cx));
+    }
+}
+
+impl MailmapPreferenceProvider for ActivityControllerHandle {
+    fn use_mailmap(&self) -> bool {
+        self.0.current_preferences().use_mailmap
     }
 }

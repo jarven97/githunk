@@ -5,8 +5,6 @@ mod remote_recent_repos;
 
 use super::*;
 
-use crate::BottomPanelTab;
-
 use crate::settings::{PullAction, ThemePreference};
 
 use crate::ui::{

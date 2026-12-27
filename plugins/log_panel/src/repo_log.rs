@@ -868,6 +868,7 @@ mod tests {
     #[gpui_kit::test]
     fn expanded_detail_rows_support_multi_line_text_selection(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::base::{TextSelection, TextSelectionLayer};
+        use gpui_kit::component::ActiveTheme as _;
         use gpui_kit::{Context, Modifiers, MouseButton, Render, Window};
 
         struct DetailHarness {
