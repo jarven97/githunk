@@ -309,7 +309,11 @@ impl ForgeSidebarPanelView {
         };
         let settings = self.settings.clone();
         let this = cx.weak_entity();
+        let nav_for_change = self.navigator.clone();
         let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            if let Some(nav) = nav_for_change.as_ref() {
+                nav.persist_plugin_settings(cx);
+            }
             this.update(cx, |view, cx| {
                 view.last_auth_revision = view.auth_revision.get();
                 view.pr_cache.clear();
@@ -325,6 +329,7 @@ impl ForgeSidebarPanelView {
             self.active_repo.as_ref(),
             Rc::clone(&self.auth_revision),
             Some(on_changed),
+            self.navigator.clone(),
             window,
             cx,
         );

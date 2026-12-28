@@ -92,8 +92,10 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
     );
 
     let hub_items = plugin.ui_items(UiSlot::HubHeader, &no_repo_ctx);
-    assert_eq!(hub_items.len(), 1);
-    assert_eq!(hub_items[0].id, ForgePlugin::CMD_AUTH);
+    assert!(
+        hub_items.is_empty(),
+        "accounts moved to dedicated Hub NavigationPage, HubHeader should stay uncluttered"
+    );
 
     let with_repo_ctx = PluginReadContext {
         active_repo: Some(ActiveRepoInfo {
@@ -152,6 +154,15 @@ fn forge_plugin_registers_sidebar_views_on_mount(cx: &mut gpui_kit::TestAppConte
         ids,
         vec![ForgePlugin::VIEW_PULL_REQUESTS, ForgePlugin::VIEW_ISSUES]
     );
+
+    let nav_views = host.views_for_slot(ViewSlot::NavigationPage);
+    let nav_ids: Vec<&str> = nav_views.iter().map(|v| v.id).collect();
+    assert_eq!(nav_ids, vec![ForgePlugin::VIEW_ACCOUNTS]);
+    assert_eq!(nav_views[0].order, 100);
+    assert_eq!(nav_views[0].resolved_title("en"), "Accounts");
+    assert_eq!(nav_views[0].resolved_title("zh-CN"), "账号管理");
+    assert!(nav_views[0].header_render.is_some());
+    assert!(nav_views[0].on_activate.is_some());
 }
 
 #[test]
@@ -651,4 +662,240 @@ fn forge_commands_are_localized_in_zh_cn_and_en() {
     assert!(en_cmds[1].label.contains("GitHub"));
     assert_eq!(en_cmds[2].label, "Pull Requests / Merge Requests");
     assert_eq!(en_cmds[3].label, "Issues");
+}
+
+#[test]
+fn accounts_page_binding_helpers_group_and_format_repo_keys() {
+    use crate::accounts_page::{bound_repos_for_account, format_binding_key_for_account};
+
+    let mut cfg = ForgePluginConfig::default();
+    let work_id = ForgeAccountRecord::make_id("github", "github.com", "work");
+    let ent_id = ForgeAccountRecord::make_id("gitlab", "git.corp.local", "corp");
+    cfg.bind_repo("github:github.com/acme/web", work_id.clone());
+    cfg.bind_repo("github:github.com/acme/api", work_id.clone());
+    cfg.bind_repo("gitlab:git.corp.local/team/core", ent_id.clone());
+
+    assert_eq!(
+        bound_repos_for_account(&cfg, &work_id),
+        vec![
+            "github:github.com/acme/api".to_owned(),
+            "github:github.com/acme/web".to_owned(),
+        ]
+    );
+    assert_eq!(
+        format_binding_key_for_account("github:github.com/acme/web", "github", "github.com"),
+        "acme/web"
+    );
+    assert_eq!(
+        format_binding_key_for_account("github:ghe.corp/acme/web", "github", "github.com"),
+        "ghe.corp/acme/web"
+    );
+    assert_eq!(
+        format_binding_key_for_account("custom-remote-key", "github", "github.com"),
+        "custom-remote-key"
+    );
+}
+
+#[gpui_kit::test]
+fn forge_accounts_navigation_page_renders_accounts_bindings_and_hoisted_header(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{ParentElement as _, SharedString, Styled as _};
+    use gpui_kit::test::TestWindowExt as _;
+
+    struct SpyNav {
+        opened_nav_views: RefCell<Vec<&'static str>>,
+        persisted_count: Cell<usize>,
+    }
+
+    impl githunk_plugin_api::ShellNavigator for SpyNav {
+        fn open_repositories(&self, _: Vec<PathBuf>, _: &mut gpui_kit::App) {}
+        fn open_and_reveal_commit(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: &mut gpui_kit::App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_file_blame(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: Option<usize>,
+            _: &mut gpui_kit::App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_file_history(
+            &self,
+            _: PathBuf,
+            _: String,
+            _: &mut gpui_kit::App,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn open_workspace(&self, _: &str, _: &mut gpui_kit::App) -> Result<(), String> {
+            Ok(())
+        }
+        fn list_workspaces(&self, _: &gpui_kit::App) -> Vec<githunk_plugin_api::WorkspaceSummary> {
+            Vec::new()
+        }
+        fn persist_plugin_settings(&self, _: &mut gpui_kit::App) {
+            self.persisted_count.set(self.persisted_count.get() + 1);
+        }
+        fn open_hub_navigation_view(&self, view_id: &'static str, _: &mut gpui_kit::App) {
+            self.opened_nav_views.borrow_mut().push(view_id);
+        }
+    }
+
+    struct PageHost {
+        plugin_host: Rc<RefCell<githunk_plugin_api::PluginHost>>,
+        host_api: Arc<dyn githunk_platform::AppHost>,
+        router: Rc<dyn githunk_backend::BackendRouter>,
+    }
+
+    impl gpui_kit::Render for PageHost {
+        fn render(
+            &mut self,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let ph = self.plugin_host.borrow();
+            let view = ph
+                .views_for_slot(ViewSlot::NavigationPage)
+                .into_iter()
+                .find(|v| v.id == ForgePlugin::VIEW_ACCOUNTS)
+                .expect("accounts page contribution");
+            let read_ctx = PluginReadContext {
+                active_repo: None,
+                host: &self.host_api,
+                router: &self.router,
+                services: ph.services().read_view(),
+                settings: ph.settings_store().read_view(ForgePlugin::ID),
+                menu_context: Default::default(),
+            };
+            gpui_kit::div()
+                .size_full()
+                .child(view.render_isolated(&read_ctx, window, cx))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let spy_nav = Rc::new(SpyNav {
+        opened_nav_views: RefCell::new(Vec::new()),
+        persisted_count: Cell::new(0),
+    });
+    let host_api: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let mut plugin_host = githunk_plugin_api::PluginHost::new();
+    plugin_host
+        .services()
+        .provide::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(
+            githunk_plugin_api::SharedShellNavigator(spy_nav.clone()),
+        ));
+    plugin_host.register(Rc::new(
+        ForgePlugin::new()
+            .with_provider(Rc::new(DummyForgeProvider::new()))
+            .with_provider(Rc::new(RateLimitedThenAuthedProvider::new())),
+    ));
+    cx.update(|cx| {
+        plugin_host.mount_all(cx).expect("mount forge plugin");
+    });
+
+    // Seed two accounts + repo binding so cards, emails/orgs, and bindings render.
+    let settings = plugin_host.settings_store().scoped(ForgePlugin::ID);
+    let work_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "work");
+    let mut cfg = ForgePluginConfig::default();
+    cfg.upsert_account(ForgeAccountRecord {
+        id: work_id.clone(),
+        provider: "dummy".into(),
+        host: "dummy.example".into(),
+        login: "work".into(),
+        display_name: Some("Work User".into()),
+        emails: vec!["work@example.com".into()],
+        orgs: vec!["acme".into()],
+        is_default: true,
+        auth_status: githunk_plugin_forge_api::AccountAuthStatus::Active,
+    });
+    cfg.bind_repo("dummy:dummy.example/acme/app", work_id.clone());
+    save_forge_config(&settings, &cfg);
+
+    let plugin_host = Rc::new(RefCell::new(plugin_host));
+    let (_, vcx) = cx.add_window_view({
+        let plugin_host = Rc::clone(&plugin_host);
+        let host_api = Arc::clone(&host_api);
+        let router = Rc::clone(&router);
+        move |_, _| PageHost {
+            plugin_host,
+            host_api,
+            router,
+        }
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Verify in-page header & account card rendered.
+    assert!(
+        vcx.update(|window, _| window.try_find("forge-accounts-header").is_some()),
+        "in-page accounts header should render when not hoisted"
+    );
+    let card_id = SharedString::from(format!("forge-page-account-card-{work_id}"));
+    assert!(
+        vcx.update(|window, _| window.try_find(card_id.clone()).is_some()),
+        "account card should render on Hub accounts page"
+    );
+
+    // Verify hoisted header parts (vertical tab bar mode) return subtitle + Add Account button.
+    let hoisted_parts = vcx.update(|window, cx| {
+        let ph = plugin_host.borrow();
+        let view = ph
+            .views_for_slot(ViewSlot::NavigationPage)
+            .into_iter()
+            .find(|v| v.id == ForgePlugin::VIEW_ACCOUNTS)
+            .expect("accounts page contribution");
+        let read_ctx = PluginReadContext {
+            active_repo: None,
+            host: &host_api,
+            router: &router,
+            services: ph.services().read_view(),
+            settings: ph.settings_store().read_view(ForgePlugin::ID),
+            menu_context: Default::default(),
+        };
+        view.render_header_isolated(true, &read_ctx, window, cx)
+    });
+    let parts = hoisted_parts.expect("hoisted header parts should be returned");
+    assert!(parts.subtitle.is_some());
+    assert_eq!(parts.actions.len(), 1);
+
+    // Executing CMD_AUTH without an active repository navigates to the Hub Accounts page.
+    vcx.update(|window, cx| {
+        let mut ph = plugin_host.borrow_mut();
+        let ctx = githunk_plugin_api::PluginContext {
+            active_repo: None,
+            host: Arc::clone(&host_api),
+            router: Rc::clone(&router),
+            services: ph.services().read_view(),
+            settings: ph.settings_store().scoped(ForgePlugin::ID),
+            open_repository: Rc::new(|_, _, _| {}),
+            refresh_active_tab: Rc::new(|_| {}),
+            notify: Rc::new(|_| {}),
+            open_sidebar_view: Rc::new(|_, _, _| {}),
+            open_clone_dialog: Rc::new(|_, _, _| {}),
+            nav: spy_nav.clone(),
+            menu_context: Default::default(),
+            finish_command_palette: None,
+        };
+        assert!(ph.dispatch_command(ForgePlugin::CMD_AUTH, ctx, window, cx));
+    });
+    assert_eq!(
+        *spy_nav.opened_nav_views.borrow(),
+        vec![ForgePlugin::VIEW_ACCOUNTS]
+    );
 }

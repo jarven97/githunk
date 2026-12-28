@@ -331,6 +331,10 @@ pub trait ShellNavigator {
     /// Switches to the Hub workspaces view.
     fn open_hub(&self, _cx: &mut App) {}
 
+    /// Switches to the Hub and activates the plugin [`crate::ViewSlot::NavigationPage`]
+    /// matching `view_id` (e.g. `"forge.accounts"`).
+    fn open_hub_navigation_view(&self, _view_id: &'static str, _cx: &mut App) {}
+
     /// Opens `repo_path` and filters its commit graph by the given author emails.
     fn open_repo_and_filter_author(
         &self,

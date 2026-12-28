@@ -40,6 +40,7 @@ pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
 }
 
 pub mod accounts;
+mod accounts_page;
 mod auth_dialog;
 mod author_identity;
 mod commands;
@@ -103,8 +104,8 @@ pub struct ForgePlugin {
     auth_revision: Rc<Cell<u64>>,
     selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
     account_repos_cache: AccountReposCache,
-    hub_account_count_cache: RefCell<Option<(u64, usize)>>,
     author_identity_service: RefCell<Option<Rc<author_identity::ForgeAuthorIdentityService>>>,
+    accounts_page_view: Rc<RefCell<Option<Entity<accounts_page::ForgeAccountsPageView>>>>,
     pr_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
     issues_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
 }
@@ -154,6 +155,7 @@ impl ForgePlugin {
     pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
     pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;
     pub const CMD_CLONE_TO_LOCAL: &'static str = ForgeCloneToLocalCommand::ID;
+    pub const VIEW_ACCOUNTS: &'static str = "forge.accounts";
     pub const VIEW_PULL_REQUESTS: &'static str = "forge.sidebar.pull_requests";
     pub const VIEW_ISSUES: &'static str = "forge.sidebar.issues";
 
@@ -166,8 +168,8 @@ impl ForgePlugin {
             auth_revision: Rc::new(Cell::new(0)),
             selected_remote_by_worktree: Rc::new(RefCell::new(HashMap::new())),
             account_repos_cache: Rc::new(RefCell::new(HashMap::new())),
-            hub_account_count_cache: RefCell::new(None),
             author_identity_service: RefCell::new(None),
+            accounts_page_view: Rc::new(RefCell::new(None)),
             pr_sidebar_view: Rc::new(RefCell::new(None)),
             issues_sidebar_view: Rc::new(RefCell::new(None)),
         }
@@ -425,6 +427,11 @@ impl CommandProvider for ForgeCommandProvider {
         }
         match command_id {
             ForgePlugin::CMD_AUTH => {
+                if ctx.active_repo.is_none() {
+                    ctx.nav
+                        .open_hub_navigation_view(ForgePlugin::VIEW_ACCOUNTS, cx);
+                    return true;
+                }
                 let repos_cache = Rc::clone(&self.account_repos_cache);
                 let notify = Rc::clone(&ctx.notify);
                 let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
@@ -438,6 +445,7 @@ impl CommandProvider for ForgeCommandProvider {
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
                     Some(on_changed),
+                    Some(Rc::clone(&ctx.nav)),
                     window,
                     cx,
                 );
@@ -734,6 +742,73 @@ impl WorkbenchPlugin for ForgePlugin {
         }));
 
         if !self.registry.is_empty() {
+            let acc_registry = Rc::clone(&self.registry);
+            let acc_auth_rev = Rc::clone(&self.auth_revision);
+            let acc_repos_cache = Rc::clone(&self.account_repos_cache);
+            let acc_slot = Rc::clone(&self.accounts_page_view);
+            let acc_settings = registrar.settings();
+
+            let acc_activate_registry = Rc::clone(&self.registry);
+            let acc_activate_auth_rev = Rc::clone(&self.auth_revision);
+            let acc_activate_repos_cache = Rc::clone(&self.account_repos_cache);
+            let acc_activate_slot = Rc::clone(&self.accounts_page_view);
+            let acc_activate_settings = registrar.settings();
+
+            let acc_header_registry = Rc::clone(&self.registry);
+            let acc_header_auth_rev = Rc::clone(&self.auth_revision);
+            let acc_header_repos_cache = Rc::clone(&self.account_repos_cache);
+            let acc_header_slot = Rc::clone(&self.accounts_page_view);
+            let acc_header_settings = registrar.settings();
+
+            registrar.register_view(
+                ViewContribution::new(
+                    Self::VIEW_ACCOUNTS,
+                    ViewSlot::NavigationPage,
+                    t!("forge.hub.accounts").to_string(),
+                    AssetIconName::User,
+                    Rc::new(move |ctx, window, cx| {
+                        accounts_page::render_or_create_accounts_page(
+                            &acc_slot,
+                            &acc_registry,
+                            &acc_auth_rev,
+                            &acc_repos_cache,
+                            &acc_settings,
+                            ctx,
+                            window,
+                            cx,
+                        )
+                    }),
+                )
+                .with_localized_title(LocalizedText::bilingual("Accounts", "账号管理"))
+                .with_debug_selector("forge-accounts-page")
+                .with_order(100)
+                .with_on_activate(Rc::new(move |ctx, window, cx| {
+                    accounts_page::activate_accounts_page(
+                        &acc_activate_slot,
+                        &acc_activate_registry,
+                        &acc_activate_auth_rev,
+                        &acc_activate_repos_cache,
+                        &acc_activate_settings,
+                        ctx,
+                        window,
+                        cx,
+                    );
+                }))
+                .with_header_render(Rc::new(move |hoisted, ctx, window, cx| {
+                    accounts_page::render_accounts_header_parts(
+                        hoisted,
+                        &acc_header_slot,
+                        &acc_header_registry,
+                        &acc_header_auth_rev,
+                        &acc_header_repos_cache,
+                        &acc_header_settings,
+                        ctx,
+                        window,
+                        cx,
+                    )
+                })),
+            );
+
             let vis_registry_pr = Rc::clone(&self.registry);
             let pr_registry = Rc::clone(&self.registry);
             let pr_auth_rev = Rc::clone(&self.auth_revision);
@@ -813,11 +888,11 @@ impl WorkbenchPlugin for ForgePlugin {
     }
 
     fn on_deactivate(&self, _cx: &mut App) {
+        self.accounts_page_view.borrow_mut().take();
         self.pr_sidebar_view.borrow_mut().take();
         self.issues_sidebar_view.borrow_mut().take();
         self.account_repos_cache.borrow_mut().clear();
         self.selected_remote_by_worktree.borrow_mut().clear();
-        *self.hub_account_count_cache.borrow_mut() = None;
         if let Some(svc) = self.author_identity_service.borrow_mut().take() {
             githunk_plugin_api::AuthorIdentityProvider::clear_caches(svc.as_ref());
         }
@@ -878,27 +953,6 @@ impl WorkbenchPlugin for ForgePlugin {
                     item
                 })
                 .collect(),
-            UiSlot::HubHeader => {
-                let rev = ctx.settings.revision();
-                let cached = *self.hub_account_count_cache.borrow();
-                let account_count = match cached {
-                    Some((cached_rev, count)) if cached_rev == rev => count,
-                    _ => {
-                        let count = load_forge_config(&ctx.settings).accounts.len();
-                        *self.hub_account_count_cache.borrow_mut() = Some((rev, count));
-                        count
-                    }
-                };
-                let label = if account_count > 0 {
-                    t!("forge.hub.accounts_with_count", count = account_count).to_string()
-                } else {
-                    t!("forge.hub.accounts").to_string()
-                };
-                let mut accounts =
-                    UiItemContribution::new(Self::CMD_AUTH, label, AssetIconName::Globe);
-                accounts.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
-                vec![accounts]
-            }
             UiSlot::RepoToolbar => {
                 if !ctx.host.capabilities().can_open_in_external_app {
                     return Vec::new();

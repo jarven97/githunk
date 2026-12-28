@@ -1,12 +1,13 @@
 pub(crate) mod accounts_list;
-mod oauth_flows;
+pub(crate) mod oauth_flows;
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_plugin_api::{ActiveRepoInfo, PluginSettingsScope};
+use githunk_plugin_api::{ActiveRepoInfo, PluginSettingsScope, ShellNavigator};
 use githunk_plugin_forge_api::{DeviceCodeChallenge, ForgeProvider, ForgeRegistry};
+use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Selectable as _;
@@ -26,21 +27,21 @@ use crate::accounts::{
 pub(crate) type OnAuthChanged = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct UpdatingAccountTarget {
-    pub(super) account_id: String,
-    pub(super) provider: String,
-    pub(super) host: String,
-    pub(super) login: String,
+pub(crate) struct UpdatingAccountTarget {
+    pub(crate) account_id: String,
+    pub(crate) provider: String,
+    pub(crate) host: String,
+    pub(crate) login: String,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct ForgeAuthDialogState {
-    pub(super) provider_idx: usize,
-    pub(super) device_challenge: Option<DeviceCodeChallenge>,
-    pub(super) updating_account: Option<UpdatingAccountTarget>,
-    pub(super) status: Option<String>,
-    pub(super) error: Option<String>,
-    pub(super) busy: bool,
+pub(crate) struct ForgeAuthDialogState {
+    pub(crate) provider_idx: usize,
+    pub(crate) device_challenge: Option<DeviceCodeChallenge>,
+    pub(crate) updating_account: Option<UpdatingAccountTarget>,
+    pub(crate) status: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) busy: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -51,6 +52,7 @@ pub(crate) fn open_forge_auth_dialog(
     active_repo: Option<&ActiveRepoInfo>,
     auth_revision: Rc<Cell<u64>>,
     on_changed: Option<OnAuthChanged>,
+    navigator: Option<Rc<dyn ShellNavigator>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -100,7 +102,9 @@ pub(crate) fn open_forge_auth_dialog(
     });
 
     window.defer(cx, move |window, cx| {
-        window.open_dialog(cx, move |dialog, window, cx| {
+        let dialog_id = Rc::new(Cell::new(None));
+        let dialog_id_for_nav = Rc::clone(&dialog_id);
+        let opened_id = window.open_dialog(cx, move |dialog, window, cx| {
             let colors = cx.theme().colors;
             let st = state.read(cx).clone();
             let provider = Rc::clone(&providers_rc[st.provider_idx]);
@@ -302,13 +306,36 @@ pub(crate) fn open_forge_auth_dialog(
                     el.child(div().text_xs().text_color(colors.danger).child(msg))
                 });
 
+            let mut footer = DialogFooter::new();
+            if let Some(nav) = navigator.as_ref() {
+                let nav = Rc::clone(nav);
+                let dialog_id_for_nav = Rc::clone(&dialog_id_for_nav);
+                footer = footer.child(
+                    Button::new("forge-auth-open-workbench-page")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(AssetIconName::ExternalLink).size_3p5())
+                        .label(t!("forge.auth.manage_in_workbench").to_string())
+                        .on_click(move |_, window, cx| {
+                            if let Some(id) = dialog_id_for_nav.get() {
+                                window.close_dialog_by_id(id, cx);
+                            } else {
+                                window.close_dialog(cx);
+                            }
+                            nav.open_hub_navigation_view(crate::ForgePlugin::VIEW_ACCOUNTS, cx);
+                        }),
+                );
+            }
+            footer = footer.child(
+                DialogClose::new().trigger(|b| b.label(t!("forge.common.close").to_string())),
+            );
+
             dialog
                 .width(window.rem_size() * 40.0)
                 .title(t!("forge.auth.title").to_string())
                 .child(body)
-                .footer(DialogFooter::new().child(
-                    DialogClose::new().trigger(|b| b.label(t!("forge.common.close").to_string())),
-                ))
+                .footer(footer)
         });
+        dialog_id.set(Some(opened_id));
     });
 }

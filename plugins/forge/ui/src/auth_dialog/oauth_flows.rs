@@ -16,19 +16,19 @@ use crate::accounts::{finalize_account_authentication, update_account_token_in_p
 
 use super::{ForgeAuthDialogState, UpdatingAccountTarget};
 
-pub(super) struct OAuthFlowCtx<'a> {
-    pub(super) provider: &'a Rc<dyn ForgeProvider>,
-    pub(super) current_host: &'a str,
-    pub(super) state: &'a Entity<ForgeAuthDialogState>,
-    pub(super) st: &'a ForgeAuthDialogState,
-    pub(super) host_api: &'a Arc<dyn githunk_platform::AppHost>,
-    pub(super) settings: &'a PluginSettingsScope,
-    pub(super) pat_input: &'a Entity<InputState>,
-    pub(super) notify_auth_changed: &'a Rc<dyn Fn(&mut App)>,
-    pub(super) colors: ThemeColor,
+pub(crate) struct OAuthFlowCtx<'a> {
+    pub(crate) provider: &'a Rc<dyn ForgeProvider>,
+    pub(crate) current_host: &'a str,
+    pub(crate) state: &'a Entity<ForgeAuthDialogState>,
+    pub(crate) st: &'a ForgeAuthDialogState,
+    pub(crate) host_api: &'a Arc<dyn githunk_platform::AppHost>,
+    pub(crate) settings: &'a PluginSettingsScope,
+    pub(crate) pat_input: &'a Entity<InputState>,
+    pub(crate) notify_auth_changed: &'a Rc<dyn Fn(&mut App)>,
+    pub(crate) colors: ThemeColor,
 }
 
-pub(super) fn render_auth_method_section(
+pub(crate) fn render_auth_method_section(
     auth_method: &ForgeAuthMethod,
     ctx: &OAuthFlowCtx<'_>,
 ) -> AnyElement {
@@ -415,7 +415,7 @@ async fn save_token_for_dialog(
     }
 }
 
-pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
+pub(crate) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     let prov_save = Rc::clone(ctx.provider);
     let host_save = ctx.current_host.to_owned();
     let pat_save = ctx.pat_input.clone();

@@ -94,7 +94,7 @@ pub(crate) fn apply_sign_out_account(
 }
 
 /// Shared keychain-clear helper used by both non-destructive Sign Out and full Remove.
-fn clear_token_for_account(
+pub(crate) fn clear_token_for_account(
     providers: &[Rc<dyn ForgeProvider>],
     host_api: &dyn githunk_platform::AppHost,
     provider_id: &str,

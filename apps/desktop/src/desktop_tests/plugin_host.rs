@@ -270,3 +270,41 @@ fn desktop_persists_plugin_settings_to_disk(cx: &mut gpui_kit::TestAppContext) {
 
     fs::remove_file(path).expect("remove desktop plugin settings fixture");
 }
+
+#[gpui_kit::test]
+fn desktop_hub_navigation_rail_shows_forge_accounts_entry(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| new_test_desktop_app(window, cx));
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| app.open_hub(cx));
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let nav_views: Vec<(&'static str, i32)> = cx.update(|_, cx| {
+        app.read(cx)
+            .visible_plugin_views_for_slot(githunk_plugin_api::ViewSlot::NavigationPage, cx)
+            .into_iter()
+            .map(|v| (v.id, v.order))
+            .collect()
+    });
+    assert!(
+        nav_views.iter().any(|(id, _)| *id == githunk_plugin_forge_ui::ForgePlugin::VIEW_ACCOUNTS),
+        "desktop Hub must expose Forge Accounts in NavigationPage slot, got {nav_views:?}"
+    );
+    let btn = cx
+        .update(|window, _| window.try_find("hub-nav:forge.accounts"))
+        .expect("hub-nav:forge.accounts button must be rendered in Hub navigation rail");
+    let bounds = btn.bounds();
+    let vp = cx.update(|window, _| window.viewport_size());
+    assert!(
+        bounds.size.width > gpui_kit::px(0.0)
+            && bounds.size.height > gpui_kit::px(0.0)
+            && bounds.bottom() <= vp.height,
+        "hub-nav:forge.accounts must have visible in-viewport bounds, got {bounds:?} in {vp:?}"
+    );
+}

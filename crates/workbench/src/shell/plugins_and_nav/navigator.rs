@@ -315,6 +315,27 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         });
     }
 
+    fn open_hub_navigation_view(&self, view_id: &'static str, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.activate_hub_navigation_view(view_id, window, cx);
+                    });
+                });
+            } else {
+                let _ = app.update(cx, |app, cx| {
+                    app.tab_state.hub_section = HubSection::Plugin(view_id);
+                    app.open_tool_tab(AppTabId::Hub, cx);
+                });
+            }
+        });
+    }
+
     fn open_repo_and_filter_author(&self, repo_path: PathBuf, emails: Vec<String>, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {

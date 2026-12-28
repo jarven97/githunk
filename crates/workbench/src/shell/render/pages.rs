@@ -127,51 +127,67 @@ impl AppShell {
                     ),
             );
 
-        for view in views {
+        let (primary_views, footer_views): (Vec<_>, Vec<_>) =
+            views.into_iter().partition(|v| v.order < 100);
+        let render_nav_item = |view: crate::plugin::ViewContribution| {
             let is_active = active_view_id == Some(view.id);
             let tooltip = view.resolved_title(&locale).to_owned();
             let icon = view.icon;
             let view_id = view.id;
             let app_select = cx.weak_entity();
-            bar = bar.child(
+            div()
+                .relative()
+                .w_full()
+                .h_9()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(is_active, |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_1p5()
+                            .bottom_1p5()
+                            .w(px(2.0))
+                            .bg(colors.primary),
+                    )
+                })
+                .child(
+                    Button::new(SharedString::from(format!("hub-nav:{view_id}")))
+                        .icon(Icon::new(icon).size_4())
+                        .ghost()
+                        .tooltip(tooltip.clone())
+                        .accessibility_label(tooltip)
+                        .text_color(if is_active {
+                            colors.primary
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .on_click(move |_, window, cx| {
+                            app_select
+                                .update(cx, |app, cx| {
+                                    app.activate_hub_navigation_view(view_id, window, cx)
+                                })
+                                .ok();
+                        }),
+                )
+        };
+
+        for view in primary_views {
+            bar = bar.child(render_nav_item(view));
+        }
+        if !footer_views.is_empty() {
+            bar = bar.child(div().flex_1()).child(
                 div()
-                    .relative()
-                    .w_full()
-                    .h_9()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(is_active, |slot| {
-                        slot.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_1p5()
-                                .bottom_1p5()
-                                .w(px(2.0))
-                                .bg(colors.primary),
-                        )
-                    })
-                    .child(
-                        Button::new(SharedString::from(format!("hub-nav:{view_id}")))
-                            .icon(Icon::new(icon).size_4())
-                            .ghost()
-                            .tooltip(tooltip.clone())
-                            .accessibility_label(tooltip)
-                            .text_color(if is_active {
-                                colors.foreground
-                            } else {
-                                colors.muted_foreground
-                            })
-                            .on_click(move |_, window, cx| {
-                                app_select
-                                    .update(cx, |app, cx| {
-                                        app.activate_hub_navigation_view(view_id, window, cx)
-                                    })
-                                    .ok();
-                            }),
-                    ),
+                    .w_5()
+                    .h(px(1.0))
+                    .my_0p5()
+                    .bg(colors.sidebar_border.opacity(0.8)),
             );
+            for view in footer_views {
+                bar = bar.child(render_nav_item(view));
+            }
         }
 
         bar.into_any_element()
