@@ -609,8 +609,12 @@ impl RenderOnce for NativeDiff {
             .flatten();
 
         let state_bounce = self.state.clone();
-        let bounce_el =
-            ScrollBounce::new("nd-scroll-bounce", &list_state, list_el).on_scroll(move |_, cx| {
+        let bounce_el = ScrollBounce::new("nd-scroll-bounce", &list_state, list_el)
+            // Let `gpui::list` handle vertical wheel events in the bubble phase
+            // so sibling `Scrollbar::vertical` observes user scroll activity and
+            // `Shift+Wheel` reaches the horizontal scroll listener below.
+            .scroll_wheel(false)
+            .on_scroll(move |_, cx| {
                 state_bounce.update(cx, |s, cx| {
                     s.on_scroll_activity(cx);
                 });
@@ -806,8 +810,13 @@ impl RenderOnce for NativeDiff {
                                 let state_wheel = state_wheel.clone();
                                 let ongoing_scroll = Rc::clone(&ongoing_scroll);
                                 let hitbox_id = hitbox.id;
+                                let view_id = window.current_view();
                                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                                    if phase != DispatchPhase::Capture
+                                    // Handle in the bubble phase so `Scrollbar::horizontal` (painted
+                                    // after this canvas, hence running earlier in bubble) marks the
+                                    // scroll as user-initiated before we stop propagation ahead of
+                                    // `gpui::list`.
+                                    if phase != DispatchPhase::Bubble
                                         || !hitbox_id.should_handle_scroll(window)
                                     {
                                         return;
@@ -838,9 +847,14 @@ impl RenderOnce for NativeDiff {
                                             split_ratio,
                                         );
                                         if max_x > px(0.5) {
-                                            state_wheel.update(cx, |s, cx| {
+                                            let moved = state_wheel.update(cx, |s, cx| {
+                                                let before = s.horizontal_scroll_x();
                                                 s.scroll_horizontal_by(-delta.x, max_x, cx);
+                                                s.horizontal_scroll_x() != before
                                             });
+                                            if moved {
+                                                cx.notify(view_id);
+                                            }
                                         }
                                         // Always consume horizontal-dominant swipes so `gpui::list`
                                         // never converts residual `delta.y` into vertical scrolling.

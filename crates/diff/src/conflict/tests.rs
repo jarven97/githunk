@@ -266,6 +266,22 @@ fn side_panes_scroll_vertically_and_keep_hunk_buttons_sticky_horizontally(
         "current pane must scroll horizontally for long lines, got {:?}",
         current_scroll.horizontal.offset()
     );
+    // Horizontal scrollbar must become visible during horizontal scrolling so a direct
+    // click on its track jumps without requiring a hover first.
+    let h_before_click = current_scroll.horizontal.offset().x;
+    vcx.simulate_click(
+        point(
+            current_bounds.left() + current_bounds.size.width * 0.75,
+            current_bounds.bottom() - px(6.0),
+        ),
+        gpui_kit::Modifiers::default(),
+    );
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        current_scroll.horizontal.offset().x < h_before_click,
+        "conflict pane horizontal scrollbar must reveal while scrolling horizontally (before={h_before_click:?}, after={:?})",
+        current_scroll.horizontal.offset().x
+    );
     let current_y_back = current_scroll.vertical.0.borrow().base_handle.offset().y;
     assert_eq!(
         current_y_back,

@@ -1214,3 +1214,146 @@ fn replace_files_preserving_scroll_splices_without_wiping_untouched_selection_or
         );
     });
 }
+
+#[gpui_kit::test]
+fn diff_vertical_scroll_reveals_scrollbar_without_hovering_track(cx: &mut TestAppContext) {
+    for mode in [
+        gpui_kit::component::scroll::ScrollbarMode::Hover,
+        gpui_kit::component::scroll::ScrollbarMode::Scrolling,
+    ] {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+            Theme::set_scrollbar_mode(mode, cx);
+        });
+        let mut patch = String::from(
+            "diff --git a/tall.rs b/tall.rs\n--- a/tall.rs\n+++ b/tall.rs\n@@ -1,120 +1,120 @@\n",
+        );
+        for i in 1..=120 {
+            patch.push_str(&format!(" let line_{i} = {i};\n"));
+        }
+        let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+        let (_, cx) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| Host { state }
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+
+        // Before any user scroll, clicking the vertical scrollbar track without hovering
+        // must not jump because the overlay scrollbar is hidden.
+        let before_initial_click =
+            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        cx.simulate_click(point(px(492.0), px(200.0)), Modifiers::default());
+        draw(cx);
+        assert_eq!(
+            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y),
+            before_initial_click,
+            "hidden vertical scrollbar must ignore track clicks before scrolling ({mode:?})"
+        );
+
+        // User vertical wheel scroll inside the diff viewport reveals the vertical scrollbar.
+        cx.simulate_event(ScrollEvent {
+            position: point(px(150.0), px(120.0)),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        draw(cx);
+        let after_wheel =
+            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        assert!(
+            after_wheel < px(0.0),
+            "vertical wheel must scroll the diff list ({mode:?})"
+        );
+
+        // Clicking the vertical track now jumps directly without hovering it first.
+        cx.simulate_click(point(px(492.0), px(200.0)), Modifiers::default());
+        draw(cx);
+        let after_track_click =
+            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        assert!(
+            after_track_click < after_wheel - px(100.0),
+            "vertical scrollbar must become visible during scrolling without hovering track ({mode:?}: after_wheel={after_wheel:?}, after_track_click={after_track_click:?})"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn diff_horizontal_scroll_and_shift_wheel_reveal_scrollbar_without_hovering_track(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        Theme::set_scrollbar_mode(gpui_kit::component::scroll::ScrollbarMode::Hover, cx);
+    });
+    let wide = "very_long_horizontal_segment_".repeat(20);
+    let mut patch = String::from(
+        "diff --git a/wide.rs b/wide.rs\n--- a/wide.rs\n+++ b/wide.rs\n@@ -1,40 +1,40 @@\n",
+    );
+    for i in 1..=40 {
+        patch.push_str(&format!(" let line_{i} = \"{wide}\";\n"));
+    }
+    let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    // Hidden horizontal scrollbar ignores direct track click before any scroll.
+    cx.simulate_click(point(px(300.0), px(252.0)), Modifiers::default());
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).horizontal_scroll_x()),
+        px(0.0),
+        "hidden horizontal scrollbar must ignore track clicks before scrolling"
+    );
+
+    // 1. Trackpad horizontal scroll reveals the horizontal scrollbar.
+    cx.simulate_event(ScrollEvent {
+        position: point(px(150.0), px(120.0)),
+        delta: ScrollDelta::Pixels(point(px(-80.0), px(0.0))),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(cx);
+    let after_h_swipe = cx.update(|_, cx| state.read(cx).horizontal_scroll_x());
+    assert!(
+        after_h_swipe > px(0.0),
+        "horizontal swipe must advance horizontal_scroll_x"
+    );
+
+    cx.simulate_click(point(px(350.0), px(252.0)), Modifiers::default());
+    draw(cx);
+    let after_track_click = cx.update(|_, cx| state.read(cx).horizontal_scroll_x());
+    assert!(
+        after_track_click > after_h_swipe + px(50.0),
+        "horizontal scrollbar must become visible during horizontal scrolling without hovering track (after_h_swipe={after_h_swipe:?}, after_track_click={after_track_click:?})"
+    );
+
+    // 2. Shift + vertical mouse wheel scrolls horizontally instead of vertically.
+    let top_before_shift =
+        cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+    let x_before_shift = cx.update(|_, cx| state.read(cx).horizontal_scroll_x());
+    cx.simulate_event(ScrollEvent {
+        position: point(px(150.0), px(120.0)),
+        delta: ScrollDelta::Lines(point(0.0, 2.0)),
+        modifiers: Modifiers::shift(),
+        ..Default::default()
+    });
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y),
+        top_before_shift,
+        "Shift+Wheel must not scroll vertically"
+    );
+    assert!(
+        cx.update(|_, cx| state.read(cx).horizontal_scroll_x()) < x_before_shift,
+        "Shift+Wheel must scroll horizontally"
+    );
+}

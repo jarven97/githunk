@@ -680,7 +680,7 @@ pub(super) fn render_side_pane(
                             window.on_mouse_event(
                                 move |event: &gpui_kit::ScrollEvent, phase, window, cx| {
                                     use gpui_kit::base::OngoingScrollExt as _;
-                                    if phase != gpui_kit::DispatchPhase::Capture
+                                    if phase != gpui_kit::DispatchPhase::Bubble
                                         || !hitbox_id.should_handle_scroll(window)
                                     {
                                         return;
