@@ -408,6 +408,9 @@ impl RepoTab {
         self.ref_metadata_cache = OnceLock::new();
         self.parked_wip_hint = None;
         self.loading = self.snapshot.is_none();
+        self.working_tree_loading = false;
+        self.local_refs_loading = false;
+        self.remote_refs_loading = false;
         self.refreshing = false;
         self.manual_refreshing = false;
         self.last_git_stamp = None;
@@ -480,6 +483,13 @@ impl RepoTab {
         self.last_git_stamp = None;
         self.last_git_meta_stamp = None;
         self.error = None;
+    }
+
+    pub fn clear_loading_flags(&mut self) {
+        self.loading = false;
+        self.working_tree_loading = false;
+        self.local_refs_loading = false;
+        self.remote_refs_loading = false;
     }
 
     pub fn is_local_refs_loading(&self) -> bool {
@@ -708,20 +718,31 @@ impl RepoTab {
         snapshot
             .changes
             .sort_by(|a, b| githunk_file_tree::compare_paths(&a.path, &b.path));
-        let worktree_changed = self.snapshot.as_ref().is_none_or(|existing| {
+        let head_or_op_changed = self.snapshot.as_ref().is_none_or(|existing| {
             existing.head != snapshot.head
                 || existing.merge_head != snapshot.merge_head
                 || existing.cherry_pick_head != snapshot.cherry_pick_head
                 || existing.revert_head != snapshot.revert_head
                 || existing.rebase_in_progress != snapshot.rebase_in_progress
-                || existing.changes != snapshot.changes
         });
+        let worktree_changed = head_or_op_changed
+            || self
+                .snapshot
+                .as_ref()
+                .is_none_or(|existing| existing.changes != snapshot.changes);
         if !preserve_worktree_comparisons_if_unchanged || worktree_changed {
             let review = self.review_mut();
+            let active_wt_comparison = review
+                .comparison_working_tree_oid
+                .filter(|_| !head_or_op_changed)
+                .map(|oid| Comparison::WorkingTree { oid });
             let worktree_comparisons = review
                 .comparison_files
                 .iter()
-                .filter(|(target, _)| matches!(target, Comparison::WorkingTree { .. }))
+                .filter(|(target, _)| {
+                    matches!(target, Comparison::WorkingTree { .. })
+                        && active_wt_comparison != Some(**target)
+                })
                 .map(|(target, _)| *target)
                 .collect::<Vec<_>>();
             for target in worktree_comparisons {
@@ -731,7 +752,15 @@ impl RepoTab {
                 .comparison_files_loading
                 .retain(|target| !matches!(target, Comparison::WorkingTree { .. }));
             if review.comparison_working_tree_oid.is_some() {
-                review.clear_diff_contents();
+                if head_or_op_changed {
+                    review.clear_diff_contents();
+                } else {
+                    // Keep the currently visible comparison diff & file list on
+                    // screen until the refreshed data arrives so file-watcher
+                    // edits do not flash "Loading diff..." or drop out of
+                    // multi-file comparison mode.
+                    review.diff_request = None;
+                }
             }
         }
         let selected_path = self.selected_path().map(ToOwned::to_owned);

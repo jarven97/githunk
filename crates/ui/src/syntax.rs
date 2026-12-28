@@ -61,7 +61,7 @@ const VUE_INJECTIONS_QUERY: &str = r#"
  (#eq? @_lang "tsx")
  (#set! injection.language "tsx"))
 
-; <script lang="js"> or <script lang="jsx">
+; <script lang="js">
 ((script_element
   (start_tag
     (attribute
@@ -70,8 +70,20 @@ const VUE_INJECTIONS_QUERY: &str = r#"
         (attribute_value) @_lang)))
   (raw_text) @injection.content)
  (#eq? @_attr "lang")
- (#any-of? @_lang "js" "jsx")
+ (#eq? @_lang "js")
  (#set! injection.language "javascript"))
+
+; <script lang="jsx">
+((script_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#eq? @_lang "jsx")
+ (#set! injection.language "tsx"))
 
 ; Template interpolations {{ expr }}
 ((interpolation

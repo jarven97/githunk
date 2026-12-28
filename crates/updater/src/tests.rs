@@ -99,8 +99,8 @@ fn release_selection_rejects_untrusted_page_urls() {
 
 #[test]
 fn atom_fallback_is_bounded_and_validated() {
-    let feed = r#"<feed><link href="https://github.com/o/r/releases/tag/v1.0.0"/><link href='https://github.com/o/r/releases/tag/v2.0.0'/></feed>"#;
-    let tags = atom_tags(feed);
+    let feed = r#"<feed><link href="https://github.com/o/r/releases/tag/v1.0.0"/><link href="https://github.com/other/repo/releases/tag/v99.0.0"/><link href='https://github.com/o/r/releases/tag/v2.0.0'/></feed>"#;
+    let tags = atom_tags(feed, "o/r");
     assert_eq!(tags, vec!["v2.0.0", "v1.0.0"]);
     let html = r#"<a href="/o/r/releases/download/v2.0.0/latest.json">latest.json</a>"#;
     assert_eq!(

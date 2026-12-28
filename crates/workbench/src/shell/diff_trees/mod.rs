@@ -6,6 +6,7 @@ mod blame_and_history;
 mod code_cursor;
 mod code_search;
 mod conflict_and_preview;
+mod file_preview;
 mod helpers;
 mod inline_blame;
 mod media_input;
@@ -53,7 +54,65 @@ impl AppShell {
         }
     }
 
+    /// Refreshes the active diff ONLY when it targets mutable working-tree
+    /// content (`ActiveDiff::WorkingTree` or `Comparison::WorkingTree`).
+    /// Immutable commit diffs and commit-to-commit comparisons are never
+    /// reloaded on background refreshes, and unchanged worktree diffs are
+    /// skipped in-place without resetting scroll position.
+    pub fn refresh_active_worktree_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let is_mutable = {
+            let tab_ref = tab.read(cx);
+            matches!(
+                tab_ref.active_diff_target(),
+                Some(
+                    ActiveDiff::WorkingTree { .. }
+                        | ActiveDiff::Comparison {
+                            comparison: Comparison::WorkingTree { .. },
+                            ..
+                        }
+                )
+            )
+        };
+        if !is_mutable {
+            return;
+        }
+        if self.file_tree_diff.diff_multi_file
+            && self.active_tab().is_some_and(|active| active == tab)
+            && self.active_multi_file_toggle_info(cx).0
+        {
+            if let Some(ActiveDiff::Comparison {
+                comparison: comparison @ Comparison::WorkingTree { .. },
+                ..
+            }) = tab.read(cx).active_diff_target()
+            {
+                self.refresh_comparison_files(tab, comparison, cx);
+                return;
+            }
+            self.refresh_active_worktree_multi_file_diff(cx);
+            return;
+        }
+        match tab.read(cx).active_diff_target() {
+            Some(ActiveDiff::WorkingTree { .. }) => self.load_diff_with_options(tab, true, cx),
+            Some(ActiveDiff::Comparison {
+                comparison: comparison @ Comparison::WorkingTree { .. },
+                ..
+            }) => {
+                self.refresh_comparison_files(tab, comparison, cx);
+            }
+            _ => {}
+        }
+    }
+
     pub fn load_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.load_diff_with_options(tab, false, cx);
+    }
+
+    fn load_diff_with_options(
+        &mut self,
+        tab: Entity<RepoTab>,
+        preserve_scroll: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
@@ -97,6 +156,7 @@ impl AppShell {
             ActiveDiff::Comparison { .. } => "comparison".to_string(),
         };
         let cancel = self.tab_cancel_token(id);
+        let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let slot = self.git_slots.active_diff.clone();
         let slot_gen = slot.next();
         let app = cx.weak_entity();
@@ -115,7 +175,26 @@ impl AppShell {
                 if cancel.is_cancelled() || !slot.is_current(slot_gen) {
                     None
                 } else {
-                    Some(result)
+                    let result = match result {
+                        Ok((diff, mut files)) if !files.is_empty() => {
+                            let files = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    for file in &mut files {
+                                        file.recompute_inline_highlights(inline_unit);
+                                    }
+                                    files
+                                })
+                                .await;
+                            Ok((diff, files))
+                        }
+                        other => other,
+                    };
+                    if cancel.is_cancelled() || !slot.is_current(slot_gen) {
+                        None
+                    } else {
+                        Some(result)
+                    }
                 }
             };
             let Some(result) = result else {
@@ -134,7 +213,7 @@ impl AppShell {
                     current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
                     return;
                 }
-                app.finish_diff_load_timed(
+                app.finish_diff_load_timed_with_options(
                     current,
                     target,
                     generation,
@@ -142,6 +221,7 @@ impl AppShell {
                     diff_generation,
                     result,
                     Some((diff_kind, started)),
+                    preserve_scroll,
                     cx,
                 );
             });
@@ -159,6 +239,32 @@ impl AppShell {
         diff_generation: u64,
         result: Result<(FileDiff, Vec<DiffFile>), String>,
         timing: Option<(String, Instant)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_diff_load_timed_with_options(
+            current,
+            target,
+            generation,
+            worktree,
+            diff_generation,
+            result,
+            timing,
+            false,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_diff_load_timed_with_options(
+        &mut self,
+        current: Entity<RepoTab>,
+        target: ActiveDiff,
+        generation: u64,
+        worktree: PathBuf,
+        diff_generation: u64,
+        result: Result<(FileDiff, Vec<DiffFile>), String>,
+        timing: Option<(String, Instant)>,
+        preserve_scroll: bool,
         cx: &mut Context<Self>,
     ) {
         let accepted = current.read(cx).snapshot.is_some()
@@ -182,18 +288,36 @@ impl AppShell {
                     );
                 }
                 let state = self.diff_state_for_target(&current, &target, cx);
-                let unchanged_diff = !state.read(cx).files().is_empty()
-                    && current
-                        .read(cx)
-                        .diff_for(&target)
-                        .is_some_and(|existing| existing.is_equivalent_to(&diff));
+                let existing_files = state.read(cx).files().to_vec();
+                let existing_tab_diff = current.read(cx).diff_for(&target).is_some();
+                let same_content = current
+                    .read(cx)
+                    .diff_for(&target)
+                    .is_some_and(|existing| existing.is_equivalent_to(&diff))
+                    || (!existing_files.is_empty()
+                        && existing_files.len() == files.len()
+                        && existing_files
+                            .iter()
+                            .zip(&files)
+                            .all(|(a, b)| a.has_same_diff_content(b)));
+                let unchanged_diff = existing_tab_diff && same_content;
                 if !unchanged_diff {
                     let overview_patch = if !diff.full_patch.is_empty() {
                         diff.full_patch.as_str()
                     } else {
                         diff.patch.as_str()
                     };
-                    self.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
+                    let keep_scroll = preserve_scroll && !existing_files.is_empty();
+                    if keep_scroll {
+                        self.apply_diff_state_preferences_preserving_scroll(
+                            &state,
+                            Some(files),
+                            overview_patch,
+                            cx,
+                        );
+                    } else {
+                        self.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
+                    }
                     current.update(cx, |tab, cx| {
                         tab.apply_diff(target, diff);
                         cx.notify();
@@ -257,6 +381,25 @@ impl AppShell {
         target: Comparison,
         cx: &mut Context<Self>,
     ) {
+        self.load_comparison_files_with_options(tab, target, false, cx);
+    }
+
+    pub fn refresh_comparison_files(
+        &mut self,
+        tab: Entity<RepoTab>,
+        target: Comparison,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_comparison_files_with_options(tab, target, true, cx);
+    }
+
+    fn load_comparison_files_with_options(
+        &mut self,
+        tab: Entity<RepoTab>,
+        target: Comparison,
+        force_refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
         let current = tab.read(cx);
         let request_key = current
             .snapshot
@@ -273,7 +416,12 @@ impl AppShell {
         };
         let Some((id, context, generation, worktree)) = tab.update(cx, |tab, _| {
             let context = tab.snapshot.as_ref()?.context.clone();
-            if !tab.begin_comparison_files_load(target) {
+            let started = if force_refresh {
+                tab.begin_comparison_files_refresh(target)
+            } else {
+                tab.begin_comparison_files_load(target)
+            };
+            if !started {
                 return None;
             }
             Some((tab.id, context, tab.generation, tab.active_worktree.clone()))
@@ -335,6 +483,10 @@ impl AppShell {
     ) {
         let worktree_refresh = matches!(target, Comparison::WorkingTree { .. }) && result.is_ok();
         let tab_id = current.read(cx).id;
+        let files_changed = match &result {
+            Ok(files) => current.read(cx).comparison_files(target) != Some(files.as_slice()),
+            Err(_) => true,
+        };
         let accepted = current.update(cx, |tab, cx| {
             tab.finish_comparison_files_load(&worktree, target);
             let accepted = tab.generation == generation && tab.active_worktree == worktree;
@@ -343,11 +495,16 @@ impl AppShell {
                     Ok(files) => tab.apply_comparison_files(target, files),
                     Err(error) => tab.error = Some(error.to_string()),
                 }
-                cx.notify();
+                if files_changed || !worktree_refresh {
+                    cx.notify();
+                }
             }
             accepted
         });
         if accepted && worktree_refresh {
+            if files_changed {
+                self.file_tree_diff.commit_file_tree_revision = None;
+            }
             // Invalidate cached diff payloads so worktree edits reload, while
             // keeping existing DiffState entities alive so unchanged diffs
             // retain their scroll position.
@@ -360,15 +517,28 @@ impl AppShell {
             if !accepted {
                 self.load_comparison_files(current.clone(), target, cx);
             }
-            if self.file_tree_diff.diff_multi_file {
-                self.load_active_multi_file_diff(cx);
+            if self.file_tree_diff.diff_multi_file && self.active_multi_file_toggle_info(cx).0 {
+                if worktree_refresh {
+                    self.refresh_active_worktree_multi_file_diff(cx);
+                } else {
+                    self.load_active_multi_file_diff_without_scroll(cx);
+                }
             } else {
-                self.load_comparison_diff(current, cx);
+                self.load_comparison_diff_with_options(current, worktree_refresh, cx);
             }
         }
     }
 
     pub fn load_comparison_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.load_comparison_diff_with_options(tab, false, cx);
+    }
+
+    fn load_comparison_diff_with_options(
+        &mut self,
+        tab: Entity<RepoTab>,
+        preserve_scroll: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some((id, context, target, path, changes, generation, worktree)) =
             tab.update(cx, |tab, _| {
                 tab.select_comparison_preview_path();
@@ -427,6 +597,7 @@ impl AppShell {
         let started = Instant::now();
         let diff_kind = format!("comparison path={}", path.display());
         let cancel = self.tab_cancel_token(id);
+        let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let slot = self.git_slots.comparison_diff.clone();
         let slot_gen = slot.next();
         let app = cx.weak_entity();
@@ -445,7 +616,26 @@ impl AppShell {
                 if cancel.is_cancelled() || !slot.is_current(slot_gen) {
                     None
                 } else {
-                    Some(result)
+                    let result = match result {
+                        Ok((diff, mut files)) if !files.is_empty() => {
+                            let files = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    for file in &mut files {
+                                        file.recompute_inline_highlights(inline_unit);
+                                    }
+                                    files
+                                })
+                                .await;
+                            Ok((diff, files))
+                        }
+                        other => other,
+                    };
+                    if cancel.is_cancelled() || !slot.is_current(slot_gen) {
+                        None
+                    } else {
+                        Some(result)
+                    }
                 }
             };
             let Some(result) = result else {
@@ -499,23 +689,40 @@ impl AppShell {
                                 .put(diff_key.clone(), state.clone());
                             state
                         };
-                        let unchanged_diff = !state.read(cx).files().is_empty()
-                            && current
-                                .read(cx)
-                                .comparison_diff()
-                                .is_some_and(|existing| existing.is_equivalent_to(&diff));
+                        let existing_files = state.read(cx).files().to_vec();
+                        let existing_tab_diff = current.read(cx).comparison_diff().is_some();
+                        let same_content = current
+                            .read(cx)
+                            .comparison_diff()
+                            .is_some_and(|existing| existing.is_equivalent_to(&diff))
+                            || (!existing_files.is_empty()
+                                && existing_files.len() == files.len()
+                                && existing_files
+                                    .iter()
+                                    .zip(&files)
+                                    .all(|(a, b)| a.has_same_diff_content(b)));
+                        let unchanged_diff = existing_tab_diff && same_content;
                         if !unchanged_diff {
                             let overview_patch = if !diff.full_patch.is_empty() {
                                 diff.full_patch.as_str()
                             } else {
                                 diff.patch.as_str()
                             };
-                            app.apply_diff_state_preferences(
-                                &state,
-                                Some(files),
-                                overview_patch,
-                                cx,
-                            );
+                            if preserve_scroll && !existing_files.is_empty() {
+                                app.apply_diff_state_preferences_preserving_scroll(
+                                    &state,
+                                    Some(files),
+                                    overview_patch,
+                                    cx,
+                                );
+                            } else {
+                                app.apply_diff_state_preferences(
+                                    &state,
+                                    Some(files),
+                                    overview_patch,
+                                    cx,
+                                );
+                            }
                         }
                         app.file_tree_diff
                             .comparison_diffs
@@ -615,6 +822,7 @@ impl AppShell {
             target.path().display()
         );
         let cancel = self.tab_cancel_token(id);
+        let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let slot = self.git_slots.active_diff.clone();
         let slot_gen = slot.next();
         let app = cx.weak_entity();
@@ -633,7 +841,26 @@ impl AppShell {
                 if cancel.is_cancelled() || !slot.is_current(slot_gen) {
                     None
                 } else {
-                    Some(result)
+                    let result = match result {
+                        Ok((diff, mut files)) if !files.is_empty() => {
+                            let files = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    for file in &mut files {
+                                        file.recompute_inline_highlights(inline_unit);
+                                    }
+                                    files
+                                })
+                                .await;
+                            Ok((diff, files))
+                        }
+                        other => other,
+                    };
+                    if cancel.is_cancelled() || !slot.is_current(slot_gen) {
+                        None
+                    } else {
+                        Some(result)
+                    }
                 }
             };
             let Some(result) = result else {
@@ -720,7 +947,7 @@ impl AppShell {
                 if accepted {
                     app.sync_commit_file_tree(cx);
                     if app.file_tree_diff.diff_multi_file {
-                        app.load_active_multi_file_diff(cx);
+                        app.load_active_multi_file_diff_without_scroll(cx);
                     }
                 }
             });

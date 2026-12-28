@@ -352,22 +352,22 @@ pub(crate) fn render_code_viewport(
             if let Some(cb) = on_line_hover.as_ref() {
                 cb(Some(&pos_move), window, cx);
             }
-            let hover_offset = compute_hover_byte_offset_cached(
-                &shaped_for_move,
-                &text_for_move,
-                local_x,
-                &font_move,
-                font_size,
-                fg,
-                window,
-            );
-            if let Some(off) = hover_offset {
-                let text_pos = DiffTextPosition::new(pos_move.clone(), off);
-                if let Some(cb) = on_text_hover_move.as_ref() {
+            if let Some(cb) = on_text_hover_move.as_ref() {
+                let hover_offset = compute_hover_byte_offset_cached(
+                    &shaped_for_move,
+                    &text_for_move,
+                    local_x,
+                    &font_move,
+                    font_size,
+                    fg,
+                    window,
+                );
+                if let Some(off) = hover_offset {
+                    let text_pos = DiffTextPosition::new(pos_move.clone(), off);
                     cb(Some(&text_pos), window, cx);
+                } else {
+                    cb(None, window, cx);
                 }
-            } else if let Some(cb) = on_text_hover_move.as_ref() {
-                cb(None, window, cx);
             }
         })
         .child({

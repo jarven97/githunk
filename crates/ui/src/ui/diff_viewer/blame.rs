@@ -690,6 +690,7 @@ pub fn render_idea_blame_view(
                         },
                     )
                     .size_full()
+                    .py(githunk_diff::CODE_VIEW_PADDING_Y)
                     .track_scroll(&scroll_handle),
                 )
                 .vertical_scrollbar(&scroll_handle),

@@ -1,4 +1,4 @@
-use crate::viewport::{bottom_spacer_rows_for, render_viewport_height_observer};
+use crate::viewport::{CODE_VIEW_PADDING_Y, render_viewport_height_observer};
 use crate::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -115,8 +115,7 @@ pub(super) fn render_side_pane(
     let active_hunk = model.active_hunk;
     let side_overview_markers = extract_side_overview_markers(&display_rows, &hunk_choices);
     let row_count = display_rows.len();
-    let spacer_rows = bottom_spacer_rows_for("conflict-side");
-    let total_rows = row_count + spacer_rows;
+    let total_rows = row_count;
 
     let horizontal_scroll = scroll.horizontal.clone();
     let horizontal_for_rows = scroll.horizontal.clone();
@@ -657,6 +656,7 @@ pub(super) fn render_side_pane(
                             .min_w_full()
                             .w(content_width)
                             .h_full()
+                            .py(CODE_VIEW_PADDING_Y)
                             .track_scroll(&scroll.vertical),
                         ),
                 )

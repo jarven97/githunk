@@ -7,7 +7,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, DragMoveEvent, FontWeight, MouseButton, SharedString, Window, div,
+    AnyElement, App, ClickEvent, DragMoveEvent, FontWeight, SharedString, Window, div,
     px, rems,
 };
 
@@ -30,7 +30,6 @@ pub(super) fn build_vertical_group_rows(
     props: &TitleBarProps,
     callbacks: &TitleBarCallbacks,
     expand_progress: f32,
-    stop_control_mouse_down: bool,
     on_context_menu_open: Option<&VerticalTabContextMenuOpenCallback>,
     window: &mut Window,
     cx: &mut App,
@@ -41,6 +40,11 @@ pub(super) fn build_vertical_group_rows(
     let progress = expand_progress.clamp(0.0, 1.0);
     let show_expanded_details = progress > githunk_motion::DRAWER_DETAILS_THRESHOLD;
     let label_opacity = githunk_motion::reveal_opacity(progress);
+    let (min_tab_index, max_tab_index) = props
+        .groups
+        .iter()
+        .flat_map(|g| g.tabs.iter().map(|t| t.index))
+        .fold((usize::MAX, 0usize), |(lo, hi), ix| (lo.min(ix), hi.max(ix)));
     let mut rows = Vec::new();
 
     for group in &props.groups {
@@ -76,9 +80,6 @@ pub(super) fn build_vertical_group_rows(
                 .items_center()
                 .overflow_hidden()
                 .hover(|s| s.bg(colors.list_hover.opacity(0.65)))
-                .when(stop_control_mouse_down, |el| {
-                    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                })
                 .on_click(move |_, window, cx| {
                     if let Some(cb) = &on_toggle_ws {
                         cb(ws_id.clone(), window, cx);
@@ -242,7 +243,8 @@ pub(super) fn build_vertical_group_rows(
                     .map(|(_, side)| side);
                 let menu_meta = TabMenuItemMeta {
                     id,
-                    index,
+                    has_tabs_before: index > min_tab_index,
+                    has_tabs_after: index < max_tab_index,
                     total_tabs: props.total_tabs,
                     only_hub_tab: props.total_tabs <= 1 && id == AppTabId::Hub,
                     vertical: true,
@@ -312,9 +314,6 @@ pub(super) fn build_vertical_group_rows(
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .when(stop_control_mouse_down, |el| {
-                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    })
                     .when(!show_expanded_details, |el| {
                         let tip = rail_tooltip.clone();
                         el.hoverable_tooltip(move |window, cx| {

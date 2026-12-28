@@ -945,3 +945,131 @@ fn background_auto_fetch_ref_update_preserves_active_diff_and_file_tree() {
         },
     );
 }
+
+#[test]
+fn background_auto_fetch_ref_update_preserves_active_commit_diff() {
+    with_test_context(
+        "background_auto_fetch_ref_update_preserves_active_commit_diff",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+            let head = with_app(cx, |cx| {
+                tab.read(cx)
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.head)
+                    .expect("head oid")
+            });
+            app.update(cx, |app, cx| {
+                app.select_commit(head, cx);
+            });
+            cx.run_until_parked();
+            let commit_file = with_app(cx, |cx| {
+                tab.read(cx)
+                    .commit_files(head)
+                    .and_then(|files| files.first())
+                    .map(|f| f.path.clone())
+                    .expect("commit file")
+            });
+            app.update(cx, |app, cx| {
+                app.select_commit_path(commit_file.clone(), cx);
+            });
+            cx.run_until_parked();
+
+            let (patch_ptr_before, diff_state_id_before, head_hex) = app.update(cx, |app, cx| {
+                let diff_state_id = app.diff_state(&tab, cx).entity_id();
+                let tab_ref = tab.read(cx);
+                assert_eq!(tab_ref.center_view(), CenterView::Diff);
+                let patch_ptr =
+                    std::sync::Arc::as_ptr(&tab_ref.diff().expect("active commit diff").patch);
+                (patch_ptr, diff_state_id, githunk_git_core::oid_hex(&head))
+            });
+
+            // Advance a remote tracking ref so post-auto-fetch reloads history.
+            GitCli::default()
+                .run(
+                    &repo.path,
+                    &[
+                        "update-ref",
+                        "refs/remotes/origin/commit-diff-fetch",
+                        &head_hex,
+                    ],
+                )
+                .expect("advance remote tracking ref");
+
+            app.update(cx, |app, cx| {
+                app.refresh_tab_after_auto_fetch(tab.clone(), cx);
+            });
+            cx.run_until_parked();
+
+            app.update(cx, |app, cx| {
+                let diff_state_id_after = app.diff_state(&tab, cx).entity_id();
+                let tab_ref = tab.read(cx);
+                assert_eq!(tab_ref.center_view(), CenterView::Diff);
+                let patch_ptr_after = std::sync::Arc::as_ptr(
+                    &tab_ref
+                        .diff()
+                        .expect("commit diff preserved after history reload")
+                        .patch,
+                );
+                assert_eq!(
+                    patch_ptr_after, patch_ptr_before,
+                    "history reload after auto-fetch must not clear or flash an immutable commit diff"
+                );
+                assert_eq!(diff_state_id_after, diff_state_id_before);
+            });
+        },
+    );
+}
+
+#[test]
+fn watcher_worktree_refresh_preserves_generation_and_active_diff() {
+    with_test_context(
+        "watcher_worktree_refresh_preserves_generation_and_active_diff",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+            app.update(cx, |app, cx| {
+                app.select_path("notes.txt".into(), false, cx);
+            });
+            cx.run_until_parked();
+
+            let (gen_before, patch_ptr_before) = with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                (
+                    tab_ref.generation,
+                    std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch),
+                )
+            });
+
+            // A WORKTREE_FILES watcher event with no actual edit to `notes.txt`
+            // must not bump tab.generation or replace the active diff.
+            app.update(cx, |app, cx| {
+                app.refresh_tab_scoped(
+                    tab.clone(),
+                    githunk_core::WatchScope::WORKTREE_FILES,
+                    false,
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                assert_eq!(
+                    tab_ref.generation, gen_before,
+                    "WORKTREE_FILES watcher refresh must not invalidate tab.generation"
+                );
+                assert_eq!(
+                    std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch),
+                    patch_ptr_before,
+                    "unchanged worktree watcher refresh must keep active diff untouched"
+                );
+            });
+        },
+    );
+}

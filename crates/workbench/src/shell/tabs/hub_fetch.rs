@@ -120,6 +120,7 @@ impl AppShell {
 
                 let completed_at = Instant::now();
                 let _ = app.update(cx, |app, cx| {
+                    let had_prev_sync_error = app.sync_registry.last_error(&req.repo_id).is_some();
                     let fetch_err = match &fetch_result {
                         Some(Err(msg)) => Some(msg.clone()),
                         _ => None,
@@ -272,7 +273,10 @@ impl AppShell {
                             ) == Some(req.repo_id.as_str())
                     });
                     app.pump_background_fetch_queue(cx);
-                    if is_hub_active || is_active_repo || promoted_to_manual {
+                    if is_hub_active
+                        || promoted_to_manual
+                        || (is_active_repo && (fetch_err.is_some() || had_prev_sync_error))
+                    {
                         cx.notify();
                     }
                 });

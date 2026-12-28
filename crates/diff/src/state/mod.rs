@@ -2,7 +2,7 @@ mod accessors;
 mod interaction;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,7 +34,6 @@ pub const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
 pub const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
 const DEFAULT_ESTIMATED_ROW_HEIGHT: Pixels = px(22.0);
 const DEFAULT_INLINE_MAX_LINE_LENGTH: usize = 1024;
-const LARGE_SPLICE_RESET_THRESHOLD: usize = 32;
 
 pub type CustomSyntaxHighlighterFn = Rc<dyn Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)>>;
 
@@ -105,12 +104,14 @@ pub struct NativeDiffState {
     selection: Option<DiffSelection>,
     text_caret: Option<DiffTextAnchor>,
     cursor: Option<DiffLinePosition>,
+    active_hunk_nav_row: Option<usize>,
     hovered_line: Option<DiffLinePosition>,
     gutter_drag: Option<(DiffLinePosition, DiffLinePosition)>,
     line_number_drag: Option<(DiffLinePosition, DiffLinePosition)>,
     text_drag: Option<TextDragMode>,
     split_divider_dragging: bool,
     custom_highlighter: Option<CustomSyntaxHighlighterFn>,
+    custom_highlighter_key: Option<usize>,
     last_sticky_path: Option<String>,
     full_context: bool,
     projected: Arc<ProjectedDiff>,
@@ -167,22 +168,19 @@ impl NativeDiffState {
             &opts,
             &mut projection_cache,
         ));
-        let list_state = ListState::new(projected.rows.len(), ListAlignment::Top, px(240.0))
+        let initial_item_count = compute_list_item_count(
+            &projected,
+            px(0.0),
+            DEFAULT_ESTIMATED_ROW_HEIGHT,
+        );
+        let list_state = ListState::new(initial_item_count, ListAlignment::Top, px(240.0))
             .with_uniform_item_height(DEFAULT_ESTIMATED_ROW_HEIGHT);
         let weak = cx.entity().downgrade();
         list_state.set_scroll_handler(move |_, _, cx| {
             let weak = weak.clone();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |s, cx| {
-                    let next_sticky = s.sticky_file().map(|(_, p)| p);
-                    let sticky_changed = next_sticky != s.last_sticky_path;
-                    if sticky_changed {
-                        s.last_sticky_path = next_sticky;
-                    }
-                    cx.emit(NativeDiffEvent::Scrolled);
-                    if sticky_changed {
-                        cx.notify();
-                    }
+                    s.on_scroll_activity(cx);
                 });
             });
         });
@@ -208,12 +206,14 @@ impl NativeDiffState {
             selection: None,
             text_caret: None,
             cursor: None,
+            active_hunk_nav_row: None,
             hovered_line: None,
             gutter_drag: None,
             line_number_drag: None,
             text_drag: None,
             split_divider_dragging: false,
             custom_highlighter: None,
+            custom_highlighter_key: None,
             last_sticky_path: None,
             full_context: false,
             projected,
@@ -233,6 +233,19 @@ impl NativeDiffState {
             focus_subscriptions: Vec::new(),
             window_active_override: true,
             _blink_policy_sub: blink_policy_sub,
+        }
+    }
+
+    pub(crate) fn on_scroll_activity(&mut self, cx: &mut Context<Self>) {
+        self.active_hunk_nav_row = None;
+        let next_sticky = self.sticky_file().map(|(_, p)| p);
+        let sticky_changed = next_sticky != self.last_sticky_path;
+        if sticky_changed {
+            self.last_sticky_path = next_sticky;
+        }
+        cx.emit(NativeDiffEvent::Scrolled);
+        if sticky_changed {
+            cx.notify();
         }
     }
 
@@ -431,9 +444,9 @@ impl NativeDiffState {
     }
 
     fn reproject_with_dirty(&mut self, reset_to_top: bool, dirty_paths: Option<&[&str]>) {
-        let anchor_item_ix = self.list_state.logical_scroll_top().item_ix;
         let anchor = (!reset_to_top).then(|| self.capture_scroll_anchor());
-        let old_rows = self.projected.rows.clone();
+        let old_projected = Arc::clone(&self.projected);
+        let old_rows = &old_projected.rows;
         self.sync_files_snapshot(dirty_paths);
         let projected = project_document_incremental(
             &self.files_snapshot,
@@ -441,40 +454,68 @@ impl NativeDiffState {
             &self.projection_options(),
             &mut self.projection_cache,
         );
-        let mut needs_restore = !reset_to_top;
-        if reset_to_top {
-            self.list_state
-                .reset_with_uniform_height(projected.rows.len(), self.estimated_row_height);
+        let old_item_count = self.list_item_count();
+        let new_item_count =
+            compute_list_item_count(&projected, self.last_list_height, self.estimated_row_height);
+        let old_non_spacer = if has_bottom_spacer_row(&old_projected) {
+            old_rows.len().saturating_sub(1)
         } else {
-            let prefix = old_rows
+            old_rows.len()
+        };
+        let new_non_spacer = if has_bottom_spacer_row(&projected) {
+            projected.rows.len().saturating_sub(1)
+        } else {
+            projected.rows.len()
+        };
+        let old_spacer_slots = old_item_count.saturating_sub(old_non_spacer);
+        let new_spacer_slots = new_item_count.saturating_sub(new_non_spacer);
+        let mut needs_restore = !reset_to_top;
+        if reset_to_top || old_non_spacer == 0 {
+            self.active_hunk_nav_row = None;
+            self.list_state
+                .reset_with_uniform_height(new_item_count, self.estimated_row_height);
+        } else {
+            let old_slice = &old_rows[..old_non_spacer];
+            let new_slice = &projected.rows[..new_non_spacer];
+            let prefix = old_slice
                 .iter()
-                .zip(&projected.rows)
+                .zip(new_slice)
                 .take_while(|(a, b)| a.key == b.key)
                 .count();
-            let suffix = old_rows
+            let max_suffix = old_non_spacer.min(new_non_spacer) - prefix;
+            let suffix = old_slice[prefix..]
                 .iter()
                 .rev()
-                .zip(projected.rows.iter().rev())
-                .take(old_rows.len().min(projected.rows.len()) - prefix)
+                .zip(new_slice[prefix..].iter().rev())
+                .take(max_suffix)
                 .take_while(|(a, b)| a.key == b.key)
                 .count();
-            let old_len = old_rows.len();
-            let new_len = projected.rows.len();
-            if prefix < old_len || prefix < new_len {
-                let inserted = new_len - prefix - suffix;
-                // Only fall back to a full layout reset on complete replacement
-                // (prefix == 0 && suffix == 0) with many rows. For partial edits
-                // and progressive multi-file appends, `splice` preserves measured
-                // heights for existing rows and prevents scroll jitter.
-                if prefix == 0 && suffix == 0 && inserted > LARGE_SPLICE_RESET_THRESHOLD {
-                    self.list_state
-                        .reset_with_uniform_height(new_len, self.estimated_row_height);
-                } else {
-                    self.list_state.splice(prefix..old_len - suffix, inserted);
+            let old_mid_end = old_non_spacer - suffix;
+            let new_mid_len = new_non_spacer - prefix - suffix;
+            let content_changed = prefix < old_mid_end || new_mid_len > 0;
+            let spacer_changed = old_spacer_slots != new_spacer_slots;
+            if content_changed || spacer_changed {
+                let top_before = self.list_state.logical_scroll_top();
+                self.active_hunk_nav_row = None;
+                if content_changed {
+                    self.list_state.splice(prefix..old_mid_end, new_mid_len);
                 }
-                // Pure appends strictly below the current scroll top need no
-                // `scroll_to` adjustment.
-                if prefix > anchor_item_ix {
+                if spacer_changed {
+                    self.list_state.splice(
+                        new_non_spacer..new_non_spacer + old_spacer_slots,
+                        new_spacer_slots,
+                    );
+                }
+                // Apply uniform height hints to newly inserted off-screen rows
+                // without wiping measured heights of unchanged rows or resetting scroll.
+                let _ = self
+                    .list_state
+                    .clone()
+                    .with_uniform_item_height(self.estimated_row_height);
+                // When the spliced edit is strictly below the current viewport top,
+                // visible rows above it did not shift, so skip calling `scroll_to`
+                // to avoid waking the scroll handler / flashing the scrollbar.
+                if prefix > top_before.item_ix {
                     needs_restore = false;
                 }
             } else {
@@ -487,6 +528,34 @@ impl NativeDiffState {
             self.restore_scroll_anchor(&anchor);
         }
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+    }
+
+    pub(crate) fn has_bottom_spacer(&self) -> bool {
+        has_bottom_spacer_row(&self.projected)
+    }
+
+    pub(crate) fn non_spacer_row_count(&self) -> usize {
+        if self.has_bottom_spacer() {
+            self.projected.rows.len() - 1
+        } else {
+            self.projected.rows.len()
+        }
+    }
+
+    pub(crate) fn bottom_spacer_height_px(&self) -> Pixels {
+        compute_effective_bottom_spacer_height(self.last_list_height, self.estimated_row_height)
+    }
+
+    pub(crate) fn bottom_spacer_slot_count(&self) -> usize {
+        if self.has_bottom_spacer() {
+            compute_bottom_spacer_slot_count(self.last_list_height, self.estimated_row_height)
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn list_item_count(&self) -> usize {
+        self.non_spacer_row_count() + self.bottom_spacer_slot_count()
     }
 
     #[cfg(test)]
@@ -510,15 +579,14 @@ impl NativeDiffState {
         if !height_changed && !width_changed && !list_height_changed {
             return false;
         }
+        let prev_slots = self.bottom_spacer_slot_count();
         if list_height > px(0.0) {
             self.last_list_height = list_height;
         }
-        if !height_changed && !width_changed {
-            if matches!(
-                self.projected.rows.last().map(|r| &r.kind),
-                Some(crate::document::DisplayRowKind::BottomSpacer)
-            ) {
-                let last = self.projected.rows.len() - 1;
+        let next_slots = self.bottom_spacer_slot_count();
+        if !height_changed && !width_changed && prev_slots == next_slots {
+            if self.has_bottom_spacer() {
+                let last = self.list_item_count().saturating_sub(1);
                 self.list_state.remeasure_items(last..last + 1);
             }
             return true;
@@ -529,7 +597,7 @@ impl NativeDiffState {
             self.last_list_width = list_width;
         }
         self.list_state
-            .reset_with_uniform_height(self.projected.rows.len(), row_height);
+            .reset_with_uniform_height(self.list_item_count(), row_height);
         self.restore_scroll_anchor(&anchor);
         true
     }
@@ -538,8 +606,16 @@ impl NativeDiffState {
         if self.projected.rows.is_empty() {
             return;
         }
+        let scroll_if_needed = |target: ListOffset| {
+            let current = self.list_state.logical_scroll_top();
+            if current.item_ix != target.item_ix
+                || (current.offset_in_item - target.offset_in_item).abs() > px(0.5)
+            {
+                self.list_state.scroll_to(target);
+            }
+        };
         if anchor.at_top {
-            self.list_state.scroll_to(ListOffset {
+            scroll_if_needed(ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.0),
             });
@@ -562,7 +638,7 @@ impl NativeDiffState {
                     .position(|r| r.key == anchor.row_key)
             })
         {
-            self.list_state.scroll_to(ListOffset {
+            scroll_if_needed(ListOffset {
                 item_ix: row_ix,
                 offset_in_item: anchor.offset_in_item,
             });
@@ -580,7 +656,7 @@ impl NativeDiffState {
             } else {
                 anchor.offset_in_item
             };
-            self.list_state.scroll_to(ListOffset {
+            scroll_if_needed(ListOffset {
                 item_ix: *hdr_ix,
                 offset_in_item: offset,
             });
@@ -591,7 +667,7 @@ impl NativeDiffState {
             .logical_scroll_top()
             .item_ix
             .min(self.projected.rows.len().saturating_sub(1));
-        self.list_state.scroll_to(ListOffset {
+        scroll_if_needed(ListOffset {
             item_ix: fallback,
             offset_in_item: px(0.0),
         });
@@ -600,6 +676,9 @@ impl NativeDiffState {
     /// Synchronizes variable-height inline widget anchors without resetting
     /// scroll or mutating `ListState` when the anchor set has not changed.
     pub fn sync_inline_anchors(&mut self, anchors: &[DiffInlineSlotAnchor]) -> bool {
+        if anchors.is_empty() && self.inline_anchors_key.is_empty() {
+            return false;
+        }
         let mut sorted = anchors.to_vec();
         sorted.sort();
         if sorted == self.inline_anchors_key {
@@ -641,6 +720,151 @@ impl NativeDiffState {
 
     pub fn set_files(&mut self, files: Vec<DiffDocumentFile>, cx: &mut Context<Self>) {
         self.set_document(DiffDocument::new(files), cx);
+    }
+
+    /// Replaces the displayed files and updates mode, inline-diff unit, and
+    /// context-folding options in a single projection pass, resetting scroll to top.
+    pub fn replace_files_with_options(
+        &mut self,
+        files: Vec<DiffDocumentFile>,
+        mode: DiffMode,
+        inline_unit: Option<DiffInlineUnit>,
+        context_lines: Option<usize>,
+        expand_all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_files_inner(files, mode, inline_unit, context_lines, expand_all, false, cx);
+    }
+
+    /// Replaces the displayed files in-place (for background worktree refreshes
+    /// where content changed) while preserving the reader's vertical & horizontal
+    /// scroll anchor as well as per-file `collapsed` / `viewed` states.
+    pub fn replace_files_preserving_scroll_with_options(
+        &mut self,
+        files: Vec<DiffDocumentFile>,
+        mode: DiffMode,
+        inline_unit: Option<DiffInlineUnit>,
+        context_lines: Option<usize>,
+        expand_all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_files_inner(files, mode, inline_unit, context_lines, expand_all, true, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn replace_files_inner(
+        &mut self,
+        mut files: Vec<DiffDocumentFile>,
+        mode: DiffMode,
+        inline_unit: Option<DiffInlineUnit>,
+        context_lines: Option<usize>,
+        expand_all: bool,
+        preserve_scroll: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let collapsed_paths: std::collections::HashSet<String> = self
+            .document
+            .files()
+            .iter()
+            .filter(|f| f.collapsed)
+            .map(|f| f.path.clone())
+            .collect();
+        let viewed_paths: std::collections::HashSet<String> = self
+            .document
+            .files()
+            .iter()
+            .filter(|f| f.viewed)
+            .map(|f| f.path.clone())
+            .collect();
+        let max_len = self.inline_max_line_length;
+        for file in &mut files {
+            if collapsed_paths.contains(&file.path) {
+                file.collapsed = true;
+            }
+            if viewed_paths.contains(&file.path) {
+                file.viewed = true;
+            }
+            file.recompute_inline_highlights_with_limit(inline_unit, max_len);
+            if expand_all {
+                file.expand_all_context();
+            } else {
+                file.collapse_all_context();
+            }
+        }
+        let next_show_file_headers = files.len() > 1;
+        let options_changed = self.mode != mode
+            || self.inline_unit != inline_unit
+            || self.context_lines != context_lines
+            || self.all_unchanged_expanded != expand_all
+            || self.show_file_headers != next_show_file_headers;
+        let unchanged_paths: HashSet<String> = if preserve_scroll {
+            let old_by_path: HashMap<&str, &DiffDocumentFile> = self
+                .document
+                .files()
+                .iter()
+                .map(|f| (f.path.as_str(), f))
+                .collect();
+            files
+                .iter()
+                .filter(|file| {
+                    old_by_path.get(file.path.as_str()).is_some_and(|prev| {
+                        prev.has_same_diff_content(file)
+                            && prev.collapsed == file.collapsed
+                            && prev.viewed == file.viewed
+                    })
+                })
+                .map(|file| file.path.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let dirty_paths: Option<Vec<String>> = if preserve_scroll && !options_changed {
+            Some(
+                files
+                    .iter()
+                    .filter(|file| !unchanged_paths.contains(&file.path))
+                    .map(|file| file.path.clone())
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let keep_selection = self
+            .selection
+            .as_ref()
+            .is_some_and(|sel| unchanged_paths.contains(sel.path()));
+        let keep_caret = self
+            .text_caret
+            .as_ref()
+            .is_some_and(|caret| unchanged_paths.contains(&caret.path));
+        self.mode = mode;
+        self.inline_unit = inline_unit;
+        self.context_lines = context_lines;
+        self.all_unchanged_expanded = expand_all;
+        self.full_context = expand_all || context_lines.is_none();
+        self.show_file_headers = next_show_file_headers;
+        self.document = DiffDocument::new(files);
+        if !preserve_scroll {
+            self.h_scroll.reset();
+        }
+        if !keep_selection {
+            self.selection = None;
+        }
+        if !keep_caret {
+            self.text_caret = None;
+            self.caret_blink.stop(cx);
+        }
+        self.active_hunk_nav_row = None;
+        self.gutter_drag = None;
+        self.line_number_drag = None;
+        self.text_drag = None;
+        if let Some(dirty) = dirty_paths.as_deref() {
+            let dirty_refs: Vec<&str> = dirty.iter().map(String::as_str).collect();
+            self.reproject_with_dirty(false, Some(&dirty_refs));
+        } else {
+            self.reproject_preserving_scroll(!preserve_scroll);
+        }
+        cx.notify();
     }
 
     /// Appends additional diff files while preserving the reader's current
@@ -749,6 +973,18 @@ impl NativeDiffState {
 
     pub fn set_context_lines(&mut self, lines: Option<usize>, cx: &mut Context<Self>) {
         let want_full = lines.is_none();
+        let has_expanded = self
+            .document
+            .files()
+            .iter()
+            .any(|f| !f.expanded_gaps.is_empty() || !f.expanded_hunk_folds.is_empty());
+        if self.context_lines == lines
+            && self.all_unchanged_expanded == want_full
+            && self.full_context == want_full
+            && (want_full || !has_expanded)
+        {
+            return;
+        }
         self.context_lines = lines;
         self.all_unchanged_expanded = want_full;
         self.full_context = want_full;
@@ -764,6 +1000,20 @@ impl NativeDiffState {
     }
 
     pub fn expand_unchanged(&mut self, cx: &mut Context<Self>) {
+        if self.all_unchanged_expanded
+            && self.full_context
+            && self.document.files().iter().all(|f| {
+                f.full_new_lines.is_none()
+                    || (0..f.hunks.len().saturating_add(1)).all(|gap_ix| {
+                        f.gap_bounds(gap_ix).is_none()
+                            || f.expanded_gaps
+                                .get(&gap_ix)
+                                .is_some_and(|g| g.fully_expanded)
+                    })
+            })
+        {
+            return;
+        }
         self.all_unchanged_expanded = true;
         self.full_context = true;
         for file in self.document.files_mut() {
@@ -774,8 +1024,17 @@ impl NativeDiffState {
     }
 
     pub fn collapse_unchanged(&mut self, cx: &mut Context<Self>) {
+        let want_full = self.context_lines.is_none();
+        let has_expanded = self
+            .document
+            .files()
+            .iter()
+            .any(|f| !f.expanded_gaps.is_empty() || !f.expanded_hunk_folds.is_empty());
+        if !self.all_unchanged_expanded && self.full_context == want_full && !has_expanded {
+            return;
+        }
         self.all_unchanged_expanded = false;
-        self.full_context = self.context_lines.is_none();
+        self.full_context = want_full;
         for file in self.document.files_mut() {
             file.collapse_all_context();
         }
@@ -788,12 +1047,35 @@ impl NativeDiffState {
         F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
     {
         self.custom_highlighter = Some(Rc::new(highlighter));
+        self.custom_highlighter_key = None;
+        self.custom_hl_cache.borrow_mut().clear();
+        self.doc_revision = self.doc_revision.wrapping_add(1);
+        cx.notify();
+    }
+
+    /// Sets a custom syntax highlighter only when `key` (e.g. active theme
+    /// pointer) changed, avoiding redundant cache clears and repaints on
+    /// background diff refreshes.
+    pub fn set_syntax_highlighter_with_key<F>(
+        &mut self,
+        key: usize,
+        highlighter: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
+    {
+        if self.custom_highlighter.is_some() && self.custom_highlighter_key == Some(key) {
+            return;
+        }
+        self.custom_highlighter = Some(Rc::new(highlighter));
+        self.custom_highlighter_key = Some(key);
         self.custom_hl_cache.borrow_mut().clear();
         self.doc_revision = self.doc_revision.wrapping_add(1);
         cx.notify();
     }
 
     pub fn clear_syntax_highlighter(&mut self, cx: &mut Context<Self>) {
+        self.custom_highlighter_key = None;
         if self.custom_highlighter.take().is_some() {
             self.custom_hl_cache.borrow_mut().clear();
             self.doc_revision = self.doc_revision.wrapping_add(1);
@@ -978,5 +1260,37 @@ impl NativeDiffState {
         self.reproject_with_dirty(false, Some(&[path.as_str()]));
         cx.notify();
         true
+    }
+}
+
+fn has_bottom_spacer_row(projected: &ProjectedDiff) -> bool {
+    matches!(
+        projected.rows.last().map(|r| &r.kind),
+        Some(crate::document::DisplayRowKind::BottomSpacer)
+    )
+}
+
+fn compute_effective_bottom_spacer_height(_viewport_height: Pixels, _row_height: Pixels) -> Pixels {
+    crate::viewport::CODE_VIEW_PADDING_Y
+}
+
+fn compute_bottom_spacer_slot_count(viewport_height: Pixels, row_height: Pixels) -> usize {
+    let spacer_h = f32::from(compute_effective_bottom_spacer_height(
+        viewport_height,
+        row_height,
+    ));
+    let rh = f32::from(row_height).max(1.0);
+    (spacer_h / rh).ceil().max(1.0) as usize
+}
+
+fn compute_list_item_count(
+    projected: &ProjectedDiff,
+    viewport_height: Pixels,
+    row_height: Pixels,
+) -> usize {
+    if has_bottom_spacer_row(projected) {
+        projected.rows.len() - 1 + compute_bottom_spacer_slot_count(viewport_height, row_height)
+    } else {
+        projected.rows.len()
     }
 }

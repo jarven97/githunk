@@ -17,7 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, Empty, Entity, Font,
     HitboxBehavior, MouseButton, Pixels, ScrollEvent, SharedString, TextRun, Window, canvas, div,
-    list, px, relative, rems,
+    list, px, relative,
 };
 
 use super::auto_scroll::selection_auto_scroll;
@@ -213,6 +213,7 @@ impl RenderOnce for NativeDiff {
             list_state,
             mode,
             split_ratio,
+            show_file_headers,
             expansion_lines,
             horizontal_scroll_x,
             h_scroll,
@@ -228,10 +229,15 @@ impl RenderOnce for NativeDiff {
             files_rc,
             last_list_width,
             last_list_height,
+            has_bottom_spacer,
+            non_spacer_count,
+            bottom_spacer_height,
+            bottom_spacer_slots,
         ) = {
             let s = self.state.read(cx);
-            let sticky_info = s.sticky_file().and_then(|(row_ix, path)| {
-                let f = s.document().file(&path)?;
+            let files_arc = s.files_arc();
+            let sticky_info = s.sticky_file_with_index().and_then(|(row_ix, file_ix, path)| {
+                let f = files_arc.get(file_ix)?;
                 Some((
                     row_ix,
                     path,
@@ -248,6 +254,7 @@ impl RenderOnce for NativeDiff {
                 s.list_state().clone(),
                 s.mode(),
                 s.split_ratio(),
+                s.show_file_headers(),
                 s.expansion_lines(),
                 s.horizontal_scroll_x(),
                 s.horizontal_scroll_handle(),
@@ -260,9 +267,13 @@ impl RenderOnce for NativeDiff {
                 s.prepared_highlighters(&hl_theme_arc),
                 s.ongoing_scroll(),
                 sticky_info,
-                s.files_arc(),
+                files_arc,
                 s.last_list_width(),
                 s.last_list_height(),
+                s.has_bottom_spacer(),
+                s.non_spacer_row_count(),
+                s.bottom_spacer_height_px(),
+                s.bottom_spacer_slot_count(),
             )
         };
         let caret_visible = focus_handle.is_focused(window) && caret_blink_visible;
@@ -308,7 +319,14 @@ impl RenderOnce for NativeDiff {
         }
 
         let active_guide_block = cursor.as_ref().and_then(|c| {
-            let file_ix = files_rc.iter().position(|f| f.path == c.path())?;
+            if projected.side_indents.is_empty() {
+                return None;
+            }
+            let file_ix = projected
+                .row_for_line(c)
+                .and_then(|ix| projected.rows.get(ix))
+                .map(|row| row.file_ix)
+                .or_else(|| files_rc.iter().position(|f| f.path == c.path()))?;
             let meta = projected.side_indents.get(&(file_ix, c.side()))?;
             let (level, range) = meta.active_block_for_line(c.line())?;
             Some((file_ix, c.side(), level, range))
@@ -390,6 +408,7 @@ impl RenderOnce for NativeDiff {
                     removed,
                     viewed,
                     collapsed,
+                    false,
                     &row_ctx,
                     window,
                     cx,
@@ -413,19 +432,28 @@ impl RenderOnce for NativeDiff {
         );
         h_scroll.sync_metrics(list_state.viewport_bounds(), max_scroll_bar);
 
-        let viewport_h = list_state.viewport_bounds().size.height;
-        let fallback_spacer = rems(16.0).to_pixels(window.rem_size());
-        let bottom_spacer_height = if viewport_h > px(0.0) {
-            crate::viewport::compute_bottom_spacer_height(viewport_h, row_height)
-        } else {
-            fallback_spacer
-        };
         let row_ctx_for_list = Rc::clone(&row_ctx);
         let projected_for_list = projected.clone();
         let files_for_list = files_rc;
         let list_state_for_guard = list_state.clone();
         let state_for_guard = self.state.downgrade();
+        // Capture scroll top before entering `list(...)`: GPUI holds a mutable
+        // `RefCell` borrow on `ListState` while invoking item render closures.
+        let scroll_top = list_state.logical_scroll_top();
         let list_el = list(list_state.clone(), move |ix, window, cx| {
+            if has_bottom_spacer && ix >= non_spacer_count {
+                let slot_ix = ix - non_spacer_count;
+                let slot_h = if slot_ix + 1 < bottom_spacer_slots {
+                    row_height
+                } else {
+                    (bottom_spacer_height - row_height * slot_ix as f32).max(px(0.0))
+                };
+                return div()
+                    .id(("nd-bottom-spacer", slot_ix))
+                    .w_full()
+                    .h(slot_h)
+                    .into_any_element();
+            }
             let Some(row) = projected_for_list.rows.get(ix) else {
                 return div().into_any_element();
             };
@@ -442,19 +470,24 @@ impl RenderOnce for NativeDiff {
                     removed,
                     viewed,
                     collapsed,
-                } => render_file_header(
-                    &row.key,
-                    path,
-                    old_path.as_deref(),
-                    *status,
-                    *added,
-                    *removed,
-                    *viewed,
-                    *collapsed,
-                    &row_ctx_for_list,
-                    window,
-                    cx,
-                ),
+                } => {
+                    let flush_with_toolbar =
+                        ix == 0 || (scroll_top.item_ix == ix && scroll_top.offset_in_item <= px(0.5));
+                    render_file_header(
+                        &row.key,
+                        path,
+                        old_path.as_deref(),
+                        *status,
+                        *added,
+                        *removed,
+                        *viewed,
+                        *collapsed,
+                        !flush_with_toolbar,
+                        &row_ctx_for_list,
+                        window,
+                        cx,
+                    )
+                }
                 DisplayRowKind::HunkHeader {
                     hunk_ix, header, ..
                 } => render_hunk_header(
@@ -535,7 +568,10 @@ impl RenderOnce for NativeDiff {
             )
             .into_any_element()
         })
-        .size_full();
+        .size_full()
+        .when(!show_file_headers, |el| {
+            el.pt(crate::viewport::CODE_VIEW_PADDING_Y)
+        });
 
         let split_bounds = Rc::new(Cell::new(Bounds::default()));
         let split_bounds_canvas = Rc::clone(&split_bounds);
@@ -553,10 +589,6 @@ impl RenderOnce for NativeDiff {
             }
         };
 
-        let has_bottom_spacer = matches!(
-            projected.rows.last().map(|r| &r.kind),
-            Some(DisplayRowKind::BottomSpacer)
-        );
         let bottom_spacer_rows = if has_bottom_spacer && row_height > px(0.0) {
             (f32::from(bottom_spacer_height) / f32::from(row_height)).max(0.0)
         } else {
@@ -568,6 +600,7 @@ impl RenderOnce for NativeDiff {
                 render_overview_strip(
                     &projected,
                     &self.state,
+                    &list_state,
                     row_height,
                     bottom_spacer_rows,
                     colors,
@@ -578,8 +611,8 @@ impl RenderOnce for NativeDiff {
         let state_bounce = self.state.clone();
         let bounce_el =
             ScrollBounce::new("nd-scroll-bounce", &list_state, list_el).on_scroll(move |_, cx| {
-                state_bounce.update(cx, |_, cx| {
-                    cx.emit(super::state::NativeDiffEvent::Scrolled);
+                state_bounce.update(cx, |s, cx| {
+                    s.on_scroll_activity(cx);
                 });
             });
 
@@ -638,7 +671,7 @@ impl RenderOnce for NativeDiff {
             .on_hover(move |hovered, window, cx| {
                 if !*hovered {
                     state_hover_exit.update(cx, |s, cx| {
-                        s.set_hovered_line(None, cx);
+                        s.set_hovered_line_quiet(None, show_add_comment_gutter, cx);
                     });
                     if let Some(cb) = on_hover_exit.as_ref() {
                         cb(None, window, cx);
@@ -822,9 +855,9 @@ impl RenderOnce for NativeDiff {
                         .size_full(),
                     )
                     .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
+                    .children(overview_strip_el)
                     .child(Scrollbar::vertical(&list_state))
                     .child(Scrollbar::horizontal(&h_scroll))
-                    .children(overview_strip_el)
                     .when(mode == DiffMode::Split, |container| {
                         container.child(
                             div()

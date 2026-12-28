@@ -380,7 +380,9 @@ fn collect_restricted_flags(repo: &gix::Repository) -> (Vec<String>, Option<Stri
                 continue;
             };
             let name = sub.to_string();
-            if name.eq_ignore_ascii_case("lfs") {
+            // Git config subsection names are case-sensitive, while `exec_spawn`
+            // only clears exact lowercase `filter.lfs.*`. Only skip exact `"lfs"`.
+            if name == "lfs" {
                 continue;
             }
             if !is_safe_subsection_name(&name) {

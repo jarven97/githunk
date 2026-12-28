@@ -1,16 +1,6 @@
 use super::*;
 
 impl AppShell {
-    pub fn clear_file_preview_editor(&mut self) {
-        if self.search_inputs.editor_search_target == EditorSearchTarget::FilePreview {
-            self.search_inputs.editor_search_open = false;
-            self.search_inputs.editor_search_target = EditorSearchTarget::None;
-        }
-        self.file_tree_diff.file_preview_editor = None;
-        self.file_tree_diff.file_preview_editor_key = None;
-        self.file_tree_diff._file_preview_editor_subscription = None;
-    }
-
     pub fn clear_conflict_editor_state(&mut self) {
         if self.search_inputs.editor_search_target == EditorSearchTarget::ConflictResult {
             self.search_inputs.editor_search_open = false;
@@ -69,121 +59,6 @@ impl AppShell {
         editor
     }
 
-    pub fn ensure_file_preview_editor(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<EditorState> {
-        if let Some(editor) = self.file_tree_diff.file_preview_editor.clone() {
-            return editor;
-        }
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .line_number(true)
-                .soft_wrap(false)
-                .searchable(false)
-                .context_menu(false)
-        });
-        let sub = cx.observe(&editor, |app, _, cx| {
-            if app.is_showing_file_preview_editor(cx) {
-                cx.notify();
-            }
-        });
-        self.file_tree_diff.file_preview_editor = Some(editor.clone());
-        self.file_tree_diff._file_preview_editor_subscription = Some(sub);
-        editor
-    }
-
-    pub fn sync_file_preview_editor_state(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<EditorState>> {
-        if self.file_tree_diff.diff_blame_enabled {
-            return None;
-        }
-        let tab = self.active_tab()?;
-        let (key, path, text) = {
-            let tab_ref = tab.read(cx);
-            if tab_ref.center_view() != CenterView::FilePreview {
-                return None;
-            }
-            let preview = tab_ref.file_preview()?;
-            match &preview.content {
-                githunk_core::RepoFilePreviewContent::Text {
-                    text, is_markdown, ..
-                } if !(*is_markdown && self.file_tree_diff.diff_markdown_preview) => {
-                    use std::hash::{Hash as _, Hasher as _};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    text.as_bytes().hash(&mut h);
-                    (
-                        (
-                            tab_ref.id,
-                            tab_ref.active_worktree.clone(),
-                            preview.path.clone(),
-                            h.finish(),
-                            text.len(),
-                        ),
-                        preview.path.clone(),
-                        text.clone(),
-                    )
-                }
-                _ => return None,
-            }
-        };
-        let editor = self.ensure_file_preview_editor(window, cx);
-        if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
-            let lang = ui::detect_language(&path).unwrap_or_else(|| "plain".to_owned());
-            let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
-            editor.update(cx, |input, cx| {
-                input.set_highlighter(lang, cx);
-                input.set_value(display_text, window, cx);
-            });
-            self.file_tree_diff.file_preview_editor_key = Some(key);
-        }
-        Some(editor)
-    }
-
-    pub fn is_showing_file_preview_editor(&self, cx: &App) -> bool {
-        if self.file_tree_diff.diff_blame_enabled {
-            return false;
-        }
-        let Some(tab) = self.active_tab() else {
-            return false;
-        };
-        let tab_ref = tab.read(cx);
-        if tab_ref.center_view() != CenterView::FilePreview {
-            return false;
-        }
-        tab_ref.file_preview().is_some_and(|preview| {
-            matches!(
-                preview.content,
-                githunk_core::RepoFilePreviewContent::Text { is_markdown, .. }
-                    if !(is_markdown && self.file_tree_diff.diff_markdown_preview)
-            )
-        })
-    }
-
-    pub fn file_preview_selected_line_range(&self, path: &str, cx: &App) -> Option<DiffLineRange> {
-        let editor = self.file_tree_diff.file_preview_editor.as_ref()?;
-        let state = editor.read(cx);
-        let range = state.selected_range();
-        if range.is_empty() {
-            return None;
-        }
-        let text = state.value();
-        let (lo, hi) = super::code_context_menu::byte_range_to_line_range(
-            text.as_ref(),
-            range.start,
-            range.end,
-        );
-        Some(DiffLineRange::new(
-            path.to_string(),
-            DiffSide::Modified,
-            lo,
-            hi,
-        ))
-    }
 
     pub fn sync_conflict_editor_state(
         &mut self,
@@ -666,6 +541,9 @@ impl AppShell {
         };
         if is_conflict_editor {
             return false;
+        }
+        if let Some((multi_state, _)) = self.peek_active_multi_file_diff(cx) {
+            return multi_state.update(cx, |s, cx| s.scroll_to_hunk(delta >= 0, cx));
         }
         let Some(diff) = active_diff.as_ref() else {
             return false;

@@ -122,10 +122,10 @@ pub use types::{
 };
 pub use view::NativeDiff;
 pub use viewport::{
-    DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, FOLD_LANE_WIDTH, LINE_NUMBER_PAD_X, MIN_LINE_NUMBER_DIGITS,
-    RedrawCallback, bottom_spacer_height_for, bottom_spacer_rows_for, compute_bottom_spacer_height,
-    compute_bottom_spacer_rows, diff_row_height, editor_gutter_style, line_number_column_width,
-    render_viewport_height_observer, unified_line_number_column_width,
+    CODE_VIEW_PADDING_Y, DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, FOLD_LANE_WIDTH, LINE_NUMBER_PAD_X,
+    MIN_LINE_NUMBER_DIGITS, RedrawCallback, bottom_spacer_height_for, bottom_spacer_rows_for,
+    compute_bottom_spacer_height, compute_bottom_spacer_rows, diff_row_height, editor_gutter_style,
+    line_number_column_width, render_viewport_height_observer, unified_line_number_column_width,
 };
 
 #[cfg(test)]

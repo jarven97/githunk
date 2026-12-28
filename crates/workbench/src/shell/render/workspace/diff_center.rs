@@ -561,8 +561,15 @@ impl AppShell {
         } else {
             None
         };
+        let is_editing = self.is_file_preview_editing(cx);
+        let custom_renderer_active = custom_renderer_active && !is_editing;
+        let can_edit = self.can_edit_active_file_preview(cx)
+            && !(custom_renderer_view.is_some() && !custom_renderer_supports_source_toggle);
+        let is_dirty = is_editing && self.file_tree_diff.file_preview_dirty;
+        let is_saving = is_editing && self.file_tree_diff.file_preview_saving;
         let inline_blame_trailing = if showing_text_source
             && !blame_enabled
+            && !is_editing
             && let Some(p) = path.clone()
         {
             self.build_file_preview_inline_blame_trailing(p, cx)
@@ -576,6 +583,10 @@ impl AppShell {
                 preview: preview.as_ref(),
                 error: error.as_deref(),
                 editor_state,
+                can_edit,
+                is_editing,
+                is_dirty,
+                is_saving,
                 search_open,
                 span_highlights,
                 decorations,
@@ -594,6 +605,29 @@ impl AppShell {
                     let app = app_weak.clone();
                     move |_, _, cx| {
                         app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
+                            .ok();
+                    }
+                }),
+                on_start_edit: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| app.enter_file_preview_edit(window, cx))
+                            .ok();
+                    }
+                }),
+                on_save_edit: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.save_active_file_preview_edit(cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_cancel_edit: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| app.cancel_file_preview_edit(window, cx))
                             .ok();
                     }
                 }),

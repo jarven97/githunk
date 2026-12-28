@@ -327,6 +327,8 @@ impl PtyEngine {
         cell_width_px: f32,
         cell_height_px: f32,
     ) -> Option<PtyRenderSnapshot> {
+        let cols = cols.max(MIN_COLUMNS);
+        let rows = rows.max(MIN_ROWS);
         self.last_cell_size = Some((cell_width_px, cell_height_px));
         if self.last_grid_size != (cols, rows) {
             self.last_grid_size = (cols, rows);

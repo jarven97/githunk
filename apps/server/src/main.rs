@@ -93,11 +93,13 @@ fn resolve_effective_allow_terminal(
     allow_terminal: bool,
     disable_terminal: bool,
     listen: Option<SocketAddr>,
+    without_connection_token: bool,
 ) -> bool {
     if read_only || disable_terminal {
         return false;
     }
-    allow_terminal || listen.is_some_and(|addr| addr.ip().is_loopback())
+    allow_terminal
+        || (!without_connection_token && listen.is_some_and(|addr| addr.ip().is_loopback()))
 }
 
 fn resolve_web_root(listen: SocketAddr, root: Option<PathBuf>) -> Result<Option<PathBuf>> {
@@ -154,8 +156,13 @@ async fn main() -> Result<()> {
             raise_file_descriptor_headroom();
             let resolved_token =
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
-            let effective_allow_terminal =
-                resolve_effective_allow_terminal(read_only, allow_terminal, disable_terminal, None);
+            let effective_allow_terminal = resolve_effective_allow_terminal(
+                read_only,
+                allow_terminal,
+                disable_terminal,
+                None,
+                false,
+            );
             let state = attach_server_plugins(ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
@@ -196,6 +203,7 @@ async fn main() -> Result<()> {
                 allow_terminal,
                 disable_terminal,
                 Some(listen),
+                without_connection_token,
             );
             let state = attach_server_plugins(ServerState::new(ServerConfig {
                 allowed_root,

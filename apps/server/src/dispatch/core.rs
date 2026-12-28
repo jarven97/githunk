@@ -590,6 +590,22 @@ impl ServerState {
                         .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
                 Ok(RpcResponse::ConflictStages(conflict_stages_to_wire(stages)))
             }
+            RpcRequest::WriteWorktreeFile {
+                repo_path,
+                relative_path,
+                content,
+            } => {
+                self.ensure_writable()?;
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::write_worktree_file(
+                    &ctx,
+                    Path::new(&relative_path),
+                    &content,
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
             RpcRequest::WriteResolvedFile {
                 repo_path,
                 relative_path,

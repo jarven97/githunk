@@ -122,6 +122,16 @@ impl FileDiff {
             && self.submodule == other.submodule
             && self.image == other.image
             && self.binary == other.binary
+            && match (&self.markdown_preview, &other.markdown_preview) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || *a == *b,
+                (None, None) => true,
+                _ => false,
+            }
+            && match (&self.markdown_before, &other.markdown_before) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || *a == *b,
+                (None, None) => true,
+                _ => false,
+            }
             && self.conflict_stages == other.conflict_stages
     }
 }

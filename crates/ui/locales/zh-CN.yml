@@ -190,6 +190,15 @@ preview.binary_description: "二进制文件（%{size}）无法以文本形式�
 preview.too_large_title: 文件过大，无法内联预览
 preview.too_large_description: "当前文件大小为 %{size}，已超出内联预览上限。"
 preview.missing: 工作树中未找到该文件。
+preview.edit: 编辑
+preview.edit_tooltip: 在工作树中编辑此文件
+preview.save: 保存
+preview.saving: 保存中…
+preview.saved: "已保存 %{path}"
+preview.save_tooltip: 保存修改（Cmd/Ctrl+S）
+preview.discard_edits: 放弃修改
+preview.done_editing: 完成
+preview.unsaved: 未保存
 commit_detail.title: 提交详情
 commit_detail.two_selected: 已选择 2 个提交
 commit_detail.working_tree_comparison: 提交与工作区比较

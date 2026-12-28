@@ -63,7 +63,10 @@ pub(super) fn validate_server_remote_url(url: &str, require_network: bool) -> Re
         && !trimmed.starts_with('\\')
         && !trimmed.starts_with('.')
         && trimmed.split_once(':').is_some_and(|(host, path)| {
+            let host_only = host.rsplit_once('@').map_or(host, |(_, h)| h);
             !host.is_empty()
+                && !host_only.is_empty()
+                && !host_only.starts_with('-')
                 && !host.contains('/')
                 && !host.contains('\\')
                 && !path.is_empty()

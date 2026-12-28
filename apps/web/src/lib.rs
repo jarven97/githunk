@@ -21,7 +21,7 @@ pub use githunk_ui::i18n::current as current_locale;
 use githunk_ui::keymap::KeymapStore;
 pub use githunk_ui::settings::ThemePreference;
 use githunk_ui::settings::{AppSettings, LanguagePreference};
-pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowChromeOptions};
+pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks};
 use githunk_workbench::AppShell;
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
 pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
@@ -98,10 +98,7 @@ pub fn init_embedded_runtime(cx: &mut App) {
 }
 
 pub(crate) fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
-    ShellPlatformCallbacks {
-        titlebar_leading_inset: Some(gpui_kit::px(8.0)),
-        ..Default::default()
-    }
+    ShellPlatformCallbacks::default()
 }
 
 #[cfg(target_family = "wasm")]

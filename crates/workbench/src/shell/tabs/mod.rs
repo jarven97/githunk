@@ -361,6 +361,17 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(crate) fn is_pinned_non_scrollable_tab(&self, id: AppTabId) -> bool {
+        matches!(id, AppTabId::Hub | AppTabId::Plugin(_))
+            || (self
+                .settings_form
+                .settings
+                .dock
+                .tab_bar_placement
+                .is_vertical()
+                && id == AppTabId::Settings)
+    }
+
     pub fn close_other_tabs(&mut self, keep: AppTabId, cx: &mut Context<Self>) {
         let Some(keep_index) = self.app_tab_index(keep) else {
             return;
@@ -369,7 +380,10 @@ impl AppShell {
             self.activate_app_tab(keep_index, cx);
         }
         let indices: Vec<usize> = (0..self.tab_state.tabs.len())
-            .filter(|&i| self.tab_state.tabs[i].id != keep)
+            .filter(|&i| {
+                let id = self.tab_state.tabs[i].id;
+                id != keep && !self.is_pinned_non_scrollable_tab(id)
+            })
             .rev()
             .collect();
         for index in indices {
@@ -381,14 +395,17 @@ impl AppShell {
         let Some(anchor_index) = self.app_tab_index(anchor) else {
             return;
         };
+        let indices: Vec<usize> = (anchor_index + 1..self.tab_state.tabs.len())
+            .filter(|&i| !self.is_pinned_non_scrollable_tab(self.tab_state.tabs[i].id))
+            .collect();
         if self
             .tab_state
             .active_tab
-            .is_some_and(|active| active > anchor_index)
+            .is_some_and(|active| indices.contains(&active))
         {
             self.activate_app_tab(anchor_index, cx);
         }
-        for index in (anchor_index + 1..self.tab_state.tabs.len()).rev() {
+        for index in indices.into_iter().rev() {
             self.close_tab(index, cx);
         }
     }
@@ -397,14 +414,17 @@ impl AppShell {
         let Some(anchor_index) = self.app_tab_index(anchor) else {
             return;
         };
+        let indices: Vec<usize> = (0..anchor_index)
+            .filter(|&i| !self.is_pinned_non_scrollable_tab(self.tab_state.tabs[i].id))
+            .collect();
         if self
             .tab_state
             .active_tab
-            .is_some_and(|active| active < anchor_index)
+            .is_some_and(|active| indices.contains(&active))
         {
             self.activate_app_tab(anchor_index, cx);
         }
-        for index in (0..anchor_index).rev() {
+        for index in indices.into_iter().rev() {
             self.close_tab(index, cx);
         }
     }

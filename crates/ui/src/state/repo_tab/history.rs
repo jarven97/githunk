@@ -708,12 +708,6 @@ impl RepoTab {
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.refs_fingerprint);
-        if matches!(
-            self.review().active_diff,
-            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. })
-        ) {
-            self.diff_generation += 1;
-        }
         let history_is_complete = history.is_complete();
         let effective_vis = self.effective_history_visibility();
         let review = self.review_mut();
@@ -840,6 +834,8 @@ impl RepoTab {
             review.comparison_working_tree_oid = None;
             review.comparison_selected_path = None;
         }
+        let had_active_comparison =
+            matches!(review.active_diff, Some(ActiveDiff::Comparison { .. }));
         if let Some(ActiveDiff::Comparison { comparison, path }) = &review.active_diff {
             let path = path.clone();
             review.active_diff = match comparison {
@@ -858,6 +854,7 @@ impl RepoTab {
                     }),
             };
         }
+        let active_comparison_dropped = had_active_comparison && review.active_diff.is_none();
         if !(review.comparison_pair.is_some() || review.comparison_working_tree_oid.is_some()) {
             review.comparison_selected_path = None;
         }
@@ -870,26 +867,21 @@ impl RepoTab {
             None => OnceLock::new(),
         };
         review.commit_author_oids = OnceLock::new();
-        let diff_invalidated = matches!(
-            review.active_diff,
-            Some(ActiveDiff::Commit { oid, .. }) if !oid_exists(&oid)
-        ) || matches!(
-            review.active_diff,
-            Some(ActiveDiff::Comparison { comparison: Comparison::Commits(pair), .. })
-                if !oid_exists(&pair.base) || !oid_exists(&pair.target)
-        ) || matches!(
-            review.active_diff,
-            Some(ActiveDiff::Comparison { comparison: Comparison::WorkingTree { oid }, .. })
-                if !oid_exists(&oid)
-        );
-        if matches!(
-            review.active_diff,
-            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. })
-        ) {
-            review.diff = None;
-            review.diff_target = None;
-            review.diff_request = None;
-        }
+        let diff_invalidated = active_comparison_dropped
+            || matches!(
+                review.active_diff,
+                Some(ActiveDiff::Commit { oid, .. }) if !oid_exists(&oid)
+            )
+            || matches!(
+                review.active_diff,
+                Some(ActiveDiff::Comparison { comparison: Comparison::Commits(pair), .. })
+                    if !oid_exists(&pair.base) || !oid_exists(&pair.target)
+            )
+            || matches!(
+                review.active_diff,
+                Some(ActiveDiff::Comparison { comparison: Comparison::WorkingTree { oid }, .. })
+                    if !oid_exists(&oid)
+            );
         if cfg!(test) || commit_count <= 5_000 || review.commit_search_query.trim().is_empty() {
             review.refresh_commit_search(preferred_search_oid);
             if preferred_search_oid.is_none()
@@ -905,6 +897,7 @@ impl RepoTab {
         let review = self.review_mut();
         review.refresh_commit_author_filter();
         if diff_invalidated {
+            self.diff_generation += 1;
             self.clear_active_diff();
         }
     }

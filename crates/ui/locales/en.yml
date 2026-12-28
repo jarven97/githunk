@@ -190,6 +190,15 @@ preview.binary_description: "Binary file (%{size}) cannot be displayed as text."
 preview.too_large_title: File too large to preview
 preview.too_large_description: "This file is %{size}, which exceeds the inline preview limit."
 preview.missing: File not found in working tree.
+preview.edit: Edit
+preview.edit_tooltip: Edit file in working tree
+preview.save: Save
+preview.saving: Saving…
+preview.saved: "Saved %{path}"
+preview.save_tooltip: Save changes (Cmd/Ctrl+S)
+preview.discard_edits: Discard
+preview.done_editing: Done
+preview.unsaved: Unsaved
 commit_detail.title: Commit details
 commit_detail.two_selected: 2 commits selected
 commit_detail.working_tree_comparison: Commit vs Working Tree

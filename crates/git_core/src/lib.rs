@@ -269,7 +269,7 @@ pub use operations::{
     resolve_submodule_conflict, revert_commit, set_upstream, stage_all_changes, stage_directory,
     stage_file, stage_patch, stash_apply, stash_directory, stash_drop, stash_file, stash_pop,
     stash_push, tag_annotation, unstage_all_changes, unstage_directory, unstage_file,
-    unstage_patch, update_submodule, write_resolved_file,
+    unstage_patch, update_submodule, write_resolved_file, write_worktree_file,
 };
 
 #[cfg(test)]

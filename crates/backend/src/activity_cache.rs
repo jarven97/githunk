@@ -29,7 +29,7 @@ pub fn decode_line_stats_cache(bytes: &[u8]) -> Option<HashMap<[u8; 20], CommitL
     if bytes.len() < LINE_STATS_HEADER_BYTES || &bytes[..8] != LINE_STATS_CACHE_MAGIC {
         return None;
     }
-    let count = u64::from_le_bytes(bytes[8..16].try_into().ok()?) as usize;
+    let count = usize::try_from(u64::from_le_bytes(bytes[8..16].try_into().ok()?)).ok()?;
     let expected_len =
         LINE_STATS_HEADER_BYTES.checked_add(count.checked_mul(LINE_STATS_RECORD_BYTES)?)?;
     if bytes.len() != expected_len {

@@ -226,11 +226,6 @@ fn embedded_command_palette_escape_clears_query_then_closes_inside_shell() {
         cx.update(|_, cx| {
             cx.set_reduce_motion(true);
             app.update(cx, |app, _| {
-                app.platform_callbacks.window_chrome = githunk_ui::WindowChromeOptions {
-                    window_corner_radius: Some(gpui_kit::px(10.0)),
-                    stop_titlebar_control_mouse_down: true,
-                    collapse_fullscreen_titlebar_inset: false,
-                };
                 app.platform_callbacks.command_palette_presentation =
                     githunk_ui::CommandPalettePresentation::InlineOverlay;
             });

@@ -164,6 +164,18 @@ impl RepoTab {
         review.comparison_files_loading.insert(target)
     }
 
+    /// Starts an in-place refresh of `target`'s file list even when cached
+    /// files are already present, keeping the existing file list visible until
+    /// the refreshed list arrives.
+    pub fn begin_comparison_files_refresh(&mut self, target: impl Into<Comparison>) -> bool {
+        let target = target.into();
+        let review = self.review_mut();
+        if review.comparison_files_loading.contains(&target) {
+            return false;
+        }
+        review.comparison_files_loading.insert(target)
+    }
+
     pub fn finish_comparison_files_load(&mut self, worktree: &Path, target: Comparison) {
         if let Some(review) = self.reviews.get_mut(worktree) {
             review.comparison_files_loading.remove(&target);

@@ -50,9 +50,9 @@ pub(crate) fn render_unified_line(
     let (base_bg, sign, sign_color) = line_bg_and_sign(kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, primary_side, primary_line);
-    let syntax_spans =
-        ctx.highlighters
-            .styles_for_line(file_ix, file, primary_side, primary_line, text);
+    let syntax_spans = ctx
+        .highlighters
+        .styles_for_line(file_ix, file, primary_side, primary_line, text);
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -65,7 +65,7 @@ pub(crate) fn render_unified_line(
     let has_sel = sel_range.is_some();
     let styled = build_line_styled_text(
         text,
-        &syntax_spans,
+        syntax_spans.as_deref().unwrap_or(&[]),
         word_highlights,
         search_spans,
         sel_range,
@@ -128,19 +128,22 @@ pub(crate) fn render_unified_line(
                     .border_color(cursor_border_color),
             )
         })
-        .on_hover(move |hovered, window, cx| {
-            if *hovered {
-                state_hover.update(cx, |s, cx| {
-                    if s.is_gutter_dragging() {
-                        s.update_gutter_drag(pos_hover.clone(), cx);
+        .on_hover({
+            let notify_hover = ctx.show_add_comment_gutter;
+            move |hovered, window, cx| {
+                if *hovered {
+                    state_hover.update(cx, |s, cx| {
+                        if s.is_gutter_dragging() {
+                            s.update_gutter_drag(pos_hover.clone(), cx);
+                        }
+                        if s.is_line_number_dragging() {
+                            s.update_line_number_drag(pos_hover.clone(), cx);
+                        }
+                        s.set_hovered_line_quiet(Some(pos_hover.clone()), notify_hover, cx);
+                    });
+                    if let Some(cb) = on_line_hover.as_ref() {
+                        cb(Some(&pos_hover), window, cx);
                     }
-                    if s.is_line_number_dragging() {
-                        s.update_line_number_drag(pos_hover.clone(), cx);
-                    }
-                    s.set_hovered_line(Some(pos_hover.clone()), cx);
-                });
-                if let Some(cb) = on_line_hover.as_ref() {
-                    cb(Some(&pos_hover), window, cx);
                 }
             }
         })
@@ -289,9 +292,9 @@ fn render_split_cell(
     let (base_bg, sign, sign_color) = line_bg_and_sign(cell.kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, side, cell.line_no);
-    let syntax_spans =
-        ctx.highlighters
-            .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
+    let syntax_spans = ctx
+        .highlighters
+        .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -304,7 +307,7 @@ fn render_split_cell(
     let has_sel = sel_range.is_some();
     let styled = build_line_styled_text(
         cell.text.as_ref(),
-        &syntax_spans,
+        syntax_spans.as_deref().unwrap_or(&[]),
         &cell.word_highlights,
         search_spans,
         sel_range,
@@ -369,19 +372,22 @@ fn render_split_cell(
                     .border_color(cursor_border_color),
             )
         })
-        .on_hover(move |hovered, window, cx| {
-            if *hovered {
-                state_hover.update(cx, |s, cx| {
-                    if s.is_gutter_dragging() {
-                        s.update_gutter_drag(pos_hover.clone(), cx);
+        .on_hover({
+            let notify_hover = ctx.show_add_comment_gutter;
+            move |hovered, window, cx| {
+                if *hovered {
+                    state_hover.update(cx, |s, cx| {
+                        if s.is_gutter_dragging() {
+                            s.update_gutter_drag(pos_hover.clone(), cx);
+                        }
+                        if s.is_line_number_dragging() {
+                            s.update_line_number_drag(pos_hover.clone(), cx);
+                        }
+                        s.set_hovered_line_quiet(Some(pos_hover.clone()), notify_hover, cx);
+                    });
+                    if let Some(cb) = on_line_hover.as_ref() {
+                        cb(Some(&pos_hover), window, cx);
                     }
-                    if s.is_line_number_dragging() {
-                        s.update_line_number_drag(pos_hover.clone(), cx);
-                    }
-                    s.set_hovered_line(Some(pos_hover.clone()), cx);
-                });
-                if let Some(cb) = on_line_hover.as_ref() {
-                    cb(Some(&pos_hover), window, cx);
                 }
             }
         })

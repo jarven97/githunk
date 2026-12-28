@@ -140,6 +140,7 @@ pub(crate) fn render_file_header(
     removed: u32,
     viewed: bool,
     collapsed: bool,
+    show_top_border: bool,
     ctx: &NativeDiffRowContext,
     window: &mut Window,
     cx: &mut App,
@@ -173,7 +174,7 @@ pub(crate) fn render_file_header(
         .px_3()
         .bg(colors.background)
         .border_b_1()
-        .border_t_1()
+        .when(show_top_border, |el| el.border_t_1())
         .border_color(colors.border)
         .child(
             div()

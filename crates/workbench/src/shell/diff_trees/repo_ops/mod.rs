@@ -606,6 +606,7 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
+        self.reset_file_preview_edit_state();
         self.file_tree_diff.file_preview_editor_key = None;
         let Some((id, context, worktree, generation, preview_generation)) =
             tab.update(cx, |tab, cx| {

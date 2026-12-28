@@ -3,19 +3,31 @@ use std::path::PathBuf;
 
 use githunk_core::{
     ChangeKind, CommitSummary, FileChange, RefInfo, RefKind, StashEntry, SubmoduleInfo,
-    WorkbenchWorktreeEntry,
 };
 
-use super::DemoState;
+use super::{DemoRepoState, DemoWorkspaceState, DemoWorktreeState};
+
+pub(super) const MAIN_WORKTREE_PATH: &str = "/demo/githunk-playground";
+pub(super) const MAIN_GIT_DIR: &str = "/demo/githunk-playground/.git";
+pub(super) const LINKED_WORKTREE_PATH: &str = "/demo/githunk-playground/.worktrees/web-ui";
+pub(super) const LINKED_WORKTREE_GIT_DIR: &str = "/demo/githunk-playground/.git/worktrees/web-ui";
+pub(super) const SUBMODULE_REL_PATH: &str = "third_party/gpui-kit";
+pub(super) const SUBMODULE_WORK_DIR: &str = "/demo/githunk-playground/third_party/gpui-kit";
+pub(super) const SUBMODULE_GIT_DIR: &str =
+    "/demo/githunk-playground/.git/modules/third_party/gpui-kit";
 
 const OID_C8: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 pub(super) const OID_C7: &str = "b2c3d4e5f60718293a4b5c6d7e8f901234567890";
 const OID_C6: &str = "c3d4e5f60718293a4b5c6d7e8f901234567890ab";
-const OID_C5: &str = "d4e5f60718293a4b5c6d7e8f901234567890abcd";
+pub(super) const OID_C5: &str = "d4e5f60718293a4b5c6d7e8f901234567890abcd";
 const OID_C4: &str = "e5f60718293a4b5c6d7e8f901234567890abcdef";
 const OID_C3: &str = "f60718293a4b5c6d7e8f901234567890abcdef01";
 const OID_C2: &str = "0718293a4b5c6d7e8f901234567890abcdef0123";
 const OID_C1: &str = "18293a4b5c6d7e8f901234567890abcdef012345";
+
+pub(super) const SUB_OID_3: &str = "11223344556677889900aabbccddeeff00112233";
+pub(super) const SUB_OID_2: &str = "223344556677889900aabbccddeeff0011223344";
+const SUB_OID_1: &str = "3344556677889900aabbccddeeff001122334455";
 
 fn initial_changes() -> Vec<FileChange> {
     vec![
@@ -48,6 +60,23 @@ fn initial_changes() -> Vec<FileChange> {
             old_path: None,
             staged: None,
             unstaged: Some(ChangeKind::Deleted),
+        },
+    ]
+}
+
+fn initial_linked_worktree_changes() -> Vec<FileChange> {
+    vec![
+        FileChange {
+            path: PathBuf::from("crates/diff/src/overview.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        },
+        FileChange {
+            path: PathBuf::from("crates/ui/src/sidebar.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
         },
     ]
 }
@@ -262,6 +291,25 @@ fn initial_working_diffs() -> HashMap<String, (Option<String>, Option<String>)> 
     map
 }
 
+fn initial_linked_worktree_diffs() -> HashMap<String, (Option<String>, Option<String>)> {
+    let mut map = HashMap::new();
+    map.insert(
+        "crates/diff/src/overview.rs".to_owned(),
+        (
+            Some("const DIFF_OVERVIEW_MARKER_OPACITY: f32 = 0.4;\n".to_owned()),
+            Some("const DIFF_OVERVIEW_MARKER_OPACITY: f32 = 0.25;\n".to_owned()),
+        ),
+    );
+    map.insert(
+        "crates/ui/src/sidebar.rs".to_owned(),
+        (
+            Some("pub const HOVER_OPEN_DELAY_MS: u64 = 100;\n".to_owned()),
+            Some("pub const HOVER_OPEN_DELAY_MS: u64 = 300;\n".to_owned()),
+        ),
+    );
+    map
+}
+
 fn initial_commit_files() -> HashMap<String, Vec<FileChange>> {
     let mut map = HashMap::new();
     map.insert(
@@ -343,12 +391,10 @@ fn initial_commit_diffs() -> HashMap<(String, String), (Option<String>, Option<S
     map
 }
 
-pub(super) fn initial_state() -> DemoState {
-    DemoState {
+fn initial_playground_repo() -> DemoRepoState {
+    DemoRepoState {
+        common_dir: PathBuf::from(MAIN_GIT_DIR),
         commit_count: 0,
-        head_branch: "main".to_owned(),
-        head_oid: OID_C8.to_owned(),
-        changes: initial_changes(),
         refs: initial_refs(),
         stashes: vec![
             StashEntry {
@@ -362,31 +408,183 @@ pub(super) fn initial_state() -> DemoState {
                 message: "On feat/web-workbench: dark theme contrast tweaks".to_owned(),
             },
         ],
-        worktrees: vec![
-            WorkbenchWorktreeEntry {
-                path: "/demo/githunk-playground".to_owned(),
-                branch: Some("main".to_owned()),
-                head_oid: Some(OID_C8.to_owned()),
-                is_main: true,
-            },
-            WorkbenchWorktreeEntry {
-                path: "/demo/githunk-playground/.worktrees/web-ui".to_owned(),
-                branch: Some("feat/web-workbench".to_owned()),
-                head_oid: Some(OID_C7.to_owned()),
-                is_main: false,
-            },
-        ],
         submodules: vec![SubmoduleInfo {
-            name: "third_party/gpui-kit".to_owned(),
-            path: "third_party/gpui-kit".to_owned(),
-            head_oid: Some("11223344556677889900aabbccddeeff00112233".to_owned()),
+            name: SUBMODULE_REL_PATH.to_owned(),
+            path: SUBMODULE_REL_PATH.to_owned(),
+            head_oid: Some(SUB_OID_3.to_owned()),
             status: "clean".to_owned(),
         }],
         commits: initial_commits(),
         detached_commits: HashMap::new(),
-        working_diffs: initial_working_diffs(),
         commit_files: initial_commit_files(),
         commit_diffs: initial_commit_diffs(),
+        worktrees: vec![
+            DemoWorktreeState {
+                path: PathBuf::from(MAIN_WORKTREE_PATH),
+                git_dir: PathBuf::from(MAIN_GIT_DIR),
+                is_main: true,
+                head_branch: Some("main".to_owned()),
+                head_oid: OID_C8.to_owned(),
+                changes: initial_changes(),
+                working_diffs: initial_working_diffs(),
+            },
+            DemoWorktreeState {
+                path: PathBuf::from(LINKED_WORKTREE_PATH),
+                git_dir: PathBuf::from(LINKED_WORKTREE_GIT_DIR),
+                is_main: false,
+                head_branch: Some("feat/web-workbench".to_owned()),
+                head_oid: OID_C7.to_owned(),
+                changes: initial_linked_worktree_changes(),
+                working_diffs: initial_linked_worktree_diffs(),
+            },
+        ],
+    }
+}
+
+fn initial_submodule_repo() -> DemoRepoState {
+    let mut commit_files = HashMap::new();
+    commit_files.insert(
+        SUB_OID_3.to_owned(),
+        vec![FileChange {
+            path: PathBuf::from("crates/base/src/scrollbar.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+    commit_files.insert(
+        SUB_OID_2.to_owned(),
+        vec![FileChange {
+            path: PathBuf::from("crates/component/src/theme/mod.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+
+    let mut commit_diffs = HashMap::new();
+    commit_diffs.insert(
+        (
+            SUB_OID_3.to_owned(),
+            "crates/base/src/scrollbar.rs".to_owned(),
+        ),
+        (
+            Some("const SCROLLBAR_IDLE: Duration = Duration::from_secs(2);\n".to_owned()),
+            Some("const SCROLLBAR_IDLE: Duration = Duration::from_millis(700);\n".to_owned()),
+        ),
+    );
+
+    let mut working_diffs = HashMap::new();
+    working_diffs.insert(
+        "crates/component/src/title_bar.rs".to_owned(),
+        (
+            Some("pub const TITLE_BAR_HEIGHT: f32 = 34.0;\n".to_owned()),
+            Some("pub const TITLE_BAR_HEIGHT: f32 = 36.0;\n".to_owned()),
+        ),
+    );
+
+    DemoRepoState {
+        common_dir: PathBuf::from(SUBMODULE_GIT_DIR),
+        commit_count: 0,
+        refs: vec![
+            RefInfo {
+                name: "main".to_owned(),
+                full_name: "refs/heads/main".to_owned(),
+                kind: RefKind::LocalBranch,
+                target_oid: SUB_OID_3.to_owned(),
+                is_head: true,
+                upstream: Some("origin/main".to_owned()),
+                ahead: 1,
+                behind: 0,
+            },
+            RefInfo {
+                name: "feat/scrollbar-motion".to_owned(),
+                full_name: "refs/heads/feat/scrollbar-motion".to_owned(),
+                kind: RefKind::LocalBranch,
+                target_oid: SUB_OID_2.to_owned(),
+                is_head: false,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            },
+            RefInfo {
+                name: "origin/main".to_owned(),
+                full_name: "refs/remotes/origin/main".to_owned(),
+                kind: RefKind::RemoteBranch,
+                target_oid: SUB_OID_2.to_owned(),
+                is_head: false,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            },
+            RefInfo {
+                name: "v0.4.0".to_owned(),
+                full_name: "refs/tags/v0.4.0".to_owned(),
+                kind: RefKind::Tag,
+                target_oid: SUB_OID_1.to_owned(),
+                is_head: false,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            },
+        ],
+        stashes: Vec::new(),
+        submodules: Vec::new(),
+        commits: vec![
+            CommitSummary {
+                oid: SUB_OID_3.to_owned(),
+                parents: vec![SUB_OID_2.to_owned()],
+                author_name: "Jarven".to_owned(),
+                author_email: "jarven@githunk.dev".to_owned(),
+                timestamp: 1_765_880_000,
+                subject: "feat(scrollbar): tune idle and fade-out motion".to_owned(),
+                body: "Exposes ScrollbarMotion builders so host apps can tune auto-hide timing."
+                    .to_owned(),
+            },
+            CommitSummary {
+                oid: SUB_OID_2.to_owned(),
+                parents: vec![SUB_OID_1.to_owned()],
+                author_name: "Alice Chen".to_owned(),
+                author_email: "alice@githunk.dev".to_owned(),
+                timestamp: 1_765_820_000,
+                subject: "feat(theme): project semantic tokens onto gpui_base::Theme".to_owned(),
+                body: "Keeps scrollbar, resizable handles, and tooltip motion in sync.".to_owned(),
+            },
+            CommitSummary {
+                oid: SUB_OID_1.to_owned(),
+                parents: Vec::new(),
+                author_name: "Jarven".to_owned(),
+                author_email: "jarven@githunk.dev".to_owned(),
+                timestamp: 1_765_700_000,
+                subject: "chore(release): gpui-kit v0.4.0 submodule baseline".to_owned(),
+                body: "Initial gpui-kit submodule commit referenced by githunk-playground."
+                    .to_owned(),
+            },
+        ],
+        detached_commits: HashMap::new(),
+        commit_files,
+        commit_diffs,
+        worktrees: vec![DemoWorktreeState {
+            path: PathBuf::from(SUBMODULE_WORK_DIR),
+            git_dir: PathBuf::from(SUBMODULE_GIT_DIR),
+            is_main: true,
+            head_branch: Some("main".to_owned()),
+            head_oid: SUB_OID_3.to_owned(),
+            changes: vec![FileChange {
+                path: PathBuf::from("crates/component/src/title_bar.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            }],
+            working_diffs,
+        }],
+    }
+}
+
+pub(super) fn initial_workspace() -> DemoWorkspaceState {
+    DemoWorkspaceState {
+        playground: initial_playground_repo(),
+        submodule: initial_submodule_repo(),
     }
 }
 

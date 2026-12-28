@@ -260,8 +260,6 @@ impl AppShell {
             tab_mode_grouped: self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups,
             layout_control: Some(self.render_header_layout_control(cx)),
-            titlebar_leading_inset: self.platform_callbacks.resolved_titlebar_leading_inset(),
-            window_chrome: self.platform_callbacks.window_chrome,
         };
 
         let app = cx.weak_entity();

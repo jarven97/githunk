@@ -141,15 +141,20 @@ pub fn render(
         crate::t!("commit_detail.title").to_string()
     };
 
+    let zoom = crate::app::current_ui_zoom(cx).max(0.5);
+    let base_rem = f32::from(window.rem_size()) / zoom;
     let files_body_override = props.files_body_override.take();
     let panes: Option<Vec<AccordionPane>> = if target.is_some() {
         Some(render_comparison_panes(
             &props,
             &callbacks,
-            target,
-            pair,
-            title.clone(),
-            files_body_override,
+            comparison::ComparisonPaneInput {
+                target,
+                pair,
+                commits_title: title.clone(),
+                files_body_override,
+                base_rem,
+            },
             cx,
         ))
     } else {
@@ -160,6 +165,7 @@ pub fn render(
                 commit,
                 title.clone(),
                 files_body_override,
+                base_rem,
                 cx,
             )
         })
@@ -244,6 +250,7 @@ fn render_single_commit_panes(
     commit: CommitInfo,
     commits_title: String,
     files_body_override: Option<AnyElement>,
+    base_rem: f32,
     cx: &App,
 ) -> Vec<AccordionPane> {
     let oid = commit.oid;
@@ -255,8 +262,7 @@ fn render_single_commit_panes(
     let all_expanded = props.all_expanded;
     let has_ref_badges = !build_ref_slot_badges(&commit.refs, &ref_metadata).is_empty()
         || commit_owner_badges(tab_state, oid, &ref_metadata).is_some();
-    let single_card_pane_height =
-        single_commit_pane_height(f32::from(cx.theme().font_size), has_ref_badges);
+    let single_card_pane_height = single_commit_pane_height(base_rem, has_ref_badges);
 
     let commits_header = commits_section_header(
         commits_title,

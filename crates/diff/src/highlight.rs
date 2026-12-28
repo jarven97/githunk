@@ -15,21 +15,54 @@ use gpui_kit::component::{Rope, ThemeColor};
 use gpui_kit::{HighlightStyle, Hsla, SharedString, StyledText};
 use lru::LruCache;
 
-const MAX_CACHED_FILE_HIGHLIGHTERS: usize = 128;
+const MAX_CACHED_FILE_HIGHLIGHTERS: usize = 512;
 const MAX_HIGHLIGHT_BYTES: usize = 1024 * 1024;
+const HIGHLIGHT_CHUNK_LINES: usize = 128;
+
+#[cfg(test)]
+type LineHighlightSpans = Vec<(Range<usize>, HighlightStyle)>;
+type SharedLineSpans = Arc<[(Range<usize>, HighlightStyle)]>;
+
+pub(crate) struct ChunkStyleCache {
+    hl_theme_ptr: usize,
+    loaded_chunks: Vec<bool>,
+    line_spans: Vec<Option<SharedLineSpans>>,
+}
+
+impl ChunkStyleCache {
+    fn new(line_count: usize, hl_theme_ptr: usize) -> Self {
+        let chunk_count = line_count.div_ceil(HIGHLIGHT_CHUNK_LINES);
+        Self {
+            hl_theme_ptr,
+            loaded_chunks: vec![false; chunk_count],
+            line_spans: vec![None; line_count],
+        }
+    }
+
+    fn reset(&mut self, line_count: usize, hl_theme_ptr: usize) {
+        let chunk_count = line_count.div_ceil(HIGHLIGHT_CHUNK_LINES);
+        self.hl_theme_ptr = hl_theme_ptr;
+        self.loaded_chunks.clear();
+        self.loaded_chunks.resize(chunk_count, false);
+        self.line_spans.clear();
+        self.line_spans.resize(line_count, None);
+    }
+}
 
 struct CachedFileHighlighter {
     highlighter: Arc<SyntaxHighlighter>,
     hl_theme_ptr: usize,
     content_hash: u64,
-    line_ranges: Arc<Vec<Range<usize>>>,
+    line_ranges: Arc<Vec<(usize, Range<usize>)>>,
+    line_no_to_idx: Arc<HashMap<usize, usize>>,
+    chunk_cache: Rc<RefCell<ChunkStyleCache>>,
 }
 
 pub(crate) struct CachedCustomHighlighter {
     custom_ptr: usize,
     hl_theme_ptr: usize,
     content_hash: u64,
-    spans_by_line: Arc<HashMap<usize, LineHighlightSpans>>,
+    spans_by_line: Arc<HashMap<usize, SharedLineSpans>>,
 }
 
 pub(crate) type CustomHighlighterCache = Rc<RefCell<LruCache<String, CachedCustomHighlighter>>>;
@@ -40,57 +73,130 @@ pub(crate) fn new_custom_highlighter_cache() -> CustomHighlighterCache {
     )))
 }
 
-type LineHighlightSpans = Vec<(Range<usize>, HighlightStyle)>;
+fn has_visible_highlight_style(style: &HighlightStyle) -> bool {
+    style.color.is_some()
+        || style.font_weight.is_some()
+        || style.font_style.is_some()
+        || style.background_color.is_some()
+        || style.underline.is_some()
+        || style.strikethrough.is_some()
+}
+
+fn populate_chunk_styles(
+    highlighter: &SyntaxHighlighter,
+    hl_theme: &HighlightTheme,
+    line_ranges: &[(usize, Range<usize>)],
+    chunk_start_idx: usize,
+    chunk_end_idx: usize,
+    cache: &mut ChunkStyleCache,
+) {
+    if chunk_start_idx >= chunk_end_idx {
+        return;
+    }
+    let chunk_byte_start = line_ranges[chunk_start_idx].1.start;
+    let chunk_byte_end = line_ranges[chunk_end_idx - 1].1.end;
+    if chunk_byte_start >= chunk_byte_end {
+        return;
+    }
+    let raw = highlighter.styles(&(chunk_byte_start..chunk_byte_end), hl_theme);
+    let mut span_ix = 0usize;
+    for idx in chunk_start_idx..chunk_end_idx {
+        let range = &line_ranges[idx].1;
+        let line_start = range.start;
+        let line_end = range.end;
+        if line_start >= line_end {
+            cache.line_spans[idx] = None;
+            continue;
+        }
+        while span_ix < raw.len() && raw[span_ix].0.end <= line_start {
+            span_ix += 1;
+        }
+        let mut line_spans: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+        let mut j = span_ix;
+        while j < raw.len() && raw[j].0.start < line_end {
+            let (ref sr, style) = raw[j];
+            if has_visible_highlight_style(&style) {
+                let start = sr.start.max(line_start) - line_start;
+                let end = sr.end.min(line_end) - line_start;
+                if start < end {
+                    line_spans.push((start..end, style));
+                }
+            }
+            j += 1;
+        }
+        cache.line_spans[idx] = (!line_spans.is_empty()).then(|| Arc::from(line_spans));
+    }
+}
 
 /// On-demand per-side syntax highlighter handle queried only for visible rows.
 pub(crate) enum PreparedSideHighlighter {
     TreeSitter {
         highlighter: Arc<SyntaxHighlighter>,
         hl_theme: Arc<HighlightTheme>,
-        line_ranges: Arc<HashMap<usize, Range<usize>>>,
+        line_ranges: Arc<Vec<(usize, Range<usize>)>>,
+        line_no_to_idx: Arc<HashMap<usize, usize>>,
+        chunk_cache: Rc<RefCell<ChunkStyleCache>>,
     },
     Custom {
-        spans_by_line: Arc<HashMap<usize, LineHighlightSpans>>,
+        spans_by_line: Arc<HashMap<usize, SharedLineSpans>>,
     },
 }
 
 impl PreparedSideHighlighter {
-    pub(crate) fn styles_for_line(
-        &self,
-        line_no: usize,
-        text: &str,
-    ) -> Vec<(Range<usize>, HighlightStyle)> {
+    pub(crate) fn styles_for_line(&self, line_no: usize, text: &str) -> Option<SharedLineSpans> {
         if text.is_empty() {
-            return Vec::new();
+            return None;
         }
         match self {
             Self::TreeSitter {
                 highlighter,
                 hl_theme,
                 line_ranges,
+                line_no_to_idx,
+                chunk_cache,
             } => {
-                let Some(range) = line_ranges.get(&line_no) else {
-                    return Vec::new();
-                };
-                let line_start = range.start;
+                let &idx = line_no_to_idx.get(&line_no)?;
+                let chunk_ix = idx / HIGHLIGHT_CHUNK_LINES;
+                let hl_theme_ptr = Arc::as_ptr(hl_theme) as usize;
+                let mut cache = chunk_cache.borrow_mut();
+                if cache.hl_theme_ptr != hl_theme_ptr {
+                    cache.reset(line_ranges.len(), hl_theme_ptr);
+                }
+                if !cache.loaded_chunks.get(chunk_ix).copied().unwrap_or(true) {
+                    let chunk_start = chunk_ix * HIGHLIGHT_CHUNK_LINES;
+                    let chunk_end = (chunk_start + HIGHLIGHT_CHUNK_LINES).min(line_ranges.len());
+                    populate_chunk_styles(
+                        highlighter.as_ref(),
+                        hl_theme.as_ref(),
+                        line_ranges.as_slice(),
+                        chunk_start,
+                        chunk_end,
+                        &mut cache,
+                    );
+                    cache.loaded_chunks[chunk_ix] = true;
+                }
+                let spans = cache.line_spans.get(idx).and_then(Clone::clone)?;
                 let content_len = text.len();
-                highlighter
-                    .styles(range, hl_theme.as_ref())
-                    .into_iter()
-                    .filter_map(|(r, style)| {
-                        let start = r.start.saturating_sub(line_start);
-                        let end = r.end.saturating_sub(line_start);
-                        (start < end
-                            && end <= content_len
-                            && text.is_char_boundary(start)
-                            && text.is_char_boundary(end))
-                        .then_some((start..end, style))
-                    })
-                    .collect()
+                if spans
+                    .iter()
+                    .all(|(r, _)| r.end <= content_len && text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
+                {
+                    Some(spans)
+                } else {
+                    let filtered: Vec<(Range<usize>, HighlightStyle)> = spans
+                        .iter()
+                        .filter_map(|(r, style)| {
+                            (r.start < r.end
+                                && r.end <= content_len
+                                && text.is_char_boundary(r.start)
+                                && text.is_char_boundary(r.end))
+                            .then_some((r.clone(), *style))
+                        })
+                        .collect();
+                    (!filtered.is_empty()).then(|| Arc::from(filtered))
+                }
             }
-            Self::Custom { spans_by_line } => {
-                spans_by_line.get(&line_no).cloned().unwrap_or_default()
-            }
+            Self::Custom { spans_by_line } => spans_by_line.get(&line_no).cloned(),
         }
     }
 }
@@ -123,16 +229,13 @@ impl LazyDiffHighlighters {
         side: DiffSide,
         line_no: usize,
         text: &str,
-    ) -> Vec<(Range<usize>, HighlightStyle)> {
+    ) -> Option<SharedLineSpans> {
         if text.is_empty() {
-            return Vec::new();
+            return None;
         }
         let key = (file_ix, side);
         if let Some(entry) = self.entries.borrow().get(&key) {
-            return entry
-                .as_ref()
-                .map(|hl| hl.styles_for_line(line_no, text))
-                .unwrap_or_default();
+            return entry.as_ref().and_then(|hl| hl.styles_for_line(line_no, text));
         }
         let built = build_side_highlighter(
             file,
@@ -141,10 +244,7 @@ impl LazyDiffHighlighters {
             self.custom_highlighter.as_ref(),
             &self.custom_cache,
         );
-        let styles = built
-            .as_ref()
-            .map(|hl| hl.styles_for_line(line_no, text))
-            .unwrap_or_default();
+        let styles = built.as_ref().and_then(|hl| hl.styles_for_line(line_no, text));
         self.entries.borrow_mut().insert(key, built);
         styles
     }
@@ -167,6 +267,14 @@ pub(crate) fn prepare_diff_highlighters(
     ))
 }
 
+fn exceeds_side_highlight_limits(lines: &[&str], total_bytes: usize) -> bool {
+    total_bytes > MAX_SYNTAX_HIGHLIGHT_BYTES
+        || total_bytes > MAX_HIGHLIGHT_BYTES
+        || lines
+            .iter()
+            .any(|t| t.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES || t.contains("… [truncated "))
+}
+
 fn build_side_highlighter(
     file: &DiffDocumentFile,
     side: DiffSide,
@@ -182,13 +290,13 @@ fn build_side_highlighter(
         return None;
     }
     let total_bytes: usize = side_lines.iter().map(|(_, t)| t.len() + 1).sum();
-    if total_bytes > MAX_HIGHLIGHT_BYTES {
+    let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
+    if exceeds_side_highlight_limits(&texts, total_bytes) {
         return None;
     }
     let hl_theme_ptr = Arc::as_ptr(hl_theme_arc) as usize;
-    let texts: Vec<&str> = side_lines.iter().map(|(_, t)| *t).collect();
     let cache_key = format!("{}:{}", file.path, side.as_str());
-    let content_hash = hash_lines(&texts);
+    let content_hash = hash_side_lines(&side_lines);
 
     if let Some(custom) = custom_highlighter {
         let custom_ptr = Rc::as_ptr(custom) as *const () as usize;
@@ -214,27 +322,37 @@ fn build_side_highlighter(
             ranges.push(s..full.len());
             full.push('\n');
         }
-        let raw = custom(&lang, &full);
+        let mut raw = custom(&lang, &full);
+        if raw.windows(2).any(|w| w[0].0.start > w[1].0.start) {
+            raw.sort_by_key(|(r, _)| (r.start, r.end));
+        }
         let mut spans_by_line = HashMap::new();
+        let mut span_ix = 0usize;
         for (((line_no, _), r), t) in side_lines.iter().zip(ranges).zip(texts.iter()) {
             let start = r.start;
+            let end = r.end;
             let len = t.len();
-            let line_spans: Vec<(Range<usize>, HighlightStyle)> = raw
-                .iter()
-                .filter_map(|(sr, st)| {
+            if len == 0 {
+                continue;
+            }
+            while span_ix < raw.len() && raw[span_ix].0.end <= start {
+                span_ix += 1;
+            }
+            let mut line_spans: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+            let mut j = span_ix;
+            while j < raw.len() && raw[j].0.start < end {
+                let (ref sr, st) = raw[j];
+                if sr.end > start {
                     let lo = sr.start.saturating_sub(start);
-                    let hi = sr.end.saturating_sub(start);
-                    (sr.start < r.end
-                        && sr.end > start
-                        && lo < hi
-                        && hi <= len
-                        && t.is_char_boundary(lo)
-                        && t.is_char_boundary(hi))
-                    .then_some((lo..hi, *st))
-                })
-                .collect();
+                    let hi = sr.end.saturating_sub(start).min(len);
+                    if lo < hi && t.is_char_boundary(lo) && t.is_char_boundary(hi) {
+                        line_spans.push((lo..hi, st));
+                    }
+                }
+                j += 1;
+            }
             if !line_spans.is_empty() {
-                spans_by_line.insert(*line_no, line_spans);
+                spans_by_line.insert(*line_no, Arc::from(line_spans));
             }
         }
         let spans_by_line = Arc::new(spans_by_line);
@@ -252,42 +370,74 @@ fn build_side_highlighter(
     }
 
     let lang = crate::language::detect_language(Path::new(&file.path))?;
-    let (highlighter, ranges) = NATIVE_DIFF_HIGHLIGHTERS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(existing) = cache.get_mut(&cache_key)
-            && existing.line_ranges.len() == texts.len()
-            && existing.content_hash == content_hash
-        {
-            existing.hl_theme_ptr = hl_theme_ptr;
-            return (
-                Arc::clone(&existing.highlighter),
-                Arc::clone(&existing.line_ranges),
-            );
-        }
-        let (hl, ranges) = build_highlighter(&lang, &texts);
-        let ranges = Arc::new(ranges);
-        cache.put(
-            cache_key,
-            CachedFileHighlighter {
-                highlighter: Arc::clone(&hl),
+    let (highlighter, line_ranges, line_no_to_idx, chunk_cache) =
+        NATIVE_DIFF_HIGHLIGHTERS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some(existing) = cache.get_mut(&cache_key)
+                && existing.line_ranges.len() == texts.len()
+                && existing.content_hash == content_hash
+            {
+                if existing.hl_theme_ptr != hl_theme_ptr {
+                    existing.hl_theme_ptr = hl_theme_ptr;
+                    existing
+                        .chunk_cache
+                        .borrow_mut()
+                        .reset(existing.line_ranges.len(), hl_theme_ptr);
+                }
+                return (
+                    Arc::clone(&existing.highlighter),
+                    Arc::clone(&existing.line_ranges),
+                    Arc::clone(&existing.line_no_to_idx),
+                    Rc::clone(&existing.chunk_cache),
+                );
+            }
+            let (hl, ranges) = build_highlighter(&lang, &texts);
+            let mut numbered_ranges = Vec::with_capacity(side_lines.len());
+            let mut line_no_to_idx = HashMap::with_capacity(side_lines.len());
+            for (idx, ((line_no, _), range)) in side_lines.iter().zip(ranges).enumerate() {
+                numbered_ranges.push((*line_no, range));
+                line_no_to_idx.insert(*line_no, idx);
+            }
+            let line_ranges = Arc::new(numbered_ranges);
+            let line_no_to_idx = Arc::new(line_no_to_idx);
+            let chunk_cache = Rc::new(RefCell::new(ChunkStyleCache::new(
+                line_ranges.len(),
                 hl_theme_ptr,
-                content_hash,
-                line_ranges: Arc::clone(&ranges),
-            },
-        );
-        (hl, ranges)
-    });
-    let mut line_ranges = HashMap::with_capacity(side_lines.len());
-    for ((line_no, _), range) in side_lines.into_iter().zip(ranges.iter().cloned()) {
-        line_ranges.insert(line_no, range);
-    }
+            )));
+            cache.put(
+                cache_key,
+                CachedFileHighlighter {
+                    highlighter: Arc::clone(&hl),
+                    hl_theme_ptr,
+                    content_hash,
+                    line_ranges: Arc::clone(&line_ranges),
+                    line_no_to_idx: Arc::clone(&line_no_to_idx),
+                    chunk_cache: Rc::clone(&chunk_cache),
+                },
+            );
+            (hl, line_ranges, line_no_to_idx, chunk_cache)
+        });
     Some(PreparedSideHighlighter::TreeSitter {
         highlighter,
         hl_theme: Arc::clone(hl_theme_arc),
-        line_ranges: Arc::new(line_ranges),
+        line_ranges,
+        line_no_to_idx,
+        chunk_cache,
     })
 }
 
+fn hash_side_lines(lines: &[(usize, &str)]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    lines.len().hash(&mut hasher);
+    for (line_no, line) in lines {
+        line_no.hash(&mut hasher);
+        line.hash(&mut hasher);
+        0u8.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+#[cfg(test)]
 fn hash_lines(lines: &[&str]) -> u64 {
     let mut hasher = DefaultHasher::new();
     lines.len().hash(&mut hasher);
@@ -318,7 +468,7 @@ pub(crate) fn file_line_syntax_spans(
     path: &Path,
     lines: &[&str],
     hl_theme_arc: &Arc<HighlightTheme>,
-) -> Vec<Vec<(Range<usize>, HighlightStyle)>> {
+) -> Vec<LineHighlightSpans> {
     if lines.is_empty() {
         return Vec::new();
     }
@@ -337,25 +487,56 @@ pub(crate) fn file_line_syntax_spans(
         let mut cache = cache.borrow_mut();
         let entry = if let Some(existing) = cache.get_mut(cache_key) {
             if existing.line_ranges.len() == lines.len() && existing.content_hash == content_hash {
-                existing.hl_theme_ptr = hl_theme_ptr;
+                if existing.hl_theme_ptr != hl_theme_ptr {
+                    existing.hl_theme_ptr = hl_theme_ptr;
+                    existing
+                        .chunk_cache
+                        .borrow_mut()
+                        .reset(existing.line_ranges.len(), hl_theme_ptr);
+                }
                 existing
             } else {
                 let (hl, ranges) = build_highlighter(&lang, lines);
+                let numbered: Vec<(usize, Range<usize>)> = ranges
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, r)| (i + 1, r))
+                    .collect();
+                let line_no_to_idx: HashMap<usize, usize> =
+                    (0..numbered.len()).map(|i| (i + 1, i)).collect();
                 existing.highlighter = hl;
                 existing.hl_theme_ptr = hl_theme_ptr;
                 existing.content_hash = content_hash;
-                existing.line_ranges = Arc::new(ranges);
+                existing.line_ranges = Arc::new(numbered);
+                existing.line_no_to_idx = Arc::new(line_no_to_idx);
+                existing
+                    .chunk_cache
+                    .borrow_mut()
+                    .reset(existing.line_ranges.len(), hl_theme_ptr);
                 existing
             }
         } else {
             let (hl, ranges) = build_highlighter(&lang, lines);
+            let numbered: Vec<(usize, Range<usize>)> = ranges
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| (i + 1, r))
+                .collect();
+            let line_no_to_idx: HashMap<usize, usize> =
+                (0..numbered.len()).map(|i| (i + 1, i)).collect();
+            let chunk_cache = Rc::new(RefCell::new(ChunkStyleCache::new(
+                numbered.len(),
+                hl_theme_ptr,
+            )));
             cache.put(
                 cache_key.to_owned(),
                 CachedFileHighlighter {
                     highlighter: hl,
                     hl_theme_ptr,
                     content_hash,
-                    line_ranges: Arc::new(ranges),
+                    line_ranges: Arc::new(numbered),
+                    line_no_to_idx: Arc::new(line_no_to_idx),
+                    chunk_cache,
                 },
             );
             cache.get_mut(cache_key).expect("just inserted")
@@ -365,7 +546,7 @@ pub(crate) fn file_line_syntax_spans(
             .line_ranges
             .iter()
             .zip(lines.iter())
-            .map(|(range, text)| {
+            .map(|((_, range), text)| {
                 let content_len = text.len();
                 if content_len == 0 {
                     return Vec::new();
@@ -622,12 +803,16 @@ diff --git a/b.rs b/b.rs
         assert_eq!(calls.get(), 0);
 
         // Querying file 0 builds only file 0's Modified side; file 1 stays unparsed.
-        let spans = hl1.styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        let spans = hl1
+            .styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;")
+            .expect("spans");
         assert_eq!(spans.len(), 1);
         assert_eq!(calls.get(), 1);
 
         // Second query for the same file hits the per-frame entry map.
-        let spans_again = hl1.styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        let spans_again = hl1
+            .styles_for_line(0, &files[0], DiffSide::Modified, 1, "let a = 2;")
+            .expect("spans_again");
         assert_eq!(spans_again.len(), 1);
         assert_eq!(calls.get(), 1);
 
@@ -636,7 +821,9 @@ diff --git a/b.rs b/b.rs
         let hl2 =
             prepare_diff_highlighters(&theme, Some(Rc::clone(&custom)), Rc::clone(&custom_cache));
         assert_eq!(calls.get(), 1);
-        let spans_rev2 = hl2.styles_for_line(1, &files[0], DiffSide::Modified, 1, "let a = 2;");
+        let spans_rev2 = hl2
+            .styles_for_line(1, &files[0], DiffSide::Modified, 1, "let a = 2;")
+            .expect("spans_rev2");
         assert_eq!(spans_rev2.len(), 1);
         assert_eq!(calls.get(), 1);
 
@@ -649,6 +836,68 @@ diff --git a/b.rs b/b.rs
     fn highlighter_cache_capacity_covers_max_multi_file_diff_sides() {
         const {
             assert!(MAX_CACHED_FILE_HIGHLIGHTERS >= 64 * 2);
+        }
+    }
+
+    #[test]
+    fn chunked_highlighter_caches_styles_for_large_3500_line_file_and_js_variants() {
+        let theme = Arc::new(HighlightTheme::default_light());
+        let custom_cache = new_custom_highlighter_cache();
+        let hl = prepare_diff_highlighters(&theme, None, custom_cache);
+
+        // Build a 3,500-line Rust file (~100 KB) and ensure chunk caching highlights lines.
+        let mut patch = String::from(
+            "diff --git a/big.rs b/big.rs\n--- a/big.rs\n+++ a/big.rs\n@@ -1,3500 +1,3500 @@\n",
+        );
+        for i in 1..=3500 {
+            patch.push_str(&format!(" let val_{i}: usize = {i};\n"));
+        }
+        let doc = DiffDocument::from_patch(&patch);
+        let file = &doc.files()[0];
+        let s1 = hl.styles_for_line(0, file, DiffSide::Modified, 1, "let val_1: usize = 1;");
+        assert!(s1.is_some_and(|s| !s.is_empty()));
+        let s2 = hl.styles_for_line(
+            0,
+            file,
+            DiffSide::Modified,
+            100,
+            "let val_100: usize = 100;",
+        );
+        assert!(s2.is_some_and(|s| !s.is_empty()));
+        let s_far = hl.styles_for_line(
+            0,
+            file,
+            DiffSide::Modified,
+            3400,
+            "let val_3400: usize = 3400;",
+        );
+        assert!(s_far.is_some_and(|s| !s.is_empty()));
+
+        // Verify .jsx, .tsx, .mjs, .cjs all produce highlight spans.
+        for (ext, line) in [
+            ("jsx", "export const A = () => <div className=\"x\">hi</div>;"),
+            (
+                "tsx",
+                "export const A = ({ id }: { id: string }) => <div id={id} />;",
+            ),
+            ("mjs", "export const greet = (name) => `hi ${name}`;"),
+            ("cjs", "module.exports = { answer: 42 };"),
+        ] {
+            let p = format!(
+                "diff --git a/a.{ext} b/a.{ext}\n--- a/a.{ext}\n+++ a/a.{ext}\n@@ -1,1 +1,1 @@\n+{line}\n"
+            );
+            let d = DiffDocument::from_patch(&p);
+            let spans = hl.styles_for_line(
+                1 + ext.len(),
+                &d.files()[0],
+                DiffSide::Modified,
+                1,
+                line,
+            );
+            assert!(
+                spans.is_some_and(|s| !s.is_empty()),
+                "expected syntax highlights for .{ext}"
+            );
         }
     }
 }

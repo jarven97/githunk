@@ -548,34 +548,96 @@ impl AppShell {
         overview_patch: &str,
         cx: &mut App,
     ) {
+        self.apply_diff_state_preferences_inner(state, files, overview_patch, false, cx);
+    }
+
+    pub(crate) fn apply_diff_state_preferences_preserving_scroll(
+        &self,
+        state: &Entity<DiffState>,
+        files: Option<Vec<DiffFile>>,
+        overview_patch: &str,
+        cx: &mut App,
+    ) {
+        self.apply_diff_state_preferences_inner(state, files, overview_patch, true, cx);
+    }
+
+    fn apply_diff_state_preferences_inner(
+        &self,
+        state: &Entity<DiffState>,
+        files: Option<Vec<DiffFile>>,
+        overview_patch: &str,
+        preserve_scroll: bool,
+        cx: &mut App,
+    ) {
         let mode = self.file_tree_diff.diff_mode;
         let full_context = self.file_tree_diff.diff_full_context;
         let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let highlight_theme = cx.theme().highlight_theme.clone();
-        let replaced_files = files.is_some();
         state.update(cx, |state, cx| {
-            if state.files().is_empty() {
-                state.set_inline_unit(inline_unit, cx);
-            }
             if let Some(mut files) = files {
-                if !overview_patch.is_empty() {
+                if !overview_patch.is_empty()
+                    && files.iter().any(|file| file.full_new_lines.is_none())
+                {
+                    let parsed = githunk_diff::parse_unified_patch(overview_patch);
+                    let by_path: HashMap<&str, &DiffFile> =
+                        parsed.iter().map(|f| (f.path.as_str(), f)).collect();
+                    let single_unmatched = (parsed.len() == 1).then_some(&parsed[0]);
                     for file in &mut files {
-                        if file.full_new_lines.is_none() {
-                            file.populate_full_lines_from_patch(overview_patch);
+                        if file.full_new_lines.is_none()
+                            && let Some(matched) =
+                                by_path.get(file.path.as_str()).copied().or_else(|| {
+                                    single_unmatched.filter(|f| {
+                                        f.path.is_empty() || file.path.is_empty()
+                                    })
+                                })
+                        {
+                            file.populate_full_lines_from_parsed(matched);
                         }
                     }
                 }
-                state.set_files(files, cx);
+                let unchanged_two_sided = is_unchanged_two_sided_diff(&files);
+                let expand_all = full_context || unchanged_two_sided;
+                let ctx_lines = if expand_all { None } else { Some(3) };
+                if preserve_scroll {
+                    state.replace_files_preserving_scroll_with_options(
+                        files,
+                        mode,
+                        inline_unit,
+                        ctx_lines,
+                        expand_all,
+                        cx,
+                    );
+                } else {
+                    state.replace_files_with_options(
+                        files,
+                        mode,
+                        inline_unit,
+                        ctx_lines,
+                        expand_all,
+                        cx,
+                    );
+                    if expand_all && !unchanged_two_sided {
+                        scroll_diff_to_first_change(state, overview_patch, cx);
+                    }
+                }
+            } else {
+                if state.mode() != mode {
+                    state.set_mode(mode, cx);
+                }
+                state.set_inline_unit(inline_unit, cx);
             }
-            let has_vue = state
-                .files()
-                .iter()
-                .any(|file| extra_language_for_path(file.path()) == Some("vue"));
-            if should_bypass_syntax_highlighting(state.files()) {
-                state.set_syntax_highlighter(|_, _| Vec::new(), cx);
-            } else if has_vue {
+            // Per-file size/line-length guards run inside `build_side_highlighter`
+            // so one oversized/minified file never disables highlighting for its
+            // siblings in a multi-file diff.
+            let has_highlightable_vue = state.files().iter().any(|file| {
+                extra_language_for_path(file.path()) == Some("vue")
+                    && !should_bypass_syntax_highlighting(std::slice::from_ref(file))
+            });
+            if has_highlightable_vue {
+                let theme_key = Arc::as_ptr(&highlight_theme) as usize;
                 let theme = highlight_theme.clone();
-                state.set_syntax_highlighter(
+                state.set_syntax_highlighter_with_key(
+                    theme_key,
                     move |language, text| {
                         highlight_source_with_injections(language, text, theme.as_ref())
                     },
@@ -583,23 +645,6 @@ impl AppShell {
                 );
             } else {
                 state.clear_syntax_highlighter(cx);
-            }
-            if state.mode() != mode {
-                state.set_mode(mode, cx);
-            }
-            state.set_inline_unit(inline_unit, cx);
-            if replaced_files {
-                let unchanged_two_sided = is_unchanged_two_sided_diff(state.files());
-                if full_context || unchanged_two_sided {
-                    state.set_context_lines(None, cx);
-                    state.expand_unchanged(cx);
-                    if !unchanged_two_sided {
-                        scroll_diff_to_first_change(state, overview_patch, cx);
-                    }
-                } else {
-                    state.set_context_lines(Some(3), cx);
-                    state.collapse_unchanged(cx);
-                }
             }
         });
     }

@@ -156,11 +156,8 @@ impl SideLinesCache {
             file_sections.push(patch);
         }
 
-        for (file_ix, section) in file_sections.into_iter().enumerate() {
-            let Some(file) = files.get(file_ix) else {
-                break;
-            };
-            let path = file.path();
+        for section in file_sections {
+            let path = extract_patch_section_path(section);
             let mut old_line = 0usize;
             let mut new_line = 0usize;
             let mut in_hunk = false;
@@ -179,14 +176,14 @@ impl SideLinesCache {
                 if let Some(content) = line.strip_prefix(' ') {
                     if old_line > 0 {
                         cache.original.push((
-                            DiffLinePosition::new(path, DiffSide::Original, old_line),
+                            DiffLinePosition::new(path.as_str(), DiffSide::Original, old_line),
                             content.to_owned(),
                         ));
                         old_line += 1;
                     }
                     if new_line > 0 {
                         cache.modified.push((
-                            DiffLinePosition::new(path, DiffSide::Modified, new_line),
+                            DiffLinePosition::new(path.as_str(), DiffSide::Modified, new_line),
                             content.to_owned(),
                         ));
                         new_line += 1;
@@ -194,7 +191,7 @@ impl SideLinesCache {
                 } else if let Some(content) = line.strip_prefix('-') {
                     if old_line > 0 {
                         cache.original.push((
-                            DiffLinePosition::new(path, DiffSide::Original, old_line),
+                            DiffLinePosition::new(path.as_str(), DiffSide::Original, old_line),
                             content.to_owned(),
                         ));
                         old_line += 1;
@@ -202,7 +199,7 @@ impl SideLinesCache {
                 } else if let Some(content) = line.strip_prefix('+') {
                     if new_line > 0 {
                         cache.modified.push((
-                            DiffLinePosition::new(path, DiffSide::Modified, new_line),
+                            DiffLinePosition::new(path.as_str(), DiffSide::Modified, new_line),
                             content.to_owned(),
                         ));
                         new_line += 1;
@@ -222,6 +219,41 @@ impl SideLinesCache {
             DiffSide::Modified => &self.modified,
         }
     }
+}
+
+fn extract_patch_section_path(section: &str) -> String {
+    let mut from_git_header: Option<String> = None;
+    let mut from_old_header: Option<String> = None;
+    for raw_line in section.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.starts_with("@@ ") {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            let trimmed = rest.trim().trim_matches('"');
+            if trimmed != "/dev/null" {
+                return trimmed
+                    .strip_prefix("b/")
+                    .unwrap_or(trimmed)
+                    .to_owned();
+            }
+        } else if let Some(rest) = line.strip_prefix("--- ") {
+            let trimmed = rest.trim().trim_matches('"');
+            if trimmed != "/dev/null" {
+                from_old_header = Some(
+                    trimmed
+                        .strip_prefix("a/")
+                        .unwrap_or(trimmed)
+                        .to_owned(),
+                );
+            }
+        } else if let Some(rest) = line.strip_prefix("diff --git ")
+            && let Some((_, b_part)) = rest.rsplit_once(" b/")
+        {
+            from_git_header = Some(b_part.trim().trim_matches('"').to_owned());
+        }
+    }
+    from_old_header.or(from_git_header).unwrap_or_default()
 }
 
 fn parse_hunk_header_starts(line: &str) -> Option<(usize, usize)> {
@@ -272,6 +304,9 @@ pub struct DiffSearchState {
     pub viewport_anchor_line: Option<usize>,
     pub file_fingerprint: u64,
     pub side_lines: SideLinesCache,
+    side_lines_loaded: bool,
+    cached_has_left: bool,
+    cached_has_right: bool,
     highlights_revision: u64,
     cached_highlights: Option<CachedDiffHighlights>,
 }
@@ -293,6 +328,9 @@ impl Default for DiffSearchState {
             viewport_anchor_line: None,
             file_fingerprint: 0,
             side_lines: SideLinesCache::default(),
+            side_lines_loaded: false,
+            cached_has_left: false,
+            cached_has_right: true,
             highlights_revision: 0,
             cached_highlights: None,
         }
@@ -325,19 +363,93 @@ impl DiffSearchState {
         self.multi_selected.clear();
         self.multi_selected_set.clear();
         self.side_lines = SideLinesCache::default();
+        self.side_lines_loaded = false;
+        self.cached_has_left = false;
+        self.cached_has_right = true;
         self.cached_highlights = None;
+    }
+
+    fn compute_available_sides_from_files(files: &[DiffFile]) -> (bool, bool) {
+        let mut has_left = false;
+        let mut has_right = false;
+        for file in files {
+            for hunk in &file.hunks {
+                for line in &hunk.lines {
+                    match line.kind {
+                        crate::LineKind::Context => {
+                            if line.old_line.is_some() {
+                                has_left = true;
+                            }
+                            if line.new_line.is_some() {
+                                has_right = true;
+                            }
+                        }
+                        crate::LineKind::Removed => {
+                            if line.old_line.is_some() {
+                                has_left = true;
+                            }
+                        }
+                        crate::LineKind::Added => {
+                            if line.new_line.is_some() {
+                                has_right = true;
+                            }
+                        }
+                    }
+                    if has_left && has_right {
+                        return (true, true);
+                    }
+                }
+            }
+        }
+        if !has_left && !has_right {
+            (false, true)
+        } else {
+            (has_left, has_right)
+        }
+    }
+
+    fn ensure_side_lines(&mut self, patch: Option<&str>, files: &[DiffFile]) {
+        if self.side_lines_loaded {
+            return;
+        }
+        self.side_lines = if !files.is_empty() {
+            SideLinesCache::from_files(files)
+        } else {
+            patch
+                .map(|p| SideLinesCache::from_patch(p, files))
+                .unwrap_or_default()
+        };
+        let has_left = !self.side_lines.original.is_empty();
+        let has_right = !self.side_lines.modified.is_empty();
+        if !has_left && !has_right {
+            self.cached_has_left = false;
+            self.cached_has_right = true;
+        } else {
+            self.cached_has_left = has_left;
+            self.cached_has_right = has_right;
+        }
+        self.side_lines_loaded = true;
     }
 
     /// Returns `(has_left, has_right)` indicating which panes actually contain
     /// lines in the current diff. Newly added files have `(false, true)` and
     /// deleted files have `(true, false)`.
     pub fn available_sides(&self) -> (bool, bool) {
-        let has_left = !self.side_lines.original.is_empty();
-        let has_right = !self.side_lines.modified.is_empty();
-        if !has_left && !has_right {
+        if self.side_lines_loaded
+            || !self.side_lines.original.is_empty()
+            || !self.side_lines.modified.is_empty()
+        {
+            let has_left = !self.side_lines.original.is_empty();
+            let has_right = !self.side_lines.modified.is_empty();
+            if !has_left && !has_right {
+                (false, true)
+            } else {
+                (has_left, has_right)
+            }
+        } else if !self.cached_has_left && !self.cached_has_right {
             (false, true)
         } else {
-            (has_left, has_right)
+            (self.cached_has_left, self.cached_has_right)
         }
     }
 
@@ -451,13 +563,48 @@ impl DiffSearchState {
         if files_changed {
             self.file_fingerprint = fingerprint;
             self.last_mode = mode;
-            self.side_lines = if !files.is_empty() {
-                SideLinesCache::from_files(files)
+            if self.is_any_open() {
+                self.side_lines = if !files.is_empty() {
+                    SideLinesCache::from_files(files)
+                } else {
+                    patch
+                        .map(|p| SideLinesCache::from_patch(p, files))
+                        .unwrap_or_default()
+                };
+                let has_left = !self.side_lines.original.is_empty();
+                let has_right = !self.side_lines.modified.is_empty();
+                if !has_left && !has_right {
+                    self.cached_has_left = false;
+                    self.cached_has_right = true;
+                } else {
+                    self.cached_has_left = has_left;
+                    self.cached_has_right = has_right;
+                }
+                self.side_lines_loaded = true;
             } else {
-                patch
-                    .map(|p| SideLinesCache::from_patch(p, files))
-                    .unwrap_or_default()
-            };
+                self.side_lines = SideLinesCache::default();
+                self.side_lines_loaded = false;
+                if !files.is_empty() {
+                    let (has_left, has_right) = Self::compute_available_sides_from_files(files);
+                    self.cached_has_left = has_left;
+                    self.cached_has_right = has_right;
+                } else if let Some(p) = patch {
+                    self.side_lines = SideLinesCache::from_patch(p, files);
+                    let has_left = !self.side_lines.original.is_empty();
+                    let has_right = !self.side_lines.modified.is_empty();
+                    if !has_left && !has_right {
+                        self.cached_has_left = false;
+                        self.cached_has_right = true;
+                    } else {
+                        self.cached_has_left = has_left;
+                        self.cached_has_right = has_right;
+                    }
+                    self.side_lines_loaded = true;
+                } else {
+                    self.cached_has_left = false;
+                    self.cached_has_right = true;
+                }
+            }
             self.selection_term.clear();
             self.selection_side = None;
             self.selection_matches.clear();
@@ -559,7 +706,17 @@ impl DiffSearchState {
                 }
             }
         }
+        let has_left = !original.is_empty();
+        let has_right = !modified.is_empty();
         self.side_lines = SideLinesCache { original, modified };
+        self.side_lines_loaded = true;
+        if !has_left && !has_right {
+            self.cached_has_left = false;
+            self.cached_has_right = true;
+        } else {
+            self.cached_has_left = has_left;
+            self.cached_has_right = has_right;
+        }
         self.selection_term.clear();
         self.selection_side = None;
         self.selection_matches.clear();
@@ -599,6 +756,9 @@ impl DiffSearchState {
     }
 
     pub fn recompute_search_side(&mut self, side: DiffSide, mode: DiffMode, files: &[DiffFile]) {
+        if !files.is_empty() {
+            self.ensure_side_lines(None, files);
+        }
         let (query, options) = {
             let state = self.side_state(side);
             (state.query.clone(), state.options)
@@ -655,6 +815,9 @@ impl DiffSearchState {
                 }
                 self.selection_term = term.to_owned();
                 self.selection_side = target_side;
+                if !files.is_empty() {
+                    self.ensure_side_lines(None, files);
+                }
                 self.selection_matches = find_selection_matches(
                     files,
                     &self.side_lines,
@@ -711,6 +874,9 @@ impl DiffSearchState {
         {
             self.selection_term = term.to_owned();
             self.selection_side = target_side;
+            if !files.is_empty() {
+                self.ensure_side_lines(None, files);
+            }
             self.selection_matches =
                 find_selection_matches(files, &self.side_lines, &self.selection_term, target_side);
             self.clear_multi_selected_storage();
@@ -724,6 +890,9 @@ impl DiffSearchState {
             if !fallback_query.is_empty() {
                 self.selection_term = fallback_query;
                 self.selection_side = target_side;
+                if !files.is_empty() {
+                    self.ensure_side_lines(None, files);
+                }
                 self.selection_matches = find_selection_matches(
                     files,
                     &self.side_lines,

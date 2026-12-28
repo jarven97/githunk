@@ -163,10 +163,11 @@ pub fn combine_change_diffs(
         if diff.full_patch.is_empty() {
             diff.full_patch = Arc::clone(&diff.patch);
         }
-        let parse_source = if diff.full_patch.trim().is_empty() {
-            diff.patch.as_str()
-        } else {
+        let parsed_from_full = !diff.full_patch.trim().is_empty();
+        let parse_source = if parsed_from_full {
             diff.full_patch.as_str()
+        } else {
+            diff.patch.as_str()
         };
         let files = if parse_source.trim().is_empty() {
             Vec::new()
@@ -175,7 +176,12 @@ pub fn combine_change_diffs(
             DiffFile::parse(display_patch.as_ref())
                 .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
                 .into_iter()
-                .map(apply_extra_language_override)
+                .map(|mut file| {
+                    if parsed_from_full {
+                        file.populate_full_lines_from_hunks();
+                    }
+                    apply_extra_language_override(file)
+                })
                 .collect()
         };
         diff.path = target.path().to_path_buf();
@@ -230,10 +236,11 @@ pub fn combine_change_diffs(
             markdown_before = diff.markdown_before;
         }
     }
-    let parse_source = if full_patch.trim().is_empty() {
-        patch.as_str()
-    } else {
+    let parsed_from_full = !full_patch.trim().is_empty();
+    let parse_source = if parsed_from_full {
         full_patch.as_str()
+    } else {
+        patch.as_str()
     };
     let files = if parse_source.trim().is_empty() {
         Vec::new()
@@ -242,7 +249,12 @@ pub fn combine_change_diffs(
         DiffFile::parse(display_patch.as_ref())
             .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
             .into_iter()
-            .map(apply_extra_language_override)
+            .map(|mut file| {
+                if parsed_from_full {
+                    file.populate_full_lines_from_hunks();
+                }
+                apply_extra_language_override(file)
+            })
             .collect()
     };
     Ok((

@@ -205,6 +205,7 @@ pub struct ThreeWayConflictModel {
     pub id: u64,
     pub segments: Vec<ConflictSegment>,
     pub trailing_newline: bool,
+    pub uses_crlf: bool,
     pub has_base_stage: bool,
     pub active_hunk: Option<usize>,
     pub manual_override: Option<String>,
@@ -222,6 +223,7 @@ impl ThreeWayConflictModel {
 
     pub fn parse_with_base(working_text: &str, base_text: Option<&str>) -> Self {
         let trailing_newline = working_text.ends_with('\n');
+        let uses_crlf = working_text.contains("\r\n");
         let raw_lines: Vec<String> = working_text
             .lines()
             .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned())
@@ -377,6 +379,7 @@ impl ThreeWayConflictModel {
             id: NEXT_CONFLICT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             segments,
             trailing_newline,
+            uses_crlf,
             has_base_stage,
             active_hunk,
             manual_override: None,
@@ -618,9 +621,10 @@ impl ThreeWayConflictModel {
                 },
             }
         }
-        let mut joined = out.join("\n");
+        let sep = if self.uses_crlf { "\r\n" } else { "\n" };
+        let mut joined = out.join(sep);
         if self.trailing_newline && !joined.is_empty() {
-            joined.push('\n');
+            joined.push_str(sep);
         }
         joined
     }
@@ -631,27 +635,23 @@ impl ThreeWayConflictModel {
             .unwrap_or_else(|| self.assemble_result())
     }
 
+    fn is_conflict_marker_line(line: &str) -> bool {
+        let l = line.strip_suffix('\r').unwrap_or(line);
+        l.starts_with("<<<<<<<")
+            || l.starts_with("|||||||")
+            || l == "======="
+            || l.starts_with(">>>>>>>")
+    }
+
     pub fn has_conflict_markers(text: &str) -> bool {
-        text.lines().any(|line| {
-            let l = line.strip_suffix('\r').unwrap_or(line);
-            l.starts_with("<<<<<<<")
-                || l.starts_with("|||||||")
-                || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
-                || l.starts_with(">>>>>>>")
-        })
+        text.lines().any(Self::is_conflict_marker_line)
     }
 
     pub fn is_ready_to_save(&self) -> bool {
         if let Some(text) = self.manual_override.as_deref() {
             return !Self::has_conflict_markers(text);
         }
-        let line_is_marker = |line: &str| {
-            let l = line.strip_suffix('\r').unwrap_or(line);
-            l.starts_with("<<<<<<<")
-                || l.starts_with("|||||||")
-                || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
-                || l.starts_with(">>>>>>>")
-        };
+        let line_is_marker = Self::is_conflict_marker_line;
         for seg in &self.segments {
             match seg {
                 ConflictSegment::Common { lines, .. } => {

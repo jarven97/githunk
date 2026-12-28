@@ -58,6 +58,75 @@ pub struct WebShellHost {
 }
 
 impl WebShellHost {
+    /// Opens the Workspaces Hub tab inside the hosted shell.
+    pub fn open_hub(&self, cx: &mut App) {
+        self.content.update(cx, |app, cx| app.open_hub(cx));
+    }
+
+    /// Opens the Settings tab inside the hosted shell.
+    pub fn open_settings(&self, cx: &mut App) {
+        self.content.update(cx, |app, cx| app.open_settings(cx));
+    }
+
+    /// Refreshes the active repository tab, if one is open.
+    pub fn refresh_active_tab(&self, cx: &mut App) {
+        self.content.update(cx, |app, cx| {
+            if let Some(tab) = app.active_tab() {
+                app.refresh_tab_with_fetch(tab, cx);
+            }
+        });
+    }
+
+    /// Returns `(label, path)` pairs for repositories known to the hosted shell.
+    pub fn recent_repositories(&self, cx: &App) -> Vec<(String, PathBuf)> {
+        let shell = self.content.read(cx);
+        let mut entries: Vec<(String, PathBuf)> = shell
+            .tab_state
+            .workspaces
+            .repositories()
+            .iter()
+            .map(|entry| {
+                let label = entry
+                    .display_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        entry
+                            .path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| entry.path.display().to_string());
+                (label, entry.path.clone())
+            })
+            .collect();
+
+        if entries.is_empty() {
+            for tab in shell.repository_tabs() {
+                let tab_ref = tab.read(cx);
+                let path = shell.persisted_tab_path_for(tab_ref);
+                if entries.iter().any(|(_, existing)| existing == &path) {
+                    continue;
+                }
+                let label = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                entries.push((label, path));
+            }
+        }
+        entries
+    }
+
+    /// Opens or focuses a repository path in the hosted shell.
+    pub fn open_repository(&self, path: PathBuf, cx: &mut App) {
+        self.content.update(cx, |app, cx| {
+            let origin = app.default_origin();
+            app.open_repository_for_origin(origin, path, true, cx);
+        });
+    }
+
     fn overlay_id(&self) -> Option<EntityId> {
         self.overlay.as_ref().map(|overlay| overlay.overlay_id())
     }

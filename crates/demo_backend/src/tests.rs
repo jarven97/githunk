@@ -1,5 +1,23 @@
-use super::fixtures::OID_C7;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
+use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService};
+
+use super::fixtures::{
+    LINKED_WORKTREE_PATH, MAIN_WORKTREE_PATH, OID_C5, OID_C7, SUB_OID_2, SUB_OID_3,
+    SUBMODULE_WORK_DIR,
+};
 use super::*;
+
+fn block_on_ready<F: Future>(fut: F) -> F::Output {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut fut = std::pin::pin!(fut);
+    match Pin::as_mut(&mut fut).poll(&mut cx) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("demo async service future unexpectedly returned Pending"),
+    }
+}
 
 #[test]
 fn demo_repo_supports_stage_unstage_commit_checkout_discard_and_reset() {
@@ -152,4 +170,111 @@ fn demo_repo_handles_missing_diff_unknown_ref_and_empty_commit() {
     demo.unstage_file(Path::new("src/diff/renderer.rs"))
         .unwrap();
     assert!(demo.commit("should fail with nothing staged").is_err());
+}
+
+#[test]
+fn demo_async_service_supports_worktree_switch_branch_checkout_and_submodule_navigation() {
+    let service = DemoAsyncGitService::new();
+
+    // 1. Linked worktree resolves to its own branch, HEAD, and working tree changes.
+    let wt_path = PathBuf::from(LINKED_WORKTREE_PATH);
+    let wt_target = block_on_ready(service.resolve_repository_target(wt_path.clone())).unwrap();
+    assert_eq!(
+        wt_target.kind,
+        RepoTargetKind::LinkedWorktree {
+            main_work_dir: PathBuf::from(MAIN_WORKTREE_PATH),
+        }
+    );
+    assert_eq!(wt_target.active_worktree, wt_path);
+    assert_eq!(wt_target.root_work_dir, PathBuf::from(MAIN_WORKTREE_PATH));
+
+    let (wt_snap, _) =
+        block_on_ready(service.load_snapshot_with_parents(wt_path.clone(), Vec::new())).unwrap();
+    assert_eq!(wt_snap.context.work_dir, wt_path);
+    assert_eq!(wt_snap.branch, "feat/web-workbench");
+    assert_eq!(
+        wt_snap.head.map(|oid| githunk_core::oid_hex(&oid)),
+        Some(OID_C7.to_owned())
+    );
+    assert_eq!(wt_snap.changes.len(), 2);
+    assert!(
+        wt_snap
+            .worktrees
+            .iter()
+            .any(|wt| wt.path == wt_path && wt.is_current && !wt.is_main)
+    );
+
+    // 2. Checking out a local branch on the main worktree updates HEAD and worktree metadata
+    // without disturbing the linked worktree.
+    let main_ctx = block_on_ready(service.open_repo_context(PathBuf::from(MAIN_WORKTREE_PATH)))
+        .unwrap();
+    block_on_ready(service.checkout_branch(main_ctx.clone(), "fix/ws-auth".to_owned())).unwrap();
+    let (main_snap, _) = block_on_ready(
+        service.load_snapshot_with_parents(PathBuf::from(MAIN_WORKTREE_PATH), Vec::new()),
+    )
+    .unwrap();
+    assert_eq!(main_snap.branch, "fix/ws-auth");
+    assert_eq!(
+        main_snap.head.map(|oid| githunk_core::oid_hex(&oid)),
+        Some(OID_C5.to_owned())
+    );
+    let wt_entry_main = main_snap
+        .worktrees
+        .iter()
+        .find(|wt| wt.is_main)
+        .expect("main worktree entry");
+    assert_eq!(wt_entry_main.branch.as_deref(), Some("fix/ws-auth"));
+    let wt_entry_linked = main_snap
+        .worktrees
+        .iter()
+        .find(|wt| !wt.is_main)
+        .expect("linked worktree entry");
+    assert_eq!(
+        wt_entry_linked.branch.as_deref(),
+        Some("feat/web-workbench")
+    );
+
+    // 3. Entering the submodule preserves parent_stack and loads independent commits & branches.
+    let sub_path = PathBuf::from(SUBMODULE_WORK_DIR);
+    let parent_stack = vec![PathBuf::from(MAIN_WORKTREE_PATH)];
+    let (sub_snap, _) = block_on_ready(
+        service.load_snapshot_with_parents(sub_path.clone(), parent_stack.clone()),
+    )
+    .unwrap();
+    assert_eq!(sub_snap.context.work_dir, sub_path);
+    assert_eq!(sub_snap.context.parent_stack, parent_stack);
+    assert_eq!(sub_snap.branch, "main");
+    assert_eq!(
+        sub_snap.head.map(|oid| githunk_core::oid_hex(&oid)),
+        Some(SUB_OID_3.to_owned())
+    );
+    assert_eq!(sub_snap.changes.len(), 1);
+    assert!(sub_snap.submodules.is_empty());
+
+    let sub_history = block_on_ready(service.load_history_with_visibility(
+        sub_snap.context.clone(),
+        githunk_core::HistoryVisibility::default(),
+    ))
+    .unwrap();
+    assert_eq!(sub_history.commits.len(), 3);
+
+    // Switching branch inside the submodule stays scoped to the submodule.
+    block_on_ready(service.checkout_branch(
+        sub_snap.context.clone(),
+        "feat/scrollbar-motion".to_owned(),
+    ))
+    .unwrap();
+    let sub_snap_after =
+        block_on_ready(service.load_working_tree_snapshot(sub_snap.clone(), false)).unwrap();
+    assert_eq!(sub_snap_after.branch, "feat/scrollbar-motion");
+    assert_eq!(sub_snap_after.context.parent_stack, parent_stack);
+    assert_eq!(
+        sub_snap_after.head.map(|oid| githunk_core::oid_hex(&oid)),
+        Some(SUB_OID_2.to_owned())
+    );
+    // Parent main worktree branch remains untouched.
+    assert_eq!(
+        block_on_ready(service.resolve_head_hex(main_ctx)).unwrap(),
+        Some(OID_C5.to_owned())
+    );
 }

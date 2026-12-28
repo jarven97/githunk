@@ -53,12 +53,8 @@ pub fn init_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Resul
 pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
     validate_relative_submodule_path(path)?;
     let normalized = path.to_string_lossy().replace('\\', "/");
-    let sub_dir = context.work_dir.join(path);
-    let prev_branch = if sub_dir.join(".git").exists() {
-        current_local_branch(&sub_dir)
-    } else {
-        None
-    };
+    let prev_branch = resolve_safe_submodule_dir(&context.work_dir, &normalized)
+        .and_then(|sub_dir| current_local_branch(&sub_dir));
     cli.run(
         &context.work_dir,
         &[
@@ -68,7 +64,7 @@ pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Res
             path.as_os_str(),
         ],
     )?;
-    if sub_dir.join(".git").exists() {
+    if let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, &normalized) {
         let superproject_branch = current_local_branch(&context.work_dir);
         let configured_branch = configured_submodule_branch(context, &normalized);
         attach_submodule_to_branch(
@@ -148,8 +144,7 @@ pub fn discard_submodule_changes(
         &[OsStr::new("reset"), OsStr::new("--"), path.as_os_str()],
     );
     let normalized = path.to_string_lossy().replace('\\', "/");
-    let sub_dir = context.work_dir.join(path);
-    if sub_dir.join(".git").exists() {
+    if let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, &normalized) {
         let prev_branch = current_local_branch(&sub_dir);
         cli.run(&sub_dir, &["reset", "--hard", "HEAD"])?;
         cli.run(&sub_dir, &["clean", "-fd"])?;

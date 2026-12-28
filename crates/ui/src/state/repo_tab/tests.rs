@@ -175,3 +175,215 @@ fn commit_drafts_remain_isolated_across_worktree_switches() {
     assert!(tab.begin_context_switch(wt_main.clone(), Vec::new()));
     assert_eq!(tab.commit_message(), "main draft");
 }
+
+#[test]
+fn update_file_preview_text_updates_matching_text_and_ignores_mismatches() {
+    let wt = PathBuf::from("/tmp/githunk-preview-edit");
+    let mut tab = RepoTab::new(1, wt.clone());
+    let path = PathBuf::from("src/lib.rs");
+    let gen_id = tab.open_file_preview(path.clone());
+    assert!(tab.apply_file_preview(
+        gen_id,
+        githunk_core::RepoFilePreview {
+            path: path.clone(),
+            size_bytes: 12,
+            content: githunk_core::RepoFilePreviewContent::Text {
+                text: Arc::new("fn a() {}\n".to_owned()),
+                line_count: 1,
+                is_markdown: false,
+            },
+        },
+    ));
+
+    // Mismatched path is ignored.
+    assert!(!tab.update_file_preview_text(Path::new("src/other.rs"), "noop".to_owned()));
+
+    // Matching path updates text, line_count, and size_bytes while preserving is_markdown.
+    assert!(tab.update_file_preview_text(&path, "fn a() {}\nfn b() {}\n".to_owned()));
+    let preview = tab.file_preview().expect("preview present");
+    assert_eq!(preview.size_bytes, "fn a() {}\nfn b() {}\n".len() as u64);
+    match &preview.content {
+        githunk_core::RepoFilePreviewContent::Text {
+            text,
+            line_count,
+            is_markdown,
+        } => {
+            assert_eq!(text.as_str(), "fn a() {}\nfn b() {}\n");
+            assert_eq!(*line_count, 2);
+            assert!(!is_markdown);
+        }
+        other => panic!("expected text preview, got {other:?}"),
+    }
+
+    // Empty text sets line_count to 0 and size_bytes to 0.
+    assert!(tab.update_file_preview_text(&path, String::new()));
+    let preview = tab.file_preview().expect("preview present");
+    assert_eq!(preview.size_bytes, 0);
+    match &preview.content {
+        githunk_core::RepoFilePreviewContent::Text {
+            text, line_count, ..
+        } => {
+            assert_eq!(text.as_str(), "");
+            assert_eq!(*line_count, 0);
+        }
+        other => panic!("expected text preview, got {other:?}"),
+    }
+}
+
+#[test]
+fn apply_snapshot_worktree_edit_preserves_active_comparison_files_and_diff() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-wt-compare-watch");
+    let mut tab = RepoTab::new(1, path.clone());
+    let mut base = sample_snapshot(&path);
+    base.changes.push(FileChange {
+        path: PathBuf::from("notes.txt"),
+        old_path: None,
+        staged: None,
+        unstaged: Some(githunk_core::ChangeKind::Modified),
+    });
+    tab.apply_snapshot(base.clone());
+
+    let target = Comparison::WorkingTree { oid: [1; 20] };
+    tab.compare_commit_with_working_tree([1; 20]);
+    tab.apply_comparison_files(target, base.changes.clone());
+    tab.select_comparison_path(PathBuf::from("notes.txt"));
+    tab.apply_comparison_diff(
+        target,
+        Arc::new(githunk_core::FileDiff {
+            path: PathBuf::from("notes.txt"),
+            old_path: None,
+            rows: Arc::new(Vec::new()),
+            patch: Arc::new("@@ -1 +1 @@\n-old\n+new\n".to_owned()),
+            full_patch: Arc::new("@@ -1 +1 @@\n-old\n+new\n".to_owned()),
+            added: 1,
+            removed: 1,
+            fingerprint: 7,
+            submodule: None,
+            image: None,
+            binary: None,
+            markdown_preview: None,
+            markdown_before: None,
+            conflict_stages: None,
+        }),
+    );
+
+    // Working-tree change while HEAD is unchanged must keep the active
+    // comparison files & diff visible so neither the diff nor file list flashes.
+    let mut edited = base.clone();
+    edited.changes.push(FileChange {
+        path: PathBuf::from("extra.txt"),
+        old_path: None,
+        staged: None,
+        unstaged: Some(githunk_core::ChangeKind::Added),
+    });
+    tab.apply_snapshot(edited);
+    assert!(tab.comparison_files(target).is_some());
+    assert!(tab.comparison_diff().is_some());
+    assert!(
+        tab.begin_comparison_files_refresh(target),
+        "in-place refresh should still be allowed while cached comparison files stay visible"
+    );
+
+    // Moving HEAD must still clear stale worktree comparison data.
+    let mut moved_head = base;
+    moved_head.head = Some([9; 20]);
+    tab.apply_snapshot(moved_head);
+    assert!(tab.comparison_files(target).is_none());
+    assert!(tab.comparison_diff().is_none());
+}
+
+#[test]
+fn apply_history_preserves_commit_diff_when_commit_still_exists() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-history-commit-diff");
+    let mut tab = RepoTab::new(1, path.clone());
+    tab.apply_snapshot(sample_snapshot(&path));
+
+    let make_commit = |oid: [u8; 20], parents: &[[u8; 20]], subject: &str| {
+        githunk_core::CommitInfo {
+            oid,
+            parents: parents.iter().copied().collect(),
+            author: githunk_core::CompactAuthor::new("Tester", "tester@example.com"),
+            authored_at: "2026-12-12T00:00:00Z".into(),
+            subject: subject.into(),
+            body: Default::default(),
+            refs: Default::default(),
+        }
+    };
+
+    let oid = [1; 20];
+    let commit = make_commit(oid, &[], "initial");
+    let history = githunk_core::CommitHistory {
+        head: Some(oid),
+        commits: vec![commit.clone()],
+        truncated: false,
+        timings: Default::default(),
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, false, None, None);
+    tab.apply_history(history, layout);
+    tab.select_commit(oid);
+    tab.apply_commit_files(
+        oid,
+        vec![FileChange {
+            path: PathBuf::from("a.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(githunk_core::ChangeKind::Modified),
+        }],
+    );
+    tab.select_commit_path(PathBuf::from("a.rs"));
+    let target = ActiveDiff::Commit {
+        oid,
+        path: PathBuf::from("a.rs"),
+    };
+    tab.apply_diff(
+        target.clone(),
+        githunk_core::FileDiff {
+            path: PathBuf::from("a.rs"),
+            old_path: None,
+            rows: Arc::new(Vec::new()),
+            patch: Arc::new("@@ -1 +1 @@\n-a\n+b\n".to_owned()),
+            full_patch: Arc::new("@@ -1 +1 @@\n-a\n+b\n".to_owned()),
+            added: 1,
+            removed: 1,
+            fingerprint: 99,
+            submodule: None,
+            image: None,
+            binary: None,
+            markdown_preview: None,
+            markdown_before: None,
+            conflict_stages: None,
+        },
+    );
+    let patch_ptr_before = Arc::as_ptr(&tab.diff().expect("commit diff").patch);
+
+    // Reloading history (e.g. after background auto-fetch updates a remote ref)
+    // while `oid` still exists must NOT clear the active immutable commit diff.
+    let other_oid = [2; 20];
+    let refreshed_history = githunk_core::CommitHistory {
+        head: Some(oid),
+        commits: vec![make_commit(other_oid, &[oid], "remote update"), commit],
+        truncated: false,
+        timings: Default::default(),
+    };
+    let refreshed_layout =
+        crate::app::layout_history_graph_with_colors(&refreshed_history, true, false, None, None);
+    tab.apply_history(refreshed_history, refreshed_layout);
+    assert_eq!(tab.active_diff_target(), Some(target));
+    assert_eq!(
+        Arc::as_ptr(&tab.diff().expect("commit diff preserved").patch),
+        patch_ptr_before
+    );
+
+    // If `oid` is actually removed from history, the active diff must still clear.
+    let without_oid = githunk_core::CommitHistory {
+        head: Some(other_oid),
+        commits: vec![make_commit(other_oid, &[], "rewritten")],
+        truncated: false,
+        timings: Default::default(),
+    };
+    let without_layout =
+        crate::app::layout_history_graph_with_colors(&without_oid, true, false, None, None);
+    tab.apply_history(without_oid, without_layout);
+    assert!(tab.diff().is_none());
+    assert!(tab.active_diff_target().is_none());
+}

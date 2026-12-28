@@ -118,12 +118,13 @@ impl AppShell {
         scan_other_worktrees: bool,
         cx: &mut Context<Self>,
     ) {
-        let invalidate_generation = !scope.is_worktree_files_only();
+        let invalidate_generation =
+            scope.intersects(WatchScope::CONFIG.union(WatchScope::WORKTREES_META));
         self.refresh_tab_with_options(
             tab,
             cx,
             invalidate_generation,
-            false,
+            true,
             false,
             Some(scope),
             scan_other_worktrees,
@@ -304,6 +305,7 @@ impl AppShell {
             .or_default()
             .clone();
         let slot_gen = refresh_slot.next();
+        let probe_watcher_active = auto_refresh_probe.is_some_and(|probe| probe.watcher_active);
         let request = RefreshSnapshotRequest {
             path,
             parent_stack,
@@ -329,7 +331,9 @@ impl AppShell {
                                 if tab.generation == generation {
                                     tab.refreshing = false;
                                     tab.manual_refreshing = false;
-                                    cx.notify();
+                                    if !silent_start {
+                                        cx.notify();
+                                    }
                                 }
                             });
                         }
@@ -416,6 +420,7 @@ impl AppShell {
                                     .is_some_and(|prev| prev.is_equivalent_to(&snapshot));
                             if unchanged {
                                 unchanged_snapshot = true;
+                                tab.clear_loading_flags();
                             } else {
                                 should_notify = true;
                                 app_log::timed(
@@ -435,6 +440,7 @@ impl AppShell {
                                 );
                                 let refs_only_scope = scope
                                     .is_some_and(|s| !s.intersects(WatchScope::WORKTREE_FILES));
+                                let silent_bg_tick = scope.is_none() && !show_progress;
                                 let worktree_unchanged =
                                     tab.snapshot.as_ref().is_some_and(|prev| {
                                         prev.head == snapshot.head
@@ -445,8 +451,9 @@ impl AppShell {
                                                 == snapshot.rebase_in_progress
                                             && prev.changes == snapshot.changes
                                     });
-                                worktree_unchanged_refs_only =
-                                    refs_only_scope && worktree_unchanged && !force_history_reload;
+                                worktree_unchanged_refs_only = (refs_only_scope || silent_bg_tick)
+                                    && worktree_unchanged
+                                    && !force_history_reload;
                                 switched_branch = tab
                                     .snapshot
                                     .as_ref()
@@ -526,18 +533,25 @@ impl AppShell {
                     if scope.is_none_or(|s| s.intersects(WatchScope::WORKTREE_FILES)) {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
-                    let reload_worktree_diff = scope
-                        .is_none_or(|s| s.intersects(WatchScope::WORKTREE_FILES))
+                    let reload_worktree_diff = (show_progress
+                        || scope.is_some_and(|s| s.intersects(WatchScope::WORKTREE_FILES))
+                        || (scope.is_none() && !probe_watcher_active))
                         && {
                             let tab_ref = current.read(cx);
                             !tab_ref.changes().is_empty()
                                 && matches!(
                                     tab_ref.active_diff(),
-                                    Some(ActiveDiff::WorkingTree { .. })
+                                    Some(
+                                        ActiveDiff::WorkingTree { .. }
+                                            | ActiveDiff::Comparison {
+                                                comparison: Comparison::WorkingTree { .. },
+                                                ..
+                                            }
+                                    )
                                 )
                         };
                     if reload_worktree_diff {
-                        app.load_active_diff(current.clone(), cx);
+                        app.refresh_active_worktree_diff(current.clone(), cx);
                     }
                     if current.read(cx).history_needs_load() {
                         app.load_history(current, cx);
@@ -562,19 +576,29 @@ impl AppShell {
                     app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
                     app.file_tree_diff.file_tree_revision = None;
                     let wt = current.read(cx).active_worktree.clone();
-                    retain_cached(&mut app.file_tree_diff.multi_file_diffs, |(tab, w, scope)| {
-                        !(*tab == id
-                            && *w == wt
-                            && matches!(scope, MultiFileDiffScope::Worktree { .. }))
+                    let active_multi_key = app
+                        .active_multi_file_key(cx)
+                        .map(|(tab_id, worktree, scope, _)| (tab_id, worktree, scope));
+                    retain_cached(&mut app.file_tree_diff.multi_file_diffs, |key| {
+                        let is_stale_wt = key.0 == id
+                            && key.1 == wt
+                            && matches!(
+                                key.2,
+                                MultiFileDiffScope::Worktree { .. }
+                                    | MultiFileDiffScope::Comparison(Comparison::WorkingTree { .. })
+                            );
+                        !is_stale_wt || active_multi_key.as_ref() == Some(key)
                     });
-                    retain_cached(
-                        &mut app.file_tree_diff.multi_file_diff_states,
-                        |(tab, w, scope)| {
-                            !(*tab == id
-                                && *w == wt
-                                && matches!(scope, MultiFileDiffScope::Worktree { .. }))
-                        },
-                    );
+                    retain_cached(&mut app.file_tree_diff.multi_file_diff_states, |key| {
+                        let is_stale_wt = key.0 == id
+                            && key.1 == wt
+                            && matches!(
+                                key.2,
+                                MultiFileDiffScope::Worktree { .. }
+                                    | MultiFileDiffScope::Comparison(Comparison::WorkingTree { .. })
+                            );
+                        !is_stale_wt || active_multi_key.as_ref() == Some(key)
+                    });
                     if app
                         .file_tree_diff
                         .multi_file_pending_scroll
@@ -582,7 +606,13 @@ impl AppShell {
                         .is_some_and(|((tab, w, scope), _)| {
                             *tab == id
                                 && *w == wt
-                                && matches!(scope, MultiFileDiffScope::Worktree { .. })
+                                && matches!(
+                                    scope,
+                                    MultiFileDiffScope::Worktree { .. }
+                                        | MultiFileDiffScope::Comparison(
+                                            Comparison::WorkingTree { .. }
+                                        )
+                                )
                         })
                     {
                         app.file_tree_diff.multi_file_pending_scroll = None;
@@ -627,12 +657,14 @@ impl AppShell {
                         if let Some(next_path) = first_conflict {
                             app.select_path_preserving_diff(next_path, false, cx);
                         } else {
-                            app.load_active_diff(current.clone(), cx);
+                            app.refresh_active_worktree_diff(current.clone(), cx);
                         }
                     } else if !had_conflicts && let Some(first_path) = first_conflict {
                         app.select_path(first_path, false, cx);
-                    } else {
-                        app.load_active_diff(current.clone(), cx);
+                    } else if scope.is_none_or(|s| s.intersects(WatchScope::WORKTREE_FILES)) {
+                        // Only working-tree diffs can change on disk; immutable
+                        // commit / commit-pair diffs are never reloaded here.
+                        app.refresh_active_worktree_diff(current.clone(), cx);
                     }
                     app.dispatch_wip_relayout_if_needed(current.clone(), cx);
                     if current.read(cx).history_needs_load() {

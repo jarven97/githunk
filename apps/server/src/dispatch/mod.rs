@@ -474,16 +474,27 @@ impl ServerState {
         wire: &WireRepoContext,
     ) -> Result<RepoContext, RpcError> {
         let work_dir = self.validate_and_canonicalize_dir(&wire.work_dir)?;
+        let resolved = self.resolve_allowed_repo(&wire.work_dir)?;
         let git_dir = self.validate_and_canonicalize_dir(&wire.git_dir)?;
         let common_dir = self.validate_and_canonicalize_dir(&wire.common_dir)?;
+        if work_dir != resolved.work_dir
+            || git_dir != resolved.git_dir
+            || common_dir != resolved.common_dir
+        {
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidPath,
+                "wire repository context does not match resolved git repository",
+            ));
+        }
         let mut parent_stack = Vec::with_capacity(wire.parent_stack.len());
         for parent in &wire.parent_stack {
-            parent_stack.push(self.validate_and_canonicalize_dir(parent)?);
+            let parent_ctx = self.resolve_allowed_repo(parent)?;
+            parent_stack.push(parent_ctx.work_dir);
         }
         Ok(RepoContext {
-            work_dir,
-            git_dir,
-            common_dir,
+            work_dir: resolved.work_dir,
+            git_dir: resolved.git_dir,
+            common_dir: resolved.common_dir,
             parent_stack,
         })
     }
@@ -595,6 +606,7 @@ pub(super) fn mutating_repo_path(request: &RpcRequest) -> Option<&str> {
         | RpcRequest::ResetCommit { repo_path, .. }
         | RpcRequest::PullWithMode { repo_path, .. }
         | RpcRequest::PushForce { repo_path }
+        | RpcRequest::WriteWorktreeFile { repo_path, .. }
         | RpcRequest::WriteResolvedFile { repo_path, .. }
         | RpcRequest::StageDirectory { repo_path, .. }
         | RpcRequest::UnstageDirectory { repo_path, .. }

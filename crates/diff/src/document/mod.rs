@@ -111,6 +111,35 @@ pub struct DiffDocumentFile {
 }
 
 impl DiffDocumentFile {
+    /// Returns `true` when both files carry identical diff content, ignoring
+    /// viewer-only UI state (`viewed`, `collapsed`, expanded context folds, and
+    /// inline highlight caches).
+    pub fn has_same_diff_content(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.old_path == other.old_path
+            && self.status == other.status
+            && self.added == other.added
+            && self.removed == other.removed
+            && self.is_binary == other.is_binary
+            && self.is_large == other.is_large
+            && self.size_bytes == other.size_bytes
+            && self.hunks.len() == other.hunks.len()
+            && self.hunks.iter().zip(&other.hunks).all(|(a, b)| {
+                a.old_start == b.old_start
+                    && a.old_count == b.old_count
+                    && a.new_start == b.new_start
+                    && a.new_count == b.new_count
+                    && a.header == b.header
+                    && a.lines.len() == b.lines.len()
+                    && a.lines.iter().zip(&b.lines).all(|(la, lb)| {
+                        la.kind == lb.kind
+                            && la.old_line == lb.old_line
+                            && la.new_line == lb.new_line
+                            && la.text == lb.text
+                    })
+            })
+    }
+
     pub fn parse(patch: &str) -> Result<Vec<Self>, String> {
         Ok(parse_unified_patch(patch))
     }
@@ -241,31 +270,42 @@ impl DiffDocumentFile {
         max_line
     }
 
-    /// Populates `full_old_lines` / `full_new_lines` from a full-context patch
-    /// (`FileDiff::full_patch`) so collapsed context gaps expand synchronously.
-    pub fn populate_full_lines_from_patch(&mut self, full_patch: &str) {
-        if full_patch.is_empty() {
+    /// Hard cap on synthetic full-file line arrays populated from patch hunks to
+    /// prevent OOM panics on malformed/extreme `@@` line numbers.
+    const MAX_FULL_LINES_CAPACITY: usize = 2_000_000;
+
+    /// Populates `full_old_lines` / `full_new_lines` directly from this file's
+    /// hunks (using cheap `Arc<str>` clones) without re-parsing a full patch.
+    /// Call only when the hunks were parsed from a full-context patch.
+    pub fn populate_full_lines_from_hunks(&mut self) {
+        if self.full_new_lines.is_some() || self.hunks.is_empty() {
             return;
         }
-        let parsed = parse_unified_patch(full_patch);
-        let Some(matched) = parsed
-            .iter()
-            .find(|f| f.path == self.path)
-            .or_else(|| parsed.first())
-        else {
-            return;
-        };
-        let mut old_lines: Vec<Arc<str>> = Vec::new();
-        let mut new_lines: Vec<Arc<str>> = Vec::new();
-        for hunk in &matched.hunks {
+        let mut old_cap = 0usize;
+        let mut new_cap = 0usize;
+        for hunk in &self.hunks {
+            old_cap = old_cap.max(hunk.old_start.saturating_add(hunk.old_count));
+            new_cap = new_cap.max(hunk.new_start.saturating_add(hunk.new_count));
+        }
+        let mut old_lines: Vec<Arc<str>> =
+            Vec::with_capacity(old_cap.min(Self::MAX_FULL_LINES_CAPACITY));
+        let mut new_lines: Vec<Arc<str>> =
+            Vec::with_capacity(new_cap.min(Self::MAX_FULL_LINES_CAPACITY));
+        for hunk in &self.hunks {
             for line in &hunk.lines {
-                if let Some(o) = line.old_line {
+                if let Some(o) = line.old_line
+                    && o > 0
+                    && o <= Self::MAX_FULL_LINES_CAPACITY
+                {
                     if old_lines.len() < o {
                         old_lines.resize_with(o, || Arc::from(""));
                     }
                     old_lines[o - 1] = Arc::clone(&line.text);
                 }
-                if let Some(n) = line.new_line {
+                if let Some(n) = line.new_line
+                    && n > 0
+                    && n <= Self::MAX_FULL_LINES_CAPACITY
+                {
                     if new_lines.len() < n {
                         new_lines.resize_with(n, || Arc::from(""));
                     }
@@ -279,6 +319,57 @@ impl DiffDocumentFile {
         if !new_lines.is_empty() {
             self.full_new_lines = Some(Arc::new(new_lines));
         }
+    }
+
+    /// Populates `full_old_lines` / `full_new_lines` from an already-parsed
+    /// full-context `DiffFile`, avoiding repeated patch re-parsing in loops.
+    pub fn populate_full_lines_from_parsed(&mut self, matched: &Self) {
+        let mut old_lines: Vec<Arc<str>> = Vec::new();
+        let mut new_lines: Vec<Arc<str>> = Vec::new();
+        for hunk in &matched.hunks {
+            for line in &hunk.lines {
+                if let Some(o) = line.old_line
+                    && o > 0
+                    && o <= Self::MAX_FULL_LINES_CAPACITY
+                {
+                    if old_lines.len() < o {
+                        old_lines.resize_with(o, || Arc::from(""));
+                    }
+                    old_lines[o - 1] = Arc::clone(&line.text);
+                }
+                if let Some(n) = line.new_line
+                    && n > 0
+                    && n <= Self::MAX_FULL_LINES_CAPACITY
+                {
+                    if new_lines.len() < n {
+                        new_lines.resize_with(n, || Arc::from(""));
+                    }
+                    new_lines[n - 1] = Arc::clone(&line.text);
+                }
+            }
+        }
+        if !old_lines.is_empty() {
+            self.full_old_lines = Some(Arc::new(old_lines));
+        }
+        if !new_lines.is_empty() {
+            self.full_new_lines = Some(Arc::new(new_lines));
+        }
+    }
+
+    /// Populates `full_old_lines` / `full_new_lines` from a full-context patch
+    /// (`FileDiff::full_patch`) so collapsed context gaps expand synchronously.
+    pub fn populate_full_lines_from_patch(&mut self, full_patch: &str) {
+        if full_patch.is_empty() {
+            return;
+        }
+        let parsed = parse_unified_patch(full_patch);
+        let Some(matched) = parsed.iter().find(|f| f.path == self.path).or_else(|| {
+            (parsed.len() == 1 && (parsed[0].path.is_empty() || self.path.is_empty()))
+                .then_some(&parsed[0])
+        }) else {
+            return;
+        };
+        self.populate_full_lines_from_parsed(matched);
     }
 
     /// Recomputes intra-line `word_highlights` on adjacent Removed/Added runs.

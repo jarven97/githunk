@@ -9,49 +9,70 @@ fn disable_terminal_overrides_loopback_and_allow_terminal() {
         false,
         false,
         false,
-        Some(loopback)
+        Some(loopback),
+        false
     ));
     assert!(!resolve_effective_allow_terminal(
         false,
         false,
-        true,
-        Some(loopback)
-    ));
-    assert!(!resolve_effective_allow_terminal(
         false,
-        true,
-        true,
-        Some(loopback)
-    ));
-    assert!(!resolve_effective_allow_terminal(
-        true,
-        true,
-        false,
-        Some(loopback)
-    ));
-
-    assert!(!resolve_effective_allow_terminal(
-        false,
-        false,
-        false,
-        Some(all_ifaces)
+        Some(loopback),
+        true
     ));
     assert!(resolve_effective_allow_terminal(
         false,
         true,
         false,
-        Some(all_ifaces)
+        Some(loopback),
+        true
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        false,
+        true,
+        Some(loopback),
+        false
     ));
     assert!(!resolve_effective_allow_terminal(
         false,
         true,
         true,
-        Some(all_ifaces)
+        Some(loopback),
+        false
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        true,
+        true,
+        false,
+        Some(loopback),
+        false
     ));
 
-    assert!(!resolve_effective_allow_terminal(false, false, false, None));
-    assert!(resolve_effective_allow_terminal(false, true, false, None));
-    assert!(!resolve_effective_allow_terminal(false, true, true, None));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        false,
+        false,
+        Some(all_ifaces),
+        false
+    ));
+    assert!(resolve_effective_allow_terminal(
+        false,
+        true,
+        false,
+        Some(all_ifaces),
+        false
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        true,
+        true,
+        Some(all_ifaces),
+        false
+    ));
+
+    assert!(!resolve_effective_allow_terminal(false, false, false, None, false));
+    assert!(resolve_effective_allow_terminal(false, true, false, None, false));
+    assert!(!resolve_effective_allow_terminal(false, true, true, None, false));
 }
 
 #[cfg(unix)]

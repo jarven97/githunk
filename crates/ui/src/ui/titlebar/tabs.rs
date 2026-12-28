@@ -30,7 +30,6 @@ pub(super) fn build_tab_groups(
     tab_button_variant: ButtonCustomVariant,
     tab_min_w: Pixels,
     tab_max_w: Pixels,
-    stop_control_mouse_down: bool,
     window: &Window,
     cx: &App,
 ) -> (
@@ -125,6 +124,19 @@ pub(super) fn build_tab_groups(
     let mut rendered_elements: Vec<AnyElement> = Vec::new();
     let mut next_ws_group_idx = 0usize;
     let total_tabs = props.total_tabs;
+    let (min_tab_index, max_tab_index) = props
+        .groups
+        .iter()
+        .flat_map(|g| g.tabs.iter().map(|t| t.index))
+        .fold((usize::MAX, 0usize), |(lo, hi), ix| (lo.min(ix), hi.max(ix)));
+    let visual_last_tab_id = props
+        .groups
+        .iter()
+        .rev()
+        .flat_map(|g| g.tabs.iter().rev())
+        .next()
+        .map(|t| t.id)
+        .or(props.last_tab_id);
 
     for group in std::mem::take(&mut props.groups) {
         let group_accent = group.workspace.as_ref().map(|ws| ws.color.accent(is_dark));
@@ -198,9 +210,6 @@ pub(super) fn build_tab_groups(
                     }
                 })
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    if stop_control_mouse_down {
-                        cx.stop_propagation();
-                    }
                     let edge = pill_edges_for_click
                         .borrow()
                         .get(pill_idx)
@@ -354,7 +363,8 @@ pub(super) fn build_tab_groups(
             let menu_actions = TabMenuActions::from_callbacks(callbacks);
             let menu_meta = TabMenuItemMeta {
                 id,
-                index,
+                has_tabs_before: index > min_tab_index,
+                has_tabs_after: index < max_tab_index,
                 total_tabs,
                 only_hub_tab,
                 vertical: false,
@@ -365,6 +375,7 @@ pub(super) fn build_tab_groups(
                 current_workspace_id: current_repo_ws_id,
                 workspaces: menu_ws_list,
             };
+            let is_visual_last = visual_last_tab_id == Some(id);
 
             let tab_el = div()
                 .id((container_kind, key))
@@ -378,9 +389,6 @@ pub(super) fn build_tab_groups(
                 .max_w(tab_max_w)
                 .items_center()
                 .rounded_t_md()
-                .when(stop_control_mouse_down, |tab| {
-                    tab.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                })
                 .when(selected, |tab| tab.bg(colors.accent))
                 .when(!selected, |tab| {
                     tab.group_hover(hover_group.clone(), |tab| tab.bg(hover_background))
@@ -396,7 +404,7 @@ pub(super) fn build_tab_groups(
                         && pos.x <= event.bounds.right() + px(2.0);
                     let current = lookup_indicator(cx);
                     if !hit {
-                        let handing_to_trailing = index + 1 == total_tabs
+                        let handing_to_trailing = is_visual_last
                             && current == Some((id, DragInsertSide::After))
                             && pos.x >= event.bounds.right()
                             && pos.y >= event.bounds.top() - px(8.0)

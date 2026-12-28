@@ -187,3 +187,86 @@ fn resolves_language_preference_from_pathname_and_query() {
         LanguagePreference::Auto
     );
 }
+
+#[gpui_kit::test]
+fn demo_submodule_navigation_reuses_same_tab_and_returns_without_stuck_loading(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        init_embedded_runtime(cx);
+    });
+    let (_, demo_path) = build_demo_services();
+    let app_slot: std::rc::Rc<std::cell::RefCell<Option<gpui_kit::Entity<AppShell>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let app_slot_init = std::rc::Rc::clone(&app_slot);
+    let handle = cx.open_window(
+        gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(800.0)),
+        move |window, cx| {
+            let shell = create_demo_app_shell(window, cx);
+            *app_slot_init.borrow_mut() = Some(shell.clone());
+            gpui_kit::component::Root::new(shell, window, cx)
+        },
+    );
+    let app = app_slot.borrow().clone().expect("app entity");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+
+    let sub_path = demo_path.join("third_party/gpui-kit");
+    let tab_id = app.read_with(&vcx, |app, cx| {
+        assert_eq!(app.repository_tabs().count(), 1);
+        let tab = app.active_tab().expect("active tab");
+        let t = tab.read(cx);
+        assert_eq!(t.active_worktree, demo_path);
+        assert!(!t.shows_titlebar_progress());
+        t.id
+    });
+
+    // Opening the submodule via `open_repository` (context menu path) must
+    // reuse the existing tab instead of spawning a duplicate tab.
+    app.update(&mut vcx, |app, cx| {
+        app.open_repository(sub_path.clone(), cx);
+    });
+    vcx.run_until_parked();
+
+    app.read_with(&vcx, |app, cx| {
+        assert_eq!(
+            app.repository_tabs().count(),
+            1,
+            "entering submodule must not create a second tab"
+        );
+        let tab = app.active_tab().expect("active tab");
+        let t = tab.read(cx);
+        assert_eq!(t.id, tab_id);
+        assert_eq!(t.active_worktree, sub_path);
+        assert_eq!(t.parent_stack, vec![demo_path.clone()]);
+        assert!(!t.shows_titlebar_progress());
+    });
+
+    // Returning to the main module via breadcrumb `switch_view` must not stay stuck loading.
+    app.update(&mut vcx, |app, cx| {
+        app.switch_view(tab_id, demo_path.clone(), Vec::new(), cx);
+    });
+    vcx.run_until_parked();
+
+    app.read_with(&vcx, |app, cx| {
+        assert_eq!(app.repository_tabs().count(), 1);
+        let tab = app.active_tab().expect("active tab");
+        let t = tab.read(cx);
+        assert_eq!(t.active_worktree, demo_path);
+        assert!(t.parent_stack.is_empty());
+        assert!(!t.loading, "main module must not remain in loading state");
+        assert!(
+            !t.is_working_tree_loading(),
+            "main module must not remain in working_tree_loading state"
+        );
+        assert!(
+            !t.is_local_refs_loading() && !t.is_remote_refs_loading(),
+            "main module must not remain in refs loading state"
+        );
+        assert!(
+            !t.shows_titlebar_progress(),
+            "main module titlebar loading indicator must clear after returning from submodule"
+        );
+    });
+}

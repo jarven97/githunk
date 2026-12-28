@@ -208,6 +208,35 @@ impl AppShell {
                 if !changed_scope.is_empty() {
                     let Ok(keep_watching) = app.update(cx, |app, cx| {
                         if let Some(tab) = app.active_tab() {
+                            if changed_scope.bits() == WatchScope::REFS_OR_HEAD.bits() {
+                                let tab_ref = tab.read(cx);
+                                let root_repo_id = app
+                                    .tab_state
+                                    .workspaces
+                                    .repo_id_for_origin_and_path_with(
+                                        &tab_ref.origin,
+                                        &tab_ref.root_repo_path,
+                                        |p| {
+                                            if tab_ref.origin.is_local() {
+                                                app.host.normalize_path(p)
+                                            } else {
+                                                githunk_platform::normalize_lexical_path(p)
+                                            }
+                                        },
+                                    );
+                                let bg_auto_fetch_active = root_repo_id
+                                    .into_iter()
+                                    .chain(std::iter::once(tab_ref.session_id.as_str()))
+                                    .any(|id| {
+                                        app.sync_registry.is_syncing(id)
+                                            && !app.sync_registry.is_manual_syncing(id)
+                                    });
+                                if bg_auto_fetch_active {
+                                    // Background auto-fetch is actively updating remote refs and
+                                    // will invoke `refresh_tab_after_auto_fetch` upon completion.
+                                    return true;
+                                }
+                            }
                             let path = tab.read(cx).active_worktree.display().to_string();
                             app_log::info(
                                 "watcher",

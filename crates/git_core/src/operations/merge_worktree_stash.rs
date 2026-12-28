@@ -64,10 +64,9 @@ pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> 
         let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
         let head_gitlinks = submodule_gitlink_oids(context, "HEAD", &paths);
         for (sub_path, configured_branch) in &gitmodules_entries {
-            let sub_dir = context.work_dir.join(sub_path);
-            if !sub_dir.join(".git").exists() {
+            let Some(sub_dir) = resolve_safe_submodule_dir(&context.work_dir, sub_path) else {
                 continue;
-            }
+            };
             let prev_branch = prev_submodule_branches.get(sub_path).map(String::as_str);
             let (cur_branch, cur_oid) = submodule_head_state(&sub_dir);
             if cur_branch.is_none()
@@ -182,6 +181,44 @@ pub fn abort_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError>
     cli.run(&context.work_dir, &["revert", "--abort"])
 }
 
+/// Safely writes UTF-8 text content back to a worktree file (refusing path
+/// traversal, symlink escapes, or directories) without staging it in Git.
+pub fn write_worktree_file(
+    context: &RepoContext,
+    path: &Path,
+    content: &str,
+) -> Result<(), CliError> {
+    let target =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+            program: format!("write {}", path.display()),
+            source: err,
+        })?;
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err(CliError::Output {
+                program: format!("write {}", path.display()),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to write worktree file through symlink",
+                ),
+            });
+        }
+        if meta.is_dir() {
+            return Err(CliError::Output {
+                program: format!("write {}", path.display()),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to overwrite directory",
+                ),
+            });
+        }
+    }
+    std::fs::write(&target, content).map_err(|err| CliError::Output {
+        program: format!("write {}", path.display()),
+        source: err,
+    })
+}
+
 /// Safely writes resolved conflict content back to a worktree file (refusing
 /// path traversal or symlink escapes) and stages it in the Git index.
 pub fn write_resolved_file(
@@ -190,26 +227,7 @@ pub fn write_resolved_file(
     path: &Path,
     content: &str,
 ) -> Result<(), CliError> {
-    let target =
-        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
-            program: format!("resolve {}", path.display()),
-            source: err,
-        })?;
-    if let Ok(meta) = std::fs::symlink_metadata(&target)
-        && meta.file_type().is_symlink()
-    {
-        return Err(CliError::Output {
-            program: format!("resolve {}", path.display()),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "refusing to write resolved conflict through symlink",
-            ),
-        });
-    }
-    std::fs::write(&target, content).map_err(|err| CliError::Output {
-        program: format!("resolve {}", path.display()),
-        source: err,
-    })?;
+    write_worktree_file(context, path, content)?;
     stage_file(cli, context, path)
 }
 
@@ -525,4 +543,83 @@ pub fn edit_remote(
 pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
     validate_remote_name(name)?;
     cli.run(&context.work_dir, &["remote", "remove", "--", name])
+}
+
+#[cfg(test)]
+mod write_worktree_file_tests {
+    use super::write_worktree_file;
+    use crate::context::RepoContext;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "githunk-write-wt-{label}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp test dir");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_repo_context(label: &str) -> (TestDir, RepoContext) {
+        let dir = TestDir::new(label);
+        let git_dir = dir.path().join(".git");
+        std::fs::create_dir_all(&git_dir).expect("git dir");
+        let ctx = RepoContext {
+            work_dir: dir.path().to_path_buf(),
+            git_dir: git_dir.clone(),
+            common_dir: git_dir,
+            parent_stack: Vec::new(),
+        };
+        (dir, ctx)
+    }
+
+    #[test]
+    fn write_worktree_file_preserves_exact_content_without_adding_newline() {
+        let (dir, ctx) = temp_repo_context("exact");
+        let rel = Path::new("notes.txt");
+        std::fs::write(dir.path().join(rel), "before").expect("seed");
+        write_worktree_file(&ctx, rel, "after without newline").expect("write");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(rel)).expect("read"),
+            "after without newline"
+        );
+    }
+
+    #[test]
+    fn write_worktree_file_rejects_traversal_and_directory() {
+        let (dir, ctx) = temp_repo_context("reject");
+        std::fs::create_dir_all(dir.path().join("subdir")).expect("subdir");
+        assert!(write_worktree_file(&ctx, Path::new("../escape.txt"), "x").is_err());
+        assert!(write_worktree_file(&ctx, Path::new("subdir"), "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_worktree_file_rejects_symlink() {
+        let (dir, ctx) = temp_repo_context("symlink");
+        let outside = TestDir::new("outside");
+        let target = outside.path().join("secret.txt");
+        std::fs::write(&target, "keep").expect("seed outside");
+        std::os::unix::fs::symlink(&target, dir.path().join("link.txt")).expect("symlink");
+        assert!(write_worktree_file(&ctx, Path::new("link.txt"), "pwn").is_err());
+        assert_eq!(std::fs::read_to_string(&target).expect("read"), "keep");
+    }
 }

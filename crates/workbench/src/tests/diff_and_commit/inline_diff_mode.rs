@@ -640,12 +640,13 @@ fn multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_
         |cx| {
             let mut repo = test_repo();
             let cli = GitCli::default();
+            let make_body = |name: &str, ver: usize| {
+                (0..45)
+                    .map(|i| format!("fn {name}_{i}() {{ let x = {ver}; }}\n"))
+                    .collect::<String>()
+            };
             for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
-                fs::write(
-                    repo.path.join(name),
-                    format!("fn {name}() {{ let x = 1; }}\n"),
-                )
-                .expect("write fixture");
+                fs::write(repo.path.join(name), make_body(name, 1)).expect("write fixture");
             }
             cli.run(&repo.path, &["add", "a.rs", "b.rs", "c.rs", "d.rs"])
                 .expect("stage");
@@ -665,11 +666,7 @@ fn multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_
             )
             .expect("commit");
             for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
-                fs::write(
-                    repo.path.join(name),
-                    format!("fn {name}() {{ let x = 2; }}\n"),
-                )
-                .expect("modify fixture");
+                fs::write(repo.path.join(name), make_body(name, 2)).expect("modify fixture");
             }
             reload_test_repo(&mut repo);
 
@@ -755,7 +752,14 @@ fn multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_
             // Part C: Beyond MAX_MULTI_FILE_DIFF_FILES (64) loads clicked file on demand and scrolls.
             for i in 0..68 {
                 let name = format!("f{i:02}.txt");
-                fs::write(repo.path.join(&name), format!("line {i} v1\n")).expect("write cap file");
+                let body = if i == 67 {
+                    (0..45)
+                        .map(|n| format!("line {i}_{n} v1\n"))
+                        .collect::<String>()
+                } else {
+                    format!("line {i} v1\n")
+                };
+                fs::write(repo.path.join(&name), body).expect("write cap file");
             }
             cli.run(&repo.path, &["add", "-A"])
                 .expect("stage cap files");
@@ -776,7 +780,14 @@ fn multi_file_clicking_right_changed_files_scrolls_left_diff_including_last_and_
             .expect("commit 68 files");
             for i in 0..68 {
                 let name = format!("f{i:02}.txt");
-                fs::write(repo.path.join(&name), format!("line {i} v2\n")).expect("mod cap file");
+                let body = if i == 67 {
+                    (0..45)
+                        .map(|n| format!("line {i}_{n} v2\n"))
+                        .collect::<String>()
+                } else {
+                    format!("line {i} v2\n")
+                };
+                fs::write(repo.path.join(&name), body).expect("mod cap file");
             }
             reload_test_repo(&mut repo);
             app.update(cx, |app, cx| app.refresh_tab(tab.clone(), cx));

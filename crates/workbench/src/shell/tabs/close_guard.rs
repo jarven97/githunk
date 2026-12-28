@@ -62,20 +62,27 @@ impl AppShell {
                     return Vec::new();
                 }
                 (0..self.tab_state.tabs.len())
-                    .filter(|&i| self.tab_state.tabs[i].id != keep)
+                    .filter(|&i| {
+                        let id = self.tab_state.tabs[i].id;
+                        id != keep && !self.is_pinned_non_scrollable_tab(id)
+                    })
                     .collect()
             }
             CloseTarget::TabsToRight(anchor) => {
                 let Some(anchor_idx) = self.app_tab_index(anchor) else {
                     return Vec::new();
                 };
-                (anchor_idx + 1..self.tab_state.tabs.len()).collect()
+                (anchor_idx + 1..self.tab_state.tabs.len())
+                    .filter(|&i| !self.is_pinned_non_scrollable_tab(self.tab_state.tabs[i].id))
+                    .collect()
             }
             CloseTarget::TabsToLeft(anchor) => {
                 let Some(anchor_idx) = self.app_tab_index(anchor) else {
                     return Vec::new();
                 };
-                (0..anchor_idx).collect()
+                (0..anchor_idx)
+                    .filter(|&i| !self.is_pinned_non_scrollable_tab(self.tab_state.tabs[i].id))
+                    .collect()
             }
             CloseTarget::AllTabs | CloseTarget::CloseWindow | CloseTarget::QuitApp => {
                 (0..self.tab_state.tabs.len()).collect()
@@ -154,17 +161,55 @@ impl AppShell {
         self.close_guard_scope_for_tabs(&closing_indices, is_app_wide, cx)
     }
 
+    fn file_preview_close_blockers_for_scope(
+        &self,
+        scope: &crate::plugin::CloseGuardScope,
+    ) -> Vec<crate::plugin::CloseBlocker> {
+        if scope.closing_bottom_panel_has_repo.is_some()
+            || !self.file_tree_diff.file_preview_editing
+            || !self.file_tree_diff.file_preview_dirty
+        {
+            return Vec::new();
+        }
+        let affects_editor = scope.closing_all
+            || self
+                .file_tree_diff
+                .file_preview_editor_key
+                .as_ref()
+                .map_or(scope.closing_active_tab, |(tab_id, ..)| {
+                    scope.closing_tab_ids.contains(tab_id)
+                });
+        if !affects_editor {
+            return Vec::new();
+        }
+        let file_label = self
+            .file_tree_diff
+            .file_preview_editor_key
+            .as_ref()
+            .and_then(|(_, _, path, _, _)| path.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("file preview");
+        vec![crate::plugin::CloseBlocker {
+            source_id: "file-preview-editor".to_owned(),
+            message: format!("Unsaved changes in {file_label}"),
+        }]
+    }
+
     fn plugin_close_blockers_for_scope(
         &self,
         scope: &crate::plugin::CloseGuardScope,
         cx: &App,
     ) -> Vec<crate::plugin::CloseBlocker> {
+        let mut blockers = self.file_preview_close_blockers_for_scope(scope);
         let _diff_host_lease = self.lease_diff_host(cx);
-        self.plugins
+        if let Some(guards) = self
+            .plugins
             .services()
             .get::<crate::plugin::CloseGuardServiceKey>()
-            .map(|guards| guards.check(scope, cx))
-            .unwrap_or_default()
+        {
+            blockers.extend(guards.check(scope, cx));
+        }
+        blockers
     }
 
     fn prepare_close_guard_for_scope(
@@ -175,12 +220,16 @@ impl AppShell {
         Vec<crate::plugin::CloseBlocker>,
         Vec<crate::plugin::CloseGuardBackgroundTask>,
     ) {
+        let mut sync_blockers = self.file_preview_close_blockers_for_scope(scope);
         let _diff_host_lease = self.lease_diff_host(cx);
-        self.plugins
+        let (plugin_blockers, async_tasks) = self
+            .plugins
             .services()
             .get::<crate::plugin::CloseGuardServiceKey>()
             .map(|guards| guards.check_or_prepare_async(scope, cx))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        sync_blockers.extend(plugin_blockers);
+        (sync_blockers, async_tasks)
     }
 
     pub fn plugin_close_blockers_for_tabs(
@@ -429,8 +478,11 @@ impl AppShell {
         discard_all: bool,
         cx: &mut App,
     ) {
-        let _diff_host_lease = self.lease_diff_host(cx);
         let scope = self.close_guard_scope_for_tabs(closing_indices, discard_all, cx);
+        if !self.file_preview_close_blockers_for_scope(&scope).is_empty() {
+            self.reset_file_preview_edit_state();
+        }
+        let _diff_host_lease = self.lease_diff_host(cx);
         if let Some(guards) = self
             .plugins
             .services()

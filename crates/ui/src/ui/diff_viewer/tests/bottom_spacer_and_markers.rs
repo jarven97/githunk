@@ -1,21 +1,21 @@
 #[test]
-fn bottom_spacer_matches_vscode_viewport_minus_one_row() {
+fn bottom_spacer_matches_code_view_padding_y() {
     use gpui_kit::px;
     assert_eq!(
         super::super::compute_bottom_spacer_height(px(600.0), px(20.0)),
-        px(580.0)
+        githunk_diff::CODE_VIEW_PADDING_Y
     );
     assert_eq!(
         super::super::compute_bottom_spacer_height(px(16.0), px(20.0)),
-        px(0.0)
+        githunk_diff::CODE_VIEW_PADDING_Y
     );
     assert_eq!(
         super::super::compute_bottom_spacer_rows(px(600.0), px(20.0)),
-        29
+        0
     );
     assert_eq!(
         super::super::compute_bottom_spacer_rows(px(615.0), px(20.0)),
-        29
+        0
     );
     assert_eq!(
         super::super::compute_bottom_spacer_rows(px(20.0), px(20.0)),

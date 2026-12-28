@@ -70,16 +70,28 @@ impl NativeDiffState {
             return;
         }
         self.cursor = pos;
+        self.active_hunk_nav_row = None;
         cx.notify();
     }
 
     pub fn set_hovered_line(&mut self, pos: Option<DiffLinePosition>, cx: &mut Context<Self>) {
+        self.set_hovered_line_quiet(pos, true, cx);
+    }
+
+    pub fn set_hovered_line_quiet(
+        &mut self,
+        pos: Option<DiffLinePosition>,
+        notify: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.hovered_line == pos {
             return;
         }
         self.hovered_line = pos.clone();
         cx.emit(NativeDiffEvent::LineHovered(pos));
-        cx.notify();
+        if notify {
+            cx.notify();
+        }
     }
 
     pub fn begin_gutter_drag(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
@@ -583,6 +595,50 @@ impl NativeDiffState {
         true
     }
 
+    /// Scrolls so `row_ix` lands at the vertical center of the viewport,
+    /// matching VS Code's overview-ruler navigation semantics.
+    pub fn scroll_to_row_centered(
+        &mut self,
+        row_ix: usize,
+        cursor_pos: Option<DiffLinePosition>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let non_spacer = self.non_spacer_row_count();
+        if non_spacer == 0 {
+            return false;
+        }
+        let target_row = row_ix.min(non_spacer - 1);
+        if let Some(pos) = cursor_pos {
+            self.cursor = Some(pos);
+        }
+        let viewport_h = f32::from(self.list_state.viewport_bounds().size.height);
+        let rh = f32::from(self.estimated_row_height).max(1.0);
+        if viewport_h > rh {
+            let half_above_px = ((viewport_h - rh) * 0.5).max(0.0);
+            let rows_above = (half_above_px / rh).floor() as usize;
+            let rem_px = half_above_px - rows_above as f32 * rh;
+            let scroll_row = target_row.saturating_sub(rows_above);
+            let (item_ix, offset_in_item) = if target_row > rows_above && rem_px > 0.5 {
+                (scroll_row - 1, px((rh - rem_px).max(0.0)))
+            } else {
+                (scroll_row, px(0.0))
+            };
+            self.list_state.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+        } else {
+            self.list_state.scroll_to(ListOffset {
+                item_ix: target_row,
+                offset_in_item: px(0.0),
+            });
+        }
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.emit(NativeDiffEvent::Scrolled);
+        cx.notify();
+        true
+    }
+
     pub fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
         let normalized = path.contains('\\').then(|| path.replace('\\', "/"));
         let Some((row_ix, _)) = self
@@ -603,16 +659,80 @@ impl NativeDiffState {
     }
 
     pub fn scroll_to_hunk(&mut self, next: bool, cx: &mut Context<Self>) -> bool {
-        let top = self.list_state.logical_scroll_top().item_ix;
-        let target = if next {
-            self.projected.next_hunk_row(top)
+        let hunks = &self.projected.hunk_rows;
+        if hunks.is_empty() {
+            return false;
+        }
+        let ref_row = self
+            .active_hunk_nav_row
+            .filter(|&r| r < self.projected.rows.len())
+            .or_else(|| {
+                self.cursor
+                    .as_ref()
+                    .and_then(|c| self.projected.row_for_line(c))
+                    .filter(|&r| self.is_row_visible_in_viewport(r))
+            })
+            .unwrap_or_else(|| self.list_state.logical_scroll_top().item_ix);
+        let target_row = if next {
+            hunks
+                .iter()
+                .find(|(row_ix, _, _)| *row_ix > ref_row)
+                .or_else(|| hunks.first())
+                .map(|(row_ix, _, _)| *row_ix)
         } else {
-            self.projected.prev_hunk_row(top)
+            hunks
+                .iter()
+                .rev()
+                .find(|(row_ix, _, _)| *row_ix < ref_row)
+                .or_else(|| hunks.last())
+                .map(|(row_ix, _, _)| *row_ix)
         };
-        let Some(row_ix) = target else {
+        let Some(target_row) = target_row else {
             return false;
         };
-        self.list_state.scroll_to_reveal_item(row_ix);
+        self.active_hunk_nav_row = Some(target_row);
+        if let Some(row) = self.projected.rows.get(target_row) {
+            let file_path = self
+                .files_snapshot
+                .get(row.file_ix)
+                .map(|f| f.path.as_str())
+                .or_else(|| self.document.files().get(row.file_ix).map(|f| f.path.as_str()));
+            if let Some((primary, alt)) = super::accessors::row_line_anchors(row, file_path)
+                && let Some(pos) = primary.or(alt)
+            {
+                self.cursor = Some(pos);
+            }
+        }
+        let mut scroll_target = target_row;
+        let min_row = target_row.saturating_sub(2);
+        while scroll_target > min_row {
+            let prev = scroll_target - 1;
+            if matches!(
+                self.projected.rows.get(prev).map(|r| &r.kind),
+                Some(crate::document::DisplayRowKind::InlineWidget { .. })
+            ) {
+                break;
+            }
+            scroll_target = prev;
+        }
+        if let Some((hdr_ix, _)) = self.projected.sticky_file_for_row(target_row) {
+            if scroll_target < hdr_ix {
+                scroll_target = hdr_ix;
+            } else if scroll_target == target_row
+                && self.sticky_header
+                && self.show_file_headers
+                && self.document.files().len() > 1
+                && target_row > hdr_ix
+            {
+                scroll_target = target_row.saturating_sub(1);
+            }
+        }
+        self.list_state.scroll_to(ListOffset {
+            item_ix: scroll_target,
+            offset_in_item: px(0.0),
+        });
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
         true
     }

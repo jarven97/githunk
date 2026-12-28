@@ -1,4 +1,4 @@
-use crate::viewport::render_viewport_height_observer;
+use crate::viewport::{CODE_VIEW_PADDING_Y, render_viewport_height_observer};
 use crate::{DiffSide, DiffSpanHighlight};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -630,6 +630,7 @@ pub(super) fn render_inline_pane(
                         },
                     )
                     .size_full()
+                    .py(CODE_VIEW_PADDING_Y)
                     .track_scroll(&vertical_scroll),
                 ),
         )
@@ -856,6 +857,7 @@ pub(super) fn render_result_pane(
                         .child(
                             Editor::new(result_textarea)
                                 .xsmall()
+                                .py(CODE_VIEW_PADDING_Y)
                                 .appearance(false)
                                 .bordered(false)
                                 .h_full()
@@ -863,6 +865,7 @@ pub(super) fn render_result_pane(
                                 .flex_1()
                                 .font_family(theme.mono_font_family.clone())
                                 .text_size(font_size)
+                                .line_height((font_size * 1.6).max(px(18.0)))
                                 .gutter_style(crate::viewport::editor_gutter_style(
                                     theme.mono_font_family.clone(),
                                     font_size,

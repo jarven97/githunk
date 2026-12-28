@@ -5,7 +5,7 @@ use std::sync::Arc;
 use githunk_core::{
     CommitHistory, FileChange, FileDiff, HistoryVisibility, LocalRefsSnapshot,
     RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoOrigin, RepoSnapshot, RepoSummary,
-    RepoTargetKind, ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, oid_hex,
+    ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, oid_hex,
 };
 
 use githunk_backend::snapshot_builder::{
@@ -62,14 +62,18 @@ impl DemoAsyncGitService {
         })
     }
 
-    fn build_full_snapshot(&self) -> Result<RepoSnapshot, BackendError> {
-        let context = self.backend.context().clone();
-        let head_hex = self.backend.head_hex()?;
-        let refs = self.backend.list_refs()?;
-        let stashes = self.backend.list_stashes()?;
-        let worktrees = self.backend.list_worktrees()?;
-        let submodules = self.backend.list_submodules()?;
-        let changes = self.backend.list_changes()?;
+    fn build_full_snapshot_for(
+        &self,
+        path: &Path,
+        parent_stack: Option<Vec<PathBuf>>,
+    ) -> Result<RepoSnapshot, BackendError> {
+        let context = self.backend.context_for(path, parent_stack)?;
+        let head_hex = self.backend.head_hex_for(&context.work_dir)?;
+        let refs = self.backend.list_refs_for(&context.work_dir)?;
+        let stashes = self.backend.list_stashes_for(&context.work_dir)?;
+        let worktrees = self.backend.list_worktrees_for(&context.work_dir)?;
+        let submodules = self.backend.list_submodules_for(&context.work_dir)?;
+        let changes = self.backend.list_changes_for(&context.work_dir)?;
         Ok(build_remote_snapshot(
             context, head_hex, refs, stashes, worktrees, submodules, changes,
         ))
@@ -79,16 +83,9 @@ impl DemoAsyncGitService {
 impl AsyncRepoReadService for DemoAsyncGitService {
     fn try_resolve_repository_target_sync(
         &self,
-        _path: &Path,
+        path: &Path,
     ) -> Option<Result<ResolvedRepoTarget, BackendError>> {
-        let ctx = self.backend.context().clone();
-        Some(Ok(ResolvedRepoTarget {
-            kind: RepoTargetKind::MainWorktree,
-            root_work_dir: ctx.work_dir.clone(),
-            active_worktree: ctx.work_dir,
-            common_dir: ctx.common_dir,
-            parent_stack: ctx.parent_stack,
-        }))
+        Some(self.backend.resolve_target(path))
     }
 
     fn discover_repos(&self) -> BoxFuture<'_, Result<Vec<RepoSummary>, BackendError>> {
@@ -100,7 +97,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
             .unwrap_or_else(|| "githunk-playground".to_owned());
         let branch = self
             .backend
-            .list_refs()
+            .list_refs_for(&ctx.work_dir)
             .ok()
             .and_then(|refs| refs.into_iter().find(|r| r.is_head).map(|r| r.name));
         Box::pin(async move {
@@ -114,41 +111,33 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn resolve_repository_target(
         &self,
-        _path: PathBuf,
+        path: PathBuf,
     ) -> BoxFuture<'_, Result<ResolvedRepoTarget, BackendError>> {
-        let ctx = self.backend.context().clone();
-        Box::pin(async move {
-            Ok(ResolvedRepoTarget {
-                kind: RepoTargetKind::MainWorktree,
-                root_work_dir: ctx.work_dir.clone(),
-                active_worktree: ctx.work_dir,
-                common_dir: ctx.common_dir,
-                parent_stack: ctx.parent_stack,
-            })
-        })
+        let res = self.backend.resolve_target(&path);
+        Box::pin(async move { res })
     }
 
     fn open_repo_context(
         &self,
-        _path: PathBuf,
+        path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
-        let ctx = self.backend.context().clone();
-        Box::pin(async move { Ok(ctx) })
+        let res = self.backend.context_for(&path, None);
+        Box::pin(async move { res })
     }
 
     fn load_snapshot_head_only(
         &self,
-        _path: PathBuf,
+        path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
-        let res = self.build_full_snapshot();
+        let res = self.build_full_snapshot_for(&path, None);
         Box::pin(async move { res })
     }
 
     fn load_local_refs(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
     ) -> BoxFuture<'_, Result<LocalRefsSnapshot, BackendError>> {
-        let res = self.backend.list_refs().map(|refs| {
+        let res = self.backend.list_refs_for(&context.work_dir).map(|refs| {
             let split = split_refs(refs);
             LocalRefsSnapshot {
                 branches: split.branches,
@@ -162,9 +151,9 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_remote_and_tag_refs(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
     ) -> BoxFuture<'_, Result<RemoteAndTagRefsSnapshot, BackendError>> {
-        let res = self.backend.list_refs().map(|refs| {
+        let res = self.backend.list_refs_for(&context.work_dir).map(|refs| {
             let split = split_refs(refs);
             RemoteAndTagRefsSnapshot {
                 remote_branches: split.remote_branches,
@@ -179,59 +168,69 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_working_tree_snapshot(
         &self,
-        _snapshot: RepoSnapshot,
+        snapshot: RepoSnapshot,
         _scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
-        let res = self.build_full_snapshot();
+        let res = self.build_full_snapshot_for(
+            &snapshot.context.work_dir,
+            Some(snapshot.context.parent_stack),
+        );
         Box::pin(async move { res })
     }
 
     fn load_snapshot_with_parents(
         &self,
-        _path: PathBuf,
-        _parent_stack: Vec<PathBuf>,
+        path: PathBuf,
+        parent_stack: Vec<PathBuf>,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
-        let res = self.build_full_snapshot().map(|snapshot| {
-            (
-                snapshot,
-                SnapshotRefreshTimings {
-                    full_reload: true,
-                    ..SnapshotRefreshTimings::default()
-                },
-            )
-        });
+        let res = self
+            .build_full_snapshot_for(&path, Some(parent_stack))
+            .map(|snapshot| {
+                (
+                    snapshot,
+                    SnapshotRefreshTimings {
+                        full_reload: true,
+                        ..SnapshotRefreshTimings::default()
+                    },
+                )
+            });
         Box::pin(async move { res })
     }
 
     fn refresh_snapshot_scoped(
         &self,
-        _previous: RepoSnapshot,
+        previous: RepoSnapshot,
         _scope: githunk_core::WatchScope,
         _scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
-        let res = self.build_full_snapshot().map(|snapshot| {
-            (
-                snapshot,
-                SnapshotRefreshTimings {
-                    full_reload: true,
-                    ..SnapshotRefreshTimings::default()
-                },
+        let res = self
+            .build_full_snapshot_for(
+                &previous.context.work_dir,
+                Some(previous.context.parent_stack),
             )
-        });
+            .map(|snapshot| {
+                (
+                    snapshot,
+                    SnapshotRefreshTimings {
+                        full_reload: true,
+                        ..SnapshotRefreshTimings::default()
+                    },
+                )
+            });
         Box::pin(async move { res })
     }
 
     fn inspect_repo_badge_status(
         &self,
-        _path: PathBuf,
+        path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoBadgeStatus, BackendError>> {
         let res = (|| -> Result<RepoBadgeStatus, BackendError> {
-            let ctx = self.backend.context();
-            let head_hex = self.backend.head_hex()?;
-            let refs = self.backend.list_refs()?;
-            let changes = self.backend.list_changes()?;
+            let ctx = self.backend.context_for(&path, None)?;
+            let head_hex = self.backend.head_hex_for(&ctx.work_dir)?;
+            let refs = self.backend.list_refs_for(&ctx.work_dir)?;
+            let changes = self.backend.list_changes_for(&ctx.work_dir)?;
             Ok(build_repo_badge_status(
-                ctx,
+                &ctx,
                 head_hex.as_deref(),
                 &refs,
                 &changes,
@@ -242,14 +241,14 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_history_first_page_fast(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         head: [u8; 20],
         limit: usize,
         _visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let res = (|| -> Result<CommitHistory, BackendError> {
-            let summaries = self.backend.list_commits(limit)?;
-            let refs = self.backend.list_refs()?;
+            let summaries = self.backend.list_commits_for(&context.work_dir, limit)?;
+            let refs = self.backend.list_refs_for(&context.work_dir)?;
             Ok(build_commit_history(Some(head), summaries, &refs, limit))
         })();
         Box::pin(async move { res })
@@ -257,18 +256,18 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_history_page_with_visibility(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         limit: usize,
         _visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let res = (|| -> Result<CommitHistory, BackendError> {
             let head = self
                 .backend
-                .head_hex()?
+                .head_hex_for(&context.work_dir)?
                 .as_deref()
                 .and_then(parse_oid_hex_str);
-            let summaries = self.backend.list_commits(limit)?;
-            let refs = self.backend.list_refs()?;
+            let summaries = self.backend.list_commits_for(&context.work_dir, limit)?;
+            let refs = self.backend.list_refs_for(&context.work_dir)?;
             Ok(build_commit_history(head, summaries, &refs, limit))
         })();
         Box::pin(async move { res })
@@ -312,23 +311,27 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_commit_files(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         oid: [u8; 20],
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
-        let res = self.backend.commit_changes(&oid_hex(&oid));
+        let res = self
+            .backend
+            .commit_changes_for(&context.work_dir, &oid_hex(&oid));
         Box::pin(async move { res })
     }
 
     fn load_worktree_file_diffs(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         changes: Vec<FileChange>,
         staged: bool,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
         let res = (|| -> Result<Vec<FileDiff>, BackendError> {
             let mut diffs = Vec::with_capacity(changes.len());
             for change in changes {
-                let data = self.backend.file_diff(&change.path, staged)?;
+                let data = self
+                    .backend
+                    .file_diff_for(&context.work_dir, &change.path, staged)?;
                 diffs.push(build_file_diff(data));
             }
             Ok(diffs)
@@ -338,7 +341,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn load_commit_file_diffs(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         oid: [u8; 20],
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
@@ -346,7 +349,11 @@ impl AsyncRepoReadService for DemoAsyncGitService {
             let oid_str = oid_hex(&oid);
             let mut diffs = Vec::with_capacity(changes.len());
             for change in changes {
-                let data = self.backend.commit_file_diff(&oid_str, &change.path)?;
+                let data = self.backend.commit_file_diff_for(
+                    &context.work_dir,
+                    &oid_str,
+                    &change.path,
+                )?;
                 diffs.push(build_file_diff(data));
             }
             Ok(diffs)
@@ -356,9 +363,9 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 
     fn resolve_head_hex(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
-        let res = self.backend.head_hex();
+        let res = self.backend.head_hex_for(&context.work_dir);
         Box::pin(async move { res })
     }
 }
@@ -366,18 +373,18 @@ impl AsyncRepoReadService for DemoAsyncGitService {
 impl AsyncRepoWriteService for DemoAsyncGitService {
     fn stage_file(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.stage_file(&path);
+        let res = self.backend.stage_file_for(&context.work_dir, &path);
         Box::pin(async move { res })
     }
 
-    fn stage_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn stage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let res = (|| -> Result<(), BackendError> {
-            for change in self.backend.list_changes()? {
+            for change in self.backend.list_changes_for(&context.work_dir)? {
                 if change.unstaged.is_some() {
-                    self.backend.stage_file(&change.path)?;
+                    self.backend.stage_file_for(&context.work_dir, &change.path)?;
                 }
             }
             Ok(())
@@ -387,21 +394,19 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
 
     fn unstage_file(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.unstage_file(&path);
+        let res = self.backend.unstage_file_for(&context.work_dir, &path);
         Box::pin(async move { res })
     }
 
-    fn unstage_all_changes(
-        &self,
-        _context: RepoContext,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn unstage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let res = (|| -> Result<(), BackendError> {
-            for change in self.backend.list_changes()? {
+            for change in self.backend.list_changes_for(&context.work_dir)? {
                 if change.staged.is_some() {
-                    self.backend.unstage_file(&change.path)?;
+                    self.backend
+                        .unstage_file_for(&context.work_dir, &change.path)?;
                 }
             }
             Ok(())
@@ -411,22 +416,20 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
 
     fn discard_file_changes(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         path: PathBuf,
         _is_untracked: bool,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.discard_file(&path);
+        let res = self.backend.discard_file_for(&context.work_dir, &path);
         Box::pin(async move { res })
     }
 
-    fn discard_all_changes(
-        &self,
-        _context: RepoContext,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn discard_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let res = (|| -> Result<(), BackendError> {
-            for change in self.backend.list_changes()? {
+            for change in self.backend.list_changes_for(&context.work_dir)? {
                 if change.unstaged.is_some() {
-                    self.backend.discard_file(&change.path)?;
+                    self.backend
+                        .discard_file_for(&context.work_dir, &change.path)?;
                 }
             }
             Ok(())
@@ -436,30 +439,79 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
 
     fn commit(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         message: String,
         _no_verify: bool,
         _amend: bool,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.commit(&message);
+        let res = self.backend.commit_for(&context.work_dir, &message);
         Box::pin(async move { res })
     }
 
     fn checkout_branch(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         branch: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.checkout_ref(&branch);
+        let res = self.backend.checkout_ref_for(&context.work_dir, &branch);
+        Box::pin(async move { res })
+    }
+
+    fn checkout_remote_branch(
+        &self,
+        context: RepoContext,
+        remote_branch: String,
+        local_branch: String,
+        create_tracking: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let res = self.backend.checkout_remote_branch_for(
+            &context.work_dir,
+            &remote_branch,
+            &local_branch,
+            create_tracking,
+        );
+        Box::pin(async move { res })
+    }
+
+    fn reset_branch_to_remote(
+        &self,
+        context: RepoContext,
+        remote_branch: String,
+        local_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let res = self.backend.reset_branch_to_remote_for(
+            &context.work_dir,
+            &remote_branch,
+            &local_branch,
+        );
+        Box::pin(async move { res })
+    }
+
+    fn checkout_tag(
+        &self,
+        context: RepoContext,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let res = self.backend.checkout_ref_for(&context.work_dir, &tag);
         Box::pin(async move { res })
     }
 
     fn checkout_commit(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         oid: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.checkout_ref(&oid);
+        let res = self.backend.checkout_ref_for(&context.work_dir, &oid);
+        Box::pin(async move { res })
+    }
+
+    fn create_branch(
+        &self,
+        context: RepoContext,
+        name: String,
+        oid: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let res = self.backend.create_branch_for(&context.work_dir, &name, &oid);
         Box::pin(async move { res })
     }
 }
@@ -467,11 +519,13 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
 impl AsyncRepoAdvancedService for DemoAsyncGitService {
     fn reset_commit(
         &self,
-        _context: RepoContext,
+        context: RepoContext,
         oid: String,
         mode: ResetMode,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.reset_commit(&oid, mode);
+        let res = self
+            .backend
+            .reset_commit_for(&context.work_dir, &oid, mode);
         Box::pin(async move { res })
     }
 }

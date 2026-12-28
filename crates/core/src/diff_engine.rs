@@ -166,7 +166,12 @@ fn collect_unified_hunks<'a, S: HunkSink>(
     let mut after_context_start = first_hunk.after.start.saturating_sub(context_len);
     let mut before_len = 0u32;
     let mut after_len = 0u32;
-    let mut lines: Vec<(HunkLineKind, &'a [u8])> = Vec::new();
+    let est_lines = if context_len > 64 {
+        input.before.len().max(input.after.len())
+    } else {
+        0
+    };
+    let mut lines: Vec<(HunkLineKind, &'a [u8])> = Vec::with_capacity(est_lines);
 
     let flush_hunk = |pos: u32,
                       before_context_start: u32,

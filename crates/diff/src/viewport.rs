@@ -9,8 +9,9 @@ use gpui_kit::{AnyElement, App, Pixels, SharedString, Window, px};
 
 pub type RedrawCallback = Rc<dyn Fn(&mut App)>;
 
-pub const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 320.0;
-const BLAME_BOTTOM_SPACER_ROWS_FALLBACK: usize = 12;
+pub const CODE_VIEW_PADDING_Y: Pixels = px(8.0);
+pub const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 8.0;
+const BLAME_BOTTOM_SPACER_ROWS_FALLBACK: usize = 0;
 
 pub const LINE_NUMBER_PAD_X: Pixels = px(4.0);
 pub const MIN_LINE_NUMBER_DIGITS: usize = 2;
@@ -64,17 +65,14 @@ pub fn diff_row_height(window: &Window, cx: &App) -> Pixels {
     font_size * 1.6
 }
 
-/// VS Code `editor.scrollBeyondLastLine` spacing: viewport height minus one row.
-pub fn compute_bottom_spacer_height(viewport_height: Pixels, row_height: Pixels) -> Pixels {
-    (viewport_height - row_height).max(px(0.0))
+/// Shared bottom padding matching the code `Editor`'s vertical breathing room (`CODE_VIEW_PADDING_Y`).
+pub fn compute_bottom_spacer_height(_viewport_height: Pixels, _row_height: Pixels) -> Pixels {
+    CODE_VIEW_PADDING_Y
 }
 
-/// VS Code-style blank trailing row count for uniform-height lists (Blame / Conflict view).
-pub fn compute_bottom_spacer_rows(viewport_height: Pixels, row_height: Pixels) -> usize {
-    if row_height <= px(0.0) || viewport_height <= row_height {
-        return 0;
-    }
-    ((f32::from(viewport_height) / f32::from(row_height)).floor() as usize).saturating_sub(1)
+/// Uniform-height lists (Blame / Conflict) use `.py(CODE_VIEW_PADDING_Y)` instead of blank spacer rows.
+pub fn compute_bottom_spacer_rows(_viewport_height: Pixels, _row_height: Pixels) -> usize {
+    0
 }
 
 fn record_viewport_metrics(

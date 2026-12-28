@@ -1,5 +1,34 @@
 use super::*;
 
+/// GitHunk scrollbar auto-hide timing: 700ms idle hold + 300ms fade-out = 1.0s total.
+const GITHUNK_SCROLLBAR_IDLE: Duration = Duration::from_millis(700);
+const GITHUNK_SCROLLBAR_ENTER: Duration = Duration::from_millis(200);
+const GITHUNK_SCROLLBAR_EXIT: Duration = Duration::from_millis(300);
+const GITHUNK_SCROLLBAR_EXPAND: Duration = Duration::from_millis(200);
+
+fn apply_githunk_scrollbar_motion(cx: &mut App) {
+    let mode = gpui_kit::component::Theme::global(cx).scrollbar_mode;
+    let motion = gpui_kit::base::ScrollbarMotion::default()
+        .with_idle(GITHUNK_SCROLLBAR_IDLE)
+        .with_enter(GITHUNK_SCROLLBAR_ENTER)
+        .with_exit(GITHUNK_SCROLLBAR_EXIT)
+        .with_expand(GITHUNK_SCROLLBAR_EXPAND)
+        .with_entrance(gpui_kit::base::ScrollbarEntrance::Fade)
+        .with_thumb_hover_entrance(match mode {
+            gpui_kit::component::scroll::ScrollbarMode::Scrolling
+            | gpui_kit::component::scroll::ScrollbarMode::Always => {
+                gpui_kit::base::ScrollbarEntrance::Fade
+            }
+            gpui_kit::component::scroll::ScrollbarMode::Hover => {
+                gpui_kit::base::ScrollbarEntrance::SlideAndFade
+            }
+        });
+    if cx.has_global::<gpui_kit::base::Theme>() {
+        let base = cx.global_mut::<gpui_kit::base::Theme>();
+        base.scrollbar = base.scrollbar.clone().with_motion(motion);
+    }
+}
+
 fn apply_app_theme_defaults(
     theme: &mut gpui_kit::component::Theme,
     zoom: f32,
@@ -37,6 +66,7 @@ pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
         theme.font_size = DEFAULT_APP_FONT_SIZE * scale;
         theme.mono_font_size = px(code_font_size);
     });
+    apply_githunk_scrollbar_motion(cx);
     let target_rem = BASE_REM_SIZE * scale;
     window.set_rem_size(target_rem);
     #[cfg(target_os = "macos")]
@@ -61,6 +91,7 @@ pub fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.mono_font_size = px(size);
     });
+    apply_githunk_scrollbar_motion(cx);
     let current_id = window.window_handle().window_id();
     for handle in cx.windows() {
         if handle.window_id() != current_id {
@@ -112,6 +143,7 @@ fn apply_theme_inner(
             theme.apply_config(&config);
             apply_app_theme_defaults(theme, zoom, code_font_size);
         });
+        apply_githunk_scrollbar_motion(cx);
         let _ = window;
         return;
     }
@@ -155,6 +187,7 @@ fn apply_theme_inner(
         theme.apply_config(active);
         apply_app_theme_defaults(theme, zoom, code_font_size);
     });
+    apply_githunk_scrollbar_motion(cx);
 }
 
 #[cfg(any(test, feature = "test-support"))]

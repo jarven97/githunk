@@ -629,7 +629,8 @@ pub(super) fn build_sidebar_context_menu(
                                 && open_target.tab.read(cx).busy.is_none()
                                 && let Some(path) = submodule_path(&open_work_dir, &open_relative)
                             {
-                                (open_target.host.on_open_repository)(path, cx);
+                                let tab_id = open_target.tab.read(cx).id;
+                                (open_target.host.on_enter_submodule)(tab_id, path, cx);
                             }
                         }),
                 )

@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use super::*;
 
-const NAV_POPOVER_HOVER_OPEN_DELAY: Duration = Duration::from_millis(100);
+const NAV_POPOVER_HOVER_OPEN_DELAY: Duration = Duration::from_millis(300);
 const NAV_POPOVER_HOVER_CLOSE_DELAY: Duration = Duration::from_millis(220);
-const VERTICAL_TAB_HOVER_OPEN_DELAY: Duration = Duration::from_millis(35);
+const VERTICAL_TAB_HOVER_OPEN_DELAY: Duration = Duration::from_millis(300);
 const VERTICAL_TAB_HOVER_CLOSE_DELAY: Duration = Duration::from_millis(120);
 const VERTICAL_TAB_REENTER_GRACE: Duration = Duration::from_millis(260);
 

@@ -488,3 +488,60 @@ fn binary_diff_ref_tracks_inline_and_large_locators_and_load_blob_bytes_enforces
     let rejected = futures::executor::block_on(svc.load_blob_bytes(ctx, blob_oid, 4));
     assert!(rejected.is_err(), "oversized blob must be rejected");
 }
+
+#[test]
+fn refresh_snapshot_smart_refs_only_scope_short_circuits_when_meta_stamp_unchanged() {
+    let repo = TempGitRepo::new("refs-only-probe-short-circuit");
+    let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+    futures::executor::block_on(async {
+        let initial = service
+            .refresh_snapshot_smart(RefreshSnapshotRequest {
+                path: repo.0.clone(),
+                parent_stack: Vec::new(),
+                previous_snapshot: None,
+                scope: None,
+                scan_other_worktrees: false,
+                allow_try_read_gate: false,
+                probe: None,
+                cancel: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+        let (prev_snapshot, prev_git_stamp, prev_meta_stamp) = match initial {
+            RefreshSnapshotSmartOutcome::Snapshot {
+                snapshot,
+                git_stamp,
+                meta_stamp,
+                ..
+            } => (*snapshot, git_stamp, meta_stamp),
+            other => panic!("expected initial Snapshot, got {other:?}"),
+        };
+        assert!(prev_meta_stamp.is_some());
+
+        // Simulate a stale git_stamp (e.g. `.git/index` mtime differed) while
+        // refs/HEAD metadata (`meta_stamp`) is completely unchanged. A refs-only
+        // post-auto-fetch probe must short-circuit as Unchanged instead of
+        // widening into a WORKTREE_FILES rescan.
+        let outcome = service
+            .refresh_snapshot_smart(RefreshSnapshotRequest {
+                path: prev_snapshot.context.work_dir.clone(),
+                parent_stack: Vec::new(),
+                previous_snapshot: Some(prev_snapshot),
+                scope: Some(githunk_core::WatchScope::REFS_OR_HEAD),
+                scan_other_worktrees: false,
+                allow_try_read_gate: true,
+                probe: Some(githunk_backend::RefreshSnapshotProbe {
+                    watcher_active: true,
+                    prev_git_stamp: prev_git_stamp.map(|s| s.wrapping_add(1)),
+                    prev_meta_stamp,
+                }),
+                cancel: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, RefreshSnapshotSmartOutcome::Unchanged { .. }),
+            "expected Unchanged for refs-only scope with matching meta_stamp, got {outcome:?}"
+        );
+    });
+}

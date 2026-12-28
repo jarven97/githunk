@@ -21,11 +21,10 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, Icon, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Point,
+    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, Pixels, Point,
     ScrollHandle, SharedString, Window, div, px, rems,
 };
 
-use crate::host::WindowChromeOptions;
 use crate::t;
 use crate::types::{AppTabId, DragInsertSide, WorkspaceColor};
 
@@ -103,8 +102,6 @@ pub struct TitleBarProps {
     pub show_tab_mode_toggle: bool,
     pub tab_mode_grouped: bool,
     pub layout_control: Option<AnyElement>,
-    pub titlebar_leading_inset: Option<Pixels>,
-    pub window_chrome: WindowChromeOptions,
 }
 
 #[derive(Clone)]
@@ -159,16 +156,12 @@ pub fn render(
     let tab_max_w = rems(16.).to_pixels(window.rem_size());
 
     let on_open_hub = Rc::clone(&callbacks.on_open_hub);
-    let stop_control_mouse_down = props.window_chrome.stop_titlebar_control_mouse_down;
     let pinned_hub_tab = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .h_full()
         .pr_1()
-        .when(stop_control_mouse_down, |el| {
-            el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
         .child(
             Button::new("titlebar-add-repository")
                 .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
@@ -202,7 +195,6 @@ pub fn render(
         tab_button_variant,
         tab_min_w,
         tab_max_w,
-        stop_control_mouse_down,
         window,
         cx,
     );
@@ -328,9 +320,6 @@ pub fn render(
         .items_center()
         .gap_2()
         .pl_2()
-        .when(stop_control_mouse_down, |actions| {
-            actions.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
         .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
         .when(cfg!(target_os = "windows"), |actions| {
             actions.pr(rems(10.5).to_pixels(window.rem_size()))
@@ -409,22 +398,14 @@ pub fn render(
         .h_10()
         .relative()
         .flex_shrink_0()
-        .when_some(props.window_chrome.window_corner_radius, |el, radius| {
-            el.rounded_t(radius)
-        })
         .on_drop(move |dragged: &AppTabId, window, cx| {
             root_drop(*dragged, window, cx);
         })
         .child(
             TitleBar::new()
                 .h_10()
-                .when_some(props.window_chrome.window_corner_radius, |bar, radius| {
-                    bar.rounded_t(radius)
-                })
                 .when_some(
                     effective_titlebar_leading_inset(
-                        props.titlebar_leading_inset,
-                        props.window_chrome,
                         cfg!(target_os = "macos"),
                         window.is_fullscreen(),
                     ),
@@ -443,8 +424,6 @@ pub struct UnifiedHeaderProps {
     pub leading_controls: Vec<AnyElement>,
     pub header_actions: Vec<AnyElement>,
     pub trailing_actions: Vec<AnyElement>,
-    pub titlebar_leading_inset: Option<Pixels>,
-    pub window_chrome: WindowChromeOptions,
 }
 
 pub fn render_unified_non_repo_header(
@@ -453,13 +432,8 @@ pub fn render_unified_non_repo_header(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let stop_control_mouse_down = props.window_chrome.stop_titlebar_control_mouse_down;
-    let leading_inset = effective_titlebar_leading_inset(
-        props.titlebar_leading_inset,
-        props.window_chrome,
-        cfg!(target_os = "macos"),
-        window.is_fullscreen(),
-    );
+    let leading_inset =
+        effective_titlebar_leading_inset(cfg!(target_os = "macos"), window.is_fullscreen());
     let pill_divider = || {
         div()
             .h_3p5()
@@ -485,9 +459,6 @@ pub fn render_unified_non_repo_header(
                     .items_center()
                     .gap_1()
                     .flex_shrink_0()
-                    .when(stop_control_mouse_down, |el| {
-                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    })
                     .children(props.leading_controls),
             )
         })
@@ -523,10 +494,7 @@ pub fn render_unified_non_repo_header(
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap_1p5()
-        .when(stop_control_mouse_down, |actions| {
-            actions.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        });
+        .gap_1p5();
     let has_header_actions = !props.header_actions.is_empty();
     let has_trailing_actions = !props.trailing_actions.is_empty();
     if has_header_actions {
@@ -569,15 +537,9 @@ pub fn render_unified_non_repo_header(
         .w_full()
         .h_10()
         .flex_shrink_0()
-        .when_some(props.window_chrome.window_corner_radius, |el, radius| {
-            el.rounded_t(radius)
-        })
         .child(
             TitleBar::new()
                 .h_10()
-                .when_some(props.window_chrome.window_corner_radius, |bar, radius| {
-                    bar.rounded_t(radius)
-                })
                 .when(leading_inset == Some(px(0.0)), |bar| {
                     bar.rounded_tl(px(0.0))
                 })

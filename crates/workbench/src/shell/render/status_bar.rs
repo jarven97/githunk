@@ -122,10 +122,6 @@ impl AppShell {
             .border_t_1()
             .border_color(colors.border)
             .bg(colors.sidebar)
-            .when_some(
-                self.platform_callbacks.window_chrome.window_corner_radius,
-                |this, radius| this.rounded_b(radius),
-            )
             .child(
                 div()
                     .flex()

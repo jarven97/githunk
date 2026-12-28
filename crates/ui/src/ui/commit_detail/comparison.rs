@@ -1,7 +1,7 @@
-const BADGE_ROW_EXTRA_PX: f32 = 25.0;
+const BADGE_ROW_EXTRA_PX: f32 = 26.0;
 
 pub(super) fn single_commit_pane_height(rem: f32, has_badges: bool) -> f32 {
-    let base = (rem * 9.75).round();
+    let base = (rem * 10.05).round();
     if has_badges {
         base + BADGE_ROW_EXTRA_PX
     } else {
@@ -10,13 +10,13 @@ pub(super) fn single_commit_pane_height(rem: f32, has_badges: bool) -> f32 {
 }
 
 pub(super) fn two_commit_pane_height(rem: f32, base_badges: bool, target_badges: bool) -> f32 {
-    let base = (rem * 18.75).round();
+    let base = (rem * 19.3).round();
     let badge_extra = (base_badges as u8 + target_badges as u8) as f32 * BADGE_ROW_EXTRA_PX;
     base + badge_extra
 }
 
 pub(super) fn worktree_comparison_pane_height(rem: f32, base_badges: bool) -> f32 {
-    let base = (rem * 14.35).round();
+    let base = (rem * 14.9).round();
     if base_badges {
         base + BADGE_ROW_EXTRA_PX
     } else {
@@ -92,15 +92,27 @@ fn cached_commit_body(
     None
 }
 
+pub(super) struct ComparisonPaneInput {
+    pub(super) target: Option<Comparison>,
+    pub(super) pair: Option<CommitPair>,
+    pub(super) commits_title: String,
+    pub(super) files_body_override: Option<AnyElement>,
+    pub(super) base_rem: f32,
+}
+
 pub(super) fn render_comparison_panes(
     props: &CommitDetailProps,
     callbacks: &CommitDetailCallbacks,
-    target: Option<Comparison>,
-    pair: Option<CommitPair>,
-    commits_title: String,
-    files_body_override: Option<AnyElement>,
+    input: ComparisonPaneInput,
     cx: &App,
 ) -> Vec<AccordionPane> {
+    let ComparisonPaneInput {
+        target,
+        pair,
+        commits_title,
+        files_body_override,
+        base_rem,
+    } = input;
     let colors = cx.theme().colors;
     let tab_state = props.tab.read(cx);
     let ref_metadata = tab_state.ref_slot_metadata();
@@ -237,7 +249,7 @@ pub(super) fn render_comparison_panes(
         !build_ref_slot_badges(&commit.refs, &ref_metadata).is_empty()
             || commit_owner_badges(tab_state, commit.oid, &ref_metadata).is_some()
     };
-    let rem = f32::from(cx.theme().font_size);
+    let rem = base_rem;
     let max_cards_height = if pair.is_some() {
         let base_badges = base_commit.as_ref().is_some_and(commit_has_badges);
         let target_badges = target_commit.as_ref().is_some_and(commit_has_badges);

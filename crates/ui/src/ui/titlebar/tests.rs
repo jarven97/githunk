@@ -199,30 +199,13 @@ fn tab_bar_scroll_delta_maps_vertical_wheel_for_pixels_and_lines() {
 }
 
 #[test]
-fn titlebar_leading_inset_respects_collapse_fullscreen_option() {
-    let desktop = crate::host::WindowChromeOptions::default();
-    assert!(desktop.collapse_fullscreen_titlebar_inset);
+fn titlebar_leading_inset_collapses_on_macos_fullscreen() {
     assert_eq!(
-        super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, true, true),
+        super::effective_titlebar_leading_inset(true, true),
         Some(px(0.0))
     );
-    assert_eq!(
-        super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, true, false),
-        Some(px(76.0))
-    );
-    assert_eq!(
-        super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, false, true),
-        Some(px(76.0))
-    );
-
-    let virtual_host = crate::host::WindowChromeOptions {
-        collapse_fullscreen_titlebar_inset: false,
-        ..desktop
-    };
-    assert_eq!(
-        super::effective_titlebar_leading_inset(Some(px(76.0)), virtual_host, true, true),
-        Some(px(76.0))
-    );
+    assert_eq!(super::effective_titlebar_leading_inset(true, false), None);
+    assert_eq!(super::effective_titlebar_leading_inset(false, true), None);
 }
 
 #[test]
@@ -314,8 +297,6 @@ fn unified_non_repo_header_centers_title_and_actions_vertically(cx: &mut gpui_ki
                     leading_controls: Vec::new(),
                     header_actions: vec![action],
                     trailing_actions: vec![trailing],
-                    titlebar_leading_inset: Some(px(76.0)),
-                    window_chrome: crate::host::WindowChromeOptions::default(),
                 },
                 window,
                 cx,

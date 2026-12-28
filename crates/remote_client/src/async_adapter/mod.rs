@@ -261,6 +261,14 @@ fn rpc_command_log_info(request: &RpcRequest) -> Option<(PathBuf, String)> {
             oid,
             mode,
         } => Some((PathBuf::from(repo_path), format!("reset --{mode:?} {oid}"))),
+        RpcRequest::WriteWorktreeFile {
+            repo_path,
+            relative_path,
+            ..
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("write -- {relative_path}"),
+        )),
         RpcRequest::WriteResolvedFile {
             repo_path,
             relative_path,

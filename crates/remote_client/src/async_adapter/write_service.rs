@@ -141,6 +141,19 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         })
     }
 
+    fn write_worktree_file(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        content: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::WriteWorktreeFile {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+            content,
+        })
+    }
+
     fn write_resolved_file(
         &self,
         context: RepoContext,

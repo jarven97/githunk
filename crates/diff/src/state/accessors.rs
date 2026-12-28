@@ -77,6 +77,8 @@ impl NativeDiffState {
         };
         self.prepared_highlighters(hl_theme_arc)
             .styles_for_line(file_ix, file, side, line_no, text)
+            .map(|spans| spans.to_vec())
+            .unwrap_or_default()
     }
 
     /// Batch variant of [`Self::syntax_styles_for_line`] that resolves the file
@@ -104,7 +106,10 @@ impl NativeDiffState {
         lines
             .iter()
             .map(|(line_no, text)| {
-                highlighters.styles_for_line(file_ix, file, side, *line_no, text)
+                highlighters
+                    .styles_for_line(file_ix, file, side, *line_no, text)
+                    .map(|spans| spans.to_vec())
+                    .unwrap_or_default()
             })
             .collect()
     }
@@ -280,16 +285,40 @@ impl NativeDiffState {
                 return Some(pos);
             }
         }
-        self.projected.rows[..top].iter().rev().find_map(carried)
+        let start_file_ix = self.projected.rows.get(top).map(|r| r.file_ix);
+        self.projected.rows[..top]
+            .iter()
+            .rev()
+            .take_while(|row| start_file_ix.is_none_or(|f_ix| row.file_ix == f_ix))
+            .find_map(carried)
     }
 
     pub fn sticky_file(&self) -> Option<(usize, String)> {
         if !self.sticky_header || !self.show_file_headers || self.document.files().len() <= 1 {
             return None;
         }
-        let top = self.list_state.logical_scroll_top().item_ix;
+        let scroll_top = self.list_state.logical_scroll_top();
+        let top = scroll_top.item_ix;
         let (header_row, path) = self.projected.sticky_file_for_row(top)?;
-        (top > header_row).then(|| (header_row, path.to_owned()))
+        let pinned = top > header_row
+            || (top == header_row && scroll_top.offset_in_item > gpui_kit::px(0.5));
+        pinned.then(|| (header_row, path.to_owned()))
+    }
+
+    pub(crate) fn sticky_file_with_index(&self) -> Option<(usize, usize, String)> {
+        if !self.sticky_header || !self.show_file_headers || self.files_snapshot.len() <= 1 {
+            return None;
+        }
+        let scroll_top = self.list_state.logical_scroll_top();
+        let top = scroll_top.item_ix;
+        let (header_row, path) = self.projected.sticky_file_for_row(top)?;
+        let pinned = top > header_row
+            || (top == header_row && scroll_top.offset_in_item > gpui_kit::px(0.5));
+        if !pinned {
+            return None;
+        }
+        let file_ix = self.projected.rows.get(header_row)?.file_ix;
+        Some((header_row, file_ix, path.to_owned()))
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {

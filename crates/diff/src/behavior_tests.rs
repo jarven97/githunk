@@ -637,6 +637,105 @@ fn hidden_hunk_headers_by_default_and_change_navigation_still_works(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn next_and_previous_change_step_through_visible_and_offscreen_hunks(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    // 1. Multiple change blocks all visible inside one viewport advance cursor & wrap cleanly.
+    let compact_patch = "\
+diff --git a/compact.rs b/compact.rs
+--- a/compact.rs
++++ b/compact.rs
+@@ -1,9 +1,9 @@
+-let a = 1;
++let a = 10;
+ let k1 = 1;
+ let k2 = 2;
+-let b = 2;
++let b = 20;
+ let k3 = 3;
+ let k4 = 4;
+-let c = 3;
++let c = 30;
+";
+    let state = cx.new(|cx| NativeDiffState::from_patch(compact_patch, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| FixedHost { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let hunk_rows = cx.update(|_, cx| state.read(cx).projected().hunk_rows.clone());
+    assert_eq!(hunk_rows.len(), 3);
+    let mut visited = Vec::new();
+    for _ in 0..4 {
+        state.update(cx, |s, cx| {
+            assert!(s.scroll_to_hunk(true, cx));
+        });
+        draw(cx);
+        let cur_line = cx.update(|_, cx| state.read(cx).cursor().map(|p| p.line()));
+        visited.push(cur_line);
+    }
+    // Hunk 0 sits at row 0 (= viewport top), so the first Next jumps to hunk 1 (line 4),
+    // then hunk 2 (line 7), wraps to hunk 0 (line 1), and advances again to hunk 1 (line 4).
+    assert_eq!(visited, vec![Some(4), Some(7), Some(1), Some(4)]);
+    state.update(cx, |s, cx| {
+        assert!(s.scroll_to_hunk(false, cx));
+    });
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).cursor().map(|p| p.line())),
+        Some(1)
+    );
+    state.update(cx, |s, cx| {
+        assert!(s.scroll_to_hunk(false, cx));
+    });
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).cursor().map(|p| p.line())),
+        Some(7)
+    );
+
+    // 2. Off-screen hunks scroll the viewport forward and backward cleanly.
+    let mut tall = String::from(
+        "diff --git a/tall.rs b/tall.rs\n--- a/tall.rs\n+++ a/tall.rs\n@@ -1,100 +1,100 @@\n",
+    );
+    for i in 1..=100 {
+        if i == 5 || i == 45 || i == 85 {
+            tall.push_str(&format!("-let v{i} = 1;\n+let v{i} = 2;\n"));
+        } else {
+            tall.push_str(&format!(" let v{i} = {i};\n"));
+        }
+    }
+    let tall_state = cx.new(|cx| NativeDiffState::from_patch(&tall, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = tall_state.clone();
+        move |_, _| FixedHost { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let tall_hunks = cx.update(|_, cx| tall_state.read(cx).projected().hunk_rows.clone());
+    assert_eq!(tall_hunks.len(), 3);
+    tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
+    draw(cx);
+    let top_1 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
+    draw(cx);
+    let top_2 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
+    draw(cx);
+    let top_3 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    assert!(top_2 > top_1 && top_3 > top_2, "{top_1} < {top_2} < {top_3}");
+    tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(false, cx)));
+    draw(cx);
+    let top_back = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    assert_eq!(top_back, top_2);
+}
+
+#[gpui_kit::test]
 fn split_center_seam_spans_full_viewport_height(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

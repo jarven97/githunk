@@ -377,10 +377,6 @@ impl Render for AppShell {
                         leading_controls: Vec::new(),
                         header_actions,
                         trailing_actions: self.render_header_global_actions(active, cx),
-                        titlebar_leading_inset: self
-                            .platform_callbacks
-                            .resolved_titlebar_leading_inset(),
-                        window_chrome: self.platform_callbacks.window_chrome,
                     },
                     window,
                     cx,
@@ -513,10 +509,6 @@ impl Render for AppShell {
             .size_full()
             .flex()
             .flex_col()
-            .when_some(
-                self.platform_callbacks.window_chrome.window_corner_radius,
-                |this, radius| this.rounded(radius).overflow_hidden(),
-            )
             .bg(colors.background)
             .text_color(colors.foreground)
             .track_focus(&self.focus_handle)
@@ -591,6 +583,18 @@ impl Render for AppShell {
                     return;
                 }
                 if app.dismiss_vertical_tab_hover(cx) {
+                    return;
+                }
+                if app.search_inputs.editor_search_open
+                    && app.search_inputs.editor_search_target == EditorSearchTarget::FilePreview
+                {
+                    app.close_editor_search(window, cx);
+                    return;
+                }
+                if app.is_file_preview_editing(cx) {
+                    if !app.file_tree_diff.file_preview_dirty {
+                        app.cancel_file_preview_edit(window, cx);
+                    }
                     return;
                 }
                 if app.is_showing_text_diff(cx) {
@@ -722,7 +726,7 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|app, _: &SaveResolvedConflict, _, cx| {
-                if !app.save_active_resolved_conflict(cx) {
+                if !app.save_active_file_preview_edit(cx) && !app.save_active_resolved_conflict(cx) {
                     cx.propagate();
                 }
             }))

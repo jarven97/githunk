@@ -416,6 +416,34 @@ impl RepoTab {
         true
     }
 
+    pub fn update_file_preview_text(&mut self, path: &Path, text: String) -> bool {
+        let review = self.review_mut();
+        if review.center_view != CenterView::FilePreview
+            || review.file_preview_path.as_deref() != Some(path)
+        {
+            return false;
+        }
+        let Some(preview) = review.file_preview.as_mut() else {
+            return false;
+        };
+        let is_markdown = match preview.content {
+            githunk_core::RepoFilePreviewContent::Text { is_markdown, .. } => is_markdown,
+            _ => return false,
+        };
+        let line_count = if text.is_empty() {
+            0
+        } else {
+            text.lines().count().max(1)
+        };
+        preview.size_bytes = text.len() as u64;
+        preview.content = githunk_core::RepoFilePreviewContent::Text {
+            text: Arc::new(text),
+            line_count,
+            is_markdown,
+        };
+        true
+    }
+
     pub fn file_preview(&self) -> Option<&githunk_core::RepoFilePreview> {
         (self.center_view() == CenterView::FilePreview)
             .then(|| self.review().file_preview.as_ref())

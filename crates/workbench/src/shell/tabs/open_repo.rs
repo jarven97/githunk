@@ -163,20 +163,33 @@ impl AppShell {
         );
         let origin_key = origin.connection_key();
         self.tab_state.open_error = None;
-        if origin.is_local() {
-            let nested = self.repository_tabs().find(|tab| {
-                let tab = tab.read(cx);
-                tab.origin == origin
-                    && tab.snapshot.is_some()
-                    && path != tab.active_worktree
-                    && path.starts_with(&tab.active_worktree)
-                    && self.host.path_exists(&path.join(".git"))
-            });
-            if let Some(tab) = nested {
-                let id = tab.read(cx).id;
-                self.enter_submodule(id, path, cx);
-                return;
+        let nested = self.repository_tabs().find(|tab| {
+            let tab = tab.read(cx);
+            if tab.origin != origin
+                || tab.snapshot.is_none()
+                || path == tab.active_worktree
+                || !path.starts_with(&tab.active_worktree)
+            {
+                return false;
             }
+            if origin.is_local() {
+                self.host.path_exists(&path.join(".git"))
+            } else {
+                let rel = path
+                    .strip_prefix(&tab.active_worktree)
+                    .ok()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"));
+                rel.is_some_and(|rel| {
+                    tab.snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.submodules.iter().any(|sub| sub == &rel))
+                })
+            }
+        });
+        if let Some(tab) = nested {
+            let id = tab.read(cx).id;
+            self.enter_submodule(id, path, cx);
+            return;
         }
         let existing = self
             .repository_tabs()
@@ -225,6 +238,10 @@ impl AppShell {
                     let state = tab.read(cx);
                     state.owns_origin_and_worktree(&origin, &resolved.root_work_dir)
                         || state.owns_origin_and_repository(&origin, &resolved.common_dir)
+                        || resolved
+                            .parent_stack
+                            .first()
+                            .is_some_and(|parent| state.owns_origin_and_worktree(&origin, parent))
                 });
                 if let Some(tab) = existing {
                     let id = tab.read(cx).id;

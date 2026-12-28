@@ -102,7 +102,7 @@ pub(super) fn is_trusted_release_page_url(url: &str) -> bool {
 
 pub(super) fn web_source(repo: &str) -> Result<Source> {
     let feed = get_text(&format!("https://github.com/{repo}/releases.atom"))?;
-    let tags = atom_tags(&feed);
+    let tags = atom_tags(&feed, repo);
     atom_source(repo, &tags, |tag| {
         get_text(&format!(
             "https://github.com/{repo}/releases/expanded_assets/{tag}"
@@ -181,11 +181,12 @@ pub(super) fn newest_release(entries: &[ReleaseEntry]) -> Option<Source> {
         })
 }
 
-pub(super) fn atom_tags(feed: &str) -> Vec<String> {
+pub(super) fn atom_tags(feed: &str, repo: &str) -> Vec<String> {
+    let needle = format!("/{repo}/releases/tag/");
     let mut tags: Vec<String> = Vec::new();
     let mut rest = feed;
-    while let Some(offset) = rest.find("/releases/tag/") {
-        rest = &rest[offset + "/releases/tag/".len()..];
+    while let Some(offset) = rest.find(&needle) {
+        rest = &rest[offset + needle.len()..];
         let end = rest.find(['"', '\'']).unwrap_or(rest.len());
         let tag = &rest[..end];
         if Version::parse(tag).is_some() && !tags.iter().any(|existing| existing == tag) {
@@ -290,7 +291,8 @@ pub(super) fn select_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
     let valid_url = (if cfg!(debug_assertions) {
         asset.url.starts_with("https://") || asset.url.starts_with("http://")
     } else {
-        asset.url.starts_with("https://")
+        is_trusted_release_asset_url(&asset.url)
+            || asset.url.starts_with("https://release-assets.githubusercontent.com/")
     }) && !asset
         .url
         .chars()

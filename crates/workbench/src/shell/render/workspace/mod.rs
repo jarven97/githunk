@@ -19,6 +19,9 @@ impl AppShell {
             .active_tab()
             .map(|tab| tab.read(cx).center_view())
             .unwrap_or(CenterView::Graph);
+        if center_view != CenterView::FilePreview && self.file_tree_diff.file_preview_editing {
+            self.reset_file_preview_edit_state();
+        }
         match center_view {
             CenterView::Graph => {
                 let Some(tab) = self.active_tab() else {

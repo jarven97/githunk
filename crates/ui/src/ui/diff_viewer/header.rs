@@ -75,9 +75,11 @@ pub(super) fn render_diff_header(
             .id("diff-header-rename-path")
             .flex_1()
             .min_w_0()
+            .h_full()
             .flex()
             .items_center()
             .gap_1p5()
+            .text_sm()
             .hoverable_tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(full_rename.clone()).build(window, cx)
             })
@@ -85,12 +87,14 @@ pub(super) fn render_diff_header(
                 div()
                     .min_w_0()
                     .truncate()
+                    .line_height(gpui_kit::relative(1.0))
                     .text_color(colors.muted_foreground)
                     .child(old_display),
             )
             .child(
                 div()
                     .flex_shrink_0()
+                    .line_height(gpui_kit::relative(1.0))
                     .text_color(colors.muted_foreground)
                     .child("→"),
             )
@@ -99,6 +103,7 @@ pub(super) fn render_diff_header(
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .line_height(gpui_kit::relative(1.0))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .child(new_display),
             )
@@ -107,9 +112,18 @@ pub(super) fn render_diff_header(
         div()
             .flex_1()
             .min_w_0()
-            .truncate()
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .child(path_label)
+            .h_full()
+            .flex()
+            .items_center()
+            .text_sm()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .line_height(gpui_kit::relative(1.0))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .child(path_label),
+            )
             .into_any_element()
     };
 
@@ -178,10 +192,23 @@ pub(super) fn render_diff_header(
     if has_diff && (!is_visual_only || is_multi_file) {
         leading.push(
             div()
+                .h_full()
                 .flex()
+                .items_center()
                 .gap_2()
-                .child(div().text_color(colors.success).child(format!("+{added}")))
-                .child(div().text_color(colors.danger).child(format!("−{removed}")))
+                .text_sm()
+                .child(
+                    div()
+                        .line_height(gpui_kit::relative(1.0))
+                        .text_color(colors.success)
+                        .child(format!("+{added}")),
+                )
+                .child(
+                    div()
+                        .line_height(gpui_kit::relative(1.0))
+                        .text_color(colors.danger)
+                        .child(format!("−{removed}")),
+                )
                 .into_any_element(),
         );
     }

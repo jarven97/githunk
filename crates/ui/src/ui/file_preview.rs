@@ -11,11 +11,67 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Entity, SharedString, Window, div};
+use gpui_kit::{
+    AnyElement, AnyView, App, Bounds, ClickEvent, Entity, Pixels, Point, SharedString, Window,
+    canvas, div, px,
+};
 
 use crate::ui::diff_viewer::CodePointerCallbacks;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FilePreviewActiveRowGeometry {
+    viewport_top: Pixels,
+    viewport_height: Pixels,
+    row_top_in_viewport: Pixels,
+    row_height: Pixels,
+    trailing_left: Pixels,
+}
+
+fn compute_file_preview_active_row_geometry(
+    surface_origin: Point<Pixels>,
+    viewport: Bounds<Pixels>,
+    row_bounds: Bounds<Pixels>,
+    text_origin_x: Pixels,
+) -> Option<FilePreviewActiveRowGeometry> {
+    if viewport.size.height <= px(0.0) || row_bounds.size.height <= px(0.0) {
+        return None;
+    }
+    let visible = row_bounds.bottom() > viewport.top() && row_bounds.top() < viewport.bottom();
+    if !visible {
+        return None;
+    }
+    Some(FilePreviewActiveRowGeometry {
+        viewport_top: viewport.origin.y - surface_origin.y,
+        viewport_height: viewport.size.height,
+        row_top_in_viewport: row_bounds.origin.y - viewport.origin.y,
+        row_height: row_bounds.size.height,
+        trailing_left: (viewport.origin.x - surface_origin.x) + text_origin_x,
+    })
+}
+
+fn expand_tabs_for_measure(line: &str, tab_width: usize) -> String {
+    if !line.contains('\t') {
+        return line.to_owned();
+    }
+    let width = tab_width.max(1);
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut col = 0usize;
+    for ch in line.chars() {
+        if ch == '\t' {
+            let spaces = width - (col % width);
+            for _ in 0..spaces {
+                out.push(' ');
+            }
+            col += spaces;
+        } else {
+            out.push(ch);
+            col += 1;
+        }
+    }
+    out
+}
 
 pub type FilePreviewLineTrailingRenderFn =
     Rc<dyn Fn(usize, gpui_kit::Pixels, &mut Window, &mut App) -> Option<AnyElement>>;
@@ -25,6 +81,10 @@ pub struct FilePreviewProps<'a> {
     pub preview: Option<&'a RepoFilePreview>,
     pub error: Option<&'a str>,
     pub editor_state: Option<Entity<EditorState>>,
+    pub can_edit: bool,
+    pub is_editing: bool,
+    pub is_dirty: bool,
+    pub is_saving: bool,
     pub search_open: bool,
     pub span_highlights: Vec<DiffSpanHighlight>,
     pub decorations: Vec<DiffDecoration>,
@@ -44,6 +104,9 @@ pub type PreviewPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 
 pub struct FilePreviewCallbacks {
     pub on_toggle_markdown_rendered: PreviewClickCallback,
+    pub on_start_edit: PreviewClickCallback,
+    pub on_save_edit: PreviewClickCallback,
+    pub on_cancel_edit: PreviewClickCallback,
     pub on_toggle_search: PreviewClickCallback,
     pub pointer: CodePointerCallbacks,
     pub on_copy_path: PreviewPathCallback,
@@ -111,89 +174,117 @@ pub fn render_file_preview(
                 } else if let Some(editor_state) = props.editor_state.as_ref() {
                     let theme = cx.theme().clone();
                     let font_size = crate::app::current_code_diff_font_size(cx);
+                    let editor_line_height = (font_size * 1.6).max(window.rem_size() * 1.125);
                     let on_context_menu = callbacks.pointer.on_context_menu.clone();
-                    let (active_line_overlay, trailing_overlay) = {
-                        let state = editor_state.read(cx);
-                        let viewport = state.input_bounds();
-                        let scroll_offset = state.scroll_offset();
-                        let text_origin_x = state
-                            .text_origin_offset()
-                            .unwrap_or_else(|| state.line_number_width());
-                        if let Some((caret, line_height)) = state.cursor_layout() {
-                            let top = caret.origin.y + scroll_offset.y - viewport.origin.y;
-                            let visible = viewport.size.height > gpui_kit::px(0.0)
-                                && top + line_height > gpui_kit::px(0.0)
-                                && top < viewport.size.height;
-                            let border_el = visible.then(|| {
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .top(top)
-                                    .h(line_height)
-                                    .border_t_1()
-                                    .border_b_1()
-                                    .border_color(colors.foreground.opacity(0.11))
-                            });
+                    let surface_origin_state = window.use_keyed_state(
+                        ("file-preview-surface-origin", editor_state.entity_id()),
+                        cx,
+                        |_, _| Rc::new(std::cell::Cell::new(None::<Point<Pixels>>)),
+                    );
+                    let surface_origin_cell = surface_origin_state.read(cx).clone();
+                    let surface_origin_for_canvas = Rc::clone(&surface_origin_cell);
+                    let active_row_overlay = {
+                        let active_row_data = {
+                            let state = editor_state.read(cx);
+                            let viewport = state.input_bounds();
+                            let scroll_offset = state.scroll_offset();
+                            let text_origin_x = state
+                                .text_origin_offset()
+                                .unwrap_or_else(|| state.line_number_width());
                             let row_idx = state.cursor_position().line as usize;
-                            let line_text = if visible && props.inline_blame_trailing.is_some() {
-                                state
-                                    .value()
-                                    .split('\n')
-                                    .nth(row_idx)
-                                    .unwrap_or("")
-                                    .trim_end_matches('\r')
-                                    .to_owned()
-                            } else {
-                                String::new()
-                            };
-                            let trailing_el = if visible
+                            let geometry =
+                                surface_origin_cell.get().and_then(|surface_origin| {
+                                    state.row_bounds(row_idx).and_then(|row_bounds| {
+                                        compute_file_preview_active_row_geometry(
+                                            surface_origin,
+                                            viewport,
+                                            row_bounds,
+                                            text_origin_x,
+                                        )
+                                    })
+                                });
+                            geometry.map(|geom| {
+                                let line_text = if !props.is_editing
+                                    && props.inline_blame_trailing.is_some()
+                                {
+                                    state
+                                        .value()
+                                        .split('\n')
+                                        .nth(row_idx)
+                                        .unwrap_or("")
+                                        .trim_end_matches('\r')
+                                        .to_owned()
+                                } else {
+                                    String::new()
+                                };
+                                (geom, row_idx, scroll_offset, line_text)
+                            })
+                        };
+                        active_row_data.map(|(geom, row_idx, scroll_offset, line_text)| {
+                            let border_el = div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(geom.row_top_in_viewport)
+                                .h(geom.row_height)
+                                .border_t_1()
+                                .border_b_1()
+                                .border_color(colors.foreground.opacity(0.11));
+                            let trailing_el = if !props.is_editing
                                 && let Some(renderer) = props.inline_blame_trailing.as_ref()
                             {
                                 let code_w = if line_text.is_empty() {
-                                    gpui_kit::px(0.0)
+                                    px(0.0)
                                 } else {
-                                    let shared = SharedString::from(line_text);
-                                    window
-                                        .text_system()
-                                        .shape_line(
-                                            shared.clone(),
-                                            font_size,
-                                            &[gpui_kit::TextRun {
-                                                len: shared.len(),
-                                                font: gpui_kit::Font {
-                                                    family: theme.mono_font_family.clone(),
-                                                    ..Default::default()
-                                                },
-                                                color: colors.foreground,
-                                                background_color: None,
-                                                underline: None,
-                                                strikethrough: None,
-                                            }],
-                                            None,
-                                        )
-                                        .width
+                                    let shared = SharedString::from(
+                                        expand_tabs_for_measure(&line_text, 4),
+                                    );
+                                        window
+                                            .text_system()
+                                            .shape_line(
+                                                shared.clone(),
+                                                font_size,
+                                                &[gpui_kit::TextRun {
+                                                    len: shared.len(),
+                                                    font: gpui_kit::Font {
+                                                        family: theme.mono_font_family.clone(),
+                                                        ..Default::default()
+                                                    },
+                                                    color: colors.foreground,
+                                                    background_color: None,
+                                                    underline: None,
+                                                    strikethrough: None,
+                                                }],
+                                                None,
+                                            )
+                                            .width
+                                    };
+                                    let offset_x = scroll_offset.x + code_w + px(32.0);
+                                    renderer(row_idx + 1, geom.row_height, window, cx).map(|el| {
+                                        div()
+                                            .absolute()
+                                            .left(geom.trailing_left)
+                                            .right_0()
+                                            .top(geom.row_top_in_viewport)
+                                            .h(geom.row_height)
+                                            .overflow_hidden()
+                                            .flex()
+                                            .items_center()
+                                            .child(div().ml(offset_x).flex_shrink_0().child(el))
+                                    })
+                                } else {
+                                    None
                                 };
-                                let offset_x = scroll_offset.x + code_w + gpui_kit::px(32.0);
-                                renderer(row_idx + 1, line_height, window, cx).map(|el| {
-                                    div()
-                                        .absolute()
-                                        .left(text_origin_x)
-                                        .right_0()
-                                        .top(top)
-                                        .h(line_height)
-                                        .overflow_hidden()
-                                        .flex()
-                                        .items_center()
-                                        .child(div().ml(offset_x).flex_shrink_0().child(el))
-                                })
-                            } else {
-                                None
-                            };
-                            (border_el, trailing_el)
-                        } else {
-                            (None, None)
-                        }
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(geom.viewport_top)
+                                .h(geom.viewport_height)
+                                .overflow_hidden()
+                                .child(border_el)
+                                .children(trailing_el)
+                        })
                     };
                     let surface = div()
                         .id("file-preview-text")
@@ -208,21 +299,36 @@ pub fn render_file_preview(
                         .overflow_hidden()
                         .bg(colors.background)
                         .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    if surface_origin_for_canvas.get() != Some(bounds.origin) {
+                                        surface_origin_for_canvas.set(Some(bounds.origin));
+                                        window.refresh();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .child(
                             Editor::new(editor_state)
-                                .readonly(true)
+                                .xsmall()
+                                .py(githunk_diff::CODE_VIEW_PADDING_Y)
+                                .readonly(!props.is_editing)
                                 .appearance(false)
                                 .bordered(false)
                                 .size_full()
                                 .font_family(theme.mono_font_family.clone())
                                 .text_size(font_size)
+                                .line_height(editor_line_height)
                                 .gutter_style(githunk_diff::editor_gutter_style(
                                     theme.mono_font_family.clone(),
                                     font_size,
                                     &colors,
                                 )),
                         )
-                        .children(active_line_overlay)
-                        .children(trailing_overlay)
+                        .children(active_row_overlay)
                         .children(props.search_overlays);
                     if let Some(build_menu) = on_context_menu {
                         use gpui_kit::component::menu::ContextMenuExt as _;
@@ -324,10 +430,12 @@ pub fn render_file_preview(
             div()
                 .h_11()
                 .flex_shrink_0()
-                .px_3()
+                .min_w_0()
+                .px_2()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_1()
+                .overflow_hidden()
                 .border_b_1()
                 .border_color(colors.border)
                 .bg(colors.sidebar)
@@ -347,22 +455,87 @@ pub fn render_file_preview(
                         .child(path_label),
                 )
                 .when_some(
-                    meta_label.filter(|label| !label.is_empty()),
+                    meta_label.filter(|label| !label.is_empty() && !props.is_editing),
                     |header, label| {
                         header.child(
                             div()
                                 .flex_shrink_0()
+                                .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .child(label),
                         )
                     },
                 )
+                .when(props.is_editing, |header| {
+                    let on_save = callbacks.on_save_edit.clone();
+                    let on_cancel = callbacks.on_cancel_edit.clone();
+                    let save_label = if props.is_saving {
+                        crate::t!("preview.saving").to_string()
+                    } else {
+                        crate::t!("preview.save").to_string()
+                    };
+                    let cancel_label = if props.is_dirty {
+                        crate::t!("preview.discard_edits").to_string()
+                    } else {
+                        crate::t!("preview.done_editing").to_string()
+                    };
+                    header
+                        .when(props.is_dirty, |header| {
+                            header.child(
+                                Tag::new()
+                                    .text_color(colors.warning)
+                                    .child(crate::t!("preview.unsaved").to_string()),
+                            )
+                        })
+                        .child(
+                            Button::new("file-preview-save")
+                                .label(save_label)
+                                .primary()
+                                .compact()
+                                .disabled(!props.is_dirty || props.is_saving)
+                                .tooltip(crate::t!("preview.save_tooltip").to_string())
+                                .debug_selector(|| "file-preview-save".into())
+                                .on_click(move |event, window, cx| {
+                                    on_save(event, window, cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("file-preview-cancel-edit")
+                                .label(cancel_label)
+                                .ghost()
+                                .compact()
+                                .disabled(props.is_saving)
+                                .debug_selector(|| "file-preview-cancel-edit".into())
+                                .on_click(move |event, window, cx| {
+                                    on_cancel(event, window, cx);
+                                }),
+                        )
+                })
+                .when(!props.is_editing && props.can_edit, |header| {
+                    let on_start_edit = callbacks.on_start_edit.clone();
+                    header.child(
+                        Button::new("file-preview-edit")
+                            .icon(Icon::new(AssetIconName::Pencil))
+                            .ghost()
+                            .compact()
+                            .tooltip(crate::t!("preview.edit_tooltip").to_string())
+                            .accessibility_label(crate::t!("preview.edit_tooltip").to_string())
+                            .debug_selector(|| "file-preview-edit".into())
+                            .on_click(move |event, window, cx| {
+                                on_start_edit(event, window, cx);
+                            }),
+                    )
+                })
                 .when(showing_text_source, |header| {
                     let on_toggle_search = callbacks.on_toggle_search.clone();
-                    let blame_toggle = props
-                        .blame
-                        .as_ref()
-                        .map(|b| (b.enabled, b.on_toggle.clone()));
+                    let blame_toggle = (!props.is_editing)
+                        .then(|| {
+                            props
+                                .blame
+                                .as_ref()
+                                .map(|b| (b.enabled, b.on_toggle.clone()))
+                        })
+                        .flatten();
                     let history_toggle = props
                         .file_history
                         .as_ref()
@@ -399,6 +572,7 @@ pub fn render_file_preview(
                                         .label(crate::t!("history.toggle").to_string())
                                         .when(history_open, |b| b.secondary())
                                         .when(!history_open, |b| b.ghost())
+                                        .compact()
                                         .toggled(history_open)
                                         .tooltip(crate::t!("history.tooltip").to_string())
                                         .accessibility_label(
@@ -417,6 +591,7 @@ pub fn render_file_preview(
                                     .label(crate::t!("blame.toggle").to_string())
                                     .when(blame_enabled, |b| b.secondary())
                                     .when(!blame_enabled, |b| b.ghost())
+                                    .compact()
                                     .toggled(blame_enabled)
                                     .tooltip(crate::t!("blame.tooltip").to_string())
                                     .accessibility_label(crate::t!("blame.tooltip").to_string())
@@ -431,6 +606,7 @@ pub fn render_file_preview(
                                 .icon(Icon::new(AssetIconName::Search))
                                 .when(props.search_open, |b| b.secondary())
                                 .when(!props.search_open, |b| b.ghost())
+                                .compact()
                                 .toggled(props.search_open)
                                 .tooltip(crate::t!("diff.search").to_string())
                                 .accessibility_label(crate::t!("diff.search").to_string())
@@ -440,47 +616,52 @@ pub fn render_file_preview(
                                 }),
                         )
                 })
-                .when(has_custom_renderer && custom_supports_toggle, |header| {
-                    let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
-                    let rendered = props.custom_renderer_active;
-                    let label = props
-                        .custom_renderer_label
-                        .clone()
-                        .unwrap_or_else(|| crate::t!("diff.preview").to_string().into());
-                    header.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("file-preview-md-source")
-                                    .label(crate::t!("preview.source").to_string())
-                                    .when(!rendered, |b| b.secondary())
-                                    .when(rendered, |b| b.ghost())
-                                    .toggled(!rendered)
-                                    .on_click({
-                                        let on_toggle = on_toggle.clone();
-                                        move |event, window, cx| {
-                                            if rendered {
+                .when(
+                    has_custom_renderer && custom_supports_toggle && !props.is_editing,
+                    |header| {
+                        let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
+                        let rendered = props.custom_renderer_active;
+                        let label = props
+                            .custom_renderer_label
+                            .clone()
+                            .unwrap_or_else(|| crate::t!("diff.preview").to_string().into());
+                        header.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("file-preview-md-source")
+                                        .label(crate::t!("preview.source").to_string())
+                                        .when(!rendered, |b| b.secondary())
+                                        .when(rendered, |b| b.ghost())
+                                        .compact()
+                                        .toggled(!rendered)
+                                        .on_click({
+                                            let on_toggle = on_toggle.clone();
+                                            move |event, window, cx| {
+                                                if rendered {
+                                                    on_toggle(event, window, cx);
+                                                }
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    Button::new("file-preview-md-rendered")
+                                        .label(label)
+                                        .when(rendered, |b| b.secondary())
+                                        .when(!rendered, |b| b.ghost())
+                                        .compact()
+                                        .toggled(rendered)
+                                        .on_click(move |event, window, cx| {
+                                            if !rendered {
                                                 on_toggle(event, window, cx);
                                             }
-                                        }
-                                    }),
-                            )
-                            .child(
-                                Button::new("file-preview-md-rendered")
-                                    .label(label)
-                                    .when(rendered, |b| b.secondary())
-                                    .when(!rendered, |b| b.ghost())
-                                    .toggled(rendered)
-                                    .on_click(move |event, window, cx| {
-                                        if !rendered {
-                                            on_toggle(event, window, cx);
-                                        }
-                                    }),
-                            ),
-                    )
-                })
+                                        }),
+                                ),
+                        )
+                    },
+                )
                 .when_some(path_buf.clone(), |header, path| {
                     let on_copy = callbacks.on_copy_path.clone();
                     let on_open = callbacks.on_open_default.clone();
@@ -489,6 +670,7 @@ pub fn render_file_preview(
                             Button::new("file-preview-copy-path")
                                 .icon(Icon::new(AssetIconName::Copy))
                                 .ghost()
+                                .compact()
                                 .tooltip(crate::t!("files.copy_path").to_string())
                                 .accessibility_label(crate::t!("files.copy_path").to_string())
                                 .on_click({
@@ -500,6 +682,7 @@ pub fn render_file_preview(
                             Button::new("file-preview-open-default")
                                 .icon(Icon::new(AssetIconName::ExternalLink))
                                 .ghost()
+                                .compact()
                                 .tooltip(crate::t!("files.open_default").to_string())
                                 .accessibility_label(crate::t!("files.open_default").to_string())
                                 .on_click(move |_, window, cx| on_open(path.clone(), window, cx)),
@@ -509,6 +692,7 @@ pub fn render_file_preview(
                     Button::new("file-preview-close")
                         .icon(Icon::new(AssetIconName::X))
                         .ghost()
+                        .compact()
                         .tooltip(crate::t!("preview.close").to_string())
                         .accessibility_label(crate::t!("preview.close").to_string())
                         .debug_selector(|| "file-preview-close".into())
@@ -673,7 +857,20 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        FilePreviewActiveRowGeometry, compute_file_preview_active_row_geometry,
+        expand_tabs_for_measure,
+    };
     use githunk_diff::{DiffDocumentFile as DiffFile, DiffFileStatus};
+    use gpui_kit::{Bounds, point, px, size};
+
+    #[test]
+    fn expand_tabs_for_measure_respects_tab_stops() {
+        assert_eq!(expand_tabs_for_measure("plain text", 4), "plain text");
+        assert_eq!(expand_tabs_for_measure("\tlet x = 1;", 4), "    let x = 1;");
+        assert_eq!(expand_tabs_for_measure("ab\tc", 4), "ab  c");
+        assert_eq!(expand_tabs_for_measure("abcd\te", 4), "abcd    e");
+    }
 
     #[test]
     fn unchanged_diff_file_handles_large_markdown_and_minified_single_line_js() {
@@ -691,5 +888,49 @@ mod tests {
         let js_file = DiffFile::from_source("dist/bundle.min.js", &minified_js);
         assert_eq!(js_file.status(), DiffFileStatus::Unchanged);
         assert_eq!(js_file.source_lines().len(), 1);
+    }
+
+    #[test]
+    fn active_row_geometry_accounts_for_editor_paddings_and_scroll() {
+        let surface_origin = point(px(100.0), px(200.0));
+        // Editor insets TextElement by (left: 6px, top: 4px) inside file-preview-text.
+        let viewport = Bounds::new(point(px(106.0), px(204.0)), size(px(800.0), px(400.0)));
+        let row_bounds = Bounds::new(point(px(106.0), px(246.0)), size(px(800.0), px(20.8)));
+
+        let geom = compute_file_preview_active_row_geometry(
+            surface_origin,
+            viewport,
+            row_bounds,
+            px(44.0),
+        )
+        .expect("visible row");
+
+        assert_eq!(
+            geom,
+            FilePreviewActiveRowGeometry {
+                viewport_top: px(4.0),
+                viewport_height: px(400.0),
+                row_top_in_viewport: px(42.0),
+                row_height: px(20.8),
+                trailing_left: px(50.0),
+            }
+        );
+    }
+
+    #[test]
+    fn active_row_geometry_hides_rows_scrolled_outside_viewport() {
+        let surface_origin = point(px(0.0), px(50.0));
+        let viewport = Bounds::new(point(px(6.0), px(56.0)), size(px(600.0), px(200.0)));
+        let above = Bounds::new(point(px(6.0), px(30.0)), size(px(600.0), px(20.0)));
+        let below = Bounds::new(point(px(6.0), px(256.0)), size(px(600.0), px(20.0)));
+
+        assert_eq!(
+            compute_file_preview_active_row_geometry(surface_origin, viewport, above, px(36.0)),
+            None
+        );
+        assert_eq!(
+            compute_file_preview_active_row_geometry(surface_origin, viewport, below, px(36.0)),
+            None
+        );
     }
 }

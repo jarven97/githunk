@@ -17,8 +17,8 @@ pub mod ui;
 
 pub use host::{
     CommandPalettePresentation, RefreshNativeMenusCallback, ShellPlatformCallbacks,
-    SyncRecentReposCallback, UpdateGlobalHotkeyCallback, WarmupEnvironmentCallback,
-    WindowChromeOptions, WorkspaceHost, WorkspaceHostAdapter,
+    SyncRecentReposCallback, UpdateGlobalHotkeyCallback, WarmupEnvironmentCallback, WorkspaceHost,
+    WorkspaceHostAdapter,
 };
 pub use rust_i18n::t;
 pub use settings::{

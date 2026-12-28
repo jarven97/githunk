@@ -120,6 +120,16 @@ pub trait AsyncRepoWriteService {
         unsupported_fut("delete_worktree_file")
     }
 
+    fn write_worktree_file(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        content: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let _ = (context, path, content);
+        unsupported_fut("write_worktree_file")
+    }
+
     fn write_resolved_file(
         &self,
         context: RepoContext,

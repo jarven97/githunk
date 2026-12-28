@@ -351,15 +351,17 @@ pub fn render_inline_blame_trailing(
         s
     };
 
+    let font_size = crate::app::current_code_diff_font_size(cx);
     let trigger = div()
         .h(row_height)
         .max_w(px(520.0))
-        .truncate()
         .flex()
         .items_center()
+        .text_size(font_size)
+        .line_height(row_height)
         .text_color(colors.muted_foreground.opacity(0.62))
         .hover(|s| s.text_color(colors.muted_foreground))
-        .child(trigger_text);
+        .child(div().min_w_0().truncate().child(trigger_text));
 
     if is_uncommitted {
         return trigger.into_any_element();

@@ -901,8 +901,6 @@ impl AppShell {
         }
         let active = self.active_app_tab().map(|tab| tab.id);
         Some(githunk_ui::ui::toolbar::UnifiedToolbarHeaderProps {
-            titlebar_leading_inset: self.platform_callbacks.resolved_titlebar_leading_inset(),
-            window_chrome: self.platform_callbacks.window_chrome,
             leading_controls: Vec::new(),
             trailing_global_actions: self.render_header_global_actions(active, cx),
         })

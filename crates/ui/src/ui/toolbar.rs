@@ -10,11 +10,10 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, TitleBar, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, Role,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, Role,
     SharedString, Window, div, px, rems,
 };
 
-use crate::host::WindowChromeOptions;
 use crate::settings::PullAction;
 use crate::t;
 
@@ -135,8 +134,6 @@ pub struct ToolbarOpenInProps {
 }
 
 pub struct UnifiedToolbarHeaderProps {
-    pub titlebar_leading_inset: Option<gpui_kit::Pixels>,
-    pub window_chrome: WindowChromeOptions,
     pub leading_controls: Vec<AnyElement>,
     pub trailing_global_actions: Vec<AnyElement>,
 }
@@ -356,11 +353,17 @@ fn render_breadcrumb(
             .id(ElementId::Name(format!("worktree-crumb:{wt_name}").into()))
             .debug_selector(|| "worktree-breadcrumb".into())
             .flex_shrink_0()
+            .h_8()
+            .px_1()
             .max_w(rems(10.).to_pixels(window.rem_size()))
+            .flex()
+            .items_center()
             .overflow_hidden()
             .child(
                 div()
+                    .min_w_0()
                     .truncate()
+                    .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.foreground)
                     .child(wt_name),
@@ -379,11 +382,17 @@ fn render_breadcrumb(
         if is_last {
             chip = chip
                 .debug_selector(|| "submodule-breadcrumb".into())
+                .h_8()
+                .px_1()
                 .max_w(rems(10.).to_pixels(window.rem_size()))
+                .flex()
+                .items_center()
                 .overflow_hidden()
                 .child(
                     div()
+                        .min_w_0()
                         .truncate()
+                        .text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.foreground)
                         .child(label),
@@ -396,8 +405,17 @@ fn render_breadcrumb(
                 Button::new(ElementId::Name(
                     format!("submodule-crumb-button:{}", path.display()).into(),
                 ))
-                .label(label)
                 .ghost()
+                .px_1p5()
+                .rounded_sm()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(label),
+                )
                 .on_click(move |_, window, cx| {
                     if let Some(cb) = &on_switch_view {
                         cb(target.clone(), ancestors.clone(), window, cx);
@@ -445,6 +463,7 @@ fn render_breadcrumb(
                                 .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.foreground)
                                 .child(branch_name.clone()),
                         )
                         .on_click(|_, _, _| {})
@@ -612,7 +631,7 @@ pub fn render(
                     })
                     .tooltip(props.refresh_tooltip)
                     .accessibility_label(t!("common.refresh").to_string())
-                    .disabled(props.busy || props.refreshing || !props.has_active_tab)
+                    .disabled(props.busy || props.manual_refreshing || !props.has_active_tab)
                     .on_click(move |_: &ClickEvent, window, cx| on_refresh(window, cx)),
             )
             .when(
@@ -668,9 +687,6 @@ pub fn render(
     }
 
     let unified_header = props.unified_header;
-    let stop_control_mouse_down = unified_header
-        .as_ref()
-        .is_some_and(|h| h.window_chrome.stop_titlebar_control_mouse_down);
 
     let left_slot = div()
         .flex_1()
@@ -681,13 +697,9 @@ pub fn render(
         .gap_1p5()
         .overflow_hidden();
 
-    let (leading_controls, trailing_global_actions, unified_chrome) = match unified_header {
-        Some(h) => (
-            h.leading_controls,
-            h.trailing_global_actions,
-            Some((h.titlebar_leading_inset, h.window_chrome)),
-        ),
-        None => (Vec::new(), Vec::new(), None),
+    let (leading_controls, trailing_global_actions, has_unified_header) = match unified_header {
+        Some(h) => (h.leading_controls, h.trailing_global_actions, true),
+        None => (Vec::new(), Vec::new(), false),
     };
 
     let left_slot = left_slot
@@ -698,9 +710,6 @@ pub fn render(
                     .items_center()
                     .gap_1()
                     .flex_shrink_0()
-                    .when(stop_control_mouse_down, |el| {
-                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    })
                     .children(leading_controls),
             )
         })
@@ -710,9 +719,6 @@ pub fn render(
                     .max_w(rems(30.).to_pixels(window.rem_size()))
                     .min_w_0()
                     .overflow_hidden()
-                    .when(stop_control_mouse_down, |el| {
-                        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    })
                     .child(render_breadcrumb(
                         breadcrumb,
                         callbacks.breadcrumb,
@@ -732,10 +738,6 @@ pub fn render(
         }
     }
 
-    let right_group = right_group.when(stop_control_mouse_down, |el| {
-        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    });
-
     let right_slot = div()
         .flex_1()
         .min_w_0()
@@ -748,9 +750,6 @@ pub fn render(
         .flex()
         .items_center()
         .flex_shrink_0()
-        .when(stop_control_mouse_down, |slot| {
-            slot.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
         .child(center_pills.debug_selector(|| "toolbar-center-pills".into()));
 
     // Use `h_flex` + `Role::Toolbar` in both modes: `gpui_base::Toolbar` calls
@@ -764,20 +763,17 @@ pub fn render(
         .min_h_0()
         .h_full()
         .px_3()
-        .when(
-            unified_chrome.is_some() && cfg!(target_os = "windows"),
-            |bar| bar.pr(rems(10.5).to_pixels(window.rem_size())),
-        )
+        .when(has_unified_header && cfg!(target_os = "windows"), |bar| {
+            bar.pr(rems(10.5).to_pixels(window.rem_size()))
+        })
         .gap_2()
         .items_center()
         .child(left_slot)
         .child(center_slot)
         .child(right_slot);
 
-    if let Some((leading_inset, window_chrome)) = unified_chrome {
+    if has_unified_header {
         let effective_leading = super::titlebar::effective_titlebar_leading_inset(
-            leading_inset,
-            window_chrome,
             cfg!(target_os = "macos"),
             window.is_fullscreen(),
         );
@@ -786,15 +782,9 @@ pub fn render(
             .w_full()
             .h_10()
             .flex_shrink_0()
-            .when_some(window_chrome.window_corner_radius, |el, radius| {
-                el.rounded_t(radius)
-            })
             .child(
                 TitleBar::new()
                     .h_10()
-                    .when_some(window_chrome.window_corner_radius, |bar, radius| {
-                        bar.rounded_t(radius)
-                    })
                     .when(effective_leading == Some(px(0.0)), |bar| {
                         bar.rounded_tl(px(0.0))
                     })

@@ -16,7 +16,11 @@ pub fn resolve_worktree_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
         match component {
             Component::CurDir => {}
             Component::Normal(seg) => {
-                if seg.to_string_lossy().eq_ignore_ascii_case(".git") {
+                if seg
+                    .to_string_lossy()
+                    .trim_end_matches(['.', ' '])
+                    .eq_ignore_ascii_case(".git")
+                {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "refusing to access .git metadata path",

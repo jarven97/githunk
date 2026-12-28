@@ -370,32 +370,40 @@ impl AppShell {
                 if self.file_tree_diff.diff_multi_file {
                     self.file_tree_diff.multi_file_pending_scroll = None;
                 }
-                let (top, sticky_or_top_path) = {
+                let search_open = self.search_inputs.diff_search.left.open
+                    || self.search_inputs.diff_search.right.open;
+                let sticky_path = if self.file_tree_diff.diff_multi_file {
+                    state.read(cx).sticky_file().map(|(_, p)| p)
+                } else {
+                    None
+                };
+                let top = if search_open
+                    || (self.file_tree_diff.diff_multi_file && sticky_path.is_none())
+                {
                     let side = self.search_inputs.diff_search.active_side;
                     let diff = state.read(cx);
-                    let top = diff.top_visible_line(side).or_else(|| {
+                    diff.top_visible_line(side).or_else(|| {
                         let fallback = match side {
                             DiffSide::Original => DiffSide::Modified,
                             DiffSide::Modified => DiffSide::Original,
                         };
                         diff.top_visible_line(fallback)
-                    });
-                    let path = if self.file_tree_diff.diff_multi_file {
-                        diff.sticky_file()
-                            .map(|(_, p)| p)
-                            .or_else(|| top.as_ref().map(|p| p.path().to_owned()))
-                    } else {
-                        None
-                    };
-                    (top, path)
+                    })
+                } else {
+                    None
                 };
-                if let Some(pos) = top {
+                if let Some(pos) = top.as_ref() {
                     self.search_inputs
                         .diff_search
                         .record_viewport_top_line(pos.line());
                 }
+                let sticky_or_top_path = if self.file_tree_diff.diff_multi_file {
+                    sticky_path.or_else(|| top.map(|p| p.path().to_owned()))
+                } else {
+                    None
+                };
                 if let Some(path) = sticky_or_top_path {
-                    self.sync_inspector_selection_from_multi_file(&path, cx);
+                    self.schedule_inspector_selection_sync_from_multi_file(path, cx);
                 }
             }
             _ => {}

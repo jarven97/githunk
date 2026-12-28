@@ -75,7 +75,8 @@ pub(super) fn populate_workspace_group_menu(
 #[derive(Clone)]
 pub(super) struct TabMenuItemMeta {
     pub(super) id: AppTabId,
-    pub(super) index: usize,
+    pub(super) has_tabs_before: bool,
+    pub(super) has_tabs_after: bool,
     pub(super) total_tabs: usize,
     pub(super) only_hub_tab: bool,
     pub(super) vertical: bool,
@@ -138,7 +139,8 @@ pub(super) fn populate_tab_item_menu(
     cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
     let id = meta.id;
-    let index = meta.index;
+    let has_tabs_before = meta.has_tabs_before;
+    let has_tabs_after = meta.has_tabs_after;
     let total_tabs = meta.total_tabs;
     let only_hub_tab = meta.only_hub_tab;
 
@@ -165,23 +167,23 @@ pub(super) fn populate_tab_item_menu(
     menu = if meta.vertical {
         menu.item(
             PopupMenuItem::new(before_label)
-                .disabled(index == 0)
+                .disabled(!has_tabs_before)
                 .on_click(move |_, window, cx| cb_left(id, window, cx)),
         )
         .item(
             PopupMenuItem::new(after_label)
-                .disabled(index + 1 >= total_tabs)
+                .disabled(!has_tabs_after)
                 .on_click(move |_, window, cx| cb_right(id, window, cx)),
         )
     } else {
         menu.item(
             PopupMenuItem::new(after_label)
-                .disabled(index + 1 >= total_tabs)
+                .disabled(!has_tabs_after)
                 .on_click(move |_, window, cx| cb_right(id, window, cx)),
         )
         .item(
             PopupMenuItem::new(before_label)
-                .disabled(index == 0)
+                .disabled(!has_tabs_before)
                 .on_click(move |_, window, cx| cb_left(id, window, cx)),
         )
     };

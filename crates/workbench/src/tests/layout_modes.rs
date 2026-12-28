@@ -232,7 +232,7 @@ fn popover_hover_open_debounces_and_respects_focus_safety_lock(cx: &mut gpui_kit
                 app.handle_activity_bar_hover(true, window, cx);
             });
         });
-        cx.executor().advance_clock(Duration::from_millis(140));
+        cx.executor().advance_clock(Duration::from_millis(340));
         pump_frames(cx);
         assert!(
             width(cx, "workspace-sidebar") > 0.0,
@@ -288,7 +288,7 @@ fn popover_hover_open_debounces_and_respects_focus_safety_lock(cx: &mut gpui_kit
             );
         });
     });
-    cx.executor().advance_clock(Duration::from_millis(140));
+    cx.executor().advance_clock(Duration::from_millis(340));
     pump_frames(cx);
     assert!(
         width(cx, "workspace-sidebar") > 0.0,
@@ -389,7 +389,7 @@ fn vertical_tab_bar_standalone_supports_left_right_inline_controls_hover_expand_
             app.handle_vertical_tab_hover(true, window, cx);
         });
     });
-    pump_motion(cx, 35 + 48);
+    pump_motion(cx, 300 + 48);
     let mid_w = width(cx, "vertical-tab-bar");
     assert!(
         mid_w > rail_w && mid_w < 210.0,
@@ -458,7 +458,7 @@ fn vertical_tab_bar_standalone_supports_left_right_inline_controls_hover_expand_
             app.handle_vertical_tab_hover(true, window, cx);
         });
     });
-    pump_motion(cx, 400);
+    pump_motion(cx, 300 + 400);
     let settings_active = cx
         .debug_bounds("vertical-tab-settings")
         .expect("settings icon stays reachable on Settings page");
@@ -501,7 +501,7 @@ fn vertical_tab_bar_standalone_supports_left_right_inline_controls_hover_expand_
             app.handle_vertical_tab_hover(true, window, cx);
         });
     });
-    pump_motion(cx, 400);
+    pump_motion(cx, 300 + 400);
     assert!(width(cx, "vertical-tab-bar") > rail_w + 100.0);
     cx.simulate_keystrokes("escape");
     pump_frames(cx);
@@ -551,7 +551,7 @@ fn vertical_tab_bar_standalone_supports_left_right_inline_controls_hover_expand_
             app.handle_vertical_tab_hover(true, window, cx);
         });
     });
-    pump_motion(cx, 400);
+    pump_motion(cx, 300 + 400);
     assert!(
         width(cx, "vertical-tab-bar") > rail_w,
         "right-side standalone rail must also expand smoothly on hover"
@@ -836,7 +836,7 @@ fn vertical_tab_bar_renders_workspace_group_line_and_selected_repo_indicator(
             app.handle_vertical_tab_hover(true, window, cx);
         });
     });
-    pump_motion(cx, 400);
+    pump_motion(cx, 300 + 400);
     let expanded_line = cx
         .debug_bounds("vtab-ws-group-line")
         .expect("workspace group line must render in expanded standalone bar");

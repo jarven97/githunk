@@ -232,6 +232,11 @@ pub enum RpcRequest {
         repo_path: String,
         relative_path: String,
     },
+    WriteWorktreeFile {
+        repo_path: String,
+        relative_path: String,
+        content: String,
+    },
     WriteResolvedFile {
         repo_path: String,
         relative_path: String,

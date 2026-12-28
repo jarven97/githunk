@@ -3,8 +3,6 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, Bounds, Pixels, Window, px, rems};
 
-use crate::host::WindowChromeOptions;
-
 pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
 pub const TITLEBAR_HEIGHT_REMS: f32 = 2.5;
 const MACOS_TRAFFIC_LIGHT_BUTTON_HEIGHT: f32 = 14.0;
@@ -22,16 +20,11 @@ pub fn macos_traffic_light_position(ui_zoom: f32) -> gpui_kit::Point<Pixels> {
     gpui_kit::point(px(MACOS_TRAFFIC_LIGHT_X), px(snapped_y))
 }
 
-pub fn effective_titlebar_leading_inset(
-    leading_inset: Option<Pixels>,
-    window_chrome: WindowChromeOptions,
-    is_macos: bool,
-    is_fullscreen: bool,
-) -> Option<Pixels> {
-    if window_chrome.collapse_fullscreen_titlebar_inset && is_macos && is_fullscreen {
+pub fn effective_titlebar_leading_inset(is_macos: bool, is_fullscreen: bool) -> Option<Pixels> {
+    if is_macos && is_fullscreen {
         Some(px(0.0))
     } else {
-        leading_inset
+        None
     }
 }
 
