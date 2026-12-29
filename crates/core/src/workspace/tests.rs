@@ -215,10 +215,22 @@ fn last_fetched_at_round_trips_and_guards_against_clock_rollback() {
     assert_eq!(decoded.last_fetched_at(&id), Some(1_000));
 }
 
+fn abs_test_path(unix_path: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let trimmed = unix_path.trim_start_matches('/');
+        PathBuf::from(format!("C:\\{}", trimmed.replace('/', "\\")))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(unix_path)
+    }
+}
+
 #[test]
 fn mixed_local_and_ssh_origins_do_not_collide_on_identical_paths() {
     let mut store = WorkspaceStore::default();
-    let shared_path = PathBuf::from("/srv/code/githunk");
+    let shared_path = abs_test_path("/srv/code/githunk");
     let ssh_origin = RepoOrigin::Plugin {
         kind: "remote_ssh".to_owned(),
         connection_key: "ssh://devbox:2222".to_owned(),
@@ -255,8 +267,16 @@ fn mixed_local_and_ssh_origins_do_not_collide_on_identical_paths() {
 
 #[test]
 fn legacy_workspaces_json_without_origin_defaults_to_local() {
-    let legacy = r#"{"version":1,"repositories":[{"id":"r_12345678","path":"/tmp/legacy"}],"workspaces":[],"tabs":["r_12345678"],"active_tab_id":"r_12345678"}"#;
-    let mut store: WorkspaceStore = serde_json::from_str(legacy).expect("parse legacy json");
+    let legacy_path = abs_test_path("/tmp/legacy");
+    let legacy = serde_json::json!({
+        "version": 1,
+        "repositories": [{"id": "r_12345678", "path": legacy_path}],
+        "workspaces": [],
+        "tabs": ["r_12345678"],
+        "active_tab_id": "r_12345678",
+    })
+    .to_string();
+    let mut store: WorkspaceStore = serde_json::from_str(&legacy).expect("parse legacy json");
     store.normalize_identity();
     let entry = store.repo_entry("r_12345678").expect("entry exists");
     assert_eq!(entry.origin, RepoOrigin::Local);
@@ -360,9 +380,9 @@ fn remove_repository_with_origin_preserves_other_origins_at_same_path() {
 #[test]
 fn open_or_create_for_folder_with_origin_isolates_local_and_remote_same_path() {
     let mut store = WorkspaceStore::default();
-    let root = PathBuf::from("/srv/projects");
-    let repo_a = PathBuf::from("/srv/projects/repo-a");
-    let repo_b = PathBuf::from("/srv/projects/repo-b");
+    let root = abs_test_path("/srv/projects");
+    let repo_a = abs_test_path("/srv/projects/repo-a");
+    let repo_b = abs_test_path("/srv/projects/repo-b");
     let ssh_origin = RepoOrigin::Plugin {
         kind: "remote_ssh".to_owned(),
         connection_key: "ssh://dev@buildbox:2222".to_owned(),
@@ -404,7 +424,7 @@ fn open_or_create_for_folder_with_origin_isolates_local_and_remote_same_path() {
     }
 
     // Re-opening same remote folder merges into existing remote workspace.
-    let repo_c = PathBuf::from("/srv/projects/repo-c");
+    let repo_c = abs_test_path("/srv/projects/repo-c");
     let (remote_ws_id_2, remote_created_2) = store.open_or_create_for_folder_with_origin(
         ssh_origin.clone(),
         &root,
@@ -418,12 +438,19 @@ fn open_or_create_for_folder_with_origin_isolates_local_and_remote_same_path() {
     // Round-trip serialization preserves remote origin and does not canonicalize remote root_path.
     let json = serde_json::to_string(&store).expect("serialize store");
     let mut decoded: WorkspaceStore = serde_json::from_str(&json).expect("deserialize store");
-    decoded.normalize_with(|p| PathBuf::from(format!("/canonical{}", p.display())));
+    let canonical_root = abs_test_path("/canonical/srv/projects");
+    decoded.normalize_with(|p| {
+        if p == root.as_path() {
+            canonical_root.clone()
+        } else {
+            p.to_path_buf()
+        }
+    });
     let decoded_local = decoded.get(&local_ws_id).unwrap();
     let decoded_remote = decoded.get(&remote_ws_id).unwrap();
     assert_eq!(
         decoded_local.root_path.as_deref(),
-        Some(Path::new("/canonical/srv/projects"))
+        Some(canonical_root.as_path())
     );
     assert_eq!(decoded_remote.root_path.as_deref(), Some(root.as_path()));
     assert_eq!(decoded_remote.origin, ssh_origin);

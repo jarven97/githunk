@@ -308,14 +308,14 @@ fn cancellation_token_terminates_running_subprocess_promptly() {
         thread::sleep(Duration::from_millis(60));
         canceller.cancel();
     });
-    // `git hash-object --stdin` blocks waiting for stdin until killed.
-    let mut command = Command::new("sleep");
+    // `git hash-object --stdin` blocks waiting for stdin until killed on every platform.
+    let mut command = Command::new("git");
     command
-        .arg("10")
-        .stdin(Stdio::null())
+        .args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = spawn_command(command).expect("spawn sleep");
+    let mut child = spawn_command(command).expect("spawn git hash-object");
     let liveness = LivenessClock::new();
     let outcome = wait_child_with_liveness_timeout(
         &mut child,

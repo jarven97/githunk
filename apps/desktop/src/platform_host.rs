@@ -477,6 +477,7 @@ impl AppHost for DesktopAppHost {
             crate::cli::CliInstallStatus::NotInstalled { target } => {
                 CliInstallSummary::NotInstalled { target }
             }
+            #[cfg(unix)]
             crate::cli::CliInstallStatus::Conflict { target, existing } => {
                 CliInstallSummary::Conflict { target, existing }
             }

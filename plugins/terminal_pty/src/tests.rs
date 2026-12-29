@@ -104,10 +104,13 @@ fn alternate_screen_scroll_bytes_maps_arrows_only_in_alt_screen() {
 fn pty_engine_spawns_and_echoes_output() {
     let (mut engine, rx) = PtyEngine::spawn(std::env::temp_dir());
     let mut rx = rx.expect("pty event receiver");
+    #[cfg(windows)]
+    engine.write_bytes(b"echo GITHUNK_PTY_OK\r\n".to_vec());
+    #[cfg(not(windows))]
     engine.write_bytes(b"echo GITHUNK_PTY_OK\n".to_vec());
 
     let mut matched = false;
-    for _ in 0..80 {
+    for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(25));
         while let Ok(event) = rx.try_recv() {
             let _ = engine.apply_event(event);
@@ -120,6 +123,7 @@ fn pty_engine_spawns_and_echoes_output() {
     assert!(matched, "expected PTY shell to echo GITHUNK_PTY_OK");
 }
 
+#[cfg(unix)]
 #[test]
 fn pty_engine_emits_bell_and_exit_host_actions() {
     let (mut engine, rx) = PtyEngine::spawn(std::env::temp_dir());

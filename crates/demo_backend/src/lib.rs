@@ -57,8 +57,8 @@ enum DemoRepoSlot {
 }
 
 fn normalize_demo_path(path: &Path) -> PathBuf {
-    let raw = path.to_string_lossy();
-    let trimmed = raw.trim_end_matches(['/', '\\']);
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let trimmed = raw.trim_end_matches('/');
     if trimmed.is_empty() {
         PathBuf::from(MAIN_WORKTREE_PATH)
     } else {

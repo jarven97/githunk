@@ -212,7 +212,7 @@ fn demo_submodule_navigation_reuses_same_tab_and_returns_without_stuck_loading(
     let mut vcx = gpui_kit::VisualTestContext::from_window(handle.into(), cx);
     vcx.run_until_parked();
 
-    let sub_path = demo_path.join("third_party/gpui-kit");
+    let sub_path = PathBuf::from(format!("{}/third_party/gpui-kit", demo_path.display()));
     let tab_id = app.read_with(&vcx, |app, cx| {
         assert_eq!(app.repository_tabs().count(), 1);
         let tab = app.active_tab().expect("active tab");

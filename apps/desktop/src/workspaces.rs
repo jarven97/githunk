@@ -122,7 +122,7 @@ mod tests {
         ));
         let _ = fs::create_dir_all(&dir);
         let file = dir.join("workspaces.json");
-        let repo = PathBuf::from("/tmp/githunk-alias-repo");
+        let repo = dir.join("githunk-alias-repo");
 
         let mut store = WorkspaceStore::default();
         store.record_repository(&repo, None);

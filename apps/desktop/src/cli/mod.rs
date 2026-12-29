@@ -105,9 +105,17 @@ impl IpcResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CliInstallStatus {
-    Installed { target: PathBuf },
-    NotInstalled { target: PathBuf },
-    Conflict { target: PathBuf, existing: PathBuf },
+    Installed {
+        target: PathBuf,
+    },
+    NotInstalled {
+        target: PathBuf,
+    },
+    #[cfg(unix)]
+    Conflict {
+        target: PathBuf,
+        existing: PathBuf,
+    },
 }
 
 pub(crate) fn version_text() -> String {
