@@ -277,7 +277,7 @@ fn desktop_hub_navigation_rail_shows_forge_accounts_entry(cx: &mut gpui_kit::Tes
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(|window, cx| new_test_desktop_app(window, cx));
+    let (app, cx) = cx.add_window_view(new_test_desktop_app);
     cx.update(|window, cx| {
         app.update(cx, |app, cx| app.open_hub(cx));
         window.draw(cx).clear(cx);
@@ -307,4 +307,124 @@ fn desktop_hub_navigation_rail_shows_forge_accounts_entry(cx: &mut gpui_kit::Tes
             && bounds.bottom() <= vp.height,
         "hub-nav:forge.accounts must have visible in-viewport bounds, got {bounds:?} in {vp:?}"
     );
+}
+
+#[gpui_kit::test]
+fn desktop_push_rejected_does_not_open_log_panel_with_log_panel_plugin(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::component::WindowExt as _;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let repo = test_repo();
+    let nonce = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
+    let base_dir = repo.path.parent().expect("repo parent dir").to_path_buf();
+    let remote_dir = base_dir.join(format!(
+        "githunk-desktop-push-rej-remote-{}-{nonce}.git",
+        std::process::id()
+    ));
+    let peer_dir = base_dir.join(format!(
+        "githunk-desktop-push-rej-peer-{}-{nonce}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&remote_dir);
+    let _ = fs::remove_dir_all(&peer_dir);
+
+    run_git(&base_dir, &["init", "--bare", remote_dir.to_str().unwrap()]);
+    run_git(
+        &repo.path,
+        &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+    );
+    run_git(&repo.path, &["push", "-u", "origin", "main"]);
+
+    // Advance origin/main from a peer clone so local push is rejected (non-fast-forward).
+    run_git(
+        &base_dir,
+        &[
+            "clone",
+            "-b",
+            "main",
+            remote_dir.to_str().unwrap(),
+            peer_dir.to_str().unwrap(),
+        ],
+    );
+    run_git(&peer_dir, &["config", "user.name", "Peer User"]);
+    run_git(&peer_dir, &["config", "user.email", "peer@example.invalid"]);
+    fs::write(peer_dir.join("remote.txt"), "remote\n").expect("write remote file");
+    run_git(&peer_dir, &["add", "remote.txt"]);
+    run_git(&peer_dir, &["commit", "-m", "remote commit"]);
+    run_git(&peer_dir, &["push", "origin", "main"]);
+
+    // Create a diverging local commit.
+    fs::write(repo.path.join("local.txt"), "local\n").expect("write local file");
+    run_git(&repo.path, &["add", "local.txt"]);
+    run_git(&repo.path, &["commit", "-m", "local commit"]);
+
+    let mut built = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let app = cx.new(|cx| new_test_desktop_app(window, cx));
+        built = Some(app.clone());
+        gpui_kit::base::Root::new(app, window, cx)
+    });
+    let app = built.expect("desktop app entity");
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    for _ in 0..10 {
+        draw_frames(cx);
+        let ready = cx.update(|_, cx| {
+            app.read(cx)
+                .active_tab()
+                .is_some_and(|tab| tab.read(cx).snapshot.is_some())
+        });
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    app.update(cx, |app, cx| app.run_push_action(cx));
+    for _ in 0..15 {
+        draw_frames(cx);
+        if cx.debug_bounds("push-rejected-dialog").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Drain any deferred panel-open callbacks triggered by plugins (e.g. LogPanelPlugin).
+    draw_frames(cx);
+
+    assert!(
+        cx.debug_bounds("push-rejected-dialog").is_some(),
+        "non-fast-forward push should open the push-rejected dialog"
+    );
+    assert!(
+        cx.update(|window, cx| window.has_active_dialog(cx)),
+        "push-rejected dialog should be active"
+    );
+    let log_panel_open = cx.update(|_, cx| app.read(cx).bottom_panel.log_panel_open);
+    assert!(
+        !log_panel_open,
+        "push-rejected dialog must NOT open the bottom log panel even with LogPanelPlugin mounted"
+    );
+    assert_eq!(
+        cx.debug_bounds("log-panel"),
+        None,
+        "log-panel must not be rendered when push-rejected dialog handles the failure"
+    );
+
+    let _ = fs::remove_dir_all(&remote_dir);
+    let _ = fs::remove_dir_all(&peer_dir);
 }

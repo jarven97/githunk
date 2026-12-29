@@ -511,12 +511,11 @@ impl AppShell {
                     }
                 } else if refresh_after_stale_success {
                     app.refresh_tab(current, cx);
-                } else {
+                } else if !app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx) {
                     app.emit_git_operation_event(
                         githunk_plugin_api::GitOperationKind::OperationFailed,
                         cx,
                     );
-                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })

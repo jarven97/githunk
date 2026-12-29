@@ -676,18 +676,6 @@ impl AppShell {
                     }
                 } else if failed {
                     if let Err(error) = &result {
-                        let lower = error.to_string().to_lowercase();
-                        if lower.contains("conflict") || lower.contains("冲突") {
-                            app.emit_git_operation_event(
-                                githunk_plugin_api::GitOperationKind::MergeConflict,
-                                cx,
-                            );
-                        } else {
-                            app.emit_git_operation_event(
-                                githunk_plugin_api::GitOperationKind::OperationFailed,
-                                cx,
-                            );
-                        }
                         let handled_ephemeral = ephemeral_auth.as_ref().is_some_and(|resolved| {
                             app.handle_ephemeral_http_auth_failure(
                                 Some(&current),
@@ -697,29 +685,47 @@ impl AppShell {
                                 cx,
                             )
                         });
-                        if !handled_ephemeral {
-                            if log_detail == "push"
-                                && githunk_core::is_push_rejected_non_fast_forward_stderr(
-                                    error.stderr_text(),
-                                )
-                            {
-                                app.queue_push_rejected_dialog(&current, None, cx);
-                            } else if log_detail == "push" {
-                                app.maybe_queue_remote_branch_prompt(
-                                    &current,
-                                    error,
-                                    RemoteBranchPromptKind::Push,
+                        let handled_by_dialog = if handled_ephemeral {
+                            true
+                        } else if log_detail == "push"
+                            && githunk_core::is_push_rejected_non_fast_forward_stderr(
+                                error.stderr_text(),
+                            )
+                        {
+                            app.queue_push_rejected_dialog(&current, None, cx);
+                            true
+                        } else if log_detail == "push" {
+                            app.maybe_queue_remote_branch_prompt(
+                                &current,
+                                error,
+                                RemoteBranchPromptKind::Push,
+                                cx,
+                            )
+                        } else if let Some(mode) = pull_mode {
+                            app.maybe_queue_remote_branch_prompt(
+                                &current,
+                                error,
+                                RemoteBranchPromptKind::Pull { mode },
+                                cx,
+                            )
+                        } else {
+                            false
+                        };
+                        let queued_lfs_check = !handled_ephemeral
+                            && app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
+                        if !handled_by_dialog && !queued_lfs_check {
+                            let lower = error.to_string().to_lowercase();
+                            if lower.contains("conflict") || lower.contains("冲突") {
+                                app.emit_git_operation_event(
+                                    githunk_plugin_api::GitOperationKind::MergeConflict,
                                     cx,
                                 );
-                            } else if let Some(mode) = pull_mode {
-                                app.maybe_queue_remote_branch_prompt(
-                                    &current,
-                                    error,
-                                    RemoteBranchPromptKind::Pull { mode },
+                            } else {
+                                app.emit_git_operation_event(
+                                    githunk_plugin_api::GitOperationKind::OperationFailed,
                                     cx,
                                 );
                             }
-                            app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
                         }
                     }
                     app.refresh_tab_after_failure(current, cx);
