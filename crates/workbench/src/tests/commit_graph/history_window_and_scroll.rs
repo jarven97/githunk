@@ -178,6 +178,185 @@ fn selecting_working_tree_shrinks_expanded_history_after_older_ref_jump() {
 }
 
 #[test]
+fn commit_search_refresh_after_merge_preserves_scroll_at_top() {
+    with_test_context(
+        "commit_search_refresh_after_merge_preserves_scroll_at_top",
+        |cx| {
+            let (mut repo, older_oid) = paginated_history_repo();
+            let cli = GitCli::default();
+            // Create a side branch off the latest commit so merging it creates a new
+            // merge commit at the top of the graph while the search match sits below.
+            cli.run(&repo.path, &["switch", "-c", "feature/merge-check"])
+                .expect("create feature branch");
+            fs::write(repo.path.join("feature.txt"), "feature work\n").expect("write feature");
+            cli.run(&repo.path, &["add", "feature.txt"])
+                .expect("stage feature");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "feature branch commit",
+                ],
+                None,
+            )
+            .expect("commit on feature branch");
+            cli.run(&repo.path, &["switch", "main"])
+                .expect("switch back to main");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(260.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+            // Open search and jump down to an older commit below the first viewport.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.focus_commit_search(window, cx);
+                    app.set_commit_search_query("older-target-commit".to_owned(), cx);
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert!(app_ref.search_inputs.commit_search_open);
+                assert_eq!(tab_ref.commit_search_match_oid(), Some(older_oid));
+                assert!(
+                    app_ref.graph_ui.commit_graph_offset_y > 0.0,
+                    "initial search must scroll down to off-screen match"
+                );
+            });
+
+            // Without closing search, scroll back to the top and select the tip commit.
+            let tip_oid = with_app(cx, |cx| tab.read(cx).history().unwrap().commits[0].oid);
+            app.update(cx, |app, cx| {
+                app.scroll_commit_graph_to_top(&tab);
+                app.select_commit(tip_oid, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            with_app(cx, |cx| {
+                assert_eq!(app.read(cx).graph_ui.commit_graph_offset_y, 0.0);
+                assert_eq!(tab.read(cx).selected_commit(), Some(tip_oid));
+            });
+
+            // Merge the feature branch and refresh the tab (just like MergeBranch does).
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "merge",
+                    "--no-ff",
+                    "-m",
+                    "Merge branch 'feature/merge-check'",
+                    "feature/merge-check",
+                ],
+                None,
+            )
+            .expect("merge feature branch");
+            app.update(cx, |app, cx| {
+                app.refresh_tab(tab.clone(), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert_eq!(
+                    app_ref.graph_ui.commit_graph_offset_y, 0.0,
+                    "history refresh after merge must not jump back down to search result"
+                );
+                assert_eq!(tab_ref.selected_commit(), Some(tip_oid));
+                assert_eq!(tab_ref.commit_search_match_oid(), Some(older_oid));
+                assert_eq!(tab_ref.commit_search_match_count(), 1);
+            });
+
+            // Also verify the async >5,000-commit history search refresh path stays at top
+            // and keeps both the user's selection and the matched commit intact.
+            app.update(cx, |app, cx| {
+                app.refresh_commit_search_after_history_load(
+                    tab.clone(),
+                    "older-target-commit".to_owned(),
+                    Some(older_oid),
+                    false,
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert_eq!(
+                    app_ref.graph_ui.commit_graph_offset_y, 0.0,
+                    "async commit search refresh after history reload must not scroll back down"
+                );
+                assert_eq!(tab_ref.selected_commit(), Some(tip_oid));
+                assert_eq!(tab_ref.commit_search_match_oid(), Some(older_oid));
+                assert_eq!(tab_ref.commit_search_match_count(), 1);
+            });
+        },
+    );
+}
+
+#[test]
+fn escalated_commit_search_still_reveals_match_when_full_history_arrives() {
+    with_test_context(
+        "escalated_commit_search_still_reveals_match_when_full_history_arrives",
+        |cx| {
+            let (repo, older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(260.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            app.update(cx, |app, cx| {
+                app.set_commit_search_query("older-target-commit".to_owned(), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert_eq!(tab_ref.history().unwrap().commits.len(), total_commits);
+                assert_eq!(tab_ref.commit_search_match_oid(), Some(older_oid));
+                assert_eq!(tab_ref.selected_commit(), Some(older_oid));
+                assert!(
+                    app_ref.graph_ui.commit_graph_offset_y > 0.0,
+                    "escalated commit search must reveal newly found match when full history loads"
+                );
+                assert!(app_ref.search_inputs.pending_commit_search_reveal.is_none());
+            });
+        },
+    );
+}
+
+#[test]
 fn branch_and_commit_right_click_menus_match() {
     with_test_context("branch_and_commit_right_click_menus_match", |cx| {
         rust_i18n::set_locale("en");

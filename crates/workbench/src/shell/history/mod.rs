@@ -194,6 +194,11 @@ impl AppShell {
         // Any selection made from the graph replaces a sidebar jump that was
         // still waiting for its row to be loaded.
         self.graph_ui.pending_reveal = None;
+        self.search_inputs.pending_commit_search_reveal = None;
+        self.search_inputs.commit_search_reveal_generation = self
+            .search_inputs
+            .commit_search_reveal_generation
+            .wrapping_add(1);
         self.search_inputs.pending_blur_commit_inputs = true;
         self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if let Some(tab) = self.active_tab() {
@@ -510,6 +515,11 @@ impl AppShell {
     }
 
     pub fn select_working_tree(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.pending_commit_search_reveal = None;
+        self.search_inputs.commit_search_reveal_generation = self
+            .search_inputs
+            .commit_search_reveal_generation
+            .wrapping_add(1);
         self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
@@ -673,6 +683,11 @@ impl AppShell {
     pub fn scroll_commit_graph_to_top(&mut self, tab: &Entity<RepoTab>) {
         if self.active_tab().is_some_and(|active| active == *tab) {
             self.graph_ui.pending_reveal = None;
+            self.search_inputs.pending_commit_search_reveal = None;
+            self.search_inputs.commit_search_reveal_generation = self
+                .search_inputs
+                .commit_search_reveal_generation
+                .wrapping_add(1);
             self.graph_ui
                 .commit_graph_scroll
                 .set_offset(point(px(0.0), px(0.0)));
@@ -694,6 +709,11 @@ impl AppShell {
             f32::from((-self.graph_ui.commit_graph_horizontal_scroll.offset().x).max(px(0.0)));
         if current_offset_y > 0.5 || current_offset_x > 0.5 {
             self.graph_ui.pending_reveal = None;
+            self.search_inputs.pending_commit_search_reveal = None;
+            self.search_inputs.commit_search_reveal_generation = self
+                .search_inputs
+                .commit_search_reveal_generation
+                .wrapping_add(1);
             self.graph_ui
                 .commit_graph_scroll
                 .set_offset(point(px(0.0), px(0.0)));

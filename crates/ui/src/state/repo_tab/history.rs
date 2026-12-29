@@ -884,15 +884,6 @@ impl RepoTab {
             );
         if cfg!(test) || commit_count <= 5_000 || review.commit_search_query.trim().is_empty() {
             review.refresh_commit_search(preferred_search_oid);
-            if preferred_search_oid.is_none()
-                && !review.commit_search_query.trim().is_empty()
-                && review.center_view == CenterView::Graph
-                && review.selected_commits.is_empty()
-                && review.active_commit.is_none()
-                && let Some(oid) = review.active_commit_search_oid()
-            {
-                self.select_commit(oid);
-            }
         }
         let review = self.review_mut();
         review.refresh_commit_author_filter();

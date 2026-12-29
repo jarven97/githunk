@@ -57,6 +57,7 @@ impl AppShell {
         if self.search_inputs.commit_search_input_scope.as_ref() != Some(&scope) {
             self.search_inputs.commit_search_input_scope = Some(scope.clone());
         }
+        self.search_inputs.pending_commit_search_reveal = None;
         self.search_inputs.commit_search_debounce_gen = self
             .search_inputs
             .commit_search_debounce_gen
@@ -170,6 +171,7 @@ impl AppShell {
         if tab.read(cx).commit_search_options() == options {
             return;
         }
+        self.search_inputs.pending_commit_search_reveal = None;
         let oid = tab.update(cx, |tab, _| tab.set_commit_search_options(options));
         self.activate_commit_search_match(tab, oid, cx);
         cx.notify();
@@ -179,6 +181,7 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        self.search_inputs.pending_commit_search_reveal = None;
         let input_query = self
             .search_inputs
             .commit_search_input
@@ -200,6 +203,80 @@ impl AppShell {
         }
         let oid = tab.update(cx, |tab, _| tab.step_commit_search(forward));
         self.activate_commit_search_match(tab, oid, cx);
+    }
+
+    pub(crate) fn refresh_commit_search_after_history_load(
+        &mut self,
+        tab: Entity<RepoTab>,
+        query: String,
+        preferred_oid: Option<[u8; 20]>,
+        reveal_match: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (tab_id, worktree, history, options) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+                tab_ref.history().cloned(),
+                tab_ref.commit_search_options(),
+            )
+        };
+        let Some(history) = history else {
+            return;
+        };
+        let reveal_gen = self.search_inputs.commit_search_reveal_generation;
+        let slot = self.git_slots.commit_search.clone();
+        let slot_gen = slot.next();
+        cx.spawn(async move |app, cx| {
+            let query_for_task = query.clone();
+            let matches = cx
+                .background_executor()
+                .spawn(async move {
+                    githunk_core::matching_commit_indexes_with_options(
+                        &history,
+                        &query_for_task,
+                        options,
+                    )
+                })
+                .await;
+            if !slot.is_current(slot_gen) {
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(tab_id, cx) else {
+                    return;
+                };
+                let matches_scope = {
+                    let tab_ref = current.read(cx);
+                    tab_ref.active_worktree == worktree
+                        && tab_ref.commit_search_query() == query.as_str()
+                        && tab_ref.commit_search_options() == options
+                };
+                if !matches_scope {
+                    return;
+                }
+                let should_reveal = reveal_match
+                    && app.search_inputs.commit_search_reveal_generation == reveal_gen
+                    && app.active_tab().is_some_and(|active| active == current);
+                let oid = current.update(cx, |tab, cx| {
+                    let oid = tab.refresh_commit_search_matches(
+                        query.clone(),
+                        matches,
+                        preferred_oid,
+                        should_reveal,
+                    );
+                    cx.notify();
+                    oid
+                });
+                if should_reveal {
+                    app.activate_commit_search_match(current, oid, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn activate_commit_search_match(
@@ -387,6 +464,7 @@ impl AppShell {
 
     pub fn clear_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_inputs.commit_search_open = false;
+        self.search_inputs.pending_commit_search_reveal = None;
         self.search_inputs
             .commit_search_input
             .update(cx, |input, cx| {

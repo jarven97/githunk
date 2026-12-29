@@ -488,20 +488,68 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.dispatch_wip_relayout_if_needed(current.clone(), cx);
-        // Re-run active commit search asynchronously for huge histories.
-        let deferred_search = {
+        // Re-run active commit search asynchronously for huge histories, or reveal
+        // a match that only became available after an escalated full-history load.
+        // Background refreshes (such as merging, committing, or watcher updates)
+        // must preserve the user's current scroll position and selection even
+        // when the commit search bar remains open.
+        let (
+            tab_id,
+            worktree,
+            query,
+            deferred_search,
+            history_complete,
+            history_loading,
+            match_oid,
+        ) = {
             let tab_ref = current.read(cx);
-            let q = tab_ref.commit_search_query();
+            let q = tab_ref.commit_search_query().to_owned();
             let huge = tab_ref.history().is_some_and(|h| h.commits.len() > 5_000);
-            (!cfg!(any(test, feature = "test-support")) && huge && !q.trim().is_empty())
-                .then(|| q.to_owned())
+            let deferred =
+                !cfg!(any(test, feature = "test-support")) && huge && !q.trim().is_empty();
+            let history_complete = tab_ref.history().is_some_and(|h| h.is_complete());
+            (
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+                q,
+                deferred,
+                history_complete,
+                tab_ref.history_loading(),
+                tab_ref.commit_search_match_oid(),
+            )
         };
-        if let Some(query) = deferred_search {
-            self.set_commit_search_query(query, cx);
-        } else if prev_search_match.is_none()
-            && let Some(oid) = current.read(cx).commit_search_match_oid()
-        {
-            self.activate_commit_search_match(current.clone(), Some(oid), cx);
+        let pending_matches_current = prev_search_match.is_none()
+            && !query.trim().is_empty()
+            && self
+                .search_inputs
+                .pending_commit_search_reveal
+                .as_ref()
+                .is_some_and(|(pending_tab, pending_wt, pending_q)| {
+                    *pending_tab == tab_id && *pending_wt == worktree && *pending_q == query
+                });
+        if deferred_search {
+            let should_reveal = pending_matches_current;
+            if should_reveal {
+                self.search_inputs.pending_commit_search_reveal = None;
+            }
+            self.refresh_commit_search_after_history_load(
+                current.clone(),
+                query,
+                prev_search_match,
+                should_reveal,
+                cx,
+            );
+        } else if pending_matches_current {
+            if let Some(oid) = match_oid {
+                self.search_inputs.pending_commit_search_reveal = None;
+                current.update(cx, |tab, cx| {
+                    tab.select_commit(oid);
+                    cx.notify();
+                });
+                self.activate_commit_search_match(current.clone(), Some(oid), cx);
+            } else if !history_loading && history_complete {
+                self.search_inputs.pending_commit_search_reveal = None;
+            }
         }
         // A commit picked in the sidebar may only have become addressable now
         // that the page (or the full history) holding it has arrived.
@@ -590,6 +638,13 @@ impl AppShell {
     }
 
     pub fn on_commit_graph_scrolled(&mut self, offset_y: f32, cx: &mut Context<Self>) {
+        if (self.graph_ui.commit_graph_offset_y - offset_y).abs() > 0.5 {
+            self.search_inputs.pending_commit_search_reveal = None;
+            self.search_inputs.commit_search_reveal_generation = self
+                .search_inputs
+                .commit_search_reveal_generation
+                .wrapping_add(1);
+        }
         self.graph_ui.commit_graph_offset_y = offset_y;
         self.maybe_expand_history_for_scroll(cx);
     }
@@ -654,11 +709,24 @@ impl AppShell {
         if query.trim().is_empty() {
             return;
         }
-        let tab_ref = tab.read(cx);
-        if tab_ref.commit_search_matches_specific_oid_in_window(query) {
+        let (matches_oid_in_window, truncated, has_match, tab_id, worktree) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.commit_search_matches_specific_oid_in_window(query),
+                tab_ref.history_is_truncated(),
+                tab_ref.commit_search_match_oid().is_some(),
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+            )
+        };
+        if matches_oid_in_window {
             return;
         }
-        if tab_ref.history_is_truncated() && tab.update(cx, |tab, _| tab.request_full_history()) {
+        if truncated && tab.update(cx, |tab, _| tab.request_full_history()) {
+            if !has_match {
+                self.search_inputs.pending_commit_search_reveal =
+                    Some((tab_id, worktree, query.to_owned()));
+            }
             self.load_history(tab.clone(), cx);
         }
     }

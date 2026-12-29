@@ -92,12 +92,13 @@ impl RepoTab {
         oid
     }
 
-    pub fn apply_commit_search_matches(
+    fn apply_commit_search_matches_inner(
         &mut self,
         query: String,
         matches: Result<Vec<usize>, String>,
+        preferred_oid: Option<[u8; 20]>,
+        select_match: bool,
     ) -> Option<[u8; 20]> {
-        let preferred_oid = self.commit_search_match_oid();
         let review = self.review_mut();
         review.commit_search_query = query;
         match matches {
@@ -123,10 +124,30 @@ impl RepoTab {
             .unwrap_or(0)
             .min(review.commit_search_matches.len().saturating_sub(1));
         let oid = review.active_commit_search_oid();
-        if let Some(oid) = oid {
+        if select_match && let Some(oid) = oid {
             self.select_commit(oid);
         }
         oid
+    }
+
+    pub fn apply_commit_search_matches(
+        &mut self,
+        query: String,
+        matches: Result<Vec<usize>, String>,
+    ) -> Option<[u8; 20]> {
+        let preferred_oid = self.commit_search_match_oid();
+        self.apply_commit_search_matches_inner(query, matches, preferred_oid, true)
+    }
+
+    pub fn refresh_commit_search_matches(
+        &mut self,
+        query: String,
+        matches: Result<Vec<usize>, String>,
+        preferred_oid: Option<[u8; 20]>,
+        select_match: bool,
+    ) -> Option<[u8; 20]> {
+        let preferred_oid = preferred_oid.or_else(|| self.commit_search_match_oid());
+        self.apply_commit_search_matches_inner(query, matches, preferred_oid, select_match)
     }
 
     pub fn step_commit_search(&mut self, forward: bool) -> Option<[u8; 20]> {
