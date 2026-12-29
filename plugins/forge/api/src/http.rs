@@ -225,7 +225,7 @@ fn curl_command() -> std::process::Command {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("/usr/bin/curl");
     #[cfg(windows)]
-    let mut cmd = {
+    let cmd = {
         use std::os::windows::process::CommandExt as _;
         let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
         let exe = system

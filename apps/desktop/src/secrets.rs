@@ -228,6 +228,7 @@ mod win_cred {
             })?;
             Ok((!text.trim().is_empty()).then_some(text))
         };
+        drop(_guard);
         result
     }
 

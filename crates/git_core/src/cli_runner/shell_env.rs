@@ -1,7 +1,10 @@
 pub use crate::error::CliError;
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::thread;

@@ -2,7 +2,9 @@ use std::path::Path;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::Result;
 
 #[cfg(unix)]
 const AUTOSTART_WAIT_TIMEOUT: Duration = Duration::from_secs(5);

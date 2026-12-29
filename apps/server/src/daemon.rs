@@ -1,20 +1,30 @@
 use std::path::Path;
+#[cfg(unix)]
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
-use githunk_remote_proto::{
-    FrameDecoder, MAX_FRAME_SIZE, MAX_IN_FLIGHT, RequestEnvelope, ResponseEnvelope, encode_frame,
-};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(unix)]
+use githunk_remote_proto::{FrameDecoder, MAX_FRAME_SIZE, MAX_IN_FLIGHT, encode_frame};
+use githunk_remote_proto::{RequestEnvelope, ResponseEnvelope};
+#[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
 use tokio::sync::{Semaphore, mpsc};
 
+#[cfg(unix)]
 use crate::auth::AuthRateLimiter;
-use crate::dispatch::{MAX_UNAUTH_FRAME_SIZE, ServerState, SessionAuth};
+#[cfg(unix)]
+use crate::dispatch::MAX_UNAUTH_FRAME_SIZE;
+use crate::dispatch::{ServerState, SessionAuth};
 
+#[cfg(unix)]
 const UNAUTH_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Shared helper executing a single RPC request and encoding its response frame
 /// on Tokio's blocking pool so Zstd compression never stalls async workers.
+#[cfg(unix)]
 pub async fn dispatch_blocking_encoded(
     state: ServerState,
     session: SessionAuth,

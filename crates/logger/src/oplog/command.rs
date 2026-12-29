@@ -1,4 +1,4 @@
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(unix, not(target_family = "wasm")))]
 use std::collections::VecDeque;
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
