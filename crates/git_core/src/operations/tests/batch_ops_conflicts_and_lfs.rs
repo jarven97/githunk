@@ -518,14 +518,15 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     .unwrap();
 
     // Also add an uninitialized `.gitmodules` entry in linked_wt to verify it is safely skipped.
+    // Normalize backslashes to forward slashes so Git's config parser accepts Windows paths.
     let uninit_sub = linked_wt.join("vendor/uninit");
     std::fs::create_dir_all(&uninit_sub).unwrap();
     let existing_gm = std::fs::read_to_string(linked_wt.join(".gitmodules")).unwrap();
+    let sub_bare_git_url = sub_bare.to_str().unwrap().replace('\\', "/");
     std::fs::write(
         linked_wt.join(".gitmodules"),
         format!(
-            "{existing_gm}\n[submodule \"vendor/uninit\"]\n\tpath = vendor/uninit\n\turl = {}\n",
-            sub_bare.to_str().unwrap()
+            "{existing_gm}\n[submodule \"vendor/uninit\"]\n\tpath = vendor/uninit\n\turl = {sub_bare_git_url}\n",
         ),
     )
     .unwrap();
