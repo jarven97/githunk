@@ -5,6 +5,8 @@ const GITHUNK_SCROLLBAR_IDLE: Duration = Duration::from_millis(700);
 const GITHUNK_SCROLLBAR_ENTER: Duration = Duration::from_millis(200);
 const GITHUNK_SCROLLBAR_EXIT: Duration = Duration::from_millis(300);
 const GITHUNK_SCROLLBAR_EXPAND: Duration = Duration::from_millis(200);
+const GITHUNK_SCROLLBAR_THUMB_ALPHA: f32 = 0.42;
+const GITHUNK_SCROLLBAR_THUMB_HOVER_ALPHA: f32 = 0.64;
 
 fn apply_githunk_scrollbar_motion(cx: &mut App) {
     let mode = gpui_kit::component::Theme::global(cx).scrollbar_mode;
@@ -54,6 +56,18 @@ fn apply_app_theme_defaults(
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     theme.colors.scrollbar = theme.transparent;
     theme.tokens.scrollbar = theme.transparent.into();
+    let thumb = theme
+        .colors
+        .muted_foreground
+        .alpha(GITHUNK_SCROLLBAR_THUMB_ALPHA);
+    let thumb_hover = theme
+        .colors
+        .muted_foreground
+        .alpha(GITHUNK_SCROLLBAR_THUMB_HOVER_ALPHA);
+    theme.colors.scrollbar_thumb = thumb;
+    theme.tokens.scrollbar_thumb = thumb.into();
+    theme.colors.scrollbar_thumb_hover = thumb_hover;
+    theme.tokens.scrollbar_thumb_hover = thumb_hover.into();
     theme.colors.caret = theme.colors.foreground;
     theme.tokens.caret = theme.colors.foreground.into();
 }
@@ -185,6 +199,10 @@ fn apply_theme_inner(
             &default_light
         };
         theme.apply_config(active);
+    });
+    // Apply GitHunk overrides after mode transitions settle so gpui-component's
+    // `Theme::edit` mode-change re-apply cannot overwrite custom scrollbar/caret colors.
+    gpui_kit::component::Theme::update(cx, |theme| {
         apply_app_theme_defaults(theme, zoom, code_font_size);
     });
     apply_githunk_scrollbar_motion(cx);

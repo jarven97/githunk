@@ -10,7 +10,9 @@ fn apply_theme_sets_default_font_size_to_14() {
                 crate::settings::ThemePreference::System,
                 crate::settings::ThemePreference::Light,
                 crate::settings::ThemePreference::Dark,
+                crate::settings::ThemePreference::Light,
                 crate::settings::ThemePreference::Dracula,
+                crate::settings::ThemePreference::Dark,
             ] {
                 crate::apply_theme(preference, None, cx);
                 let theme = cx.theme();
@@ -23,6 +25,17 @@ fn apply_theme_sets_default_font_size_to_14() {
                     theme.mono_font_size,
                     gpui_kit::px(14.0),
                     "mono_font_size for {preference:?}"
+                );
+                assert!(
+                    theme.colors.scrollbar_thumb.a > 0.25 && theme.colors.scrollbar_thumb.a < 0.6,
+                    "scrollbar_thumb should be translucent for {preference:?}, got alpha={}",
+                    theme.colors.scrollbar_thumb.a
+                );
+                assert!(
+                    theme.colors.scrollbar_thumb_hover.a > theme.colors.scrollbar_thumb.a
+                        && theme.colors.scrollbar_thumb_hover.a < 0.85,
+                    "scrollbar_thumb_hover should be slightly deeper yet translucent for {preference:?}, got alpha={}",
+                    theme.colors.scrollbar_thumb_hover.a
                 );
             }
         });
