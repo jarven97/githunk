@@ -192,31 +192,29 @@ pub fn render_file_preview(
                                 .text_origin_offset()
                                 .unwrap_or_else(|| state.line_number_width());
                             let row_idx = state.cursor_position().line as usize;
-                            let geometry =
-                                surface_origin_cell.get().and_then(|surface_origin| {
-                                    state.row_bounds(row_idx).and_then(|row_bounds| {
-                                        compute_file_preview_active_row_geometry(
-                                            surface_origin,
-                                            viewport,
-                                            row_bounds,
-                                            text_origin_x,
-                                        )
-                                    })
-                                });
+                            let geometry = surface_origin_cell.get().and_then(|surface_origin| {
+                                state.row_bounds(row_idx).and_then(|row_bounds| {
+                                    compute_file_preview_active_row_geometry(
+                                        surface_origin,
+                                        viewport,
+                                        row_bounds,
+                                        text_origin_x,
+                                    )
+                                })
+                            });
                             geometry.map(|geom| {
-                                let line_text = if !props.is_editing
-                                    && props.inline_blame_trailing.is_some()
-                                {
-                                    state
-                                        .value()
-                                        .split('\n')
-                                        .nth(row_idx)
-                                        .unwrap_or("")
-                                        .trim_end_matches('\r')
-                                        .to_owned()
-                                } else {
-                                    String::new()
-                                };
+                                let line_text =
+                                    if !props.is_editing && props.inline_blame_trailing.is_some() {
+                                        state
+                                            .value()
+                                            .split('\n')
+                                            .nth(row_idx)
+                                            .unwrap_or("")
+                                            .trim_end_matches('\r')
+                                            .to_owned()
+                                    } else {
+                                        String::new()
+                                    };
                                 (geom, row_idx, scroll_offset, line_text)
                             })
                         };
@@ -236,45 +234,44 @@ pub fn render_file_preview(
                                 let code_w = if line_text.is_empty() {
                                     px(0.0)
                                 } else {
-                                    let shared = SharedString::from(
-                                        expand_tabs_for_measure(&line_text, 4),
-                                    );
-                                        window
-                                            .text_system()
-                                            .shape_line(
-                                                shared.clone(),
-                                                font_size,
-                                                &[gpui_kit::TextRun {
-                                                    len: shared.len(),
-                                                    font: gpui_kit::Font {
-                                                        family: theme.mono_font_family.clone(),
-                                                        ..Default::default()
-                                                    },
-                                                    color: colors.foreground,
-                                                    background_color: None,
-                                                    underline: None,
-                                                    strikethrough: None,
-                                                }],
-                                                None,
-                                            )
-                                            .width
-                                    };
-                                    let offset_x = scroll_offset.x + code_w + px(32.0);
-                                    renderer(row_idx + 1, geom.row_height, window, cx).map(|el| {
-                                        div()
-                                            .absolute()
-                                            .left(geom.trailing_left)
-                                            .right_0()
-                                            .top(geom.row_top_in_viewport)
-                                            .h(geom.row_height)
-                                            .overflow_hidden()
-                                            .flex()
-                                            .items_center()
-                                            .child(div().ml(offset_x).flex_shrink_0().child(el))
-                                    })
-                                } else {
-                                    None
+                                    let shared =
+                                        SharedString::from(expand_tabs_for_measure(&line_text, 4));
+                                    window
+                                        .text_system()
+                                        .shape_line(
+                                            shared.clone(),
+                                            font_size,
+                                            &[gpui_kit::TextRun {
+                                                len: shared.len(),
+                                                font: gpui_kit::Font {
+                                                    family: theme.mono_font_family.clone(),
+                                                    ..Default::default()
+                                                },
+                                                color: colors.foreground,
+                                                background_color: None,
+                                                underline: None,
+                                                strikethrough: None,
+                                            }],
+                                            None,
+                                        )
+                                        .width
                                 };
+                                let offset_x = scroll_offset.x + code_w + px(32.0);
+                                renderer(row_idx + 1, geom.row_height, window, cx).map(|el| {
+                                    div()
+                                        .absolute()
+                                        .left(geom.trailing_left)
+                                        .right_0()
+                                        .top(geom.row_top_in_viewport)
+                                        .h(geom.row_height)
+                                        .overflow_hidden()
+                                        .flex()
+                                        .items_center()
+                                        .child(div().ml(offset_x).flex_shrink_0().child(el))
+                                })
+                            } else {
+                                None
+                            };
                             div()
                                 .absolute()
                                 .left_0()

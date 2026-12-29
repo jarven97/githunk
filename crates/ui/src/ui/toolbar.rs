@@ -10,8 +10,8 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, TitleBar, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, Role,
-    SharedString, Window, div, px, rems,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, Role, SharedString,
+    Window, div, px, rems,
 };
 
 use crate::settings::PullAction;

@@ -177,10 +177,11 @@ impl PreparedSideHighlighter {
                 }
                 let spans = cache.line_spans.get(idx).and_then(Clone::clone)?;
                 let content_len = text.len();
-                if spans
-                    .iter()
-                    .all(|(r, _)| r.end <= content_len && text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
-                {
+                if spans.iter().all(|(r, _)| {
+                    r.end <= content_len
+                        && text.is_char_boundary(r.start)
+                        && text.is_char_boundary(r.end)
+                }) {
                     Some(spans)
                 } else {
                     let filtered: Vec<(Range<usize>, HighlightStyle)> = spans
@@ -235,7 +236,9 @@ impl LazyDiffHighlighters {
         }
         let key = (file_ix, side);
         if let Some(entry) = self.entries.borrow().get(&key) {
-            return entry.as_ref().and_then(|hl| hl.styles_for_line(line_no, text));
+            return entry
+                .as_ref()
+                .and_then(|hl| hl.styles_for_line(line_no, text));
         }
         let built = build_side_highlighter(
             file,
@@ -244,7 +247,9 @@ impl LazyDiffHighlighters {
             self.custom_highlighter.as_ref(),
             &self.custom_cache,
         );
-        let styles = built.as_ref().and_then(|hl| hl.styles_for_line(line_no, text));
+        let styles = built
+            .as_ref()
+            .and_then(|hl| hl.styles_for_line(line_no, text));
         self.entries.borrow_mut().insert(key, built);
         styles
     }
@@ -875,7 +880,10 @@ diff --git a/b.rs b/b.rs
 
         // Verify .jsx, .tsx, .mjs, .cjs all produce highlight spans.
         for (ext, line) in [
-            ("jsx", "export const A = () => <div className=\"x\">hi</div>;"),
+            (
+                "jsx",
+                "export const A = () => <div className=\"x\">hi</div>;",
+            ),
             (
                 "tsx",
                 "export const A = ({ id }: { id: string }) => <div id={id} />;",
@@ -887,13 +895,8 @@ diff --git a/b.rs b/b.rs
                 "diff --git a/a.{ext} b/a.{ext}\n--- a/a.{ext}\n+++ a/a.{ext}\n@@ -1,1 +1,1 @@\n+{line}\n"
             );
             let d = DiffDocument::from_patch(&p);
-            let spans = hl.styles_for_line(
-                1 + ext.len(),
-                &d.files()[0],
-                DiffSide::Modified,
-                1,
-                line,
-            );
+            let spans =
+                hl.styles_for_line(1 + ext.len(), &d.files()[0], DiffSide::Modified, 1, line);
             assert!(
                 spans.is_some_and(|s| !s.is_empty()),
                 "expected syntax highlights for .{ext}"

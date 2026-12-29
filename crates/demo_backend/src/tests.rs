@@ -206,8 +206,8 @@ fn demo_async_service_supports_worktree_switch_branch_checkout_and_submodule_nav
 
     // 2. Checking out a local branch on the main worktree updates HEAD and worktree metadata
     // without disturbing the linked worktree.
-    let main_ctx = block_on_ready(service.open_repo_context(PathBuf::from(MAIN_WORKTREE_PATH)))
-        .unwrap();
+    let main_ctx =
+        block_on_ready(service.open_repo_context(PathBuf::from(MAIN_WORKTREE_PATH))).unwrap();
     block_on_ready(service.checkout_branch(main_ctx.clone(), "fix/ws-auth".to_owned())).unwrap();
     let (main_snap, _) = block_on_ready(
         service.load_snapshot_with_parents(PathBuf::from(MAIN_WORKTREE_PATH), Vec::new()),
@@ -237,10 +237,9 @@ fn demo_async_service_supports_worktree_switch_branch_checkout_and_submodule_nav
     // 3. Entering the submodule preserves parent_stack and loads independent commits & branches.
     let sub_path = PathBuf::from(SUBMODULE_WORK_DIR);
     let parent_stack = vec![PathBuf::from(MAIN_WORKTREE_PATH)];
-    let (sub_snap, _) = block_on_ready(
-        service.load_snapshot_with_parents(sub_path.clone(), parent_stack.clone()),
-    )
-    .unwrap();
+    let (sub_snap, _) =
+        block_on_ready(service.load_snapshot_with_parents(sub_path.clone(), parent_stack.clone()))
+            .unwrap();
     assert_eq!(sub_snap.context.work_dir, sub_path);
     assert_eq!(sub_snap.context.parent_stack, parent_stack);
     assert_eq!(sub_snap.branch, "main");
@@ -259,10 +258,9 @@ fn demo_async_service_supports_worktree_switch_branch_checkout_and_submodule_nav
     assert_eq!(sub_history.commits.len(), 3);
 
     // Switching branch inside the submodule stays scoped to the submodule.
-    block_on_ready(service.checkout_branch(
-        sub_snap.context.clone(),
-        "feat/scrollbar-motion".to_owned(),
-    ))
+    block_on_ready(
+        service.checkout_branch(sub_snap.context.clone(), "feat/scrollbar-motion".to_owned()),
+    )
     .unwrap();
     let sub_snap_after =
         block_on_ready(service.load_working_tree_snapshot(sub_snap.clone(), false)).unwrap();

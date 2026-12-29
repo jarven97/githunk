@@ -659,7 +659,8 @@ diff --git a/compact.rs b/compact.rs
 -let c = 3;
 +let c = 30;
 ";
-    let state = cx.new(|cx| NativeDiffState::from_patch(compact_patch, cx).with_context_lines(None));
+    let state =
+        cx.new(|cx| NativeDiffState::from_patch(compact_patch, cx).with_context_lines(None));
     let (_, cx) = cx.add_window_view({
         let state = state.clone();
         move |_, _| FixedHost { state }
@@ -721,17 +722,44 @@ diff --git a/compact.rs b/compact.rs
     assert_eq!(tall_hunks.len(), 3);
     tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
     draw(cx);
-    let top_1 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    let top_1 = cx.update(|_, cx| {
+        tall_state
+            .read(cx)
+            .list_state()
+            .logical_scroll_top()
+            .item_ix
+    });
     tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
     draw(cx);
-    let top_2 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    let top_2 = cx.update(|_, cx| {
+        tall_state
+            .read(cx)
+            .list_state()
+            .logical_scroll_top()
+            .item_ix
+    });
     tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(true, cx)));
     draw(cx);
-    let top_3 = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
-    assert!(top_2 > top_1 && top_3 > top_2, "{top_1} < {top_2} < {top_3}");
+    let top_3 = cx.update(|_, cx| {
+        tall_state
+            .read(cx)
+            .list_state()
+            .logical_scroll_top()
+            .item_ix
+    });
+    assert!(
+        top_2 > top_1 && top_3 > top_2,
+        "{top_1} < {top_2} < {top_3}"
+    );
     tall_state.update(cx, |s, cx| assert!(s.scroll_to_hunk(false, cx)));
     draw(cx);
-    let top_back = cx.update(|_, cx| tall_state.read(cx).list_state().logical_scroll_top().item_ix);
+    let top_back = cx.update(|_, cx| {
+        tall_state
+            .read(cx)
+            .list_state()
+            .logical_scroll_top()
+            .item_ix
+    });
     assert_eq!(top_back, top_2);
 }
 

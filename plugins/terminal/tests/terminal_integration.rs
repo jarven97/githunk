@@ -82,8 +82,10 @@ fn run_git(path: &Path, args: &[&str]) {
 
 fn test_repo() -> TestRepo {
     let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("githunk-plugin-terminal-test-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "githunk-plugin-terminal-test-{}-{id}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("create test repo dir");
     run_git(&path, &["init", "-b", "main"]);

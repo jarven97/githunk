@@ -70,9 +70,15 @@ fn disable_terminal_overrides_loopback_and_allow_terminal() {
         false
     ));
 
-    assert!(!resolve_effective_allow_terminal(false, false, false, None, false));
-    assert!(resolve_effective_allow_terminal(false, true, false, None, false));
-    assert!(!resolve_effective_allow_terminal(false, true, true, None, false));
+    assert!(!resolve_effective_allow_terminal(
+        false, false, false, None, false
+    ));
+    assert!(resolve_effective_allow_terminal(
+        false, true, false, None, false
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false, true, true, None, false
+    ));
 }
 
 #[cfg(unix)]

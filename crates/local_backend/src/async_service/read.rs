@@ -170,8 +170,8 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                     let (current_git_stamp, current_meta_stamp) =
                         githunk_git_core::git_stamps(&prev.context);
                     stamp_ms += stamp_started.elapsed().as_millis() as u64;
-                    let refs_only_request = effective_scope
-                        .is_some_and(|s| !s.intersects(WatchScope::WORKTREE_FILES));
+                    let refs_only_request =
+                        effective_scope.is_some_and(|s| !s.intersects(WatchScope::WORKTREE_FILES));
                     if refs_only_request
                         && probe.prev_meta_stamp.is_some()
                         && current_meta_stamp == probe.prev_meta_stamp

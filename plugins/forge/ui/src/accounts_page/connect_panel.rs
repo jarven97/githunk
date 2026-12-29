@@ -207,8 +207,8 @@ pub(super) fn render_connect_panel(
                                     .tooltip(t!("forge.common.close").to_string())
                                     .accessibility_label(t!("forge.common.close").to_string())
                                     .on_click(move |_, _, cx| {
-                                        let _ = this_close
-                                            .update(cx, |view, cx| view.close_form(cx));
+                                        let _ =
+                                            this_close.update(cx, |view, cx| view.close_form(cx));
                                     }),
                             )
                         }),

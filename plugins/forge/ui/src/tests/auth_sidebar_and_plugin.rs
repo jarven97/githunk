@@ -700,8 +700,8 @@ fn accounts_page_binding_helpers_group_and_format_repo_keys() {
 fn forge_accounts_navigation_page_renders_accounts_bindings_and_hoisted_header(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::{ParentElement as _, SharedString, Styled as _};
     use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{ParentElement as _, SharedString, Styled as _};
 
     struct SpyNav {
         opened_nav_views: RefCell<Vec<&'static str>>,

@@ -210,10 +210,8 @@ impl AppShell {
                         if let Some(tab) = app.active_tab() {
                             if changed_scope.bits() == WatchScope::REFS_OR_HEAD.bits() {
                                 let tab_ref = tab.read(cx);
-                                let root_repo_id = app
-                                    .tab_state
-                                    .workspaces
-                                    .repo_id_for_origin_and_path_with(
+                                let root_repo_id =
+                                    app.tab_state.workspaces.repo_id_for_origin_and_path_with(
                                         &tab_ref.origin,
                                         &tab_ref.root_repo_path,
                                         |p| {

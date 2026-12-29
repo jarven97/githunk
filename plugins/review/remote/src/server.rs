@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use githunk_plugin_review_ledger::{
+    BranchReviewBookmark, LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource,
+};
 use githunk_remote_proto::{
     PathSafetyError, PluginRpcContext, PluginRpcHandler, RpcError, RpcErrorCode, RpcResponse,
     canonicalize_within_root, validate_repo_relative_path, validate_root_path,
-};
-use githunk_plugin_review_ledger::{
-    BranchReviewBookmark, LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource,
 };
 
 use crate::protocol::{
@@ -208,9 +208,9 @@ mod tests {
     use std::sync::Arc;
 
     use githunk_backend::{BackendError, BoxFuture};
+    use githunk_plugin_review_ledger::AsyncReviewStore;
     use githunk_remote_client::AsyncRpcCaller;
     use githunk_remote_proto::RpcRequest;
-    use githunk_plugin_review_ledger::AsyncReviewStore;
 
     use super::*;
     use crate::RpcAsyncReviewStore;

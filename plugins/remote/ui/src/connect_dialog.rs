@@ -74,9 +74,8 @@ pub(super) fn open_connect_dialog(
     let error_state: Entity<Option<String>> = cx.new(|_| None);
 
     #[cfg(not(target_family = "wasm"))]
-    let ssh_config_hosts_state: Entity<
-        Option<Vec<githunk_remote_client::SshConfigHost>>,
-    > = cx.new(|_| None);
+    let ssh_config_hosts_state: Entity<Option<Vec<githunk_remote_client::SshConfigHost>>> =
+        cx.new(|_| None);
     #[cfg(not(target_family = "wasm"))]
     {
         let hosts_entity = ssh_config_hosts_state.clone();
@@ -160,108 +159,25 @@ pub(super) fn open_connect_dialog(
             }))
             .child(
                 Button::new("remote-ssh-connect")
-                        .primary()
-                        .disabled(is_connecting)
-                        .label(if is_connecting {
-                            t!("remote_ssh.connecting_action").to_string()
-                        } else {
-                            t!("remote_ssh.connect_action").to_string()
-                        })
-                        .on_click(move |_, window, cx| {
-                            if *connecting_for_ok.read(cx) {
-                                return;
-                            }
-                            let current_mode = *mode_for_ok.read(cx);
-                            let remote_path = path_for_ok.read(cx).value().trim().to_owned();
+                    .primary()
+                    .disabled(is_connecting)
+                    .label(if is_connecting {
+                        t!("remote_ssh.connecting_action").to_string()
+                    } else {
+                        t!("remote_ssh.connect_action").to_string()
+                    })
+                    .on_click(move |_, window, cx| {
+                        if *connecting_for_ok.read(cx) {
+                            return;
+                        }
+                        let current_mode = *mode_for_ok.read(cx);
+                        let remote_path = path_for_ok.read(cx).value().trim().to_owned();
 
-                            #[cfg(not(target_family = "wasm"))]
-                            if current_mode == ConnectMode::WebSocket {
-                                let raw_url = ws_url_for_ok.read(cx).value().trim().to_owned();
-                                if raw_url.is_empty() || remote_path.is_empty() {
-                                    let msg = t!("remote_ssh.ws_validation_error").to_string();
-                                    err_for_ok.update(cx, |err, cx| {
-                                        *err = Some(msg);
-                                        cx.notify();
-                                    });
-                                    window.refresh();
-                                    return;
-                                }
-                                let endpoint =
-                                    match githunk_remote_client::normalize_ws_endpoint(
-                                        &raw_url,
-                                    ) {
-                                        Ok(url) => url,
-                                        Err(err) => {
-                                            let msg = err.to_string();
-                                            err_for_ok.update(cx, |slot, cx| {
-                                                *slot = Some(msg);
-                                                cx.notify();
-                                            });
-                                            window.refresh();
-                                            return;
-                                        }
-                                    };
-                                let token_text =
-                                    ws_token_for_ok.read(cx).value().trim().to_owned();
-                                let token = (!token_text.is_empty()).then_some(token_text);
-                                if let Some(ref provider) = ws_provider_for_ok {
-                                    provider.set_token(&endpoint, token);
-                                }
-                                let origin = githunk_core::RepoOrigin::RemoteWeb { endpoint };
-
-                                connecting_for_ok.update(cx, |busy, cx| {
-                                    *busy = true;
-                                    cx.notify();
-                                });
-                                err_for_ok.update(cx, |err, cx| {
-                                    *err = None;
-                                    cx.notify();
-                                });
-                                window.refresh();
-
-                                let ctx_done = Rc::clone(&ctx_for_ok);
-                                let connecting_done = connecting_for_ok.clone();
-                                let err_done = err_for_ok.clone();
-
-                                window
-                                    .spawn(cx, async move |cx| {
-                                        let connect_res =
-                                            ctx_done.router.connect(origin.clone()).await;
-                                        let _ = cx.update(|window, cx| match connect_res {
-                                            Ok(_) => {
-                                                connecting_done.update(cx, |busy, cx| {
-                                                    *busy = false;
-                                                    cx.notify();
-                                                });
-                                                (ctx_done.open_repository)(
-                                                    origin,
-                                                    PathBuf::from(remote_path),
-                                                    cx,
-                                                );
-                                                window.close_dialog(cx);
-                                            }
-                                            Err(err) => {
-                                                let msg = err.to_string();
-                                                connecting_done.update(cx, |busy, cx| {
-                                                    *busy = false;
-                                                    cx.notify();
-                                                });
-                                                err_done.update(cx, |slot, cx| {
-                                                    *slot = Some(msg);
-                                                    cx.notify();
-                                                });
-                                                window.refresh();
-                                            }
-                                        });
-                                    })
-                                    .detach();
-                                return;
-                            }
-
-                            let _ = current_mode;
-                            let destination = dest_for_ok.read(cx).value().trim().to_owned();
-                            if destination.is_empty() || remote_path.is_empty() {
-                                let msg = t!("remote_ssh.validation_error").to_string();
+                        #[cfg(not(target_family = "wasm"))]
+                        if current_mode == ConnectMode::WebSocket {
+                            let raw_url = ws_url_for_ok.read(cx).value().trim().to_owned();
+                            if raw_url.is_empty() || remote_path.is_empty() {
+                                let msg = t!("remote_ssh.ws_validation_error").to_string();
                                 err_for_ok.update(cx, |err, cx| {
                                     *err = Some(msg);
                                     cx.notify();
@@ -269,54 +185,25 @@ pub(super) fn open_connect_dialog(
                                 window.refresh();
                                 return;
                             }
-                            let port_text = port_for_ok.read(cx).value().trim().to_owned();
-                            let port = if port_text.is_empty() {
-                                None
-                            } else {
-                                match port_text.parse::<u16>().ok().filter(|&p| p > 0) {
-                                    Some(port) => Some(port),
-                                    None => {
-                                        let msg = t!("remote_ssh.invalid_port").to_string();
-                                        show_advanced_for_ok.update(cx, |open, cx| {
-                                            *open = true;
-                                            cx.notify();
-                                        });
-                                        err_for_ok.update(cx, |err, cx| {
-                                            *err = Some(msg);
+                            let endpoint =
+                                match githunk_remote_client::normalize_ws_endpoint(&raw_url) {
+                                    Ok(url) => url,
+                                    Err(err) => {
+                                        let msg = err.to_string();
+                                        err_for_ok.update(cx, |slot, cx| {
+                                            *slot = Some(msg);
                                             cx.notify();
                                         });
                                         window.refresh();
                                         return;
                                     }
-                                }
-                            };
-                            let socket_text = socket_for_ok.read(cx).value().trim().to_owned();
-                            let remote_socket = (!socket_text.is_empty()).then_some(socket_text);
-                            let identity_text =
-                                identity_for_ok.read(cx).value().trim().to_owned();
-                            let identity_file = (!identity_text.is_empty())
-                                .then(|| PathBuf::from(identity_text));
-
-                            let should_save_config = *save_for_ok.read(cx);
-                            let alias_text = alias_for_ok.read(cx).value().trim().to_owned();
-                            if should_save_config && alias_text.is_empty() {
-                                let msg = t!("remote_ssh.alias_required").to_string();
-                                err_for_ok.update(cx, |err, cx| {
-                                    *err = Some(msg);
-                                    cx.notify();
-                                });
-                                window.refresh();
-                                return;
+                                };
+                            let token_text = ws_token_for_ok.read(cx).value().trim().to_owned();
+                            let token = (!token_text.is_empty()).then_some(token_text);
+                            if let Some(ref provider) = ws_provider_for_ok {
+                                provider.set_token(&endpoint, token);
                             }
-
-                            let origin = githunk_plugin_remote_api::SshOriginSpec {
-                                destination: destination.clone(),
-                                port,
-                                remote_binary: None,
-                                remote_socket,
-                                identity_file: identity_file.clone(),
-                            }
-                            .to_origin();
+                            let origin = githunk_core::RepoOrigin::RemoteWeb { endpoint };
 
                             connecting_for_ok.update(cx, |busy, cx| {
                                 *busy = true;
@@ -337,37 +224,6 @@ pub(super) fn open_connect_dialog(
                                     let connect_res = ctx_done.router.connect(origin.clone()).await;
                                     let _ = cx.update(|window, cx| match connect_res {
                                         Ok(_) => {
-                                            #[cfg(not(target_family = "wasm"))]
-                                            if should_save_config {
-                                                let (user, host_name) =
-                                                    match destination.split_once('@') {
-                                                        Some((u, h)) => (
-                                                            Some(u.to_owned()),
-                                                            Some(h.to_owned()),
-                                                        ),
-                                                        None => (None, Some(destination.clone())),
-                                                    };
-                                                let entry = githunk_remote_client::SshConfigHost {
-                                                    alias: alias_text.clone(),
-                                                    host_name,
-                                                    user,
-                                                    port,
-                                                    identity_file: identity_file.clone(),
-                                                    proxy_jump: None,
-                                                    source_file: None,
-                                                };
-                                                if let Err(err) =
-                                                    githunk_remote_client::append_ssh_config_host(
-                                                        &entry,
-                                                    )
-                                                {
-                                                    app_log::warn(
-                                                        "remote-ssh",
-                                                        "save-ssh-config-failed",
-                                                        err.to_string(),
-                                                    );
-                                                }
-                                            }
                                             connecting_done.update(cx, |busy, cx| {
                                                 *busy = false;
                                                 cx.notify();
@@ -394,7 +250,144 @@ pub(super) fn open_connect_dialog(
                                     });
                                 })
                                 .detach();
-                        }),
+                            return;
+                        }
+
+                        let _ = current_mode;
+                        let destination = dest_for_ok.read(cx).value().trim().to_owned();
+                        if destination.is_empty() || remote_path.is_empty() {
+                            let msg = t!("remote_ssh.validation_error").to_string();
+                            err_for_ok.update(cx, |err, cx| {
+                                *err = Some(msg);
+                                cx.notify();
+                            });
+                            window.refresh();
+                            return;
+                        }
+                        let port_text = port_for_ok.read(cx).value().trim().to_owned();
+                        let port = if port_text.is_empty() {
+                            None
+                        } else {
+                            match port_text.parse::<u16>().ok().filter(|&p| p > 0) {
+                                Some(port) => Some(port),
+                                None => {
+                                    let msg = t!("remote_ssh.invalid_port").to_string();
+                                    show_advanced_for_ok.update(cx, |open, cx| {
+                                        *open = true;
+                                        cx.notify();
+                                    });
+                                    err_for_ok.update(cx, |err, cx| {
+                                        *err = Some(msg);
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                    return;
+                                }
+                            }
+                        };
+                        let socket_text = socket_for_ok.read(cx).value().trim().to_owned();
+                        let remote_socket = (!socket_text.is_empty()).then_some(socket_text);
+                        let identity_text = identity_for_ok.read(cx).value().trim().to_owned();
+                        let identity_file =
+                            (!identity_text.is_empty()).then(|| PathBuf::from(identity_text));
+
+                        let should_save_config = *save_for_ok.read(cx);
+                        let alias_text = alias_for_ok.read(cx).value().trim().to_owned();
+                        if should_save_config && alias_text.is_empty() {
+                            let msg = t!("remote_ssh.alias_required").to_string();
+                            err_for_ok.update(cx, |err, cx| {
+                                *err = Some(msg);
+                                cx.notify();
+                            });
+                            window.refresh();
+                            return;
+                        }
+
+                        let origin = githunk_plugin_remote_api::SshOriginSpec {
+                            destination: destination.clone(),
+                            port,
+                            remote_binary: None,
+                            remote_socket,
+                            identity_file: identity_file.clone(),
+                        }
+                        .to_origin();
+
+                        connecting_for_ok.update(cx, |busy, cx| {
+                            *busy = true;
+                            cx.notify();
+                        });
+                        err_for_ok.update(cx, |err, cx| {
+                            *err = None;
+                            cx.notify();
+                        });
+                        window.refresh();
+
+                        let ctx_done = Rc::clone(&ctx_for_ok);
+                        let connecting_done = connecting_for_ok.clone();
+                        let err_done = err_for_ok.clone();
+
+                        window
+                            .spawn(cx, async move |cx| {
+                                let connect_res = ctx_done.router.connect(origin.clone()).await;
+                                let _ = cx.update(|window, cx| match connect_res {
+                                    Ok(_) => {
+                                        #[cfg(not(target_family = "wasm"))]
+                                        if should_save_config {
+                                            let (user, host_name) =
+                                                match destination.split_once('@') {
+                                                    Some((u, h)) => {
+                                                        (Some(u.to_owned()), Some(h.to_owned()))
+                                                    }
+                                                    None => (None, Some(destination.clone())),
+                                                };
+                                            let entry = githunk_remote_client::SshConfigHost {
+                                                alias: alias_text.clone(),
+                                                host_name,
+                                                user,
+                                                port,
+                                                identity_file: identity_file.clone(),
+                                                proxy_jump: None,
+                                                source_file: None,
+                                            };
+                                            if let Err(err) =
+                                                githunk_remote_client::append_ssh_config_host(
+                                                    &entry,
+                                                )
+                                            {
+                                                app_log::warn(
+                                                    "remote-ssh",
+                                                    "save-ssh-config-failed",
+                                                    err.to_string(),
+                                                );
+                                            }
+                                        }
+                                        connecting_done.update(cx, |busy, cx| {
+                                            *busy = false;
+                                            cx.notify();
+                                        });
+                                        (ctx_done.open_repository)(
+                                            origin,
+                                            PathBuf::from(remote_path),
+                                            cx,
+                                        );
+                                        window.close_dialog(cx);
+                                    }
+                                    Err(err) => {
+                                        let msg = err.to_string();
+                                        connecting_done.update(cx, |busy, cx| {
+                                            *busy = false;
+                                            cx.notify();
+                                        });
+                                        err_done.update(cx, |slot, cx| {
+                                            *slot = Some(msg);
+                                            cx.notify();
+                                        });
+                                        window.refresh();
+                                    }
+                                });
+                            })
+                            .detach();
+                    }),
             );
 
         #[cfg(not(target_family = "wasm"))]
@@ -488,9 +481,7 @@ pub(super) fn open_connect_dialog(
                 let i_in = identity_input.clone();
                 let path_in = path_input.clone();
                 chips = chips.child(
-                    Button::new(SharedString::from(format!(
-                        "ssh-connected-chip:{dest_val}"
-                    )))
+                    Button::new(SharedString::from(format!("ssh-connected-chip:{dest_val}")))
                         .xsmall()
                         .outline()
                         .disabled(is_connecting)
@@ -597,9 +588,7 @@ pub(super) fn open_connect_dialog(
                         let i_in = identity_input.clone();
                         let path_in = path_input.clone();
                         chips = chips.child(
-                            Button::new(SharedString::from(format!(
-                                "ssh-config-host:{alias}"
-                            )))
+                            Button::new(SharedString::from(format!("ssh-config-host:{alias}")))
                                 .xsmall()
                                 .outline()
                                 .disabled(is_connecting)
@@ -730,12 +719,13 @@ pub(super) fn open_connect_dialog(
                                                 div()
                                                     .text_xs()
                                                     .text_color(colors.muted_foreground)
-                                                    .child(t!("remote_ssh.alias_label").to_string()),
+                                                    .child(
+                                                        t!("remote_ssh.alias_label").to_string(),
+                                                    ),
                                             )
-                                            .child(
-                                                Input::new(&ssh_alias_input)
-                                                    .aria_label(t!("remote_ssh.alias_label").to_string()),
-                                            ),
+                                            .child(Input::new(&ssh_alias_input).aria_label(
+                                                t!("remote_ssh.alias_label").to_string(),
+                                            )),
                                     )
                                 }),
                         )
@@ -784,10 +774,9 @@ pub(super) fn open_connect_dialog(
                                                             t!("remote_ssh.port_label").to_string(),
                                                         ),
                                                 )
-                                                .child(
-                                                    Input::new(&ssh_port_input)
-                                                        .aria_label(t!("remote_ssh.port_label").to_string()),
-                                                ),
+                                                .child(Input::new(&ssh_port_input).aria_label(
+                                                    t!("remote_ssh.port_label").to_string(),
+                                                )),
                                         )
                                         .child(
                                             v_flex()
@@ -802,10 +791,9 @@ pub(super) fn open_connect_dialog(
                                                                 .to_string(),
                                                         ),
                                                 )
-                                                .child(
-                                                    Input::new(&ssh_socket_input)
-                                                        .aria_label(t!("remote_ssh.socket_label").to_string()),
-                                                ),
+                                                .child(Input::new(&ssh_socket_input).aria_label(
+                                                    t!("remote_ssh.socket_label").to_string(),
+                                                )),
                                         ),
                                 )
                                 .child(
@@ -815,14 +803,11 @@ pub(super) fn open_connect_dialog(
                                             div()
                                                 .text_xs()
                                                 .text_color(colors.muted_foreground)
-                                                .child(
-                                                    t!("remote_ssh.identity_label").to_string(),
-                                                ),
+                                                .child(t!("remote_ssh.identity_label").to_string()),
                                         )
-                                        .child(
-                                            Input::new(&ssh_identity_input)
-                                                .aria_label(t!("remote_ssh.identity_label").to_string()),
-                                        ),
+                                        .child(Input::new(&ssh_identity_input).aria_label(
+                                            t!("remote_ssh.identity_label").to_string(),
+                                        )),
                                 ),
                         )
                     })

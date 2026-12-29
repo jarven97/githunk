@@ -298,8 +298,8 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
     let mut tab = RepoTab::new(1, path.clone());
     tab.apply_snapshot(sample_snapshot(&path));
 
-    let make_commit = |oid: [u8; 20], parents: &[[u8; 20]], subject: &str| {
-        githunk_core::CommitInfo {
+    let make_commit =
+        |oid: [u8; 20], parents: &[[u8; 20]], subject: &str| githunk_core::CommitInfo {
             oid,
             parents: parents.iter().copied().collect(),
             author: githunk_core::CompactAuthor::new("Tester", "tester@example.com"),
@@ -307,8 +307,7 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
             subject: subject.into(),
             body: Default::default(),
             refs: Default::default(),
-        }
-    };
+        };
 
     let oid = [1; 20];
     let commit = make_commit(oid, &[], "initial");

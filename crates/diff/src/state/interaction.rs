@@ -696,7 +696,12 @@ impl NativeDiffState {
                 .files_snapshot
                 .get(row.file_ix)
                 .map(|f| f.path.as_str())
-                .or_else(|| self.document.files().get(row.file_ix).map(|f| f.path.as_str()));
+                .or_else(|| {
+                    self.document
+                        .files()
+                        .get(row.file_ix)
+                        .map(|f| f.path.as_str())
+                });
             if let Some((primary, alt)) = super::accessors::row_line_anchors(row, file_path)
                 && let Some(pos) = primary.or(alt)
             {

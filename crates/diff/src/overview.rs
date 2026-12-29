@@ -144,12 +144,16 @@ pub fn compute_overview_marker_track_range(
         return (0.0, 0.0);
     }
     let start_y_est = start_row as f32 * rh + file_headers_before as f32 * extra_per_header;
-    let end_y_est = end_row.max(start_row + 1) as f32 * rh
-        + file_headers_before as f32 * extra_per_header;
+    let end_y_est =
+        end_row.max(start_row + 1) as f32 * rh + file_headers_before as f32 * extra_per_header;
 
     let vh = f32::from(viewport_height).max(track_h);
     let max_sy = f32::from(max_scroll_y).max(0.0);
-    let actual_total_h = if max_sy > 0.5 { vh + max_sy } else { est_total_h };
+    let actual_total_h = if max_sy > 0.5 {
+        vh + max_sy
+    } else {
+        est_total_h
+    };
     let scale = actual_total_h / est_total_h;
     let y0 = start_y_est * scale;
     let y1 = end_y_est * scale;

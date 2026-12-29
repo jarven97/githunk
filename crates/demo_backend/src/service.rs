@@ -117,10 +117,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
         Box::pin(async move { res })
     }
 
-    fn open_repo_context(
-        &self,
-        path: PathBuf,
-    ) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
+    fn open_repo_context(&self, path: PathBuf) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
         let res = self.backend.context_for(&path, None);
         Box::pin(async move { res })
     }
@@ -349,11 +346,9 @@ impl AsyncRepoReadService for DemoAsyncGitService {
             let oid_str = oid_hex(&oid);
             let mut diffs = Vec::with_capacity(changes.len());
             for change in changes {
-                let data = self.backend.commit_file_diff_for(
-                    &context.work_dir,
-                    &oid_str,
-                    &change.path,
-                )?;
+                let data =
+                    self.backend
+                        .commit_file_diff_for(&context.work_dir, &oid_str, &change.path)?;
                 diffs.push(build_file_diff(data));
             }
             Ok(diffs)
@@ -384,7 +379,8 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
         let res = (|| -> Result<(), BackendError> {
             for change in self.backend.list_changes_for(&context.work_dir)? {
                 if change.unstaged.is_some() {
-                    self.backend.stage_file_for(&context.work_dir, &change.path)?;
+                    self.backend
+                        .stage_file_for(&context.work_dir, &change.path)?;
                 }
             }
             Ok(())
@@ -511,7 +507,9 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
         name: String,
         oid: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self.backend.create_branch_for(&context.work_dir, &name, &oid);
+        let res = self
+            .backend
+            .create_branch_for(&context.work_dir, &name, &oid);
         Box::pin(async move { res })
     }
 }
@@ -523,9 +521,7 @@ impl AsyncRepoAdvancedService for DemoAsyncGitService {
         oid: String,
         mode: ResetMode,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let res = self
-            .backend
-            .reset_commit_for(&context.work_dir, &oid, mode);
+        let res = self.backend.reset_commit_for(&context.work_dir, &oid, mode);
         Box::pin(async move { res })
     }
 }

@@ -150,7 +150,7 @@ jobs:
           -p githunk-web
           -- -D warnings
       - name: Check --no-default-features
-        run: cargo check --locked --no-default-features -p githunk-web
+        run: cargo check --locked --target wasm32-unknown-unknown --no-default-features -p githunk-web
 
   server-linux:
     name: Server test and clippy (ubuntu-latest)

@@ -7,8 +7,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, DragMoveEvent, FontWeight, SharedString, Window, div,
-    px, rems,
+    AnyElement, App, ClickEvent, DragMoveEvent, FontWeight, SharedString, Window, div, px, rems,
 };
 
 use super::super::menus::{
@@ -44,7 +43,9 @@ pub(super) fn build_vertical_group_rows(
         .groups
         .iter()
         .flat_map(|g| g.tabs.iter().map(|t| t.index))
-        .fold((usize::MAX, 0usize), |(lo, hi), ix| (lo.min(ix), hi.max(ix)));
+        .fold((usize::MAX, 0usize), |(lo, hi), ix| {
+            (lo.min(ix), hi.max(ix))
+        });
     let mut rows = Vec::new();
 
     for group in &props.groups {

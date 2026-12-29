@@ -232,20 +232,12 @@ fn extract_patch_section_path(section: &str) -> String {
         if let Some(rest) = line.strip_prefix("+++ ") {
             let trimmed = rest.trim().trim_matches('"');
             if trimmed != "/dev/null" {
-                return trimmed
-                    .strip_prefix("b/")
-                    .unwrap_or(trimmed)
-                    .to_owned();
+                return trimmed.strip_prefix("b/").unwrap_or(trimmed).to_owned();
             }
         } else if let Some(rest) = line.strip_prefix("--- ") {
             let trimmed = rest.trim().trim_matches('"');
             if trimmed != "/dev/null" {
-                from_old_header = Some(
-                    trimmed
-                        .strip_prefix("a/")
-                        .unwrap_or(trimmed)
-                        .to_owned(),
-                );
+                from_old_header = Some(trimmed.strip_prefix("a/").unwrap_or(trimmed).to_owned());
             }
         } else if let Some(rest) = line.strip_prefix("diff --git ")
             && let Some((_, b_part)) = rest.rsplit_once(" b/")

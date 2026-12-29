@@ -35,7 +35,9 @@ impl AppShell {
         self.file_tree_diff.file_preview_dirty = false;
         self.file_tree_diff.file_preview_saving = false;
         self.file_tree_diff.file_preview_original_text.clear();
-        self.file_tree_diff.file_preview_original_text.shrink_to_fit();
+        self.file_tree_diff
+            .file_preview_original_text
+            .shrink_to_fit();
     }
 
     pub fn clear_file_preview_editor(&mut self) {
@@ -455,7 +457,12 @@ mod file_preview_edit_tests {
         assert!(is_same_preview_target(Some(&k1), 1, wt, file));
         assert!(is_same_preview_target(Some(&k2), 1, wt, file));
         assert!(!is_same_preview_target(Some(&k1), 2, wt, file));
-        assert!(!is_same_preview_target(Some(&k1), 1, Path::new("/other"), file));
+        assert!(!is_same_preview_target(
+            Some(&k1),
+            1,
+            Path::new("/other"),
+            file
+        ));
         assert!(!is_same_preview_target(Some(&k_other), 1, wt, file));
         assert!(!is_same_preview_target(None, 1, wt, file));
     }

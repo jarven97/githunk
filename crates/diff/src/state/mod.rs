@@ -168,11 +168,8 @@ impl NativeDiffState {
             &opts,
             &mut projection_cache,
         ));
-        let initial_item_count = compute_list_item_count(
-            &projected,
-            px(0.0),
-            DEFAULT_ESTIMATED_ROW_HEIGHT,
-        );
+        let initial_item_count =
+            compute_list_item_count(&projected, px(0.0), DEFAULT_ESTIMATED_ROW_HEIGHT);
         let list_state = ListState::new(initial_item_count, ListAlignment::Top, px(240.0))
             .with_uniform_item_height(DEFAULT_ESTIMATED_ROW_HEIGHT);
         let weak = cx.entity().downgrade();
@@ -733,7 +730,15 @@ impl NativeDiffState {
         expand_all: bool,
         cx: &mut Context<Self>,
     ) {
-        self.replace_files_inner(files, mode, inline_unit, context_lines, expand_all, false, cx);
+        self.replace_files_inner(
+            files,
+            mode,
+            inline_unit,
+            context_lines,
+            expand_all,
+            false,
+            cx,
+        );
     }
 
     /// Replaces the displayed files in-place (for background worktree refreshes
@@ -748,7 +753,15 @@ impl NativeDiffState {
         expand_all: bool,
         cx: &mut Context<Self>,
     ) {
-        self.replace_files_inner(files, mode, inline_unit, context_lines, expand_all, true, cx);
+        self.replace_files_inner(
+            files,
+            mode,
+            inline_unit,
+            context_lines,
+            expand_all,
+            true,
+            cx,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

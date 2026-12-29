@@ -59,7 +59,6 @@ impl AppShell {
         editor
     }
 
-
     pub fn sync_conflict_editor_state(
         &mut self,
         tab_id: u64,

@@ -128,7 +128,9 @@ pub(super) fn build_tab_groups(
         .groups
         .iter()
         .flat_map(|g| g.tabs.iter().map(|t| t.index))
-        .fold((usize::MAX, 0usize), |(lo, hi), ix| (lo.min(ix), hi.max(ix)));
+        .fold((usize::MAX, 0usize), |(lo, hi), ix| {
+            (lo.min(ix), hi.max(ix))
+        });
     let visual_last_tab_id = props
         .groups
         .iter()

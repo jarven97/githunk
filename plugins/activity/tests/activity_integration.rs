@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use githunk_plugin_activity::ACTIVITY_VIEW_IDLE_TTL;
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
+use githunk_plugin_activity::ACTIVITY_VIEW_IDLE_TTL;
 use githunk_ui::AppTabId;
 use githunk_workbench::AppShell;
 use githunk_workbench::shell::{AppBootstrapPaths, HubSection, StartupConfig};
@@ -83,8 +83,10 @@ fn run_git(path: &Path, args: &[&str]) {
 
 fn test_repo() -> TestRepo {
     let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("githunk-plugin-activity-test-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "githunk-plugin-activity-test-{}-{id}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("create test repo dir");
     run_git(&path, &["init", "-b", "main"]);
@@ -357,13 +359,18 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
 
     cx.update(|window, cx| {
         app.update(cx, |app, cx| {
-            app.tab_state.hub_section = HubSection::Plugin(githunk_plugin_activity::ACTIVITY_PLUGIN_ID);
+            app.tab_state.hub_section =
+                HubSection::Plugin(githunk_plugin_activity::ACTIVITY_PLUGIN_ID);
             let svc = app
                 .plugins
                 .services()
                 .get::<githunk_plugin_activity::ActivityControllerServiceKey>()
                 .expect("activity controller service");
-            svc.select_dimension(githunk_plugin_activity::ActivityDimension::Author, window, cx);
+            svc.select_dimension(
+                githunk_plugin_activity::ActivityDimension::Author,
+                window,
+                cx,
+            );
             cx.notify();
         });
     });
@@ -383,7 +390,10 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
         assert_eq!(
             app.plugins
                 .settings_store()
-                .get(githunk_plugin_activity::ACTIVITY_PLUGIN_ID, "sidebar_collapsed")
+                .get(
+                    githunk_plugin_activity::ACTIVITY_PLUGIN_ID,
+                    "sidebar_collapsed"
+                )
                 .and_then(|v| v.as_bool()),
             Some(true)
         );
@@ -431,10 +441,12 @@ fn activity_host_callbacks_do_not_reentrantly_update_githunk(cx: &mut gpui_kit::
                 cx,
             );
             svc.open_target(
-                Some(githunk_plugin_activity::ActivityLaunchTarget::MonthlyReport {
-                    year: 2026,
-                    month: 12,
-                }),
+                Some(
+                    githunk_plugin_activity::ActivityLaunchTarget::MonthlyReport {
+                        year: 2026,
+                        month: 12,
+                    },
+                ),
                 window,
                 cx,
             );
@@ -587,10 +599,12 @@ fn disabling_report_renderer_plugin_exits_and_hides_monthly_report_and_reenablin
             .0
             .open_hub_plugin_section(githunk_plugin_activity::ACTIVITY_PLUGIN_ID, cx);
         activity_ctrl.open_target(
-            Some(githunk_plugin_activity::ActivityLaunchTarget::MonthlyReport {
-                year: 2026,
-                month: 12,
-            }),
+            Some(
+                githunk_plugin_activity::ActivityLaunchTarget::MonthlyReport {
+                    year: 2026,
+                    month: 12,
+                },
+            ),
             window,
             cx,
         );

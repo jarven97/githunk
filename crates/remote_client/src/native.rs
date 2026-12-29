@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use githunk_backend::BackendError;
-use githunk_remote_proto::{
-    RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to,
-};
+use githunk_remote_proto::{RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to};
 
 use crate::client::RpcTransport;
 

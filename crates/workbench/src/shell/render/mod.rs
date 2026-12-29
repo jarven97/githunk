@@ -726,7 +726,8 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|app, _: &SaveResolvedConflict, _, cx| {
-                if !app.save_active_file_preview_edit(cx) && !app.save_active_resolved_conflict(cx) {
+                if !app.save_active_file_preview_edit(cx) && !app.save_active_resolved_conflict(cx)
+                {
                     cx.propagate();
                 }
             }))

@@ -536,8 +536,7 @@ impl AppShell {
                 .is_some_and(|(k, _, _)| *k == key)
             {
                 if scroll_if_cached {
-                    self.file_tree_diff.multi_file_pending_scroll =
-                        selected_path.map(|p| (key, p));
+                    self.file_tree_diff.multi_file_pending_scroll = selected_path.map(|p| (key, p));
                 }
                 return;
             }
@@ -937,7 +936,9 @@ impl AppShell {
                 tab_ref.selected_path() == Some(target_path)
                     && tab_ref.selected_change_is_staged() == staged
             }
-            MultiFileDiffScope::Commit(_) => tab.read(cx).selected_commit_path() == Some(target_path),
+            MultiFileDiffScope::Commit(_) => {
+                tab.read(cx).selected_commit_path() == Some(target_path)
+            }
             MultiFileDiffScope::Comparison(_) => {
                 tab.read(cx).comparison_selected_path() == Some(target_path)
             }

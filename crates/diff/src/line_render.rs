@@ -50,9 +50,9 @@ pub(crate) fn render_unified_line(
     let (base_bg, sign, sign_color) = line_bg_and_sign(kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, primary_side, primary_line);
-    let syntax_spans = ctx
-        .highlighters
-        .styles_for_line(file_ix, file, primary_side, primary_line, text);
+    let syntax_spans =
+        ctx.highlighters
+            .styles_for_line(file_ix, file, primary_side, primary_line, text);
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -292,9 +292,9 @@ fn render_split_cell(
     let (base_bg, sign, sign_color) = line_bg_and_sign(cell.kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, side, cell.line_no);
-    let syntax_spans = ctx
-        .highlighters
-        .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
+    let syntax_spans =
+        ctx.highlighters
+            .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)

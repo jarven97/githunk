@@ -479,7 +479,10 @@ impl AppShell {
         cx: &mut App,
     ) {
         let scope = self.close_guard_scope_for_tabs(closing_indices, discard_all, cx);
-        if !self.file_preview_close_blockers_for_scope(&scope).is_empty() {
+        if !self
+            .file_preview_close_blockers_for_scope(&scope)
+            .is_empty()
+        {
             self.reset_file_preview_edit_state();
         }
         let _diff_host_lease = self.lease_diff_host(cx);

@@ -113,7 +113,9 @@ impl ReviewPlugin {
             Some(runner) => Rc::new(
                 githunk_plugin_review_api::LocalAsyncReviewStore::with_runner(ledger, runner),
             ),
-            None => Rc::new(githunk_plugin_review_api::LocalAsyncReviewStore::new(ledger)),
+            None => Rc::new(githunk_plugin_review_api::LocalAsyncReviewStore::new(
+                ledger,
+            )),
         };
         Self::new(store)
     }

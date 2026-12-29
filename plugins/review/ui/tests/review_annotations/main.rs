@@ -237,7 +237,9 @@ fn new_test_review_app(
         window,
         cx,
     )
-    .with_plugin(Rc::new(FakeCloseBlockerPlugin(Rc::new(std::cell::RefCell::new(None)))))
+    .with_plugin(Rc::new(FakeCloseBlockerPlugin(Rc::new(
+        std::cell::RefCell::new(None),
+    ))))
     .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
         review_store,
     )));
@@ -410,7 +412,8 @@ impl githunk_plugin_api::WorkbenchPlugin for FakeCloseBlockerPlugin {
         registrar: &mut githunk_plugin_api::ActivePluginRegistrar<'_>,
         _cx: &mut gpui_kit::App,
     ) -> Result<(), githunk_plugin_api::PluginError> {
-        registrar.provide_service::<FakeBlockerStateKey>(Rc::new(FakeBlockerState(Rc::clone(&self.0))));
+        registrar
+            .provide_service::<FakeBlockerStateKey>(Rc::new(FakeBlockerState(Rc::clone(&self.0))));
         registrar.register_close_guard(Rc::new(FakeCloseBlockerGuard(Rc::clone(&self.0))));
         Ok(())
     }

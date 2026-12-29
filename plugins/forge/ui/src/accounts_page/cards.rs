@@ -10,9 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, div, px};
 use rust_i18n::t;
 
-use crate::accounts::{
-    account_auth_status_label, load_forge_config, save_forge_config,
-};
+use crate::accounts::{account_auth_status_label, load_forge_config, save_forge_config};
 use crate::auth_dialog::UpdatingAccountTarget;
 use crate::auth_dialog::accounts_list::{
     apply_sign_out_account, apply_unbind_repo, clear_token_for_account,
@@ -100,8 +98,9 @@ pub(super) fn render_account_card(
                     save_forge_config(&settings, &next);
                     auth_state.update(cx, |s, cx| {
                         s.error = None;
-                        s.status =
-                            Some(t!("forge.auth.set_default_done", login = login.as_str()).to_string());
+                        s.status = Some(
+                            t!("forge.auth.set_default_done", login = login.as_str()).to_string(),
+                        );
                         cx.notify();
                     });
                     notify(cx);
@@ -164,8 +163,9 @@ pub(super) fn render_account_card(
                         s.error = token_clear_err.map(|err| {
                             t!("forge.auth.sign_out_token_error", error = err.as_str()).to_string()
                         });
-                        s.status =
-                            Some(t!("forge.auth.signed_out_done", login = login.as_str()).to_string());
+                        s.status = Some(
+                            t!("forge.auth.signed_out_done", login = login.as_str()).to_string(),
+                        );
                         cx.notify();
                     });
                     notify(cx);
@@ -340,11 +340,8 @@ pub(super) fn render_account_card(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.muted_foreground)
                     .child(
-                        t!(
-                            "forge.accounts_page.bound_repos",
-                            count = bound_repos.len()
-                        )
-                        .to_string(),
+                        t!("forge.accounts_page.bound_repos", count = bound_repos.len())
+                            .to_string(),
                     ),
             )
             .child(chips)

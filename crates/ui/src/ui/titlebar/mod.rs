@@ -21,8 +21,8 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, Icon, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, Pixels, Point,
-    ScrollHandle, SharedString, Window, div, px, rems,
+    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, Pixels, Point, ScrollHandle,
+    SharedString, Window, div, px, rems,
 };
 
 use crate::t;
@@ -490,11 +490,7 @@ pub fn render_unified_non_repo_header(
             )
         });
 
-    let mut right_group = div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_1p5();
+    let mut right_group = div().flex().flex_shrink_0().items_center().gap_1p5();
     let has_header_actions = !props.header_actions.is_empty();
     let has_trailing_actions = !props.trailing_actions.is_empty();
     if has_header_actions {

@@ -586,9 +586,8 @@ impl AppShell {
                         if file.full_new_lines.is_none()
                             && let Some(matched) =
                                 by_path.get(file.path.as_str()).copied().or_else(|| {
-                                    single_unmatched.filter(|f| {
-                                        f.path.is_empty() || file.path.is_empty()
-                                    })
+                                    single_unmatched
+                                        .filter(|f| f.path.is_empty() || file.path.is_empty())
                                 })
                         {
                             file.populate_full_lines_from_parsed(matched);

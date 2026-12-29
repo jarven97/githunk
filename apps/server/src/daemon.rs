@@ -282,8 +282,7 @@ async fn handle_connection(
                 break 'read;
             };
             let is_compressed = (flags
-                & (githunk_remote_proto::FLAG_ZSTD
-                    | githunk_remote_proto::FLAG_DEFLATE))
+                & (githunk_remote_proto::FLAG_ZSTD | githunk_remote_proto::FLAG_DEFLATE))
                 != 0;
             let reserve_units = if is_compressed {
                 max_len
@@ -340,10 +339,8 @@ async fn handle_connection(
                 let _mem_permit = mem_permit;
                 let encoded = tokio::task::spawn_blocking(move || {
                     let request: RequestEnvelope =
-                        githunk_remote_proto::decode_payload_with_limit(
-                            flags, &payload, max_len,
-                        )
-                        .map_err(|e| anyhow::anyhow!("failed to decode RPC frame: {e}"))?;
+                        githunk_remote_proto::decode_payload_with_limit(flags, &payload, max_len)
+                            .map_err(|e| anyhow::anyhow!("failed to decode RPC frame: {e}"))?;
                     let response = state.handle_request(&session, request);
                     encode_frame(&response, true).context("failed to encode RPC frame")
                 })

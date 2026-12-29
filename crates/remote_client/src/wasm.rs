@@ -124,9 +124,8 @@ impl WebSocketRpcClient {
                             subscription_id,
                             event_bytes,
                         }) = envelope.result
-                            && let Ok(watch_event) = githunk_remote_proto::decode_payload::<
-                                WatchEvent,
-                            >(&event_bytes)
+                            && let Ok(watch_event) =
+                                githunk_remote_proto::decode_payload::<WatchEvent>(&event_bytes)
                         {
                             let mut listeners = msg_watch_listeners.borrow_mut();
                             if let Some(tx) = listeners.get(&subscription_id)

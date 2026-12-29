@@ -102,8 +102,7 @@ pub(crate) fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
 }
 
 #[cfg(target_family = "wasm")]
-pub(crate) type WsConnectedHook =
-    Rc<dyn Fn(Rc<githunk_remote_client::WebSocketRpcClient>, bool)>;
+pub(crate) type WsConnectedHook = Rc<dyn Fn(Rc<githunk_remote_client::WebSocketRpcClient>, bool)>;
 
 /// Generic lifecycle hooks populated by compiled-in web plugins during
 /// [`attach_web_plugins`] without coupling `WebShellHost` to specific plugins.
@@ -119,11 +118,14 @@ pub(crate) fn attach_web_plugins(app: AppShell, hooks: &mut WebPluginHooks) -> A
     #[cfg(feature = "plugin-pet")]
     let app = app.with_plugin(std::rc::Rc::new(githunk_plugin_pet::PetPlugin::new()));
     #[cfg(feature = "plugin-activity")]
-    let app = app.with_plugin(std::rc::Rc::new(githunk_plugin_activity::ActivityPlugin::new()));
+    let app = app.with_plugin(std::rc::Rc::new(
+        githunk_plugin_activity::ActivityPlugin::new(),
+    ));
     #[cfg(feature = "plugin-terminal")]
     let app = app.with_plugin(std::rc::Rc::new(
-        githunk_plugin_terminal::TerminalPlugin::new()
-            .with_backend_factory(std::rc::Rc::new(githunk_plugin_terminal::CommandTerminalFactory)),
+        githunk_plugin_terminal::TerminalPlugin::new().with_backend_factory(std::rc::Rc::new(
+            githunk_plugin_terminal::CommandTerminalFactory,
+        )),
     ));
     #[cfg(feature = "plugin-log-panel")]
     let app = app.with_plugin(std::rc::Rc::new(

@@ -190,7 +190,10 @@ impl ForgeAccountsPageView {
         cx: &mut Context<Self>,
     ) {
         self.form_open = true;
-        let target_provider_idx = self.providers.iter().position(|p| p.id() == target.provider);
+        let target_provider_idx = self
+            .providers
+            .iter()
+            .position(|p| p.id() == target.provider);
         self.host_input.update(cx, |input, cx| {
             input.set_value(target.host.clone(), window, cx);
         });
@@ -236,7 +239,10 @@ impl ForgeAccountsPageView {
         })
     }
 
-    pub(super) fn notify_auth_changed_callback(&self, cx: &mut Context<Self>) -> Rc<dyn Fn(&mut App)> {
+    pub(super) fn notify_auth_changed_callback(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Rc<dyn Fn(&mut App)> {
         let auth_revision = Rc::clone(&self.auth_revision);
         let repos_cache = Rc::clone(&self.account_repos_cache);
         let nav = self.navigator.clone();

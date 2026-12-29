@@ -89,7 +89,12 @@ impl DemoWorkspaceState {
         if is_submodule_path(&norm) {
             return (DemoRepoSlot::Submodule, norm);
         }
-        if let Some(idx) = self.playground.worktrees.iter().position(|wt| wt.path == norm) {
+        if let Some(idx) = self
+            .playground
+            .worktrees
+            .iter()
+            .position(|wt| wt.path == norm)
+        {
             return (DemoRepoSlot::PlaygroundWorktree(idx), norm);
         }
         (
@@ -120,8 +125,7 @@ impl DemoRepoState {
             .iter()
             .cloned()
             .map(|mut r| {
-                r.is_head =
-                    r.kind == RefKind::LocalBranch && head_branch == Some(r.name.as_str());
+                r.is_head = r.kind == RefKind::LocalBranch && head_branch == Some(r.name.as_str());
                 r
             })
             .collect()
@@ -511,8 +515,7 @@ impl DemoRepoState {
                             .staged
                             .or(file.unstaged)
                             .unwrap_or(ChangeKind::Modified);
-                        if let Some(existing) =
-                            wt.changes.iter_mut().find(|c| c.path == file.path)
+                        if let Some(existing) = wt.changes.iter_mut().find(|c| c.path == file.path)
                         {
                             existing.staged = Some(staged_kind);
                         } else {
@@ -543,8 +546,7 @@ impl DemoRepoState {
                             ChangeKind::Added => ChangeKind::Untracked,
                             other => other,
                         };
-                        if let Some(existing) =
-                            wt.changes.iter_mut().find(|c| c.path == file.path)
+                        if let Some(existing) = wt.changes.iter_mut().find(|c| c.path == file.path)
                         {
                             existing.unstaged = Some(unstaged_kind);
                         } else {

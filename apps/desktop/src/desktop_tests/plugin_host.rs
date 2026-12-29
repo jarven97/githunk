@@ -271,6 +271,7 @@ fn desktop_persists_plugin_settings_to_disk(cx: &mut gpui_kit::TestAppContext) {
     fs::remove_file(path).expect("remove desktop plugin settings fixture");
 }
 
+#[cfg(any(feature = "plugin-github", feature = "plugin-gitlab"))]
 #[gpui_kit::test]
 fn desktop_hub_navigation_rail_shows_forge_accounts_entry(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
@@ -293,7 +294,9 @@ fn desktop_hub_navigation_rail_shows_forge_accounts_entry(cx: &mut gpui_kit::Tes
             .collect()
     });
     assert!(
-        nav_views.iter().any(|(id, _)| *id == githunk_plugin_forge_ui::ForgePlugin::VIEW_ACCOUNTS),
+        nav_views
+            .iter()
+            .any(|(id, _)| *id == githunk_plugin_forge_ui::ForgePlugin::VIEW_ACCOUNTS),
         "desktop Hub must expose Forge Accounts in NavigationPage slot, got {nav_views:?}"
     );
     let btn = cx

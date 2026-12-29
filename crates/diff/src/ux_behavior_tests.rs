@@ -649,7 +649,10 @@ fn scroll_to_file_brings_target_file_to_viewport_top(cx: &mut TestAppContext) {
             "diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,{lines} +1,{lines} @@\n"
         );
         for i in 1..=lines {
-            p.push_str(&format!(" let {}_{i} = {i};\n", name.trim_end_matches(".rs")));
+            p.push_str(&format!(
+                " let {}_{i} = {i};\n",
+                name.trim_end_matches(".rs")
+            ));
         }
         p
     };
@@ -1014,15 +1017,12 @@ fn replace_files_preserving_scroll_keeps_position_and_content_equality_ignores_u
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let mut patch = String::from(
-        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,50 +1,50 @@\n",
-    );
+    let mut patch =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,50 +1,50 @@\n");
     for i in 1..=50 {
         patch.push_str(&format!(" let a_{i} = {i};\n"));
     }
-    patch.push_str(
-        "diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ a/b.rs\n@@ -1,30 +1,30 @@\n",
-    );
+    patch.push_str("diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ a/b.rs\n@@ -1,30 +1,30 @@\n");
     for i in 1..=30 {
         patch.push_str(&format!(" let b_{i} = {i};\n"));
     }
@@ -1243,12 +1243,21 @@ fn diff_vertical_scroll_reveals_scrollbar_without_hovering_track(cx: &mut TestAp
 
         // Before any user scroll, clicking the vertical scrollbar track without hovering
         // must not jump because the overlay scrollbar is hidden.
-        let before_initial_click =
-            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        let before_initial_click = cx.update(|_, cx| {
+            state
+                .read(cx)
+                .list_state()
+                .scroll_px_offset_for_scrollbar()
+                .y
+        });
         cx.simulate_click(point(px(492.0), px(200.0)), Modifiers::default());
         draw(cx);
         assert_eq!(
-            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y),
+            cx.update(|_, cx| state
+                .read(cx)
+                .list_state()
+                .scroll_px_offset_for_scrollbar()
+                .y),
             before_initial_click,
             "hidden vertical scrollbar must ignore track clicks before scrolling ({mode:?})"
         );
@@ -1261,8 +1270,13 @@ fn diff_vertical_scroll_reveals_scrollbar_without_hovering_track(cx: &mut TestAp
             ..Default::default()
         });
         draw(cx);
-        let after_wheel =
-            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        let after_wheel = cx.update(|_, cx| {
+            state
+                .read(cx)
+                .list_state()
+                .scroll_px_offset_for_scrollbar()
+                .y
+        });
         assert!(
             after_wheel < px(0.0),
             "vertical wheel must scroll the diff list ({mode:?})"
@@ -1271,8 +1285,13 @@ fn diff_vertical_scroll_reveals_scrollbar_without_hovering_track(cx: &mut TestAp
         // Clicking the vertical track now jumps directly without hovering it first.
         cx.simulate_click(point(px(492.0), px(200.0)), Modifiers::default());
         draw(cx);
-        let after_track_click =
-            cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+        let after_track_click = cx.update(|_, cx| {
+            state
+                .read(cx)
+                .list_state()
+                .scroll_px_offset_for_scrollbar()
+                .y
+        });
         assert!(
             after_track_click < after_wheel - px(100.0),
             "vertical scrollbar must become visible during scrolling without hovering track ({mode:?}: after_wheel={after_wheel:?}, after_track_click={after_track_click:?})"
@@ -1337,8 +1356,13 @@ fn diff_horizontal_scroll_and_shift_wheel_reveal_scrollbar_without_hovering_trac
     );
 
     // 2. Shift + vertical mouse wheel scrolls horizontally instead of vertically.
-    let top_before_shift =
-        cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y);
+    let top_before_shift = cx.update(|_, cx| {
+        state
+            .read(cx)
+            .list_state()
+            .scroll_px_offset_for_scrollbar()
+            .y
+    });
     let x_before_shift = cx.update(|_, cx| state.read(cx).horizontal_scroll_x());
     cx.simulate_event(ScrollEvent {
         position: point(px(150.0), px(120.0)),
@@ -1348,7 +1372,11 @@ fn diff_horizontal_scroll_and_shift_wheel_reveal_scrollbar_without_hovering_trac
     });
     draw(cx);
     assert_eq!(
-        cx.update(|_, cx| state.read(cx).list_state().scroll_px_offset_for_scrollbar().y),
+        cx.update(|_, cx| state
+            .read(cx)
+            .list_state()
+            .scroll_px_offset_for_scrollbar()
+            .y),
         top_before_shift,
         "Shift+Wheel must not scroll vertically"
     );

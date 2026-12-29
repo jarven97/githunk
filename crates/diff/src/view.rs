@@ -236,19 +236,21 @@ impl RenderOnce for NativeDiff {
         ) = {
             let s = self.state.read(cx);
             let files_arc = s.files_arc();
-            let sticky_info = s.sticky_file_with_index().and_then(|(row_ix, file_ix, path)| {
-                let f = files_arc.get(file_ix)?;
-                Some((
-                    row_ix,
-                    path,
-                    f.old_path.clone(),
-                    f.status,
-                    f.added,
-                    f.removed,
-                    f.viewed,
-                    f.collapsed,
-                ))
-            });
+            let sticky_info = s
+                .sticky_file_with_index()
+                .and_then(|(row_ix, file_ix, path)| {
+                    let f = files_arc.get(file_ix)?;
+                    Some((
+                        row_ix,
+                        path,
+                        f.old_path.clone(),
+                        f.status,
+                        f.added,
+                        f.removed,
+                        f.viewed,
+                        f.collapsed,
+                    ))
+                });
             (
                 s.projected().clone(),
                 s.list_state().clone(),
@@ -471,8 +473,8 @@ impl RenderOnce for NativeDiff {
                     viewed,
                     collapsed,
                 } => {
-                    let flush_with_toolbar =
-                        ix == 0 || (scroll_top.item_ix == ix && scroll_top.offset_in_item <= px(0.5));
+                    let flush_with_toolbar = ix == 0
+                        || (scroll_top.item_ix == ix && scroll_top.offset_in_item <= px(0.5));
                     render_file_header(
                         &row.key,
                         path,

@@ -292,7 +292,9 @@ pub(super) fn select_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
         asset.url.starts_with("https://") || asset.url.starts_with("http://")
     } else {
         is_trusted_release_asset_url(&asset.url)
-            || asset.url.starts_with("https://release-assets.githubusercontent.com/")
+            || asset
+                .url
+                .starts_with("https://release-assets.githubusercontent.com/")
     }) && !asset
         .url
         .chars()
