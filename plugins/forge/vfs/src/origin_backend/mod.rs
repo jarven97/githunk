@@ -341,8 +341,12 @@ impl ForgeVirtualBackendService {
         self.remote_all_commits_cache.borrow_mut().clear();
     }
 
+    fn virtual_git_dir(&self) -> PathBuf {
+        PathBuf::from(format!("{}/.git", self.virtual_root.to_string_lossy()))
+    }
+
     fn repo_context(&self) -> RepoContext {
-        let git_dir = self.virtual_root.join(".git");
+        let git_dir = self.virtual_git_dir();
         RepoContext {
             work_dir: self.virtual_root.clone(),
             git_dir: git_dir.clone(),
@@ -356,7 +360,7 @@ impl ForgeVirtualBackendService {
             root_work_dir: self.virtual_root.clone(),
             active_worktree: self.virtual_root.clone(),
             parent_stack: Vec::new(),
-            common_dir: self.virtual_root.join(".git"),
+            common_dir: self.virtual_git_dir(),
             kind: RepoTargetKind::MainWorktree,
         }
     }

@@ -243,8 +243,11 @@ fn normalize_drop_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
         } else {
             continue;
         };
-        let canonical = std::fs::canonicalize(&target).unwrap_or(target);
-        if !result.contains(&canonical) {
+        let canonical = githunk_util::path::canonicalize_path(&target)
+            .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&target));
+        if !result.iter().any(|existing: &PathBuf| {
+            githunk_util::path::paths_equivalent_lexical(existing, &canonical)
+        }) {
             result.push(canonical);
         }
     }
@@ -253,19 +256,41 @@ fn normalize_drop_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
 
 pub(crate) fn file_url_to_path(url: &str) -> Option<PathBuf> {
     let trimmed = url.trim();
-    let rest = if let Some(after) = trimmed.strip_prefix("file://localhost/") {
-        format!("/{after}")
-    } else if let Some(after) = trimmed.strip_prefix("file:///") {
-        format!("/{after}")
+    let lower = trimmed.to_ascii_lowercase();
+    let (rest, is_unc) = if lower.starts_with("file://localhost/") {
+        (format!("/{}", &trimmed["file://localhost/".len()..]), false)
+    } else if lower.starts_with("file:///") {
+        (format!("/{}", &trimmed["file:///".len()..]), false)
+    } else if lower.starts_with("file://") {
+        // UNC file URL: `file://server/share/path` -> `\\server\share\path` (Windows) or `//server/share/path`
+        let after = &trimmed["file://".len()..];
+        let mut parts = after.splitn(2, '/');
+        let host = parts.next().unwrap_or("");
+        let rest_path = parts.next().unwrap_or("");
+        if host.is_empty() || rest_path.is_empty() {
+            return None;
+        }
+        (format!("{host}/{rest_path}"), true)
     } else if trimmed.starts_with('/') {
-        trimmed.to_owned()
+        (trimmed.to_owned(), false)
     } else {
         return None;
     };
     let path_only = rest.split(['?', '#']).next().unwrap_or(&rest);
     let decoded = percent_decode_utf8(path_only)?;
-    let normalized = strip_windows_drive_leading_slash(&decoded);
-    let path = PathBuf::from(normalized);
+    let path = if is_unc {
+        #[cfg(windows)]
+        {
+            PathBuf::from(format!(r"\\{}", decoded.replace('/', "\\")))
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from(format!("//{decoded}"))
+        }
+    } else {
+        let normalized = strip_windows_drive_leading_slash(&decoded);
+        PathBuf::from(normalized)
+    };
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
@@ -329,6 +354,15 @@ mod tests {
             file_url_to_path("file:///C:/Users/demo/My%20Repo"),
             Some(PathBuf::from("C:/Users/demo/My Repo"))
         );
+        assert_eq!(
+            file_url_to_path("FILE:///C:/Users/demo/My%20Repo"),
+            Some(PathBuf::from("C:/Users/demo/My Repo"))
+        );
+        let unc = file_url_to_path("file://fileserver/share/My%20Repo").unwrap();
+        assert!(
+            unc == Path::new("//fileserver/share/My Repo")
+                || unc == Path::new(r"\\fileserver\share\My Repo")
+        );
         assert_eq!(file_url_to_path("https://example.com/repo"), None);
     }
 
@@ -358,7 +392,7 @@ mod tests {
         let dir_url = path_to_file_url(&dir);
         let file_url = path_to_file_url(&file);
         let resolved = parse_open_urls(&[file_url, dir_url]);
-        let canonical = std::fs::canonicalize(&dir).unwrap();
+        let canonical = githunk_util::path::canonicalize_path(&dir).unwrap();
         assert_eq!(resolved, vec![canonical]);
 
         let _ = std::fs::remove_dir_all(&dir);

@@ -51,14 +51,13 @@ pub use file_preview::{
 };
 pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeProps, FileTreeView,
-    RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,
-    build_change_status_maps, build_commit_items, build_repo_file_items_with_options,
-    build_section_change_items_in_mode, change_expansion_ids, commit_expansion_ids,
-    commit_items_all_expanded, file_path_from_tree_id, file_selection_from_item_id,
-    prepare_repo_file_tree_with_options, render_change_section_body, render_change_section_header,
-    render_changed_files_toolbar, render_repo_files, repo_file_expansion_ids,
-    repo_items_all_expanded, selected_file_id_for_section, selected_item_id_for_section,
-    selected_tree_item_id, set_global_file_icon_registry,
+    RepoFilesCallbacks, RepoFilesProps, all_file_items_expanded, build_change_status_maps,
+    build_commit_items, build_repo_file_items_with_options, build_section_change_items_in_mode,
+    change_expansion_ids, commit_expansion_ids, commit_items_all_expanded, file_path_from_tree_id,
+    file_selection_from_item_id, prepare_repo_file_tree_with_options, render_change_section_body,
+    render_change_section_header, render_changed_files_toolbar, render_repo_files,
+    repo_file_expansion_ids, repo_items_all_expanded, selected_file_id_for_section,
+    selected_item_id_for_section, selected_tree_item_id,
 };
 pub use githunk_diff::detect_language;
 pub use hub::{
@@ -74,6 +73,7 @@ pub use settings::{
     CliSettingsCallbacks, CliSettingsProps, LogSettingsCallbacks, LogSettingsProps,
     PluginManagerItemProps, PluginManagerStatus, PluginSettingsPageHeaderRenderer,
     SettingsCallbacks, SettingsProps, StartupSettingsCallbacks, StartupSettingsProps,
+    ThemeEditorCallbacks, ThemeEditorViewProps, ThemeStudioCallbacks, ThemeStudioProps,
     render as render_settings,
 };
 pub use workspace_dialog::open_workspace_dialog;

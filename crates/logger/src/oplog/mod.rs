@@ -196,11 +196,12 @@ fn running_pids() -> &'static Mutex<HashMap<u64, RunningProcess>> {
 fn normalize_dir(path: &Path) -> PathBuf {
     #[cfg(not(target_family = "wasm"))]
     {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        githunk_util::path::canonicalize_path(path)
+            .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(path))
     }
     #[cfg(target_family = "wasm")]
     {
-        path.to_path_buf()
+        githunk_util::path::normalize_lexical_path(path)
     }
 }
 
@@ -372,11 +373,16 @@ fn normalized_targets(directories: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn path_matches_targets(dir: &Path, targets: &[PathBuf]) -> bool {
-    if targets.iter().any(|target| target == dir) {
+    if targets
+        .iter()
+        .any(|target| githunk_util::path::paths_equivalent_lexical(target, dir))
+    {
         return true;
     }
     let canonical = normalize_dir(dir);
-    targets.iter().any(|target| target == &canonical)
+    targets
+        .iter()
+        .any(|target| githunk_util::path::paths_equivalent_lexical(target, &canonical))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -388,14 +394,21 @@ fn path_matches_targets_cached(
     targets: &[PathBuf],
     canonical_dirs: &mut HashMap<PathBuf, PathBuf>,
 ) -> bool {
-    if targets.iter().any(|target| target == dir) {
+    if targets
+        .iter()
+        .any(|target| githunk_util::path::paths_equivalent_lexical(target, dir))
+    {
         return true;
     }
     if let Some(canonical) = canonical_dirs.get(dir) {
-        return targets.iter().any(|target| target == canonical);
+        return targets
+            .iter()
+            .any(|target| githunk_util::path::paths_equivalent_lexical(target, canonical));
     }
     let canonical = normalize_dir(dir);
-    let matched = targets.iter().any(|target| target == &canonical);
+    let matched = targets
+        .iter()
+        .any(|target| githunk_util::path::paths_equivalent_lexical(target, &canonical));
     if canonical_dirs.len() >= MAX_CACHED_CANONICAL_DIRS {
         canonical_dirs.clear();
     }

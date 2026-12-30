@@ -9,9 +9,8 @@ pub(super) fn collect_initialized_submodule_contexts(context: &RepoContext) -> V
         return Vec::new();
     }
     let mut visited = std::collections::HashSet::new();
-    let root_canonical =
-        std::fs::canonicalize(&context.work_dir).unwrap_or_else(|_| context.work_dir.clone());
-    visited.insert(root_canonical);
+    let root_key = githunk_util::path::normalize_path_key(&context.work_dir);
+    visited.insert(root_key);
 
     let mut queue = std::collections::VecDeque::new();
     queue.push_back(context.clone());
@@ -22,8 +21,8 @@ pub(super) fn collect_initialized_submodule_contexts(context: &RepoContext) -> V
             let Some(sub_dir) = resolve_safe_submodule_dir(&current.work_dir, &sub_path) else {
                 continue;
             };
-            let canonical = std::fs::canonicalize(&sub_dir).unwrap_or_else(|_| sub_dir.clone());
-            if !visited.insert(canonical) {
+            let canonical_key = githunk_util::path::normalize_path_key(&sub_dir);
+            if !visited.insert(canonical_key) {
                 continue;
             }
             if let Ok(sub_ctx) = RepoContext::open(&sub_dir) {

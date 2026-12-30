@@ -12,7 +12,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, SharedString, Window, div, rems};
 
@@ -116,7 +116,6 @@ impl ActivityView {
             })
             .child(
                 DatePicker::new(&self.range_picker)
-                    .small()
                     .number_of_months(2)
                     .presets(range_presets)
                     .w(rems(14.5)),
@@ -127,7 +126,6 @@ impl ActivityView {
                 controls.child(
                     TabBar::new("activity-metric-tabs")
                         .segmented()
-                        .small()
                         .selected_index(metric_index)
                         .on_click(move |index, _, cx| {
                             let next = if *index == 0 {
@@ -166,7 +164,6 @@ impl ActivityView {
                             .icon(Icon::new(AssetIconName::SlidersHorizontal).size_3p5())
                             .label(self.labels.options.clone())
                             .outline()
-                            .small()
                             .selected(options_open)
                             .toggled(options_open),
                     )
@@ -184,7 +181,6 @@ impl ActivityView {
                                 let view = view_scope.clone();
                                 Button::new(id)
                                     .label(label)
-                                    .small()
                                     .w_full()
                                     .justify_start()
                                     .when(active, |b| b.secondary())
@@ -235,7 +231,6 @@ impl ActivityView {
                             .child(div().h_px().bg(colors.border))
                             .child(
                                 Switch::new("activity-opt-merges")
-                                    .small()
                                     .checked(prefs.include_merges)
                                     .label(labels_for_opts.include_merges.clone())
                                     .on_click(move |next, window, cx| {
@@ -251,7 +246,6 @@ impl ActivityView {
                             )
                             .child(
                                 Switch::new("activity-opt-mailmap")
-                                    .small()
                                     .checked(prefs.use_mailmap)
                                     .label(labels_for_opts.use_mailmap.clone())
                                     .on_click(move |next, window, cx| {
@@ -282,7 +276,6 @@ impl ActivityView {
                                             let v = view_week.clone();
                                             Button::new("activity-week-sun")
                                                 .label(labels_for_opts.week_sunday.clone())
-                                                .small()
                                                 .flex_1()
                                                 .when(active, |b| b.secondary())
                                                 .when(!active, |b| b.ghost())
@@ -304,7 +297,6 @@ impl ActivityView {
                                             let v = view_week.clone();
                                             Button::new("activity-week-mon")
                                                 .label(labels_for_opts.week_monday.clone())
-                                                .small()
                                                 .flex_1()
                                                 .when(active, |b| b.secondary())
                                                 .when(!active, |b| b.ghost())
@@ -339,7 +331,6 @@ impl ActivityView {
                                             let v = view_basis.clone();
                                             Button::new("activity-basis-author")
                                                 .label(labels_for_opts.date_author.clone())
-                                                .small()
                                                 .flex_1()
                                                 .when(active, |b| b.secondary())
                                                 .when(!active, |b| b.ghost())
@@ -361,7 +352,6 @@ impl ActivityView {
                                             let v = view_basis.clone();
                                             Button::new("activity-basis-commit")
                                                 .label(labels_for_opts.date_committer.clone())
-                                                .small()
                                                 .flex_1()
                                                 .when(active, |b| b.secondary())
                                                 .when(!active, |b| b.ghost())
@@ -384,7 +374,6 @@ impl ActivityView {
                                 Button::new("activity-manage-aliases")
                                     .label(labels_for_opts.manage_aliases.clone())
                                     .ghost()
-                                    .small()
                                     .w_full()
                                     .justify_start()
                                     .on_click(move |_, window, cx| {
@@ -402,7 +391,6 @@ impl ActivityView {
             .child(
                 Button::new("activity-refresh")
                     .ghost()
-                    .small()
                     .when(!scanning, |b| {
                         b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                     })

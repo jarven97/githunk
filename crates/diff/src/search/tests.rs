@@ -435,3 +435,60 @@ fn sync_for_files_populates_side_lines_without_patch() {
     assert_eq!(state.right.matches[0].position.path(), "b.rs");
     assert_eq!(state.right.matches[0].position.side(), DiffSide::Modified);
 }
+
+#[test]
+fn anchored_multi_file_search_starts_at_current_visible_file_and_wraps_if_none_below() {
+    let multi_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        " let target = 1;\n",
+        " let keep = 1;\n",
+        "diff --git a/b.rs b/b.rs\n",
+        "--- a/b.rs\n",
+        "+++ b/b.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        " let target = 2;\n",
+        " let keep = 2;\n",
+        "diff --git a/c.rs b/c.rs\n",
+        "--- a/c.rs\n",
+        "+++ b/c.rs\n",
+        "@@ -1,2 +1,2 @@\n",
+        " let other = 3;\n",
+        " let keep = 3;\n",
+    );
+    let files = DiffFile::parse(multi_patch).expect("valid multi-file patch");
+    let mut state = DiffSearchState::default();
+    state.sync_for_files(files_fingerprint(&files), DiffMode::Unified, None, &files);
+
+    // Viewport is currently at file `b.rs` — fresh search must anchor to `b.rs`, not `a.rs`.
+    state.right.open = true;
+    state.right.query = "target".to_owned();
+    state.right.active_index = None;
+    state.recompute_search_side_anchored(DiffSide::Modified, DiffMode::Unified, &files, |pos| {
+        pos.path() != "a.rs"
+    });
+    assert_eq!(
+        state
+            .right
+            .active_match_position()
+            .as_ref()
+            .map(|p| p.path()),
+        Some("b.rs")
+    );
+
+    // Viewport is at `c.rs` where no matches exist at/below — wraps around to first match (`a.rs`).
+    state.right.active_index = None;
+    state.recompute_search_side_anchored(DiffSide::Modified, DiffMode::Unified, &files, |pos| {
+        pos.path() == "c.rs"
+    });
+    assert_eq!(
+        state
+            .right
+            .active_match_position()
+            .as_ref()
+            .map(|p| p.path()),
+        Some("a.rs")
+    );
+}

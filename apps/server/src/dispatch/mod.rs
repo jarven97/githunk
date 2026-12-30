@@ -326,7 +326,7 @@ impl ServerState {
         let Some(allowed_root) = self.config.allowed_root.as_deref() else {
             return Vec::new();
         };
-        let Ok(root) = std::fs::canonicalize(allowed_root) else {
+        let Ok(root) = githunk_util::path::canonicalize_path(allowed_root) else {
             return Vec::new();
         };
         let mut results = Vec::new();
@@ -411,7 +411,7 @@ impl ServerState {
     pub(super) fn canonicalize_allowed_path(&self, path: &Path) -> Result<PathBuf, RpcError> {
         match self.config.allowed_root.as_deref() {
             Some(root) => canonicalize_within_root(root, path).map_err(map_path_error),
-            None => std::fs::canonicalize(path).map_err(|e| {
+            None => githunk_util::path::canonicalize_path(path).map_err(|e| {
                 RpcError::new(
                     RpcErrorCode::InvalidPath,
                     format!("cannot resolve path {}: {e}", path.display()),

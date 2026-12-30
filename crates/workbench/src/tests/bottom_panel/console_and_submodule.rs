@@ -293,8 +293,10 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
             draw_frames(cx);
 
             let expected_sub_work =
-                fs::canonicalize(repo.path.join("vendor/lib")).expect("canonical submodule path");
-            let expected_root = fs::canonicalize(&repo.path).unwrap_or_else(|_| repo.path.clone());
+                githunk_platform::canonicalize_path(&repo.path.join("vendor/lib"))
+                    .expect("canonical submodule path");
+            let expected_root = githunk_platform::canonicalize_path(&repo.path)
+                .unwrap_or_else(|_| repo.path.clone());
             let repo_str = repo.path.display().to_string();
             let root_str = expected_root.display().to_string();
             let sub_str = expected_sub_work.display().to_string();

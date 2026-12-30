@@ -19,7 +19,7 @@ impl RepoTab {
         Self {
             id,
             origin,
-            session_id: crate::workspaces::new_repo_id(),
+            session_id: crate::types::new_repo_id(),
             root_repo_path,
             root_repo_locked: false,
             session_confirmed: false,

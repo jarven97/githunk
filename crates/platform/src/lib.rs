@@ -1,7 +1,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub use githunk_util::text::{TextLineReplaceError, normalize_lexical_path, replace_lines_in_text};
+#[cfg(not(target_family = "wasm"))]
+pub use githunk_util::path::canonicalize_path;
+pub use githunk_util::path::{
+    format_windows_shell_path_str, normalize_lexical_path, normalize_path_key,
+    normalize_path_key_lexical, normalize_posix_path, path_starts_with, path_starts_with_lexical,
+    paths_equivalent, paths_equivalent_lexical, strip_path_prefix_posix,
+    strip_path_prefix_posix_lexical, strip_windows_verbatim_prefix, to_posix_path_string,
+    windows_shell_path,
+};
+pub use githunk_util::text::{TextLineReplaceError, replace_lines_in_text};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -421,11 +430,13 @@ pub fn resolve_workspace_file_within_root(
             rel_path.display()
         )));
     }
-    let canon_root = std::fs::canonicalize(root)
+    let canon_root = githunk_util::path::canonicalize_path(root)
         .map_err(|err| PlatformError::Failed(format!("canonicalize root failed: {err}")))?;
-    let canon_target = std::fs::canonicalize(root.join(rel_path))
+    let canon_target = githunk_util::path::canonicalize_path(&root.join(rel_path))
         .map_err(|err| PlatformError::Failed(format!("canonicalize target failed: {err}")))?;
-    if !canon_target.starts_with(&canon_root) || canon_target == canon_root {
+    if !path_starts_with_lexical(&canon_target, &canon_root)
+        || paths_equivalent_lexical(&canon_target, &canon_root)
+    {
         return Err(PlatformError::Failed(format!(
             "path escapes workspace root: {}",
             rel_path.display()

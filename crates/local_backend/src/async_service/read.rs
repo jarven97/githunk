@@ -146,12 +146,11 @@ impl AsyncRepoReadService for LocalAsyncGitService {
             let allow_try_read_gate = request.allow_try_read_gate;
             let probe = request.probe;
 
-            let has_live_snapshot = previous_snapshot
-                .as_ref()
-                .is_some_and(|prev| prev.context.work_dir == path);
-            let gate_dir = if let Some(prev) = previous_snapshot.as_ref()
-                && prev.context.work_dir == path
-            {
+            let prev_matches = previous_snapshot.as_ref().is_some_and(|prev| {
+                githunk_util::path::paths_equivalent(&prev.context.work_dir, &path)
+            });
+            let has_live_snapshot = prev_matches;
+            let gate_dir = if prev_matches && let Some(prev) = previous_snapshot.as_ref() {
                 prev.context.common_dir.clone()
             } else {
                 RepoContext::open(&path)
@@ -164,7 +163,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                 let mut stamp_ms = 0u64;
                 let mut effective_scope = scope;
                 if let (Some(probe), Some(prev)) = (probe, previous_snapshot.as_ref())
-                    && prev.context.work_dir == path
+                    && prev_matches
                 {
                     let stamp_started = std::time::Instant::now();
                     let (current_git_stamp, current_meta_stamp) =
@@ -203,7 +202,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                     }
                 }
                 let (snapshot, timings) = match (previous_snapshot, effective_scope) {
-                    (Some(prev), Some(watch_scope)) if prev.context.work_dir == path => {
+                    (Some(prev), Some(watch_scope)) if prev_matches => {
                         githunk_git_core::refresh_snapshot_scoped_with_timings(
                             &prev,
                             watch_scope,
@@ -211,9 +210,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                             &cli,
                         )?
                     }
-                    (Some(prev), None)
-                        if !scan_other_worktrees && prev.context.work_dir == path =>
-                    {
+                    (Some(prev), None) if !scan_other_worktrees && prev_matches => {
                         githunk_git_core::refresh_snapshot_scoped_with_timings(
                             &prev,
                             WatchScope::ALL,

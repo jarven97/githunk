@@ -24,7 +24,7 @@ struct CachedBlameRender {
     source: std::sync::Weak<githunk_core::FileBlame>,
     path: std::path::PathBuf,
     rows: Arc<Vec<PreparedBlameRow>>,
-    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    highlighter: Option<Arc<githunk_diff::SyntaxHighlighter>>,
     hl_theme_ptr: usize,
     row_highlights: Arc<Vec<BlameRowHighlight>>,
 }
@@ -126,17 +126,10 @@ pub(super) fn cached_blame_render(
             });
         }
 
-        // Skip tree-sitter parsing on huge files (> 1 MB) to keep opening instant.
+        // Skip syntax parsing on huge files (> 1 MB) to keep opening instant.
         let highlighter = if full_text.len() <= 1024 * 1024 {
-            githunk_diff::detect_language(path).map(|lang| {
-                if lang == "vue" || lang == "scss" {
-                    crate::app::register_extra_languages();
-                }
-                let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
-                let rope = gpui_kit::component::Rope::from_str(&full_text);
-                hl.update(None, &rope, None);
-                Arc::new(hl)
-            })
+            githunk_diff::detect_language(path)
+                .map(|lang| Arc::new(githunk_diff::SyntaxHighlighter::new(&lang, &full_text)))
         } else {
             None
         };
@@ -161,7 +154,7 @@ pub(super) fn cached_blame_render(
 
 fn compute_blame_row_highlights(
     rows: &[PreparedBlameRow],
-    highlighter: Option<&gpui_kit::component::highlighter::SyntaxHighlighter>,
+    highlighter: Option<&githunk_diff::SyntaxHighlighter>,
     hl_theme: &gpui_kit::component::highlighter::HighlightTheme,
 ) -> Vec<Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>> {
     let Some(hl) = highlighter else {

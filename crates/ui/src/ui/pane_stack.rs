@@ -203,7 +203,7 @@ pub fn render_accordion_pane_stack(
     cx: &mut App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let zoom = crate::app::current_ui_zoom(cx);
+    let zoom = crate::types::current_ui_zoom(cx);
     let header_height = PANE_HEADER_HEIGHT * zoom;
     let pane_count = panes.len();
     let expanded_count = panes.iter().filter(|p| p.expanded).count();

@@ -94,6 +94,7 @@ pub fn open_interactive_rebase_dialog(
     let submit_base = base_oid;
     window.open_dialog(cx, move |dialog, window, cx| {
         let colors = cx.theme().colors;
+        let mono_font = cx.theme().mono_font_family.clone();
         let snapshot = state.read(cx).items.clone();
         let inputs = state.read(cx).message_inputs.clone();
         let total = snapshot.len();
@@ -231,7 +232,7 @@ pub fn open_interactive_rebase_dialog(
                                                 div()
                                                     .flex_shrink_0()
                                                     .text_xs()
-                                                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                                                    .font_family(mono_font.clone())
                                                     .text_color(colors.muted_foreground)
                                                     .child(item.short_oid.clone()),
                                             )

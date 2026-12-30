@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, ElementId, div, rems};
 use std::rc::Rc;
@@ -150,9 +150,7 @@ impl ActivityView {
                                         )
                                         .when(author.is_me, |row| {
                                             row.child(
-                                                Tag::primary()
-                                                    .small()
-                                                    .child(self.labels.me_chip.clone()),
+                                                Tag::primary().child(self.labels.me_chip.clone()),
                                             )
                                         }),
                                 )
@@ -177,7 +175,6 @@ impl ActivityView {
                                 ))
                                 .icon(Icon::new(AssetIconName::ListFilter).size_3p5())
                                 .ghost()
-                                .small()
                                 .tooltip(filter_tip.clone())
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
@@ -253,7 +250,6 @@ impl ActivityView {
                             ))
                             .icon(Icon::new(AssetIconName::ArrowUpRight).size_3p5())
                             .ghost()
-                            .small()
                             .tooltip(open_tip)
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
@@ -287,7 +283,6 @@ impl ActivityView {
                     .child(
                         DropdownButton::new("activity-leaderboard-sort")
                             .ghost()
-                            .small()
                             .button(Button::new("activity-sort-btn").label(sort_label))
                             .dropdown_menu(move |mut menu, _, _| {
                                 for (mode, label) in [
@@ -381,8 +376,8 @@ impl ActivityView {
                                 .min_w_0()
                                 .items_center()
                                 .gap_2()
-                                .child(Tag::secondary().small().child(short))
-                                .child(Tag::secondary().small().child(item.repo_name.clone()))
+                                .child(Tag::secondary().child(short))
+                                .child(Tag::secondary().child(item.repo_name.clone()))
                                 .child(
                                     div()
                                         .text_xs()
@@ -439,17 +434,12 @@ impl ActivityView {
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(self.labels.day_commits_title.clone()),
                             )
-                            .child(
-                                Tag::secondary()
-                                    .small()
-                                    .child(date.format("%Y-%m-%d").to_string()),
-                            ),
+                            .child(Tag::secondary().child(date.format("%Y-%m-%d").to_string())),
                     )
                     .child(
                         Button::new("activity-day-close")
                             .icon(Icon::new(AssetIconName::X).size_3p5())
                             .ghost()
-                            .small()
                             .on_click(move |_, _, cx| {
                                 view_close
                                     .update(cx, |v, cx| {

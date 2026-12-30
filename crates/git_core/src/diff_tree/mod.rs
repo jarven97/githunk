@@ -531,11 +531,7 @@ fn extract_binary_diff_ref(
     })
 }
 
-fn is_markdown_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
-}
+use githunk_util::path::is_markdown_path;
 
 fn extract_image_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> Option<ImageDiff> {
     let format = DiffImageFormat::from_path(path)?;

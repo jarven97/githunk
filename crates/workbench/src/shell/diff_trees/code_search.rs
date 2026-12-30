@@ -336,6 +336,7 @@ impl AppShell {
                 .search_inputs
                 .diff_search
                 .resolve_target_side(preferred_side, mode);
+            let was_open = self.search_inputs.diff_search.side_state(target_side).open;
             self.search_inputs.diff_search.active_side = target_side;
             self.search_inputs
                 .diff_search
@@ -343,12 +344,14 @@ impl AppShell {
                 .open = true;
 
             let selected = state.read(cx).selected_text();
+            let mut reset_active = !was_open;
             if let Some(term) = ui::normalize_selection_term(&selected) {
                 let term = term.to_owned();
-                self.search_inputs
-                    .diff_search
-                    .side_state_mut(target_side)
-                    .query = term.clone();
+                let side_state = self.search_inputs.diff_search.side_state_mut(target_side);
+                if side_state.query != term {
+                    reset_active = true;
+                }
+                side_state.query = term.clone();
                 let input = match target_side {
                     DiffSide::Original => &self.search_inputs.diff_search_left_input,
                     DiffSide::Modified => &self.search_inputs.diff_search_right_input,
@@ -357,10 +360,21 @@ impl AppShell {
                     input.set_value(term, window, cx);
                 });
             }
+            if reset_active {
+                self.search_inputs
+                    .diff_search
+                    .side_state_mut(target_side)
+                    .active_index = None;
+            }
 
-            self.search_inputs
-                .diff_search
-                .recompute_search_side(target_side, mode, &files);
+            {
+                let diff_ref = state.read(cx);
+                self.search_inputs
+                    .diff_search
+                    .recompute_search_side_anchored(target_side, mode, &files, |pos| {
+                        diff_ref.is_position_at_or_after_viewport_top(pos)
+                    });
+            }
             if let Some(pos) = self
                 .search_inputs
                 .diff_search
@@ -549,9 +563,14 @@ impl AppShell {
                 patch.as_deref().map(String::as_str),
                 &files,
             );
-            self.search_inputs
-                .diff_search
-                .recompute_search_side(side, mode, &files);
+            {
+                let diff_ref = state.read(cx);
+                self.search_inputs
+                    .diff_search
+                    .recompute_search_side_anchored(side, mode, &files, |pos| {
+                        diff_ref.is_position_at_or_after_viewport_top(pos)
+                    });
+            }
             if let Some(pos) = self
                 .search_inputs
                 .diff_search

@@ -218,42 +218,102 @@ impl AppShell {
 
     pub fn dismiss_nav_popover_sidebar(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.nav_popover.open {
             return false;
         }
+        let restore_focus = self.is_focus_inside_nav_popover(window, cx);
         self.cancel_nav_popover_hover_tasks();
         self.nav_popover.open = false;
         self.nav_popover.hovered_item = None;
+        if restore_focus {
+            self.focus_handle.focus(window, cx);
+        }
         cx.notify();
         true
     }
 
-    pub fn is_nav_popover_auto_close_blocked(&self, window: &Window, cx: &App) -> bool {
-        if self.sidebar_view.read(cx).has_open_context_menu() {
+    pub fn has_active_modal_overlay(&self, window: &mut Window, cx: &mut App) -> bool {
+        if window.has_active_prompt() || self.command_palette_open {
             return true;
         }
-        if cx.has_active_drag() {
-            return true;
-        }
+        window
+            .root::<gpui_kit::component::Root>()
+            .flatten()
+            .is_some()
+            && (window.has_active_dialog(cx) || window.has_active_sheet(cx))
+    }
+
+    pub fn is_focus_inside_nav_popover(&self, window: &Window, cx: &App) -> bool {
+        self.nav_popover.focus_handle.contains_focused(window, cx)
+            || self
+                .search_inputs
+                .sidebar_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .search_inputs
+                .repo_files_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    fn has_focused_input_in_nav_popover(&self, window: &mut Window, cx: &mut App) -> bool {
         if self
             .search_inputs
             .sidebar_search_input
             .read(cx)
             .focus_handle(cx)
             .is_focused(window)
+            || self
+                .search_inputs
+                .repo_files_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
         {
             return true;
         }
-        if self
-            .search_inputs
-            .repo_files_search_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window)
+        let has_root = window
+            .root::<gpui_kit::component::Root>()
+            .flatten()
+            .is_some();
+        if has_root
+            && let Some(focused_input) = window.focused_input(cx)
+            && self
+                .nav_popover
+                .focus_handle
+                .contains(&focused_input.focus_handle(cx), window)
         {
+            return true;
+        }
+        // Covers lightweight test mounts without `Root` as well as non-Root
+        // popups/context menus that take focus inside the popover card.
+        self.nav_popover.focus_handle.contains_focused(window, cx)
+            && window
+                .context_stack()
+                .iter()
+                .any(|ctx| ctx.contains("Input") || ctx.contains("PopupMenu"))
+    }
+
+    pub fn is_nav_popover_auto_close_blocked(&self, window: &mut Window, cx: &mut App) -> bool {
+        if self.sidebar_view.read(cx).has_open_context_menu() {
+            return true;
+        }
+        if gpui_kit::base::GlobalState::is_in_deferred_context(cx) {
+            return true;
+        }
+        if cx.has_active_drag() || self.workspace_dock.is_sidebar_resizing() {
+            return true;
+        }
+        if self.has_active_modal_overlay(window, cx) {
+            return true;
+        }
+        if self.has_focused_input_in_nav_popover(window, cx) {
             return true;
         }
         false
@@ -391,7 +451,10 @@ impl AppShell {
         let sidebar_collapsed = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-        if !sidebar_collapsed || !self.settings_form.settings.dock.nav_sidebar_hover_open {
+        if !sidebar_collapsed
+            || !self.settings_form.settings.dock.nav_sidebar_hover_open
+            || self.has_active_modal_overlay(window, cx)
+        {
             return;
         }
         if self.nav_popover.open {
@@ -418,6 +481,7 @@ impl AppShell {
                     || !app.settings_form.settings.dock.nav_sidebar_hover_open
                     || !app.nav_popover.pointer_in_activity_bar
                     || app.nav_popover.hovered_item.as_ref() != Some(&expected_target)
+                    || app.has_active_modal_overlay(window, cx)
                 {
                     return;
                 }

@@ -87,8 +87,11 @@ pub(super) fn compute_repo_uses_clean_smudge_filters(repo: &gix::Repository) -> 
     if let Some(raw_attrs) = config.string("core.attributesfile") {
         let raw = String::from_utf8_lossy(raw_attrs.as_ref());
         let trimmed = raw.trim();
-        let resolved = if let Some(rest) = trimmed.strip_prefix("~/") {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest))
+        let resolved = if let Some(rest) = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix(r"~\"))
+        {
+            githunk_util::path::home_dir_from_env().map(|home| home.join(rest))
         } else if !trimmed.is_empty() {
             Some(PathBuf::from(trimmed))
         } else {

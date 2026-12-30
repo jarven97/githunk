@@ -65,6 +65,10 @@ settings.appearance: 外观
 settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
+settings.code_font_family.label: 代码与 Diff 字体
+settings.code_font_family.description: 用于 Diff、Blame 与文件预览的等宽字体
+settings.code_font_family.search_placeholder: 搜索内置或本机已安装字体…
+settings.code_font_family.builtin_badge: 内置
 settings.code_diff_font_size.label: 代码与 Diff 字号
 settings.code_diff_font_size.description: 用于 Diff、Blame 与文件预览（10–24px）
 settings.code_diff_font_size.reset: 重置
@@ -1108,3 +1112,100 @@ ephemeral_auth_failed.update_token: 更新 Token
 ephemeral_auth_failed.unbind_gcm: 解除绑定，改用系统 GCM
 ephemeral_auth_failed.unbound_notice: "已解除与 @%{account} 的仓库绑定，后续 Git 操作将改用系统 GCM。"
 commit.email_mismatch_hint: "当前仓库绑定了 @%{account}，但本地 user.email（%{email}）不在该账号邮箱列表中"
+settings.themes.title: 外观
+settings.themes.description: 统一管理配色主题、文件图标包、代码与视图显示、本地编辑器主题导入，以及 JSON 主题编辑。
+settings.themes.color_themes_group: 配色主题
+settings.themes.custom_themes_label: 自定义与已导入主题
+settings.themes.builtin_themes_label: 内置主题
+settings.themes.icon_themes_group: 文件图标主题
+settings.themes.icon_themes_hint: 可在内置 VS Code 风格 SVG 图标，或导入的 VS Code / Zed 图标包之间切换。
+settings.themes.display_group: 代码与视图显示
+settings.themes.import_group: 从本地编辑器导入
+settings.themes.scan_hint: 扫描本机已安装的 VS Code、Cursor、Windsurf、Trae、Qoder IDE、Antigravity IDE 与 Zed 扩展目录中的配色和图标主题。
+settings.themes.scan_btn: 扫描本地主题
+settings.themes.scanning_btn: 扫描中...
+settings.themes.import_btn: 导入并应用
+settings.themes.kind_color: 配色
+settings.themes.kind_icons: 图标
+settings.themes.editor_group: 主题编辑器
+settings.themes.editor_hint: 复制当前主题进入可视化编辑器逐项微调配色，或直接粘贴 Zed / VS Code / gpui-kit 主题 JSON 保存。
+settings.themes.clone_edit_btn: 复制当前主题并编辑
+settings.themes.save_btn: 保存主题
+settings.theme_editor.back: 返回外观设置
+settings.theme_editor.reset: 重置修改
+settings.theme_editor.save_apply: 保存并应用
+settings.theme_editor.editing_subtitle: "正在编辑自定义主题：%{name}"
+settings.theme_editor.new_subtitle: "基于当前主题创建新的自定义配色方案。"
+settings.theme_editor.name_label: 主题名称
+settings.theme_editor.name_placeholder: 我的自定义主题
+settings.theme_editor.base_mode_label: 明暗模式
+settings.theme_editor.view_mode_label: 编辑视图
+settings.theme_editor.tab_visual: 可视化
+settings.theme_editor.tab_json: JSON
+settings.theme_editor.auto_badge: 自动继承
+settings.theme_editor.clear_tooltip: 清除自定义值并恢复自动继承
+settings.theme_editor.json_group: 主题 JSON
+settings.theme_editor.json_hint: 可直接编辑 gpui-kit 主题 JSON，或粘贴 Zed / VS Code 配色主题 JSON；切回「可视化」时自动双向同步。
+settings.theme_editor.json_placeholder: 粘贴或编辑 gpui-kit / Zed / VS Code 主题 JSON…
+settings.theme_editor.edit_tooltip: 编辑主题
+settings.themes.delete_tooltip: 删除主题
+settings.theme_editor.error_not_initialized: 主题 JSON 编辑器尚未初始化。
+settings.theme_editor.error_empty_json: 主题 JSON 不能为空。
+settings.theme_editor.error_empty_name: 主题名称不能为空。
+settings.theme_editor.error_no_theme: JSON 中未找到有效的配色主题。
+settings.theme_editor.error_name_conflict: 已存在名为「%{name}」的主题，请更换其他名称。
+settings.theme_editor.group.base_ui: 基础界面
+settings.theme_editor.group.sidebar_chrome: 侧边栏与窗口框架
+settings.theme_editor.group.interactive_accent: 交互与强调色
+settings.theme_editor.group.status_git: 状态与 Git 语义色
+settings.theme_editor.group.lists_surfaces: 列表与表面
+settings.theme_editor.field.background: 窗口主背景
+settings.theme_editor.field.background_desc: 主画布与内容区域底色
+settings.theme_editor.field.foreground: 主文字色
+settings.theme_editor.field.foreground_desc: 正文文本与图标的默认前景色
+settings.theme_editor.field.border: 边框与分隔线
+settings.theme_editor.field.border_desc: 面板分隔线、卡片与输入框边框
+settings.theme_editor.field.muted: 弱化容器背景
+settings.theme_editor.field.muted_desc: 次要容器、标签底色与轨道背景
+settings.theme_editor.field.muted_foreground: 次要文字色
+settings.theme_editor.field.muted_foreground_desc: 说明文字、时间戳与提示信息
+settings.theme_editor.field.popover: 浮层与菜单背景
+settings.theme_editor.field.popover_desc: 下拉菜单、右键菜单与提示浮层底色
+settings.theme_editor.field.sidebar: 侧边栏背景
+settings.theme_editor.field.sidebar_desc: 左侧导航栏与文件树面板底色
+settings.theme_editor.field.sidebar_foreground: 侧边栏文字
+settings.theme_editor.field.sidebar_foreground_desc: 侧边栏内的主文字前景色
+settings.theme_editor.field.sidebar_border: 侧边栏边框
+settings.theme_editor.field.sidebar_border_desc: 侧边栏与主内容区之间的分隔线
+settings.theme_editor.field.title_bar: 标题栏背景
+settings.theme_editor.field.title_bar_desc: 顶部窗口标题栏与工具栏底色
+settings.theme_editor.field.tab_bar: 标签栏背景
+settings.theme_editor.field.tab_bar_desc: 顶部仓库标签栏的整体底色
+settings.theme_editor.field.tab_active: 当前激活标签
+settings.theme_editor.field.tab_active_desc: 当前选中仓库标签页的背景色
+settings.theme_editor.field.primary: 主强调色
+settings.theme_editor.field.primary_desc: 主要按钮、选中指示与核心高亮色
+settings.theme_editor.field.primary_foreground: 主强调色文字
+settings.theme_editor.field.primary_foreground_desc: 主强调色按钮或徽章上的文字与图标色
+settings.theme_editor.field.secondary: 次要表面色
+settings.theme_editor.field.secondary_desc: 次要按钮与标签芯片的背景色
+settings.theme_editor.field.accent: 强调表面色
+settings.theme_editor.field.accent_desc: 悬停与轻度强调区域的底色
+settings.theme_editor.field.link: 链接颜色
+settings.theme_editor.field.link_desc: 可点击链接与提交引用文字颜色
+settings.theme_editor.field.selection: 文本选区背景
+settings.theme_editor.field.selection_desc: 代码与文本拖选时的高亮背景色
+settings.theme_editor.field.success: 成功 / 新增色
+settings.theme_editor.field.success_desc: 成功提示与 Git 新增状态指示色
+settings.theme_editor.field.warning: 警告 / 修改色
+settings.theme_editor.field.warning_desc: 警告提示与文件修改状态指示色
+settings.theme_editor.field.danger: 危险 / 删除色
+settings.theme_editor.field.danger_desc: 危险操作、错误提示与删除状态指示色
+settings.theme_editor.field.info: 信息提示色
+settings.theme_editor.field.info_desc: 中性信息横幅与辅助状态徽章色
+settings.theme_editor.field.list: 列表背景
+settings.theme_editor.field.list_desc: 文件树与提交列表的默认行背景
+settings.theme_editor.field.list_active: 列表选中行
+settings.theme_editor.field.list_active_desc: 列表中当前选中行的高亮背景
+settings.theme_editor.field.list_hover: 列表悬停行
+settings.theme_editor.field.list_hover_desc: 鼠标悬停在列表行上时的背景色

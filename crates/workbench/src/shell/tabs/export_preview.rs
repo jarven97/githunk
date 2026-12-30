@@ -21,11 +21,7 @@ pub fn submodule_relative_path(
     if !has_parent_stack {
         return None;
     }
-    let canonical_root = githunk_platform::normalize_lexical_path(root_path);
-    let canonical_work = githunk_platform::normalize_lexical_path(work_dir);
-    let rel = canonical_work.strip_prefix(&canonical_root).ok()?;
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
-    (!rel_str.is_empty()).then_some(rel_str)
+    githunk_platform::strip_path_prefix_posix(work_dir, root_path).filter(|rel| !rel.is_empty())
 }
 
 pub fn join_safe_submodule_dir(root: &Path, submodule_path: Option<&str>) -> Option<PathBuf> {

@@ -47,6 +47,17 @@ impl Default for CurrentCodeDiffFontSize {
 
 impl Global for CurrentCodeDiffFontSize {}
 
+#[derive(Clone, Debug)]
+pub struct CurrentCodeFontFamily(pub gpui_kit::SharedString);
+
+impl Default for CurrentCodeFontFamily {
+    fn default() -> Self {
+        Self(settings::CODE_FONT_FAMILY_DEFAULT.into())
+    }
+}
+
+impl Global for CurrentCodeFontFamily {}
+
 pub fn current_ui_zoom(cx: &App) -> f32 {
     cx.try_global::<CurrentUiZoom>()
         .map(|zoom| settings::sanitize_ui_zoom(zoom.0))
@@ -57,6 +68,12 @@ pub fn base_code_diff_font_size_f32(cx: &App) -> f32 {
     cx.try_global::<CurrentCodeDiffFontSize>()
         .map(|size| settings::sanitize_code_diff_font_size(size.0))
         .unwrap_or(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
+}
+
+pub fn current_code_font_family(cx: &App) -> gpui_kit::SharedString {
+    cx.try_global::<CurrentCodeFontFamily>()
+        .map(|family| settings::sanitize_code_font_family(family.0.as_ref()).into())
+        .unwrap_or_else(|| settings::CODE_FONT_FAMILY_DEFAULT.into())
 }
 
 pub fn current_code_diff_font_size_f32(cx: &App) -> f32 {
@@ -269,15 +286,52 @@ impl WorkspaceColorExt for WorkspaceColor {
     }
 
     fn accent(self, is_dark: bool) -> Hsla {
-        crate::themes::workspace_color_accent(self, is_dark)
+        use gpui_kit::{hsla, rgba};
+        match (self, is_dark) {
+            (Self::Blue, true) => hsla(214.0 / 360.0, 0.90, 0.68, 1.0),
+            (Self::Blue, false) => hsla(214.0 / 360.0, 0.82, 0.51, 1.0),
+            (Self::Red, true) => hsla(4.0 / 360.0, 0.86, 0.68, 1.0),
+            (Self::Red, false) => hsla(4.0 / 360.0, 0.78, 0.52, 1.0),
+            (Self::Yellow, true) => hsla(43.0 / 360.0, 0.94, 0.64, 1.0),
+            (Self::Yellow, false) => hsla(38.0 / 360.0, 0.90, 0.44, 1.0),
+            (Self::Green, true) => hsla(142.0 / 360.0, 0.64, 0.60, 1.0),
+            (Self::Green, false) => hsla(142.0 / 360.0, 0.68, 0.38, 1.0),
+            (Self::Pink, true) => hsla(330.0 / 360.0, 0.84, 0.72, 1.0),
+            (Self::Pink, false) => hsla(330.0 / 360.0, 0.74, 0.50, 1.0),
+            (Self::Purple, true) => hsla(270.0 / 360.0, 0.82, 0.74, 1.0),
+            (Self::Purple, false) => hsla(270.0 / 360.0, 0.68, 0.52, 1.0),
+            (Self::Cyan, true) => hsla(192.0 / 360.0, 0.80, 0.62, 1.0),
+            (Self::Cyan, false) => hsla(192.0 / 360.0, 0.82, 0.40, 1.0),
+            (Self::Orange, true) => hsla(24.0 / 360.0, 0.92, 0.66, 1.0),
+            (Self::Orange, false) => hsla(24.0 / 360.0, 0.88, 0.48, 1.0),
+            (Self::Custom(r, g, b), _) => {
+                let packed = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff;
+                rgba(packed).into()
+            }
+        }
     }
 
     fn soft_bg(self, is_dark: bool) -> Hsla {
-        crate::themes::workspace_color_soft_bg(self, is_dark)
+        let mut accent = self.accent(is_dark);
+        accent.a = if is_dark { 0.18 } else { 0.14 };
+        accent
     }
 
     fn pill_fg(self, is_dark: bool) -> Hsla {
-        crate::themes::workspace_color_pill_fg(self, is_dark)
+        use gpui_kit::hsla;
+        if let Self::Custom(r, g, b) = self {
+            let luminance = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+            return if luminance > 150.0 {
+                hsla(0.0, 0.0, 0.08, 1.0)
+            } else {
+                hsla(0.0, 0.0, 1.0, 1.0)
+            };
+        }
+        if is_dark {
+            hsla(0.0, 0.0, 0.08, 1.0)
+        } else {
+            hsla(0.0, 0.0, 1.0, 1.0)
+        }
     }
 }
 

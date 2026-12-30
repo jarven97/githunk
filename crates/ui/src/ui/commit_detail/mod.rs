@@ -141,7 +141,7 @@ pub fn render(
         crate::t!("commit_detail.title").to_string()
     };
 
-    let zoom = crate::app::current_ui_zoom(cx).max(0.5);
+    let zoom = crate::types::current_ui_zoom(cx).max(0.5);
     let base_rem = f32::from(window.rem_size()) / zoom;
     let files_body_override = props.files_body_override.take();
     let panes: Option<Vec<AccordionPane>> = if target.is_some() {

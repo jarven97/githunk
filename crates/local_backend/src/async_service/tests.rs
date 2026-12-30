@@ -173,7 +173,8 @@ fn set_cli_propagates_to_linked_activity_backend_and_discovery_works() {
     );
     service.set_cli(GitCli::default());
 
-    let canonical_repo = std::fs::canonicalize(&repo.0).unwrap_or_else(|_| repo.0.clone());
+    let canonical_repo = githunk_util::path::canonicalize_path(&repo.0)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&repo.0));
     let sync_resolved = service
         .try_resolve_repository_target_sync(&repo.0)
         .expect("local sync fast path returns Some")

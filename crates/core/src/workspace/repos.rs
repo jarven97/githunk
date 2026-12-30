@@ -7,6 +7,23 @@ use super::{
     RepositoryEntry, Workspace, WorkspaceStore, deduplicated_strings, is_tool_tab_id, new_repo_id,
 };
 
+pub(super) fn same_origin_path(origin: &RepoOrigin, a: &Path, b: &Path) -> bool {
+    if origin.is_local() {
+        githunk_util::path::paths_equivalent_lexical(a, b)
+    } else {
+        githunk_util::path::normalize_posix_path(&a.to_string_lossy())
+            == githunk_util::path::normalize_posix_path(&b.to_string_lossy())
+    }
+}
+
+pub(super) fn origin_path_starts_with(origin: &RepoOrigin, path: &Path, root: &Path) -> bool {
+    if origin.is_local() {
+        githunk_util::path::path_starts_with_lexical(path, root)
+    } else {
+        githunk_util::path::strip_path_prefix_posix_for_os(path, root, false, false).is_some()
+    }
+}
+
 impl WorkspaceStore {
     /// Normalizes a deserialized store using the caller-provided path canonicalizer.
     pub fn normalize_with<F>(&mut self, mut canonicalize: F)
@@ -31,7 +48,9 @@ impl WorkspaceStore {
             };
             let conn_key = entry.origin.connection_key();
             if unique_repos.iter().any(|r| {
-                r.id == entry.id || (r.origin.connection_key() == conn_key && r.path == canonical)
+                r.id == entry.id
+                    || (r.origin.connection_key() == conn_key
+                        && same_origin_path(&entry.origin, &r.path, &canonical))
             }) {
                 continue;
             }
@@ -152,11 +171,9 @@ impl WorkspaceStore {
         F: Fn(&Path) -> PathBuf,
     {
         let conn_key = origin.connection_key();
-        if let Some(entry) = self
-            .repositories
-            .iter()
-            .find(|r| r.origin.connection_key() == conn_key && r.path == path)
-        {
+        if let Some(entry) = self.repositories.iter().find(|r| {
+            r.origin.connection_key() == conn_key && same_origin_path(origin, &r.path, path)
+        }) {
             return Some(entry.id.as_str());
         }
         if !origin.is_local() {
@@ -165,7 +182,7 @@ impl WorkspaceStore {
         let canonical = canonicalize(path);
         self.repositories
             .iter()
-            .find(|r| r.origin.is_local() && r.path == canonical)
+            .find(|r| r.origin.is_local() && same_origin_path(origin, &r.path, &canonical))
             .map(|r| r.id.as_str())
     }
 
@@ -221,11 +238,9 @@ impl WorkspaceStore {
             path.to_path_buf()
         };
         let conn_key = origin.connection_key();
-        if let Some(entry) = self
-            .repositories
-            .iter()
-            .find(|r| r.origin.connection_key() == conn_key && r.path == canonical)
-        {
+        if let Some(entry) = self.repositories.iter().find(|r| {
+            r.origin.connection_key() == conn_key && same_origin_path(&origin, &r.path, &canonical)
+        }) {
             return entry.id.clone();
         }
         let id = self.unique_repo_id();
@@ -345,7 +360,11 @@ impl WorkspaceStore {
         let canonical = canonicalize(path);
         self.repositories
             .iter()
-            .find(|entry| entry.path == path || entry.path == canonical)
+            .find(|entry| {
+                same_origin_path(&entry.origin, &entry.path, path)
+                    || (entry.origin.is_local()
+                        && same_origin_path(&entry.origin, &entry.path, &canonical))
+            })
             .and_then(|entry| entry.display_name.as_deref())
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -368,11 +387,11 @@ impl WorkspaceStore {
         let normalized = display_name
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
-        let Some(entry) = self
-            .repositories
-            .iter_mut()
-            .find(|entry| entry.path == path || entry.path == canonical)
-        else {
+        let Some(entry) = self.repositories.iter_mut().find(|entry| {
+            same_origin_path(&entry.origin, &entry.path, path)
+                || (entry.origin.is_local()
+                    && same_origin_path(&entry.origin, &entry.path, &canonical))
+        }) else {
             return false;
         };
         if entry.display_name == normalized {
@@ -430,7 +449,8 @@ impl WorkspaceStore {
         let mut removed_ids = Vec::new();
         self.repositories.retain(|entry| {
             if entry.origin.connection_key() == conn_key
-                && (entry.path == path || entry.path == canonical)
+                && (same_origin_path(origin, &entry.path, path)
+                    || same_origin_path(origin, &entry.path, &canonical))
             {
                 removed_ids.push(entry.id.clone());
                 false

@@ -55,7 +55,7 @@ pub(super) fn verdict_label(verdict: ReviewVerdict, locale: MarkdownLocale) -> &
 }
 
 pub(super) fn fence_language(path: &str) -> &'static str {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let file_name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match file_name.to_ascii_lowercase().as_str() {
         "dockerfile" => return "dockerfile",
         "makefile" => return "makefile",

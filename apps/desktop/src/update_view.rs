@@ -2,7 +2,7 @@
 //! stable-to-prerelease confirmation. All operations delegate to `updater`.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     progress::Progress,
@@ -263,7 +263,7 @@ impl UpdateView {
                     .gap_2()
                     .text_sm()
                     .text_color(muted)
-                    .child(Spinner::new().small())
+                    .child(Spinner::new())
                     .child(crate::t!("update.checking").to_string())
                     .into_any_element(),
                 None,
@@ -417,7 +417,6 @@ impl Render for UpdateView {
                 h_flex().gap_2().child(self.check_button(cx)).child(
                     Button::new("update-close")
                         .ghost()
-                        .small()
                         .label(crate::t!("update.close").to_string())
                         .on_click(|_, _, cx| Self::close(cx)),
                 ),

@@ -684,7 +684,10 @@ fn run_ssh_dev(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     let profile = if release { "release" } else { "debug" };
-    let server_bin = root.join("target").join(profile).join("githunk-server");
+    let server_bin = root
+        .join("target")
+        .join(profile)
+        .join(format!("githunk-server{}", std::env::consts::EXE_SUFFIX));
     if !server_bin.exists() {
         return Err(format!(
             "githunk-server binary not found at {}; re-run without --skip-build",

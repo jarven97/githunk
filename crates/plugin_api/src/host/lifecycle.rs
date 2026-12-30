@@ -186,7 +186,6 @@ impl PluginHost {
                 shortcuts: &mut self.shortcuts,
                 views: &mut self.views,
                 origin_backends: &mut new_backends,
-                file_icons: &mut self.file_icons,
                 settings_sections: &mut self.settings_sections,
                 settings_store: &self.settings_store,
                 services: &self.services,
@@ -282,7 +281,6 @@ impl PluginHost {
             shortcuts: &mut self.shortcuts,
             views: &mut self.views,
             origin_backends: &mut new_backends,
-            file_icons: &mut self.file_icons,
             settings_sections: &mut self.settings_sections,
             settings_store: &self.settings_store,
             services: &self.services,
@@ -402,7 +400,6 @@ impl PluginHost {
             views: &mut self.views,
             runtime_view_ids: &mut self.runtime_view_ids,
             overwritten_static_views: &mut self.overwritten_static_views,
-            file_icons: &mut self.file_icons,
             settings_store: &self.settings_store,
             services: &self.services,
             active_token: Rc::clone(&active_token),
@@ -472,7 +469,7 @@ impl PluginHost {
     /// Deactivates a plugin at runtime (adding it to `disabled_plugins`),
     /// cascading to any active dependent plugins, invoking `on_deactivate`,
     /// and automatically reclaiming its runtime views, commands, shortcuts,
-    /// file icon providers, and services.
+    /// and services.
     pub fn deactivate_plugin(&mut self, id: &str, cx: &mut App) -> bool {
         let Some(static_id) = self
             .entries
@@ -544,7 +541,6 @@ impl PluginHost {
         if let Some(decorators) = self.services.get::<TextDecorationServiceKey>() {
             decorators.unregister_by_owner(plugin_id);
         }
-        self.file_icons.unregister_runtime_by_owner(plugin_id);
 
         let rt_views = &mut self.runtime_view_ids;
         self.views.retain(|v| {
@@ -625,7 +621,6 @@ impl PluginHost {
         if let Some(decorators) = self.services.get::<TextDecorationServiceKey>() {
             decorators.unregister_by_owner(plugin_id);
         }
-        self.file_icons.unregister_by_owner(plugin_id);
         self.views.retain(|v| {
             if v.plugin_id == plugin_id {
                 self.runtime_view_ids.remove(v.id);

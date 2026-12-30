@@ -29,6 +29,7 @@ pub fn render_blame_annotation(
     line: &githunk_core::BlameLine,
     blame: &BlameViewLayer,
     colors: ThemeColor,
+    mono_font_family: SharedString,
 ) -> AnyElement {
     let on_open_commit = blame.on_open_commit.clone();
     let on_annotate_previous = blame.on_annotate_previous.clone();
@@ -51,7 +52,7 @@ pub fn render_blame_annotation(
             div()
                 .flex_shrink_0()
                 .text_xs()
-                .font_family(crate::ui::MONO_FONT_FAMILY)
+                .font_family(mono_font_family)
                 .text_color(colors.muted_foreground)
                 .child(format!("L{}", line.line)),
         )
@@ -299,7 +300,7 @@ pub fn render_idea_blame_view(
         .overflow_hidden()
         .children(rev_controls)
         .child(if let Some(line) = selected_line.as_ref() {
-            render_blame_annotation(line, blame, colors)
+            render_blame_annotation(line, blame, colors, cx.theme().mono_font_family.clone())
         } else {
             div()
                 .flex_1()
@@ -323,7 +324,7 @@ pub fn render_idea_blame_view(
     let cursor_line_no = blame.cursor_line;
     let scroll_handle = blame.scroll_handle.clone();
     let on_row_context_menu = blame.on_row_context_menu.clone();
-    let blame_gutter_width = crate::app::current_code_diff_font_size(cx) * 19.5;
+    let blame_gutter_width = crate::types::current_code_diff_font_size(cx) * 19.5;
     let overlay_render_for_rows = overlay_render_fn;
     let overlay_lines_for_rows = overlay_marker_lines;
 
@@ -710,7 +711,7 @@ pub fn build_blame_gutter_lane(
     DiffGutterLane {
         id: SharedString::from("blame"),
         width: px(164.0),
-        render_cell: Rc::new(move |pos, row_height, _window, _cx| {
+        render_cell: Rc::new(move |pos, row_height, _window, cx| {
             let entry = file_blame.line(pos.line())?;
             let short = if entry.oid.is_some() {
                 entry.short_oid.as_str()
@@ -733,7 +734,7 @@ pub fn build_blame_gutter_lane(
                     .items_center()
                     .gap_1p5()
                     .text_xs()
-                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                    .font_family(cx.theme().mono_font_family.clone())
                     .text_color(colors.muted_foreground)
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();

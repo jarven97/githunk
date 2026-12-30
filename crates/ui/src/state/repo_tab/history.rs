@@ -142,23 +142,18 @@ impl RepoTab {
         parent_worktree: &std::path::Path,
         parent_worktrees: &[githunk_core::RepoWorktreeInfo],
     ) -> bool {
-        fn normalize_prefix_path(path: &std::path::Path) -> std::path::PathBuf {
-            #[cfg(target_os = "macos")]
-            if let Ok(rest) = path.strip_prefix("/private") {
-                return std::path::Path::new("/").join(rest);
-            }
-            path.to_path_buf()
+        let parent_norm = normalize_prefix_components(parent_worktree);
+        if parent_norm.is_empty() {
+            return false;
         }
-
-        let parent_norm = normalize_prefix_path(parent_worktree);
-        let worktree_norms: Vec<std::path::PathBuf> = parent_worktrees
+        let worktree_norms: Vec<Vec<String>> = parent_worktrees
             .iter()
-            .map(|wt| normalize_prefix_path(&wt.path))
+            .map(|wt| normalize_prefix_components(&wt.path))
             .collect();
         let mut changed = false;
         let active_worktree = self.active_worktree.clone();
         for (review_path, review) in &mut self.reviews {
-            let review_norm = normalize_prefix_path(review_path);
+            let review_norm = normalize_prefix_components(review_path);
             if review_norm == parent_norm
                 || !review_norm.starts_with(&parent_norm)
                 || worktree_norms.iter().any(|wt| wt == &review_norm)
@@ -632,7 +627,7 @@ impl RepoTab {
         }
         let pinned_colors = (!self.review().base_commit_colors.is_empty())
             .then(|| self.review().base_commit_colors.clone());
-        let layout = crate::app::layout_history_graph_with_colors(
+        let layout = crate::types::layout_history_graph_with_colors(
             &history,
             history.is_complete(),
             reserve_wip_lane,
@@ -892,4 +887,25 @@ impl RepoTab {
             self.clear_active_diff();
         }
     }
+}
+
+/// Resolves symlinks and Windows 8.3 short paths (e.g. `RUNNER~1` -> `runneradmin`)
+/// via `githunk_util::path::canonicalize_best_effort`, then normalizes into
+/// comparable path segments.
+pub(super) fn normalize_prefix_components(path: &std::path::Path) -> Vec<String> {
+    let resolved = githunk_util::path::canonicalize_best_effort(path);
+    githunk_util::path::normalized_path_components(&resolved)
+}
+
+#[cfg(test)]
+pub(super) fn normalized_path_components(
+    path: &std::path::Path,
+    windows_semantics: bool,
+    strip_macos_private: bool,
+) -> Vec<String> {
+    githunk_util::path::normalized_path_components_for_os(
+        path,
+        windows_semantics,
+        strip_macos_private,
+    )
 }

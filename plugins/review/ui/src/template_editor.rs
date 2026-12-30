@@ -15,9 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Selectable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -321,9 +319,7 @@ impl Render for ReviewTemplateEditorView {
             } else {
                 tpl.name.clone()
             };
-            let btn = Button::new(SharedString::from(format!("tpl-chip-{tpl_id}")))
-                .label(label)
-                .xsmall();
+            let btn = Button::new(SharedString::from(format!("tpl-chip-{tpl_id}"))).label(label);
             let btn = if is_active {
                 btn.secondary().selected(true)
             } else {
@@ -373,7 +369,7 @@ impl Render for ReviewTemplateEditorView {
                 .bg(colors.success.opacity(0.12))
                 .text_xs()
                 .text_color(colors.success)
-                .child(Icon::new(AssetIconName::Check).xsmall())
+                .child(Icon::new(AssetIconName::Check))
                 .child(rust_i18n::t!("template_editor.valid").to_string())
         } else {
             let mut list = div()
@@ -416,7 +412,6 @@ impl Render for ReviewTemplateEditorView {
                                 Button::new("review-tpl-new")
                                     .icon(Icon::new(AssetIconName::Plus))
                                     .label(rust_i18n::t!("template_editor.new").to_string())
-                                    .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.create_new_template(window, cx);
@@ -426,7 +421,6 @@ impl Render for ReviewTemplateEditorView {
                                 Button::new("review-tpl-duplicate")
                                     .icon(Icon::new(AssetIconName::Copy))
                                     .label(rust_i18n::t!("template_editor.duplicate").to_string())
-                                    .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.duplicate_active_template(window, cx);
@@ -435,7 +429,6 @@ impl Render for ReviewTemplateEditorView {
                             .child(
                                 Button::new("review-tpl-delete")
                                     .icon(Icon::new(AssetIconName::Trash))
-                                    .xsmall()
                                     .ghost()
                                     .disabled(!can_delete)
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -473,8 +466,7 @@ impl Render for ReviewTemplateEditorView {
                             .gap_1()
                             .child({
                                 let b = Button::new("review-tpl-tab-report")
-                                    .label(rust_i18n::t!("template_editor.tab_report").to_string())
-                                    .xsmall();
+                                    .label(rust_i18n::t!("template_editor.tab_report").to_string());
                                 let b = if self.active_tab == TemplateEditorTab::Report {
                                     b.secondary()
                                 } else {
@@ -486,9 +478,9 @@ impl Render for ReviewTemplateEditorView {
                                 }))
                             })
                             .child({
-                                let b = Button::new("review-tpl-tab-comment")
-                                    .label(rust_i18n::t!("template_editor.tab_comment").to_string())
-                                    .xsmall();
+                                let b = Button::new("review-tpl-tab-comment").label(
+                                    rust_i18n::t!("template_editor.tab_comment").to_string(),
+                                );
                                 let b = if self.active_tab == TemplateEditorTab::Comment {
                                     b.secondary()
                                 } else {
@@ -503,7 +495,6 @@ impl Render for ReviewTemplateEditorView {
                     .child(
                         Button::new("review-tpl-reset")
                             .label(rust_i18n::t!("template_editor.reset").to_string())
-                            .xsmall()
                             .ghost()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reset_active_tab_to_default(window, cx);
@@ -561,12 +552,9 @@ impl Render for ReviewTemplateEditorView {
                             .items_center()
                             .gap_1()
                             .child({
-                                let b = Button::new("review-tpl-preview-rendered")
-                                    .label(
-                                        rust_i18n::t!("template_editor.preview_rendered")
-                                            .to_string(),
-                                    )
-                                    .xsmall();
+                                let b = Button::new("review-tpl-preview-rendered").label(
+                                    rust_i18n::t!("template_editor.preview_rendered").to_string(),
+                                );
                                 let b = if self.preview_mode == TemplatePreviewMode::Rendered {
                                     b.secondary()
                                 } else {
@@ -578,9 +566,9 @@ impl Render for ReviewTemplateEditorView {
                                 }))
                             })
                             .child({
-                                let b = Button::new("review-tpl-preview-raw")
-                                    .label(rust_i18n::t!("template_editor.preview_raw").to_string())
-                                    .xsmall();
+                                let b = Button::new("review-tpl-preview-raw").label(
+                                    rust_i18n::t!("template_editor.preview_raw").to_string(),
+                                );
                                 let b = if self.preview_mode == TemplatePreviewMode::Raw {
                                     b.secondary()
                                 } else {
@@ -822,7 +810,6 @@ pub fn render_settings_page_header(
                 .icon(Icon::new(AssetIconName::FileText))
                 .label(rust_i18n::t!("runtime.template_header_button").into_owned())
                 .secondary()
-                .small()
                 .on_click(move |_, window, cx| {
                     open_review_template_editor(settings_scope.clone(), nav.clone(), window, cx);
                 }),

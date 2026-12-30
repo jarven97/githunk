@@ -391,7 +391,7 @@ fn pathless_row_lookup_before_render_never_poisons_conflict_syntax_highlighting(
 
     let has_hl = |text: &SharedString,
                   byte_range: Option<&std::ops::Range<usize>>,
-                  hl: &gpui_kit::component::highlighter::SyntaxHighlighter| {
+                  hl: &crate::SyntaxHighlighter| {
         !line_syntax_highlights(text.as_str(), byte_range, Some(hl), &theme).is_empty()
     };
 

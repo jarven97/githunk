@@ -32,6 +32,7 @@ mod command_palette;
 mod commit_graph;
 mod diff_and_commit;
 mod layout_modes;
+mod nav_popover;
 pub(crate) mod platform_host;
 mod sidebar;
 mod tabs_and_worktree;

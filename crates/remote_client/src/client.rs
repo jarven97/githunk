@@ -192,7 +192,7 @@ impl RepoBackend for RemoteRepoBackend {
     fn stage_file(&self, path: &Path) -> Result<(), BackendError> {
         match self.client.call(RpcRequest::StageFile {
             repo_path: self.repo_path(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(path),
         })? {
             RpcResponse::Unit => Ok(()),
             other => Err(unexpected_response("Unit", other)),
@@ -202,7 +202,7 @@ impl RepoBackend for RemoteRepoBackend {
     fn unstage_file(&self, path: &Path) -> Result<(), BackendError> {
         match self.client.call(RpcRequest::UnstageFile {
             repo_path: self.repo_path(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(path),
         })? {
             RpcResponse::Unit => Ok(()),
             other => Err(unexpected_response("Unit", other)),
@@ -274,7 +274,7 @@ impl RepoBackend for RemoteRepoBackend {
     fn file_diff(&self, path: &Path, staged: bool) -> Result<FileDiffData, BackendError> {
         match self.client.call(RpcRequest::FileDiff {
             repo_path: self.repo_path(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(path),
             staged,
         })? {
             RpcResponse::FileDiff(diff) => Ok(file_diff_data_from_wire(diff)),
@@ -296,7 +296,7 @@ impl RepoBackend for RemoteRepoBackend {
         match self.client.call(RpcRequest::CommitFileDiff {
             repo_path: self.repo_path(),
             oid: oid.to_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(path),
         })? {
             RpcResponse::FileDiff(diff) => Ok(file_diff_data_from_wire(diff)),
             other => Err(unexpected_response("FileDiff", other)),
@@ -316,7 +316,7 @@ impl RepoBackend for RemoteRepoBackend {
     fn discard_file(&self, path: &Path) -> Result<(), BackendError> {
         match self.client.call(RpcRequest::DiscardFile {
             repo_path: self.repo_path(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(path),
         })? {
             RpcResponse::Unit => Ok(()),
             other => Err(unexpected_response("Unit", other)),

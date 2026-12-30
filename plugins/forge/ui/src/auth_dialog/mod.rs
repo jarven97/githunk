@@ -11,7 +11,6 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Selectable as _;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
@@ -133,7 +132,6 @@ pub(crate) fn open_forge_auth_dialog(
                     let label = p.display_name().to_owned();
                     let mut btn =
                         Button::new(SharedString::from(format!("forge-auth-prov-{prov_id}")))
-                            .small()
                             .label(label)
                             .aria_selected(selected);
                     if let Some(icon_path) = p.icon_path() {
@@ -210,7 +208,6 @@ pub(crate) fn open_forge_auth_dialog(
                     .child(
                         Button::new("forge-auth-cancel-update-token")
                             .ghost()
-                            .xsmall()
                             .label(t!("forge.common.cancel").to_string())
                             .on_click(move |_, _, cx| {
                                 state_cancel.update(cx, |s, cx| {
@@ -313,7 +310,6 @@ pub(crate) fn open_forge_auth_dialog(
                 footer = footer.child(
                     Button::new("forge-auth-open-workbench-page")
                         .ghost()
-                        .small()
                         .icon(Icon::new(AssetIconName::ExternalLink).size_3p5())
                         .label(t!("forge.auth.manage_in_workbench").to_string())
                         .on_click(move |_, window, cx| {

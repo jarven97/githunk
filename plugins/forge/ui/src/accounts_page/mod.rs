@@ -14,7 +14,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, Render, ScrollHandle, SharedString, Subscription,
@@ -261,7 +261,6 @@ impl ForgeAccountsPageView {
         let this = cx.weak_entity();
         Button::new(id)
             .primary()
-            .small()
             .icon(Icon::new(AssetIconName::Plus).size_3p5())
             .label(t!("forge.auth.add_account").to_string())
             .on_click(move |_, window, cx| {
@@ -349,7 +348,6 @@ impl Render for ForgeAccountsPageView {
 
             let all_active = active_filter.is_none();
             let all_btn = Button::new("forge-accounts-filter-all")
-                .xsmall()
                 .label(
                     t!(
                         "forge.accounts_page.filter_all",
@@ -383,7 +381,6 @@ impl Render for ForgeAccountsPageView {
                 let mut btn = Button::new(SharedString::from(format!(
                     "forge-accounts-filter-{prov_id}"
                 )))
-                .xsmall()
                 .label(format!("{} ({count})", provider.display_name()));
                 if let Some(icon_path) = provider.icon_path() {
                     btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
@@ -681,7 +678,6 @@ pub(crate) fn render_accounts_header_parts(
     let entity_for_btn = entity.clone();
     let add_btn = Button::new("forge-accounts-hoisted-add")
         .primary()
-        .small()
         .icon(Icon::new(AssetIconName::Plus).size_3p5())
         .label(t!("forge.auth.add_account").to_string())
         .on_click(move |_, window, cx| {

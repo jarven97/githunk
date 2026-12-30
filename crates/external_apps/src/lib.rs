@@ -6,6 +6,12 @@
 //! icon extraction + `Command` launching), and Linux (`xdg-open` + `PATH` discovery).
 
 mod specs;
+mod theme_discovery;
+
+pub use theme_discovery::{
+    ExternalThemeEntry, ExternalThemeFormat, ExternalThemeKind, ExternalThemeSourceDir,
+    discover_external_themes, discover_installed_theme_sources, scan_theme_source_dir,
+};
 
 use self::specs::EXTERNAL_APP_SPECS;
 
@@ -45,19 +51,21 @@ fn unique_icon_tmp_path(dest_png: &Path) -> PathBuf {
 
 #[cfg(any(target_os = "windows", test))]
 fn format_windows_cmd_launch_arg(program: &Path, dir: &Path) -> std::io::Result<OsString> {
-    let program_str = program.to_str().ok_or_else(|| {
+    let raw_program = program.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "program path is not valid UTF-8",
         )
     })?;
-    let dir_str = dir.to_str().ok_or_else(|| {
+    let raw_dir = dir.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "directory path is not valid UTF-8",
         )
     })?;
-    for value in [program_str, dir_str] {
+    let program_clean = githunk_platform::format_windows_shell_path_str(raw_program);
+    let dir_clean = githunk_platform::format_windows_shell_path_str(raw_dir);
+    for value in [program_clean.as_str(), dir_clean.as_str()] {
         if value.contains(['\r', '\n', '\0', '"', '%']) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -71,8 +79,8 @@ fn format_windows_cmd_launch_arg(program: &Path, dir: &Path) -> std::io::Result<
     };
     Ok(OsString::from(format!(
         "\"{} {}\"",
-        quote_arg(program_str),
-        quote_arg(dir_str),
+        quote_arg(&program_clean),
+        quote_arg(&dir_clean),
     )))
 }
 
@@ -262,9 +270,11 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
     {
         use std::os::windows::process::CommandExt as _;
 
+        let clean_dir = githunk_platform::windows_shell_path(dir);
+
         if app.id == "finder" {
             Command::new("explorer")
-                .arg(dir)
+                .arg(&clean_dir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -274,7 +284,8 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
 
         let program = app
             .target_path
-            .clone()
+            .as_deref()
+            .map(githunk_platform::windows_shell_path)
             .unwrap_or_else(|| PathBuf::from("explorer.exe"));
         let file_name = program
             .file_name()
@@ -283,14 +294,14 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
             .to_ascii_lowercase();
 
         let mut cmd = if file_name.ends_with(".cmd") || file_name.ends_with(".bat") {
-            let launch_arg = format_windows_cmd_launch_arg(&program, dir)?;
+            let launch_arg = format_windows_cmd_launch_arg(&program, &clean_dir)?;
             let mut c = Command::new("cmd");
             c.args(["/D", "/S", "/C"]).raw_arg(launch_arg);
             c.creation_flags(CREATE_NO_WINDOW);
             c
         } else if file_name == "wt.exe" {
             let mut c = Command::new(&program);
-            c.args(["-d"]).arg(dir);
+            c.args(["-d"]).arg(&clean_dir);
             c
         } else if file_name == "pwsh.exe" || file_name == "powershell.exe" {
             let mut c = Command::new(&program);
@@ -299,15 +310,15 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
                 "-Command",
                 "Set-Location -LiteralPath $env:GITHUNK_TARGET_DIR",
             ])
-            .env("GITHUNK_TARGET_DIR", dir);
+            .env("GITHUNK_TARGET_DIR", &clean_dir);
             c
         } else if file_name == "cmd.exe" {
             let mut c = Command::new(&program);
-            c.args(["/K"]).current_dir(dir);
+            c.args(["/K"]).current_dir(&clean_dir);
             c
         } else {
             let mut c = Command::new(&program);
-            c.arg("--").arg(dir);
+            c.arg("--").arg(&clean_dir);
             c
         };
 
@@ -400,8 +411,9 @@ pub fn open_path_in_app(app: &DetectedExternalApp, target: &Path) -> std::io::Re
         }
         #[cfg(target_os = "windows")]
         {
+            let clean_target = githunk_platform::windows_shell_path(target);
             Command::new("explorer")
-                .arg(format!("/select,{}", target.display()))
+                .arg(format!("/select,{}", clean_target.display()))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -436,11 +448,12 @@ pub fn reveal_in_file_manager(path: &Path) -> std::io::Result<()> {
     };
     #[cfg(target_os = "windows")]
     let spawn_result = {
+        let clean_path = githunk_platform::windows_shell_path(path);
         let mut cmd = Command::new("explorer");
-        if path.is_file() {
-            cmd.arg(format!("/select,{}", path.display()));
+        if clean_path.is_file() {
+            cmd.arg(format!("/select,{}", clean_path.display()));
         } else {
-            cmd.arg(path);
+            cmd.arg(&clean_path);
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -477,13 +490,16 @@ pub fn open_path_default(path: &Path) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn();
     #[cfg(target_os = "windows")]
-    let spawn_result = Command::new("rundll32.exe")
-        .arg("shell32.dll,ShellExec_RunDLL")
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let spawn_result = {
+        let clean_path = githunk_platform::windows_shell_path(path);
+        Command::new("rundll32.exe")
+            .arg("shell32.dll,ShellExec_RunDLL")
+            .arg(&clean_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let spawn_result = Command::new("xdg-open")
         .arg(path)
@@ -823,6 +839,15 @@ mod tests {
         assert_eq!(
             trailing,
             OsString::from(r#"""C:\bin\code.cmd" "C:\repo\\"""#)
+        );
+        let verbatim = format_windows_cmd_launch_arg(
+            Path::new(r"\\?\C:\Program Files\VS Code\bin\code.cmd"),
+            Path::new(r"\\?\C:\Users\dev\repo"),
+        )
+        .unwrap();
+        assert_eq!(
+            verbatim,
+            OsString::from(r#"""C:\Program Files\VS Code\bin\code.cmd" "C:\Users\dev\repo"""#)
         );
     }
 

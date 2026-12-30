@@ -23,13 +23,6 @@ pub mod toolbar;
 pub mod workspace_dialog;
 pub mod workspace_dock;
 
-#[cfg(target_family = "wasm")]
-pub const MONO_FONT_FAMILY: &str = "Fira Mono";
-#[cfg(all(not(target_family = "wasm"), target_os = "macos"))]
-pub const MONO_FONT_FAMILY: &str = "Menlo";
-#[cfg(all(not(target_family = "wasm"), not(target_os = "macos")))]
-pub const MONO_FONT_FAMILY: &str = "Consolas";
-
 pub use githunk_diff::{
     DiffDocumentFile, FOLD_LANE_WIDTH, LINE_NUMBER_PAD_X, MIN_LINE_NUMBER_DIGITS, RedrawCallback,
     editor_gutter_style, line_number_column_width, unified_line_number_column_width,
@@ -73,7 +66,7 @@ pub use file_preview::{
 };
 pub use file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeProps,
-    FileTreeView, RepoFilesCallbacks, RepoFilesProps, ThemePlugin, all_file_items_expanded,
+    FileTreeView, RepoFilesCallbacks, RepoFilesProps, all_file_items_expanded,
     build_change_status_maps, build_commit_items, build_repo_file_items_with_options,
     build_section_change_items, build_section_change_items_in_mode, change_expansion_ids,
     commit_expansion_ids, commit_items_all_expanded, file_path_from_tree_id,

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::{Icon, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, div};
 
@@ -50,6 +50,7 @@ pub(super) fn render_diff_content(
             is_submodule_conflict,
             callbacks.on_enter_submodule.clone(),
             colors,
+            cx.theme().mono_font_family.clone(),
         )
     } else if showing_custom_renderer && let Some(view) = custom_renderer_view {
         div()
@@ -81,8 +82,8 @@ pub(super) fn render_diff_content(
                 span_highlights: &span_highlights,
                 search_overlays,
                 result_search_overlay: layer.result_search_overlay.take(),
-                font_size: crate::app::current_code_diff_font_size(cx),
-                ui_zoom: crate::app::current_ui_zoom(cx),
+                font_size: crate::types::current_code_diff_font_size(cx),
+                ui_zoom: crate::types::current_ui_zoom(cx),
                 labels: &labels,
                 render_line_trailing: layer.render_line_trailing.clone(),
             },
@@ -118,7 +119,7 @@ pub(super) fn render_diff_content(
         let pointer = callbacks.pointer.clone();
 
         let diff_element = NativeDiff::new(&diff_state)
-            .font_size(crate::app::current_code_diff_font_size(cx))
+            .font_size(crate::types::current_code_diff_font_size(cx))
             .overlay(annotation_layer)
             .span_highlights(span_highlights)
             .decorations(decorations)

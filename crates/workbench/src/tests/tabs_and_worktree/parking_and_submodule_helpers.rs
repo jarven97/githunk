@@ -215,12 +215,12 @@ pub(super) fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestA
         );
         assert_eq!(
             tab.parent_stack,
-            vec![std::fs::canonicalize(&repo.path).unwrap()],
+            vec![githunk_platform::canonicalize_path(&repo.path).unwrap()],
             "the parent repository stays in the breadcrumb chain"
         );
         assert_eq!(
-            std::fs::canonicalize(&tab.path).unwrap(),
-            std::fs::canonicalize(&repo.path).unwrap(),
+            githunk_platform::canonicalize_path(&tab.path).unwrap(),
+            githunk_platform::canonicalize_path(&repo.path).unwrap(),
             "the tab keeps the parent repository identity"
         );
     });
@@ -236,7 +236,7 @@ pub(super) fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestA
         let tab = tab.read(cx);
         assert_eq!(
             tab.active_worktree,
-            std::fs::canonicalize(&repo.path).unwrap()
+            githunk_platform::canonicalize_path(&repo.path).unwrap()
         );
         assert!(tab.parent_stack.is_empty());
     });
@@ -313,7 +313,8 @@ pub(super) fn run_open_repository_opens_placeholder_tab_immediately_and_handles_
             "opening a linked worktree must reuse the existing repository tab"
         );
         let tab = app.active_tab().expect("active tab").read(cx);
-        let canonical_wt = fs::canonicalize(&worktree_dir).unwrap_or(worktree_dir.clone());
+        let canonical_wt =
+            githunk_platform::canonicalize_path(&worktree_dir).unwrap_or(worktree_dir.clone());
         assert_eq!(tab.active_worktree, canonical_wt);
     });
 
@@ -534,8 +535,8 @@ pub(super) fn run_entering_submodule_preserves_top_level_tab_id_and_restores_roo
 ) {
     let parent = test_repo();
     let other = test_repo();
-    let parent_path = fs::canonicalize(&parent.path).expect("canonical parent");
-    let other_path = fs::canonicalize(&other.path).expect("canonical other");
+    let parent_path = githunk_platform::canonicalize_path(&parent.path).expect("canonical parent");
+    let other_path = githunk_platform::canonicalize_path(&other.path).expect("canonical other");
     let sub_path = parent_path.join("vendor").join("sub");
     fs::create_dir_all(&sub_path).expect("create sub dir");
 

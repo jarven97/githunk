@@ -117,7 +117,8 @@ fn execute_show(args: &[String], cwd: &Path, nav: &dyn ShellNavigator, cx: &mut 
         Some(repo_arg) => resolve_path_against_cwd(Path::new(repo_arg), cwd),
         None => cwd.to_path_buf(),
     };
-    let canonical = std::fs::canonicalize(&search_start).unwrap_or(search_start);
+    let canonical = githunk_util::path::canonicalize_path(&search_start)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&search_start));
     let Some(repo_root) = find_git_repo_root(&canonical) else {
         return CliOutcome::error(format!(
             "not inside a git repository: {}",
@@ -243,17 +244,18 @@ pub(crate) fn resolve_file_in_repo(
             candidate.display()
         ));
     }
-    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    let canonical = githunk_util::path::canonicalize_path(&candidate)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&candidate));
     let repo_root = find_git_repo_root(&canonical)
         .ok_or_else(|| format!("not inside a git repository: {}", canonical.display()))?;
-    let rel = canonical.strip_prefix(&repo_root).map_err(|_| {
-        format!(
-            "file {} is outside repository {}",
-            canonical.display(),
-            repo_root.display()
-        )
-    })?;
-    let rel_posix = rel.to_string_lossy().replace('\\', "/");
+    let rel_posix = githunk_util::path::strip_path_prefix_posix_lexical(&canonical, &repo_root)
+        .ok_or_else(|| {
+            format!(
+                "file {} is outside repository {}",
+                canonical.display(),
+                repo_root.display()
+            )
+        })?;
     Ok((repo_root, rel_posix))
 }
 
@@ -314,7 +316,7 @@ mod tests {
 
         let (found_root, rel) = resolve_file_in_repo("nested/lib.rs", &repo.join("src"))
             .expect("resolve relative file");
-        let canonical_repo = std::fs::canonicalize(&repo).expect("canonical repo");
+        let canonical_repo = githunk_util::path::canonicalize_path(&repo).expect("canonical repo");
         assert_eq!(found_root, canonical_repo);
         assert_eq!(rel, "src/nested/lib.rs");
 

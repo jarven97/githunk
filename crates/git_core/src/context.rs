@@ -182,7 +182,7 @@ fn is_gitlink_in_repo(repo: &gix::Repository, rel_path: &Path) -> bool {
 }
 
 fn canonical(path: &std::path::Path) -> Result<std::path::PathBuf, ContextError> {
-    std::fs::canonicalize(path).map_err(|source| ContextError::Canonicalize {
+    githunk_util::path::canonicalize_path(path).map_err(|source| ContextError::Canonicalize {
         path: path.to_path_buf(),
         source,
     })
@@ -229,7 +229,7 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(status.success());
-            let path = std::fs::canonicalize(path).unwrap();
+            let path = githunk_util::path::canonicalize_path(&path).unwrap();
             Self(path)
         }
     }
@@ -400,7 +400,7 @@ mod tests {
         let opened = RepoContext::open(&sub_dir).unwrap();
         assert_eq!(
             opened.common_dir,
-            std::fs::canonicalize(&sub_common).unwrap()
+            githunk_util::path::canonicalize_path(&sub_common).unwrap()
         );
         let resolved = RepoContext::resolve_work_dir_from_common_dir(&opened.common_dir).unwrap();
         assert_eq!(resolved, opened.work_dir);

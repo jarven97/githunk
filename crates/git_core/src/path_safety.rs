@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 /// The final path component itself is allowed to be a symlink so that worktree
 /// diffing and deletion can inspect or unlink the symlink without following it.
 pub fn resolve_worktree_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
-    let canonical_root = std::fs::canonicalize(root)?;
+    let canonical_root = githunk_util::path::canonicalize_path(root)?;
     let mut normalized = PathBuf::new();
     let mut saw_normal = false;
 
@@ -50,8 +50,8 @@ pub fn resolve_worktree_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     while let Some(dir) = ancestor {
         match std::fs::symlink_metadata(dir) {
             Ok(_) => {
-                let canonical_dir = std::fs::canonicalize(dir)?;
-                if !canonical_dir.starts_with(&canonical_root) {
+                let canonical_dir = githunk_util::path::canonicalize_path(dir)?;
+                if !githunk_util::path::path_starts_with_lexical(&canonical_dir, &canonical_root) {
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
                         format!("path escapes repository via symlink: {}", path.display()),
@@ -72,10 +72,10 @@ pub fn resolve_worktree_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
 /// Validates that `path` resolves (including following any leaf symlink) to a
 /// location strictly inside `root` before passing it to an external opener.
 pub fn resolve_worktree_open_target(root: &Path, path: &Path) -> io::Result<PathBuf> {
-    let canonical_root = std::fs::canonicalize(root)?;
+    let canonical_root = githunk_util::path::canonicalize_path(root)?;
     let joined = resolve_worktree_path(&canonical_root, path)?;
-    let canonical_target = std::fs::canonicalize(&joined)?;
-    if !canonical_target.starts_with(&canonical_root) {
+    let canonical_target = githunk_util::path::canonicalize_path(&joined)?;
+    if !githunk_util::path::path_starts_with_lexical(&canonical_target, &canonical_root) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("target escapes repository via symlink: {}", path.display()),

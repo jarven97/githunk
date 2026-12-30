@@ -1,5 +1,3 @@
-#[cfg(target_os = "windows")]
-use std::fs;
 #[cfg(any(target_os = "windows", test))]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "windows")]
@@ -88,14 +86,16 @@ pub fn run_update_installer_helper() {
         } => (setup, exe, pid, sha256, size),
     };
     let (setup, exe, pid, sha256, size) = args;
-    let helper = match std::env::current_exe().and_then(fs::canonicalize) {
+    let helper = match std::env::current_exe()
+        .and_then(|path| githunk_util::path::canonicalize_path(&path))
+    {
         Ok(path) => path,
         Err(error) => {
             eprintln!("Update helper: {error}");
             std::process::exit(1);
         }
     };
-    let setup = match fs::canonicalize(&setup) {
+    let setup = match githunk_util::path::canonicalize_path(&setup) {
         Ok(path) => path,
         Err(error) => {
             eprintln!("Update helper: {error}");
@@ -105,7 +105,10 @@ pub fn run_update_installer_helper() {
     if helper
         .file_name()
         .is_none_or(|name| name != "githunk-update-helper.exe")
-        || helper.parent() != setup.parent()
+        || helper
+            .parent()
+            .zip(setup.parent())
+            .is_none_or(|(a, b)| !githunk_util::path::paths_equivalent_lexical(a, b))
         || setup
             .extension()
             .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"))
@@ -114,7 +117,7 @@ pub fn run_update_installer_helper() {
         std::process::exit(1);
     }
     let exe_str = exe.to_string_lossy();
-    let Ok(canon_exe) = fs::canonicalize(&exe) else {
+    let Ok(canon_exe) = githunk_util::path::canonicalize_path(&exe) else {
         eprintln!("Update helper: target executable does not exist.");
         std::process::exit(1);
     };
@@ -260,7 +263,8 @@ Start-Process -FilePath {exe}"#,
 
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn powershell_quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "''"))
+    let clean = githunk_util::path::format_windows_shell_path_str(&path.to_string_lossy());
+    format!("'{}'", clean.replace('\'', "''"))
 }
 
 #[cfg(target_os = "windows")]

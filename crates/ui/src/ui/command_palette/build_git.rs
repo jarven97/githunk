@@ -296,18 +296,22 @@ pub(super) fn push_git_recent_and_appearance_groups(
                 .worktrees
                 .iter()
                 .map(|wt| {
-                    let detail = wt
-                        .branch
-                        .as_deref()
-                        .filter(|b| !b.is_empty())
-                        .map(|b| SharedString::from(b.to_string()));
+                    let short_path = shorten_path_for_display(&wt.path);
+                    let detail = match wt.branch.as_deref().filter(|b| !b.is_empty()) {
+                        Some(branch) => {
+                            Some(SharedString::from(format!("{branch} · {short_path}")))
+                        }
+                        None => Some(SharedString::from(short_path.clone())),
+                    };
                     let path_display = wt.path.display().to_string();
                     let mut kws: Vec<&str> = vec![
                         "worktree",
+                        "wt",
                         "switch",
                         "open",
                         "工作树",
                         wt.label.as_str(),
+                        short_path.as_str(),
                         path_display.as_str(),
                     ];
                     if let Some(branch) = &wt.branch {
@@ -368,16 +372,19 @@ pub(super) fn push_git_recent_and_appearance_groups(
                         .to_string()
                         .into(),
                 };
-                let detail = Some(SharedString::from(parent_path.display().to_string()));
+                let short_parent = shorten_path_for_display(parent_path);
+                let detail = Some(SharedString::from(short_parent.clone()));
                 let path_display = parent_path.display().to_string();
                 let kws: Vec<&str> = vec![
                     "parent",
                     "submodule",
+                    "sub",
                     "back",
                     "return",
                     "上级",
                     "父仓库",
                     "子模块",
+                    short_parent.as_str(),
                     path_display.as_str(),
                 ];
                 let action = CommandPaletteAction::ReturnToParentRepo {
@@ -405,14 +412,17 @@ pub(super) fn push_git_recent_and_appearance_groups(
                 );
             }
             for sub in &repo.submodules {
+                let short_sub = shorten_path_for_display(&sub.path);
                 let path_display = sub.path.display().to_string();
-                let detail = Some(SharedString::from(path_display.clone()));
+                let detail = Some(SharedString::from(short_sub.clone()));
                 let kws: Vec<&str> = vec![
                     "submodule",
+                    "sub",
                     "enter",
                     "open",
                     "子模块",
                     sub.name.as_str(),
+                    short_sub.as_str(),
                     path_display.as_str(),
                 ];
                 let action = CommandPaletteAction::EnterSubmodule {

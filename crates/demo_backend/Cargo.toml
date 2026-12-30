@@ -9,6 +9,7 @@ description = "In-memory WASM-safe demo Git repository backend for GitHunk"
 [dependencies]
 githunk-backend.workspace = true
 githunk-core.workspace = true
+githunk-util.workspace = true
 
 [lints]
 workspace = true

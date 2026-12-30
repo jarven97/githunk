@@ -20,9 +20,9 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputState, NumberInput, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable, PathPromptOptions, Task, Window, div, px};
 
@@ -160,9 +160,10 @@ pub fn open_clone_repository_dialog_with_url(
             .placeholder(crate::t!("repo_dialog.clone_branch_placeholder").to_string())
     });
     let depth_input = cx.new(|cx| {
-        let mut input = InputState::new(window, cx).placeholder("50".to_owned());
-        input.set_value("50".to_owned(), window, cx);
-        input
+        InputState::new(window, cx)
+            .placeholder("50")
+            .default_value("50")
+            .min(1.0)
     });
     let since_date_input = cx.new(|cx| {
         InputState::new(window, cx)
@@ -581,7 +582,6 @@ pub fn open_clone_repository_dialog_with_url(
                                                                 let btn = Button::new(
                                                                     "clone-shallow-mode-depth",
                                                                 )
-                                                                .xsmall()
                                                                 .disabled(is_cloning)
                                                                 .label(
                                                                     crate::t!(
@@ -609,7 +609,6 @@ pub fn open_clone_repository_dialog_with_url(
                                                                 let btn = Button::new(
                                                                     "clone-shallow-mode-since",
                                                                 )
-                                                                .xsmall()
                                                                 .disabled(is_cloning)
                                                                 .label(
                                                                     crate::t!(
@@ -648,8 +647,14 @@ pub fn open_clone_repository_dialog_with_url(
                                                             )),
                                                     )
                                                     .child(
-                                                        Input::new(&depth_input)
-                                                            .id("clone-depth-input")
+                                                        NumberInput::new(&depth_input)
+                                                            .placeholder("50")
+                                                            .accessibility_label(
+                                                                crate::t!(
+                                                                    "repo_dialog.clone_depth_label"
+                                                                )
+                                                                .to_string(),
+                                                            )
                                                             .disabled(is_cloning)
                                                             .w(px(140.0)),
                                                     )

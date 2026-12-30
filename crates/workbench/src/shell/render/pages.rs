@@ -631,6 +631,7 @@ impl AppShell {
                 sidebar_panel: active_panel,
                 sidebar_placement: dock_settings_snapshot.sidebar_placement,
                 nav_popover_open,
+                nav_popover_focus_handle: self.nav_popover.focus_handle.clone(),
                 embedded_tabs_panel,
                 activity_items,
                 activity_drag_indicator,
@@ -666,7 +667,9 @@ impl AppShell {
                     let app = app_weak.clone();
                     move |window, cx| {
                         app.update(cx, |app, cx| {
-                            app.dismiss_nav_popover_sidebar(window, cx);
+                            if !app.has_active_modal_overlay(window, cx) {
+                                app.dismiss_nav_popover_sidebar(window, cx);
+                            }
                         })
                         .ok();
                     }

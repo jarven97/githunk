@@ -174,9 +174,10 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
         let ws_tabs: Vec<_> = app_ref
             .repository_tabs()
             .filter(|tab| {
-                tab.read(cx)
-                    .root_repo_path
-                    .starts_with(fs::canonicalize(&multi_dir).unwrap_or_else(|_| multi_dir.clone()))
+                tab.read(cx).root_repo_path.starts_with(
+                    githunk_platform::canonicalize_path(&multi_dir)
+                        .unwrap_or_else(|_| multi_dir.clone()),
+                )
             })
             .map(|tab| tab.read(cx).id)
             .collect();
@@ -197,9 +198,9 @@ fn switch_view_on_cache_miss_uses_fast_load_and_cleans_deferred_state(
     let parent = test_repo();
     let sub_a = test_repo();
     let sub_b = test_repo();
-    let parent_path = fs::canonicalize(&parent.path).expect("canonical parent");
-    let sub_a_path = fs::canonicalize(&sub_a.path).expect("canonical sub_a");
-    let sub_b_path = fs::canonicalize(&sub_b.path).expect("canonical sub_b");
+    let parent_path = githunk_platform::canonicalize_path(&parent.path).expect("canonical parent");
+    let sub_a_path = githunk_platform::canonicalize_path(&sub_a.path).expect("canonical sub_a");
+    let sub_b_path = githunk_platform::canonicalize_path(&sub_b.path).expect("canonical sub_b");
 
     let (app, cx) = mount_repo(cx, &parent);
     cx.run_until_parked();

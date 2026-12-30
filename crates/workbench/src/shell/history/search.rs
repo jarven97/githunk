@@ -376,30 +376,46 @@ impl AppShell {
 
     pub fn focus_left_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab() {
-            let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+            let (tab_id, worktree, was_collapsed) = {
+                let tab_ref = tab.read(cx);
+                (
+                    tab_ref.id,
+                    tab_ref.active_worktree.clone(),
+                    tab_ref.is_sidebar_collapsed(),
+                )
+            };
             let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
-            if was_collapsed || was_plugin_view {
+            if self.active_sidebar_panel == settings::SidebarPanel::Tabs {
+                self.active_sidebar_panel = settings::SidebarPanel::Local;
+                self.sidebar_panel_overrides
+                    .insert((tab_id, worktree), settings::SidebarPanel::Local);
+            }
+            if was_collapsed {
+                // Keep the sidebar collapsed and focus search inside the floating popover.
+                self.cancel_nav_popover_hover_tasks();
+                self.nav_popover.open = true;
+                if self.active_sidebar_panel == settings::SidebarPanel::FileTree {
+                    if !tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
+                        self.load_repo_files(tab, cx);
+                    } else {
+                        self.sync_repo_file_tree(cx);
+                    }
+                } else {
+                    self.sidebar_view.update(cx, |_, cx| cx.notify());
+                }
+            } else if was_plugin_view {
                 self.cancel_nav_popover_hover_tasks();
                 self.nav_popover.open = false;
-                self.settings_form.settings.dock.left_collapsed = false;
-                self.save_settings();
-                tab.update(cx, |tab, cx| {
-                    tab.set_sidebar_collapsed(false);
-                    cx.notify();
-                });
-                let width = self.sidebar_expanded_width;
-                self.workspace_dock
-                    .set_sidebar_width(false, width, window, cx);
                 self.sidebar_view.update(cx, |_, cx| cx.notify());
             }
-        }
-        if self.active_sidebar_panel == settings::SidebarPanel::Tabs {
+        } else if self.active_sidebar_panel == settings::SidebarPanel::Tabs {
             self.active_sidebar_panel = settings::SidebarPanel::Local;
             self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         let input = if self.active_sidebar_panel == settings::SidebarPanel::FileTree {
             self.search_inputs.repo_files_search_input.clone()
         } else {
+            self.sync_sidebar_search_input(window, cx);
             self.search_inputs.sidebar_search_input.clone()
         };
         Self::focus_and_select_all_input(input, window, cx);
@@ -419,25 +435,22 @@ impl AppShell {
             )
         };
         let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
-        if self.active_sidebar_panel != settings::SidebarPanel::Local
-            || was_collapsed
-            || was_plugin_view
-        {
+        if was_collapsed {
+            // Keep the sidebar collapsed and open branch search inside the floating popover.
+            self.cancel_nav_popover_hover_tasks();
+            self.active_sidebar_panel = settings::SidebarPanel::Local;
+            self.sidebar_panel_overrides
+                .insert((tab_id, worktree), settings::SidebarPanel::Local);
+            self.nav_popover.open = true;
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        } else if self.active_sidebar_panel != settings::SidebarPanel::Local || was_plugin_view {
             self.cancel_nav_popover_hover_tasks();
             self.nav_popover.open = false;
             self.active_sidebar_panel = settings::SidebarPanel::Local;
             self.sidebar_panel_overrides
                 .insert((tab_id, worktree), settings::SidebarPanel::Local);
             self.settings_form.settings.dock.sidebar_panel = settings::SidebarPanel::Local;
-            self.settings_form.settings.dock.left_collapsed = false;
             self.save_settings();
-            tab.update(cx, |tab, cx| {
-                tab.set_sidebar_collapsed(false);
-                cx.notify();
-            });
-            let width = self.sidebar_expanded_width;
-            self.workspace_dock
-                .set_sidebar_width(false, width, window, cx);
             self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         self.sync_sidebar_search_input(window, cx);
@@ -607,6 +620,12 @@ impl AppShell {
     }
 
     pub fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_empty = self
+            .search_inputs
+            .sidebar_search_input
+            .read(cx)
+            .value()
+            .is_empty();
         self.search_inputs
             .sidebar_search_input
             .update(cx, |input, cx| {
@@ -614,6 +633,10 @@ impl AppShell {
             });
         self.set_sidebar_search_query(String::new(), cx);
         self.focus_handle.focus(window, cx);
+        if was_empty && self.is_nav_popover_active(cx) {
+            self.dismiss_nav_popover_sidebar(window, cx);
+            return;
+        }
         cx.notify();
     }
 }

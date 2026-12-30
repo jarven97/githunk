@@ -65,6 +65,10 @@ settings.appearance: Appearance
 settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
+settings.code_font_family.label: Code & diff font family
+settings.code_font_family.description: Monospace font used in diff, blame, and file preview
+settings.code_font_family.search_placeholder: Search installed fonts…
+settings.code_font_family.builtin_badge: Built-in
 settings.code_diff_font_size.label: Code & diff font size
 settings.code_diff_font_size.description: Used in diff, blame, and file preview (10–24px)
 settings.code_diff_font_size.reset: Reset
@@ -1108,3 +1112,100 @@ ephemeral_auth_failed.update_token: Update Token
 ephemeral_auth_failed.unbind_gcm: Unbind & Use System GCM
 ephemeral_auth_failed.unbound_notice: "Unbound repository from @%{account}. Future Git operations will use system GCM."
 commit.email_mismatch_hint: "Repo is bound to @%{account}, but local user.email (%{email}) is not in its account emails"
+settings.themes.title: Appearance
+settings.themes.description: Manage color themes, file icon packs, code display options, local editor imports, and JSON theme editing.
+settings.themes.color_themes_group: Color Theme
+settings.themes.custom_themes_label: Custom & Imported Themes
+settings.themes.builtin_themes_label: Built-in Themes
+settings.themes.icon_themes_group: File Icon Theme
+settings.themes.icon_themes_hint: Switch between GitHunk's built-in VS Code SVG icons or imported VS Code / Zed icon packs.
+settings.themes.display_group: Code & View
+settings.themes.import_group: Import from Local Editors
+settings.themes.scan_hint: Scan installed extensions from local VS Code, Cursor, Windsurf, Trae, Qoder IDE, Antigravity IDE, and Zed directories.
+settings.themes.scan_btn: Scan Local Themes
+settings.themes.scanning_btn: Scanning...
+settings.themes.import_btn: Import & Apply
+settings.themes.kind_color: Color
+settings.themes.kind_icons: Icons
+settings.themes.editor_group: Theme Editor
+settings.themes.editor_hint: Duplicate the active theme to customize colors visually or edit Zed / VS Code / gpui-kit theme JSON directly.
+settings.themes.clone_edit_btn: Duplicate Active Theme & Edit
+settings.themes.save_btn: Save Theme
+settings.theme_editor.back: Back to Appearance
+settings.theme_editor.reset: Reset
+settings.theme_editor.save_apply: Save & Apply
+settings.theme_editor.editing_subtitle: "Editing custom theme: %{name}"
+settings.theme_editor.new_subtitle: "Creating a custom color theme from the active theme."
+settings.theme_editor.name_label: Theme Name
+settings.theme_editor.name_placeholder: My Custom Theme
+settings.theme_editor.base_mode_label: Appearance Mode
+settings.theme_editor.view_mode_label: Editor View
+settings.theme_editor.tab_visual: Visual
+settings.theme_editor.tab_json: JSON
+settings.theme_editor.auto_badge: Auto
+settings.theme_editor.clear_tooltip: Clear override and inherit default
+settings.theme_editor.json_group: Theme JSON
+settings.theme_editor.json_hint: Edit raw gpui-kit theme JSON directly, or paste a Zed / VS Code color theme JSON. Switching back to Visual syncs your changes.
+settings.theme_editor.json_placeholder: Paste or edit gpui-kit / Zed / VS Code theme JSON...
+settings.theme_editor.edit_tooltip: Edit theme
+settings.themes.delete_tooltip: Delete theme
+settings.theme_editor.error_not_initialized: Theme JSON editor is not initialized.
+settings.theme_editor.error_empty_json: Theme JSON is empty.
+settings.theme_editor.error_empty_name: Theme name cannot be empty.
+settings.theme_editor.error_no_theme: No color theme found in JSON.
+settings.theme_editor.error_name_conflict: A theme named "%{name}" already exists. Choose a different name.
+settings.theme_editor.group.base_ui: Base UI
+settings.theme_editor.group.sidebar_chrome: Sidebar & Chrome
+settings.theme_editor.group.interactive_accent: Interactive & Accent
+settings.theme_editor.group.status_git: Status & Git Semantics
+settings.theme_editor.group.lists_surfaces: Lists & Surfaces
+settings.theme_editor.field.background: Window Background
+settings.theme_editor.field.background_desc: Main canvas and view background
+settings.theme_editor.field.foreground: Primary Text
+settings.theme_editor.field.foreground_desc: Default foreground color for body text and icons
+settings.theme_editor.field.border: Border
+settings.theme_editor.field.border_desc: Dividers, panel borders, and input outlines
+settings.theme_editor.field.muted: Muted Surface
+settings.theme_editor.field.muted_desc: Subtle containers, badges, and inactive tracks
+settings.theme_editor.field.muted_foreground: Muted Text
+settings.theme_editor.field.muted_foreground_desc: Secondary captions, timestamps, and hints
+settings.theme_editor.field.popover: Popover & Menu
+settings.theme_editor.field.popover_desc: Floating menus, tooltips, and dropdown panels
+settings.theme_editor.field.sidebar: Sidebar Background
+settings.theme_editor.field.sidebar_desc: Left navigation and file tree panel surface
+settings.theme_editor.field.sidebar_foreground: Sidebar Text
+settings.theme_editor.field.sidebar_foreground_desc: Primary text color inside the sidebar
+settings.theme_editor.field.sidebar_border: Sidebar Border
+settings.theme_editor.field.sidebar_border_desc: Separator between sidebar and main content
+settings.theme_editor.field.title_bar: Title Bar
+settings.theme_editor.field.title_bar_desc: Top window header and command toolbar surface
+settings.theme_editor.field.tab_bar: Tab Bar
+settings.theme_editor.field.tab_bar_desc: Repository tab strip background
+settings.theme_editor.field.tab_active: Active Tab
+settings.theme_editor.field.tab_active_desc: Background of the currently selected tab
+settings.theme_editor.field.primary: Primary Accent
+settings.theme_editor.field.primary_desc: Primary buttons, active indicators, and key highlights
+settings.theme_editor.field.primary_foreground: Primary Text
+settings.theme_editor.field.primary_foreground_desc: Text and icons placed on primary accent surfaces
+settings.theme_editor.field.secondary: Secondary Surface
+settings.theme_editor.field.secondary_desc: Secondary buttons and chip backgrounds
+settings.theme_editor.field.accent: Accent Surface
+settings.theme_editor.field.accent_desc: Hover and subtle emphasis backgrounds
+settings.theme_editor.field.link: Link
+settings.theme_editor.field.link_desc: Interactive hyperlinks and commit references
+settings.theme_editor.field.selection: Text Selection
+settings.theme_editor.field.selection_desc: Highlight background for selected text and code
+settings.theme_editor.field.success: Success / Added
+settings.theme_editor.field.success_desc: Positive status badges and Git added indicators
+settings.theme_editor.field.warning: Warning / Modified
+settings.theme_editor.field.warning_desc: Warning banners and modified state indicators
+settings.theme_editor.field.danger: Danger / Deleted
+settings.theme_editor.field.danger_desc: Destructive actions, errors, and deleted indicators
+settings.theme_editor.field.info: Info
+settings.theme_editor.field.info_desc: Informational callouts and neutral status badges
+settings.theme_editor.field.list: List Background
+settings.theme_editor.field.list_desc: Default background for file trees and commit rows
+settings.theme_editor.field.list_active: List Selected Row
+settings.theme_editor.field.list_active_desc: Highlight background for the active list row
+settings.theme_editor.field.list_hover: List Hover Row
+settings.theme_editor.field.list_hover_desc: Subtle highlight when hovering over list rows

@@ -169,19 +169,39 @@ impl AppShell {
                 tab.snapshot.as_ref().map_or_else(
                     || (String::new(), Vec::new(), Vec::new(), Vec::new(), 0),
                     |snapshot| {
+                        let active_wt = &tab.active_worktree;
                         let worktrees = snapshot
                             .worktrees
                             .iter()
-                            .map(|wt| ui::CommandPaletteWorktree {
-                                label: wt
-                                    .path
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| wt.path.display().to_string()),
-                                branch: wt.branch.clone(),
-                                path: wt.path.clone(),
-                                is_current: wt.is_current,
-                                is_main: wt.is_main,
+                            .map(|wt| {
+                                let label = if let Ok(rel) = wt.path.strip_prefix(active_wt) {
+                                    let rel_str = rel.to_string_lossy().replace('\\', "/");
+                                    if rel_str.is_empty() {
+                                        wt.path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| wt.path.display().to_string())
+                                    } else {
+                                        rel_str
+                                    }
+                                } else if let (Some(parent), Some(wt_parent), Some(wt_name)) =
+                                    (active_wt.parent(), wt.path.parent(), wt.path.file_name())
+                                    && parent == wt_parent
+                                {
+                                    format!("../{}", wt_name.to_string_lossy())
+                                } else {
+                                    wt.path
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| wt.path.display().to_string())
+                                };
+                                ui::CommandPaletteWorktree {
+                                    label,
+                                    branch: wt.branch.clone(),
+                                    path: wt.path.clone(),
+                                    is_current: wt.is_current,
+                                    is_main: wt.is_main,
+                                }
                             })
                             .collect();
                         let submodules = snapshot
@@ -377,7 +397,7 @@ impl AppShell {
             diff_mode: self.file_tree_diff.diff_mode,
             recent_repositories,
             recent_workspace_groups,
-            current_theme: self.settings_form.settings.theme,
+            current_theme: self.settings_form.settings.theme.clone(),
             mru_keys: self.settings_form.settings.command_palette_mru.clone(),
             shortcuts: githunk_ui::keymap::ACTION_REGISTRY
                 .iter()
@@ -517,13 +537,11 @@ impl AppShell {
             }
             CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
             CommandPaletteAction::SwitchWorktree { tab_id, path }
-            | CommandPaletteAction::EnterSubmodule { tab_id, path }
             | CommandPaletteAction::ReturnToParentRepo { tab_id, path } => {
-                let origin = self
-                    .repository_tab(tab_id, cx)
-                    .map(|tab| tab.read(cx).origin.clone())
-                    .unwrap_or_else(|| self.default_origin());
-                self.open_repository_for_origin(origin, path, true, cx);
+                self.switch_worktree(tab_id, path, cx);
+            }
+            CommandPaletteAction::EnterSubmodule { tab_id, path } => {
+                self.enter_submodule(tab_id, path, cx);
             }
             CommandPaletteAction::CloseCurrentTab => {
                 if let Some(index) = self.tab_state.active_tab {

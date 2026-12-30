@@ -6,7 +6,7 @@ use web_time::{Duration, Instant};
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, Entity, FontWeight, MouseButton, Pixels, ScrollDelta, ScrollEvent,
@@ -694,7 +694,6 @@ impl Render for PetPreviewStageView {
             let selected = self.selected_pose == pose;
             let id = format!("settings-pet-pose-{pose:?}").to_lowercase();
             Button::new(id)
-                .xsmall()
                 .when(selected, |b| b.secondary())
                 .when(!selected, |b| b.ghost())
                 .selected(selected)
@@ -768,7 +767,6 @@ impl Render for PetPreviewStageView {
                                 ))
                                 .child(
                                     Button::new("settings-pet-feed-btn")
-                                        .xsmall()
                                         .ghost()
                                         .label(crate::tr("pet.action.feed_treat"))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -777,7 +775,6 @@ impl Render for PetPreviewStageView {
                                 )
                                 .child(
                                     Button::new("settings-pet-trick-btn")
-                                        .xsmall()
                                         .ghost()
                                         .label(crate::tr("pet.action.do_trick"))
                                         .on_click(cx.listener(|this, _, _, cx| {

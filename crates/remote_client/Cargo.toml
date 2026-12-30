@@ -13,6 +13,7 @@ githunk-executor.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-remote-proto.workspace = true
+githunk-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

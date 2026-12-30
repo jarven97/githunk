@@ -9,6 +9,7 @@ license.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 githunk-backend.workspace = true
 githunk-core.workspace = true
+githunk-util.workspace = true
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 serde.workspace = true
 thiserror.workspace = true

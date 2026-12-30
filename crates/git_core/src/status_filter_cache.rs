@@ -9,15 +9,15 @@ use parking_lot::Mutex;
 
 const FILTER_CACHE_CAPACITY: usize = 16;
 
-type FileStamp = Option<(std::time::SystemTime, u64)>;
+type OptionalFileStamp = Option<crate::FileStamp>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CachedFilterCheck {
     common_dir: PathBuf,
     git_dir: PathBuf,
-    config_stamp: FileStamp,
-    index_stamp: FileStamp,
-    root_attrs_stamp: FileStamp,
+    config_stamp: OptionalFileStamp,
+    index_stamp: OptionalFileStamp,
+    root_attrs_stamp: OptionalFileStamp,
     uses_filters: bool,
 }
 
@@ -31,14 +31,14 @@ impl FilterCacheTable {
         &mut self,
         common_dir: &Path,
         git_dir: &Path,
-        config_stamp: FileStamp,
-        index_stamp: FileStamp,
-        root_attrs_stamp: FileStamp,
+        config_stamp: OptionalFileStamp,
+        index_stamp: OptionalFileStamp,
+        root_attrs_stamp: OptionalFileStamp,
     ) -> Option<bool> {
-        let pos = self
-            .entries
-            .iter()
-            .position(|e| e.common_dir == common_dir && e.git_dir == git_dir)?;
+        let pos = self.entries.iter().position(|e| {
+            githunk_util::path::paths_equivalent_lexical(&e.common_dir, common_dir)
+                && githunk_util::path::paths_equivalent_lexical(&e.git_dir, git_dir)
+        })?;
         let entry = &self.entries[pos];
         if entry.config_stamp == config_stamp
             && entry.index_stamp == index_stamp
@@ -54,11 +54,10 @@ impl FilterCacheTable {
     }
 
     fn insert(&mut self, entry: CachedFilterCheck) {
-        if let Some(pos) = self
-            .entries
-            .iter()
-            .position(|e| e.common_dir == entry.common_dir && e.git_dir == entry.git_dir)
-        {
+        if let Some(pos) = self.entries.iter().position(|e| {
+            githunk_util::path::paths_equivalent_lexical(&e.common_dir, &entry.common_dir)
+                && githunk_util::path::paths_equivalent_lexical(&e.git_dir, &entry.git_dir)
+        }) {
             self.entries.remove(pos);
         } else if self.entries.len() >= FILTER_CACHE_CAPACITY {
             self.entries.remove(0);
@@ -67,18 +66,14 @@ impl FilterCacheTable {
     }
 
     fn evict_common_dir(&mut self, common_dir: &Path) {
-        self.entries.retain(|e| e.common_dir != common_dir);
+        self.entries
+            .retain(|e| !githunk_util::path::paths_equivalent(&e.common_dir, common_dir));
     }
 }
 
 fn filter_cache() -> &'static Mutex<FilterCacheTable> {
     static CACHE: OnceLock<Mutex<FilterCacheTable>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(FilterCacheTable::default()))
-}
-
-fn file_stamp(path: &Path) -> FileStamp {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
 }
 
 pub(crate) fn evict_filter_cache(common_dir: Option<&Path>) {
@@ -91,11 +86,11 @@ pub(crate) fn evict_filter_cache(common_dir: Option<&Path>) {
 pub(crate) fn repo_uses_clean_smudge_filters(repo: &gix::Repository) -> bool {
     let common_dir = repo.common_dir().to_path_buf();
     let git_dir = repo.git_dir().to_path_buf();
-    let config_stamp = file_stamp(&common_dir.join("config"));
-    let index_stamp = file_stamp(&repo.index_path());
+    let config_stamp = crate::file_stamp(&common_dir.join("config"));
+    let index_stamp = crate::file_stamp(&repo.index_path());
     let root_attrs_stamp = repo
         .workdir()
-        .and_then(|wd| file_stamp(&wd.join(".gitattributes")));
+        .and_then(|wd| crate::file_stamp(&wd.join(".gitattributes")));
     if let Some(cached) = filter_cache().lock().get(
         &common_dir,
         &git_dir,

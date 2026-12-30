@@ -9,7 +9,7 @@ use githunk_plugin_forge_api::{
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, ThemeColor};
+use gpui_kit::component::{Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, SharedString, div, px, rems};
 use rust_i18n::t;
@@ -329,9 +329,7 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 } else {
                                     format!("forge-account-bind-{}", act.account_id)
                                 };
-                                let btn = Button::new(SharedString::from(btn_id))
-                                    .xsmall()
-                                    .label(label);
+                                let btn = Button::new(SharedString::from(btn_id)).label(label);
                                 let btn = if is_explicitly_bound_here {
                                     btn.secondary()
                                 } else {
@@ -377,7 +375,6 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                     act.account_id
                                 )))
                                 .ghost()
-                                .xsmall()
                                 .label(t!("forge.auth.set_default").to_string())
                                 .on_click(
                                     move |_, window, cx| {
@@ -408,7 +405,6 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 act.account_id
                             )))
                             .ghost()
-                            .xsmall()
                             .label(t!("forge.auth.update_token").to_string())
                             .on_click(move |_, window, cx| {
                                 let target_provider_idx =
@@ -441,7 +437,6 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                     act.account_id
                                 )))
                                 .ghost()
-                                .xsmall()
                                 .label(t!("forge.auth.sign_out").to_string())
                                 .on_click(
                                     move |_, window, cx| {
@@ -485,7 +480,6 @@ pub(super) fn render_accounts_section(ctx: AccountsSectionCtx<'_>) -> AnyElement
                                 act.account_id
                             )))
                             .danger()
-                            .xsmall()
                             .label(t!("forge.common.remove").to_string())
                             .on_click(move |_, window, cx| {
                                 let token_clear_err = clear_token_for_account(

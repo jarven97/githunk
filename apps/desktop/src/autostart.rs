@@ -14,7 +14,10 @@ pub(crate) const SILENT_START_ARG: &str = "--silent";
 /// Registers or removes GitHunk's launch-at-login entry for the current user.
 pub(crate) fn apply(launch_at_login: bool, silent_start: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map(|path| fs::canonicalize(&path).unwrap_or(path))
+        .map(|path| {
+            githunk_util::path::canonicalize_path(&path)
+                .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&path))
+        })
         .map_err(|err| format!("failed to locate executable: {err}"))?;
     apply_for_executable(&exe, launch_at_login, silent_start)
 }
@@ -208,7 +211,8 @@ pub(crate) fn render_macos_plist(label: &str, exe: &Path, silent_start: bool) ->
 
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn format_windows_run_command(exe: &Path, silent_start: bool) -> String {
-    let quoted = format!("\"{}\"", exe.to_string_lossy().replace('"', "\\\""));
+    let clean = githunk_util::path::format_windows_shell_path_str(&exe.to_string_lossy());
+    let quoted = format!("\"{}\"", clean.replace('"', "\\\""));
     if silent_start {
         format!("{quoted} {SILENT_START_ARG}")
     } else {

@@ -11,6 +11,7 @@ gix.workspace = true
 githunk-executor.workspace = true
 githunk-core.workspace = true
 githunk-logger.workspace = true
+githunk-util.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 smallvec.workspace = true

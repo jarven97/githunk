@@ -457,15 +457,7 @@ pub fn clear_markdown_caches() {
     });
 }
 
-fn is_markdown_path(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md")
-                || ext.eq_ignore_ascii_case("markdown")
-                || ext.eq_ignore_ascii_case("mdx")
-        })
-}
+use githunk_util::path::is_markdown_path;
 
 fn markdown_text_from_resource(side: &crate::renderer::DiffSideResource) -> Option<Arc<String>> {
     if let Some(text) = side.text() {

@@ -856,7 +856,13 @@ impl AppShell {
                         githunk_platform::normalize_lexical_path(p)
                     }
                 });
-            if origin.is_local() && self.tab_state.last_active_repository.as_deref() == Some(path) {
+            if origin.is_local()
+                && self
+                    .tab_state
+                    .last_active_repository
+                    .as_deref()
+                    .is_some_and(|p| githunk_platform::paths_equivalent(p, path))
+            {
                 self.tab_state.last_active_repository = None;
             }
             self.save_workspaces(cx);

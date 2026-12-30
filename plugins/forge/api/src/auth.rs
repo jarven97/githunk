@@ -330,15 +330,6 @@ enum LoopbackRequestOutcome {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = a.len() ^ b.len();
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= usize::from(x ^ y);
-    }
-    diff == 0
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn handle_loopback_request(request: &str, expected_state: &str) -> LoopbackRequestOutcome {
     let target = request
         .lines()
@@ -381,9 +372,9 @@ fn parse_oauth_callback_request(
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
-                "code" => code = Some(percent_decode(v)),
-                "state" => state = Some(percent_decode(v)),
-                "error" => oauth_error = Some(percent_decode(v)),
+                "code" => code = Some(githunk_util::url::percent_decode_form_lossy(v)),
+                "state" => state = Some(githunk_util::url::percent_decode_form_lossy(v)),
+                "error" => oauth_error = Some(githunk_util::url::percent_decode_form_lossy(v)),
                 _ => {}
             }
         }
@@ -391,7 +382,7 @@ fn parse_oauth_callback_request(
 
     let state_matches = state
         .as_deref()
-        .is_some_and(|s| constant_time_eq(s.as_bytes(), expected_state.as_bytes()));
+        .is_some_and(|s| githunk_util::constant_time_eq(s.as_bytes(), expected_state.as_bytes()));
     if !state_matches {
         (
             "HTTP/1.1 400 Bad Request",
@@ -420,11 +411,6 @@ fn parse_oauth_callback_request(
 }
 
 pub(crate) use githunk_util::url::percent_decode as percent_decode_strict;
-
-#[cfg(not(target_family = "wasm"))]
-fn percent_decode(input: &str) -> String {
-    githunk_util::url::percent_decode_form_lossy(input)
-}
 
 #[cfg(test)]
 mod tests {

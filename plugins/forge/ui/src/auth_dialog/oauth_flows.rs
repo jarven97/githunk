@@ -4,9 +4,9 @@ use std::sync::Arc;
 use githunk_plugin_api::PluginSettingsScope;
 use githunk_plugin_forge_api::{DevicePollOutcome, ForgeAuthMethod, ForgeProvider, OAuthTokenSet};
 use gpui_kit::base::Disableable as _;
+use gpui_kit::component::ThemeColor;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, div};
 
@@ -40,7 +40,6 @@ pub(crate) fn render_auth_method_section(
             let host_open = Arc::clone(ctx.host_api);
             Button::new("forge-open-pat-url")
                 .secondary()
-                .small()
                 .label(t!("forge.auth.create_pat_browser").to_string())
                 .on_click(move |_, _, _| {
                     let _ = host_open.open_url(&url);
@@ -57,7 +56,6 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
     let mut oauth_row = div().flex().flex_row().flex_wrap().gap_2().child(
         Button::new("forge-device-start")
             .primary()
-            .small()
             .disabled(ctx.st.busy)
             .label(t!("forge.auth.device_start").to_string())
             .on_click(move |_, _window, cx| {
@@ -106,7 +104,6 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         oauth_row = oauth_row.child(
             Button::new("forge-device-open")
                 .secondary()
-                .small()
                 .label(
                     t!(
                         "forge.auth.device_copy_open",
@@ -131,7 +128,6 @@ fn render_device_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         oauth_row = oauth_row.child(
             Button::new("forge-device-poll")
                 .primary()
-                .small()
                 .disabled(ctx.st.busy)
                 .label(t!("forge.auth.device_poll").to_string())
                 .on_click(move |_, _window, cx| {
@@ -252,7 +248,6 @@ fn render_pkce_flow(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
         let updating_pkce = ctx.st.updating_account.clone();
         Button::new("forge-pkce-start")
             .primary()
-            .small()
             .disabled(ctx.st.busy)
             .label(
                 t!(

@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage, Settings};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{ElementId, FontWeight, div, px};
 
@@ -65,7 +65,7 @@ fn build_shortcut_row(
                                         format!("settings-keymap-input-box-{row_id}").into(),
                                     ))
                                     .w(px(220.0))
-                                    .h(px(30.0))
+                                    .min_h(px(32.0))
                                     .items_center()
                                     .rounded_md()
                                     .border_1()
@@ -130,10 +130,7 @@ fn build_shortcut_row(
                                                 format!("settings-keymap-clear-{row_id}").into(),
                                             ))
                                             .ghost()
-                                            .xsmall()
-                                            .compact()
-                                            .mr_1()
-                                            .icon(Icon::new(AssetIconName::X).size_3())
+                                            .icon(Icon::new(AssetIconName::X))
                                             .tooltip(if is_recording {
                                                 crate::t!("common.cancel").to_string()
                                             } else {
@@ -154,10 +151,8 @@ fn build_shortcut_row(
                                     Button::new(ElementId::Name(
                                         format!("settings-keymap-reset-{row_id}").into(),
                                     ))
-                                    .small()
                                     .ghost()
-                                    .compact()
-                                    .icon(Icon::new(AssetIconName::RotateCcw).size_3p5())
+                                    .icon(Icon::new(AssetIconName::RotateCcw))
                                     .tooltip(crate::t!("settings.keymap.reset").to_string())
                                     .on_click(move |_, _, cx| on_reset(id_for_reset.clone(), cx)),
                                 )
@@ -192,6 +187,7 @@ pub(super) fn build_keymap_and_plugin_pages(
     callbacks: SettingsCallbacks,
     sidebar_width: Pixels,
     general_page: SettingPage,
+    themes_page: SettingPage,
     repository_page: SettingPage,
 ) -> Settings {
     // ── Page: Shortcuts ──
@@ -237,7 +233,6 @@ pub(super) fn build_keymap_and_plugin_pages(
                         .child(
                             Button::new("settings-keymap-reset-all")
                                 .ghost()
-                                .small()
                                 .label(crate::t!("settings.keymap.reset_all").to_string())
                                 .disabled(!has_custom_keymaps)
                                 .on_click(move |_, _, cx| on_reset_all(cx)),
@@ -343,6 +338,7 @@ pub(super) fn build_keymap_and_plugin_pages(
         .sidebar_size_range(px(180.0)..px(320.0))
         .with_group_variant(GroupBoxVariant::Normal)
         .page(general_page)
+        .page(themes_page)
         .page(repository_page);
     for page in plugin_pages {
         settings_widget = settings_widget.page(page);

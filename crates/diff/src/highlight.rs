@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 use crate::document::{DiffDocumentFile, merge_line_intervals};
 use crate::state::CustomSyntaxHighlighterFn;
+use crate::syntax_highlighter::SyntaxHighlighter;
 use crate::types::DiffSide;
-use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui_kit::component::{Rope, ThemeColor};
+use gpui_kit::component::ThemeColor;
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::{HighlightStyle, Hsla, SharedString, StyledText};
 use lru::LruCache;
 
@@ -130,7 +131,7 @@ fn populate_chunk_styles(
 
 /// On-demand per-side syntax highlighter handle queried only for visible rows.
 pub(crate) enum PreparedSideHighlighter {
-    TreeSitter {
+    Syntax {
         highlighter: Arc<SyntaxHighlighter>,
         hl_theme: Arc<HighlightTheme>,
         line_ranges: Arc<Vec<(usize, Range<usize>)>>,
@@ -148,7 +149,7 @@ impl PreparedSideHighlighter {
             return None;
         }
         match self {
-            Self::TreeSitter {
+            Self::Syntax {
                 highlighter,
                 hl_theme,
                 line_ranges,
@@ -422,7 +423,7 @@ fn build_side_highlighter(
             );
             (hl, line_ranges, line_no_to_idx, chunk_cache)
         });
-    Some(PreparedSideHighlighter::TreeSitter {
+    Some(PreparedSideHighlighter::Syntax {
         highlighter,
         hl_theme: Arc::clone(hl_theme_arc),
         line_ranges,
@@ -577,9 +578,6 @@ pub(crate) fn file_line_syntax_spans(
 }
 
 fn build_highlighter(lang: &str, lines: &[&str]) -> (Arc<SyntaxHighlighter>, Vec<Range<usize>>) {
-    if lang == "vue" || lang == "scss" {
-        crate::language::register_extra_languages();
-    }
     let total_bytes: usize = lines.iter().map(|l| l.len() + 1).sum();
     let mut full = String::with_capacity(total_bytes);
     let mut ranges = Vec::with_capacity(lines.len());
@@ -590,9 +588,7 @@ fn build_highlighter(lang: &str, lines: &[&str]) -> (Arc<SyntaxHighlighter>, Vec
         full.push('\n');
         ranges.push(start..end);
     }
-    let mut hl = SyntaxHighlighter::new(lang);
-    let rope = Rope::from_str(&full);
-    hl.update(None, &rope, None);
+    let hl = SyntaxHighlighter::new(lang, &full);
     (Arc::new(hl), ranges)
 }
 

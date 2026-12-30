@@ -1,0 +1,25 @@
+[package]
+name = "githunk-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Cross-platform color themes, Zed/VS Code theme & icon importers, and ThemeService for GitHunk"
+
+[dependencies]
+flate2.workspace = true
+githunk-util.workspace = true
+gpui-kit.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ttf-parser.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+githunk-external-apps.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

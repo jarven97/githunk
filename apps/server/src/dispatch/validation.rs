@@ -62,11 +62,7 @@ pub(super) fn parse_oid_hex(raw: &str, label: &str) -> Result<[u8; 20], RpcError
 pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
     let ha = Sha256::digest(a.as_bytes());
     let hb = Sha256::digest(b.as_bytes());
-    let mut diff = 0u8;
-    for (x, y) in ha.iter().zip(hb.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0 && a.len() == b.len()
+    githunk_util::constant_time_eq(&ha, &hb) && a.len() == b.len()
 }
 
 #[cfg(test)]

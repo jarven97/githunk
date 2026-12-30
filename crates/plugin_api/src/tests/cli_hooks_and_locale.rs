@@ -335,22 +335,6 @@ impl CommandMarker for ToggleTestStaticCommand {
     const ID: &'static str = "toggle.static_cmd";
 }
 
-struct ToggleTestIconProvider;
-impl FileIconProvider for ToggleTestIconProvider {
-    fn id(&self) -> &'static str {
-        "toggle.icons"
-    }
-    fn display_name(&self) -> &str {
-        "Toggle Icons"
-    }
-    fn resolve(&self, _query: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
-        Some(ResolvedFileIcon::Builtin {
-            icon: IconName::FileCode,
-            color: None,
-        })
-    }
-}
-
 struct ToggleablePlugin {
     id: &'static str,
     deps: &'static [&'static str],
@@ -430,7 +414,6 @@ impl WorkbenchPlugin for ToggleablePlugin {
         self.log.borrow_mut().push("activate");
         registrar.provide_service::<ToggleServiceKey>(Rc::new(ToggleService));
         registrar.register_command_provider(Rc::new(ToggleRuntimeProvider));
-        registrar.register_file_icon_provider(Rc::new(ToggleTestIconProvider));
         registrar.register_view(ViewContribution::new(
             "toggle.status_bar",
             ViewSlot::StatusBarWidget,
@@ -508,7 +491,6 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
     assert!(has_cmd(&host, ToggleTestStaticCommand::ID));
     assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
     assert_eq!(host.settings_page_header_views().len(), 2);
-    assert_eq!(host.file_icons().providers().len(), 1);
 
     cx.update(|cx| {
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
@@ -521,7 +503,6 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         assert!(has_cmd(&host, ToggleTestStaticCommand::ID));
         assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
         assert_eq!(host.settings_page_header_views().len(), 1);
-        assert!(host.file_icons().providers().is_empty());
 
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
         assert_eq!(*events_seen.borrow(), 1);
@@ -532,7 +513,6 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         assert!(has_cmd(&host, ToggleTestCommand::ID));
         assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
         assert_eq!(host.settings_page_header_views().len(), 2);
-        assert_eq!(host.file_icons().providers().len(), 1);
 
         host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
         assert_eq!(*events_seen.borrow(), 2);

@@ -171,7 +171,7 @@ pub fn render_diff(
         .file_history
         .as_ref()
         .filter(|h| h.open)
-        .map(|h| render_file_history_panel(h, colors));
+        .map(|h| render_file_history_panel(h, colors, cx.theme().mono_font_family.clone()));
     let content = content::render_diff_content(props, callbacks, &flags, colors, cx);
 
     div()

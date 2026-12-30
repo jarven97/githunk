@@ -36,13 +36,12 @@ impl WorkbenchPlugin for LifecycleProbePlugin {
     }
     fn on_mount(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        _registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         if self.fail_mount {
             return Err(PluginError::MountFailed("boom".into()));
         }
-        registrar.register_file_icon_provider(Rc::new(StaticIcon(self.id)));
         Ok(())
     }
     fn should_activate(&self, _settings: &PluginSettingsView) -> bool {
@@ -59,22 +58,6 @@ impl WorkbenchPlugin for LifecycleProbePlugin {
     }
     fn on_unmount(&self, _cx: &mut App) {
         self.unmounts.borrow_mut().push(self.id);
-    }
-}
-
-struct StaticIcon(&'static str);
-impl FileIconProvider for StaticIcon {
-    fn id(&self) -> &'static str {
-        self.0
-    }
-    fn display_name(&self) -> &str {
-        self.0
-    }
-    fn resolve(&self, _q: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
-        Some(ResolvedFileIcon::Builtin {
-            icon: IconName::File,
-            color: None,
-        })
     }
 }
 
@@ -182,12 +165,11 @@ fn cascade_deactivate_static_icons_handle_guard_and_reverse_topo_unmount(
         assert!(handle.is_active());
         assert!(handle.service::<CommandServiceKey>().is_some());
 
-        // Deactivating parent cascades to child while preserving static on_mount icon providers.
+        // Deactivating parent cascades to child.
         assert!(host.deactivate_plugin("parent", cx));
         assert_eq!(host.status("parent"), Some(&PluginStatus::Disabled));
         assert_eq!(host.status("child"), Some(&PluginStatus::Disabled));
         assert!(host.is_plugin_disabled("child"));
-        assert_eq!(host.file_icons().providers().len(), 2);
 
         // Post-deactivation handle guards block service lookup and settings writes.
         assert!(!handle.is_active());

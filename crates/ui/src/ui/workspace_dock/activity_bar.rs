@@ -35,6 +35,7 @@ pub(super) fn render_activity_bar(
         .items_center()
         .py_1()
         .gap_1()
+        .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
         .on_hover(move |hovered, window, cx| {
             on_hover_bar(*hovered, window, cx);
         });
@@ -71,6 +72,7 @@ pub(super) fn render_activity_bar(
                 .flex()
                 .items_center()
                 .justify_center()
+                .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
                 .on_hover(move |hovered, window, cx| {
                     on_hover_item(hover_target.clone(), *hovered, window, cx);
                 })

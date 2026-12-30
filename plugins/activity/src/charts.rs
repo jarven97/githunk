@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::chart::{AreaChart, BarChart};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Corners, SharedString, Window, div, px, rems};
 
@@ -167,7 +167,6 @@ pub fn render_analytics_charts(
                 .child(
                     TabBar::new("activity-chart-tabs")
                         .segmented()
-                        .small()
                         .selected_index(active_tab.min(2))
                         .on_click(move |index, window, cx| {
                             on_select_tab(*index, window, cx);

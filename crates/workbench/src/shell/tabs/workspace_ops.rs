@@ -365,6 +365,13 @@ impl AppShell {
         paths
     }
 
+    fn normalize_workspace_path_for_known_entry(&self, path: &Path) -> PathBuf {
+        if let Some(entry) = self.hub_repo_entry_for_path(path) {
+            return self.normalize_path_for_origin(&entry.origin, path);
+        }
+        self.host.normalize_path(path)
+    }
+
     pub fn open_create_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let default_color = self.tab_state.workspaces.next_unused_color();
         let candidates = self.all_known_repositories(cx);
@@ -376,13 +383,27 @@ impl AppShell {
             std::rc::Rc::new(move |name, color, repos, cx| {
                 app_weak
                     .update(cx, |app, cx| {
+                        let non_local: Vec<PathBuf> = app
+                            .tab_state
+                            .workspaces
+                            .repositories()
+                            .iter()
+                            .filter(|entry| !entry.origin.is_local())
+                            .map(|entry| entry.path.clone())
+                            .collect();
                         let host = Arc::clone(&app.host);
                         app.tab_state.workspaces.create_workspace_with(
                             name,
                             color,
                             None,
                             repos,
-                            |p| host.normalize_path(p),
+                            |p| {
+                                if non_local.iter().any(|nl| nl == p) {
+                                    githunk_platform::normalize_lexical_path(p)
+                                } else {
+                                    host.normalize_path(p)
+                                }
+                            },
                         );
                         app.save_workspaces(cx);
                         cx.notify();
@@ -418,13 +439,27 @@ impl AppShell {
             std::rc::Rc::new(move |name, color, repos, cx| {
                 app_save
                     .update(cx, |app, cx| {
+                        let non_local: Vec<PathBuf> = app
+                            .tab_state
+                            .workspaces
+                            .repositories()
+                            .iter()
+                            .filter(|entry| !entry.origin.is_local())
+                            .map(|entry| entry.path.clone())
+                            .collect();
                         let host = Arc::clone(&app.host);
                         app.tab_state.workspaces.update_workspace_with(
                             &save_id,
                             name,
                             color,
                             repos,
-                            |p| host.normalize_path(p),
+                            |p| {
+                                if non_local.iter().any(|nl| nl == p) {
+                                    githunk_platform::normalize_lexical_path(p)
+                                } else {
+                                    host.normalize_path(p)
+                                }
+                            },
                         );
                         app.save_workspaces(cx);
                         cx.notify();
@@ -472,11 +507,11 @@ impl AppShell {
         workspace_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let host = &self.host;
+        let normalized = self.normalize_workspace_path_for_known_entry(repo_path);
         if self
             .tab_state
             .workspaces
-            .assign_repo_with(repo_path, workspace_id, |p| host.normalize_path(p))
+            .assign_repo_with(repo_path, workspace_id, |_| normalized.clone())
         {
             self.save_workspaces(cx);
             cx.notify();
@@ -487,6 +522,22 @@ impl AppShell {
         &self,
         path: &Path,
     ) -> Option<workspaces::RepositoryEntry> {
+        if let Some(entry) = self
+            .tab_state
+            .workspaces
+            .repositories()
+            .iter()
+            .find(|entry| {
+                if entry.origin.is_local() {
+                    githunk_platform::paths_equivalent_lexical(&entry.path, path)
+                } else {
+                    githunk_platform::normalize_posix_path(&entry.path.to_string_lossy())
+                        == githunk_platform::normalize_posix_path(&path.to_string_lossy())
+                }
+            })
+        {
+            return Some(entry.clone());
+        }
         if let Some(id) = self
             .tab_state
             .workspaces
@@ -495,12 +546,7 @@ impl AppShell {
         {
             return Some(entry.clone());
         }
-        self.tab_state
-            .workspaces
-            .repositories()
-            .iter()
-            .find(|entry| entry.path == path)
-            .cloned()
+        None
     }
 
     pub fn remove_repository_from_hub(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -590,14 +636,16 @@ impl AppShell {
         display_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let host = &self.host;
-        self.tab_state
-            .workspaces
-            .ensure_repository_with(path, |p| host.normalize_path(p));
+        let normalized = self.normalize_workspace_path_for_known_entry(path);
+        if self.hub_repo_entry_for_path(path).is_none() {
+            self.tab_state
+                .workspaces
+                .ensure_repository_with(path, |_| normalized.clone());
+        }
         if !self
             .tab_state
             .workspaces
-            .set_display_name_with(path, display_name, |p| host.normalize_path(p))
+            .set_display_name_with(path, display_name, |_| normalized.clone())
         {
             return;
         }
@@ -616,10 +664,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let normalized = self.normalize_workspace_path_for_known_entry(&path);
         let current_alias = self
             .tab_state
             .workspaces
-            .display_name_for_path_with(&path, |p| self.host.normalize_path(p))
+            .display_name_for_path_with(&path, |_| normalized.clone())
             .map(ToOwned::to_owned);
         let default_name = path
             .file_name()

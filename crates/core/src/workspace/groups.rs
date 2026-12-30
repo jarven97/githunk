@@ -357,10 +357,9 @@ impl WorkspaceStore {
         let conn_key = entry.origin.connection_key();
         self.workspaces.iter().find(|ws| {
             ws.origin.connection_key() == conn_key
-                && ws
-                    .root_path
-                    .as_deref()
-                    .is_some_and(|root| entry.path.starts_with(root))
+                && ws.root_path.as_deref().is_some_and(|root| {
+                    super::repos::origin_path_starts_with(&entry.origin, &entry.path, root)
+                })
         })
     }
 
@@ -368,7 +367,7 @@ impl WorkspaceStore {
         let repo_id = self
             .repositories
             .iter()
-            .find(|r| r.path == repo_path)
+            .find(|r| super::repos::same_origin_path(&r.origin, &r.path, repo_path))
             .map(|r| r.id.as_str());
         if let Some(repo_id) = repo_id
             && let Some(ws) = self
@@ -379,9 +378,9 @@ impl WorkspaceStore {
             return Some(ws);
         }
         self.workspaces.iter().find(|ws| {
-            ws.root_path
-                .as_deref()
-                .is_some_and(|root| repo_path.starts_with(root))
+            ws.root_path.as_deref().is_some_and(|root| {
+                super::repos::origin_path_starts_with(&ws.origin, repo_path, root)
+            })
         })
     }
 

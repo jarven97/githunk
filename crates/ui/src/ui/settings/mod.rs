@@ -4,6 +4,19 @@ mod plugin_sections;
 mod repo_page;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests;
+pub mod theme_editor;
+pub mod theme_editor_fields;
+mod themes_page;
+
+pub use theme_editor::{
+    ClearThemeColorFieldCallback, SetThemeEditorDarkCallback, SetThemeEditorModeCallback,
+    ThemeEditorCallbacks, ThemeEditorViewProps,
+};
+pub use theme_editor_fields::ThemeEditorMode;
+pub use themes_page::{
+    DeleteUserThemeCallback, EditUserThemeCallback, ImportDiscoveredThemeCallback,
+    SetIconThemeCallback, ThemeStudioCallbacks, ThemeStudioProps,
+};
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -73,7 +86,10 @@ pub struct PluginManagerItemProps {
 pub struct SettingsProps<'a> {
     pub settings_state: &'a Entity<SettingsState>,
     pub current_theme: ThemePreference,
+    pub code_font_family: String,
+    pub code_font_family_combobox: Option<Entity<crate::fonts::CodeFontComboboxState>>,
     pub code_diff_font_size: f32,
+    pub code_diff_font_size_input: Option<Entity<InputState>>,
     pub highlight_commit_chain: bool,
     pub inline_blame_enabled: bool,
     pub graph_show_author_avatars: bool,
@@ -94,11 +110,13 @@ pub struct SettingsProps<'a> {
     pub plugin_textarea_inputs:
         &'a HashMap<(String, String), Entity<gpui_kit::component::input::TextareaState>>,
     pub plugins: Vec<PluginManagerItemProps>,
+    pub theme_studio: ThemeStudioProps,
 }
 
 pub type PluginSettingsPageHeaderRenderer =
     Rc<dyn Fn(&mut Window, &mut App) -> Option<gpui_kit::AnyElement>>;
 pub type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut Window, &mut App)>;
+pub type SetCodeFontFamilyCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type SetCodeDiffFontSizeCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
 pub type SetBoolCallback = Rc<dyn Fn(bool, &mut App)>;
@@ -134,6 +152,7 @@ pub struct BranchGroupingCallbacks {
 
 pub struct SettingsCallbacks {
     pub on_set_theme: SetThemeCallback,
+    pub on_set_code_font_family: SetCodeFontFamilyCallback,
     pub on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
     pub on_set_highlight_commit_chain: SetBoolCallback,
     pub on_set_inline_blame_enabled: SetBoolCallback,
@@ -153,6 +172,7 @@ pub struct SettingsCallbacks {
     pub on_set_plugin_setting: Option<SetPluginSettingCallback>,
     pub on_set_plugin_enabled: Option<SetPluginEnabledCallback>,
     pub on_reset_defaults: WindowActionCallback,
+    pub theme_studio: ThemeStudioCallbacks,
 }
 
 fn branch_grouping_rule_row(
@@ -252,21 +272,18 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
-    let current_theme = props.current_theme;
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
-    let (general_page, repository_page) = general_page::build_general_and_repo_pages(
-        &mut props,
-        &mut callbacks,
-        current_theme,
-        current_language,
-    );
+    let (general_page, repository_page) =
+        general_page::build_general_and_repo_pages(&mut props, &mut callbacks, current_language);
+    let themes_page = themes_page::build_themes_page(&props, &callbacks);
     let settings_widget = keymap_plugins::build_keymap_and_plugin_pages(
         props,
         callbacks,
         sidebar_width,
         general_page,
+        themes_page,
         repository_page,
     );
 

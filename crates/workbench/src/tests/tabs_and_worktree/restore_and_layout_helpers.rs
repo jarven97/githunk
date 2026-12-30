@@ -2,7 +2,8 @@ use super::super::*;
 
 pub(super) fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
-    let repo_path = fs::canonicalize(&repo.path).expect("canonical startup repository");
+    let repo_path =
+        githunk_platform::canonicalize_path(&repo.path).expect("canonical startup repository");
     cx.update(|cx| {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -48,8 +49,10 @@ pub(super) fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
 pub(super) fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
     let first = test_repo();
     let second = test_repo();
-    let first_path = fs::canonicalize(&first.path).expect("canonical first repository");
-    let second_path = fs::canonicalize(&second.path).expect("canonical second repository");
+    let first_path =
+        githunk_platform::canonicalize_path(&first.path).expect("canonical first repository");
+    let second_path =
+        githunk_platform::canonicalize_path(&second.path).expect("canonical second repository");
     let missing = std::env::temp_dir().join(format!(
         "githunk-missing-repo-{}-{}",
         std::process::id(),
@@ -309,8 +312,24 @@ pub(super) fn run_settings_persist_and_apply(cx: &mut gpui_kit::TestAppContext) 
     cx.update(|window, cx| window.click("titlebar-settings", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
-    cx.update(|window, cx| window.click("settings-theme-light", cx));
     cx.update(|window, cx| window.click("settings-language-en", cx));
+    cx.run_until_parked();
+    app.update(cx, |app, cx| {
+        if let Some(state) = &app.settings_form.settings_view_state {
+            state.update(cx, |state, cx| {
+                state.set_selected_index(
+                    gpui_kit::component::setting::SelectIndex {
+                        page_ix: 1,
+                        group_ix: None,
+                    },
+                    cx,
+                );
+            });
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.click("settings-theme-light", cx));
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);
@@ -399,7 +418,8 @@ pub(super) fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppC
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&existing).expect("create existing restore directory");
-    let existing = fs::canonicalize(&existing).expect("canonicalize existing restore directory");
+    let existing = githunk_platform::canonicalize_path(&existing)
+        .expect("canonicalize existing restore directory");
     let mut record = crate::workspaces::WorkspaceStore::default();
     let id_existing = record.record_repository(&existing, Some("repo-existing"));
     record.set_session_tabs(vec![id_existing.clone()], Some(id_existing));

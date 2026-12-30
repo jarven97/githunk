@@ -73,7 +73,7 @@ pub(crate) fn web_bootstrap_paths() -> AppBootstrapPaths {
 
 pub(crate) fn web_startup_config() -> StartupConfig {
     let settings = AppSettings {
-        theme: ThemePreference::TokyoNight,
+        theme: ThemePreference::named("Tokyo Night"),
         language: initial_web_language_preference(),
         ..Default::default()
     };
@@ -91,7 +91,8 @@ pub fn init_embedded_runtime(cx: &mut App) {
     {
         githunk_ui::keymap::set_macos_platform(browser_is_macos());
     }
-    githunk_workbench::shell::register_extra_languages();
+    githunk_ui::fonts::register_builtin_fonts(cx);
+    githunk_ui::themes::register_builtin_themes(cx);
     githunk_ui::i18n::apply(initial_web_language_preference());
     githunk_ui::keymap::bind_default_context_keys(cx);
     githunk_ui::keymap::apply_keybindings(&KeymapStore::default(), cx);
@@ -215,7 +216,7 @@ pub(crate) fn init_web_runtime(cx: &mut App) {
     }
     gpui_kit::init(cx);
     init_embedded_runtime(cx);
-    apply_theme(ThemePreference::TokyoNight, None, cx);
+    apply_theme(ThemePreference::named("Tokyo Night"), None, cx);
 }
 
 pub(crate) fn web_application() -> gpui_kit::Application {

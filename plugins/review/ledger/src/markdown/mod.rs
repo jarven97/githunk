@@ -750,7 +750,7 @@ pub(super) fn format_comment_location(comment: &ReviewComment) -> String {
 
 mod export;
 mod helpers;
-mod template_editor;
+mod template_model;
 
 pub use export::{
     format_multi_repo_review_markdown, format_multi_repo_review_markdown_with_locale,
@@ -759,7 +759,7 @@ pub use export::{
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
 use helpers::*;
-pub use template_editor::{
+pub use template_model::{
     COMMENT_TEMPLATE_VARS, NamedMarkdownTemplate, REPORT_TEMPLATE_VARS, TemplateDiagnostic,
     TemplateDiagnosticKind, parse_named_templates, sample_preview_review_record,
     serialize_named_templates, validate_template,

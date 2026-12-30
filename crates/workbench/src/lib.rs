@@ -59,7 +59,8 @@ pub(crate) mod workspaces {
     pub(crate) use githunk_core::workspace::{HUB_TAB_ID, WorkspaceColor, WorkspaceStore};
 
     pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        githunk_util::path::canonicalize_path(path)
+            .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(path))
     }
 
     pub(crate) fn load(path: &Path) -> WorkspaceStore {

@@ -385,11 +385,7 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> std::io::Resul
     })
 }
 
-pub fn is_markdown_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
-}
+pub use githunk_util::path::is_markdown_path;
 
 pub fn normalize_quoted_patch_paths(patch: String) -> String {
     if !patch.contains("--- a/\"") && !patch.contains("+++ b/\"") {
@@ -519,7 +515,20 @@ pub fn skipped_file_diff(
 }
 
 fn patch_header(path: &Path, added: bool, deleted: bool) -> String {
-    let path = path.to_string_lossy();
+    patch_header_for_os(path, added, deleted, cfg!(windows))
+}
+
+fn patch_header_for_os(
+    path: &Path,
+    added: bool,
+    deleted: bool,
+    windows_separators: bool,
+) -> String {
+    let path = if windows_separators {
+        githunk_util::path::to_posix_path_string(path)
+    } else {
+        path.to_string_lossy().into_owned()
+    };
     let old = patch_path("a/", &path);
     let new = patch_path("b/", &path);
     let mut patch = format!("diff --git {old} {new}\n");
@@ -571,6 +580,15 @@ fn quote_patch_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_header_normalizes_windows_backslashes_to_posix() {
+        let header = patch_header_for_os(Path::new(r"src\nested\main.rs"), false, false, true);
+        assert!(header.starts_with("diff --git a/src/nested/main.rs b/src/nested/main.rs\n"));
+        assert!(header.contains("--- a/src/nested/main.rs\n"));
+        assert!(header.contains("+++ b/src/nested/main.rs\n"));
+        assert!(!header.contains('\\'));
+    }
 
     #[test]
     fn emits_line_numbers_and_hunk_header() {
@@ -833,17 +851,28 @@ mod tests {
             "+++ b/dir with space/file name.txt\n",
         )));
 
-        let special = diff_blobs(
+        let unix_special_header = patch_header_for_os(
             Path::new("dir with space/quote\"back\\slash\nname.txt"),
-            b"old\n",
-            b"new\n",
-        )
-        .unwrap();
+            false,
+            false,
+            false,
+        );
         let quoted_old = r#""a/dir with space/quote\"back\\slash\nname.txt""#;
         let quoted_new = r#""b/dir with space/quote\"back\\slash\nname.txt""#;
         let expected =
             format!("diff --git {quoted_old} {quoted_new}\n--- {quoted_old}\n+++ {quoted_new}\n");
-        assert!(special.patch.starts_with(&expected), "{:?}", special.patch);
+        assert_eq!(unix_special_header, expected);
+
+        #[cfg(not(windows))]
+        {
+            let special = diff_blobs(
+                Path::new("dir with space/quote\"back\\slash\nname.txt"),
+                b"old\n",
+                b"new\n",
+            )
+            .unwrap();
+            assert!(special.patch.starts_with(&expected), "{:?}", special.patch);
+        }
     }
 
     #[test]

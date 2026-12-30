@@ -8,7 +8,7 @@ fn extra_icons() -> &'static RwLock<HashMap<&'static str, &'static [u8]>> {
     ICONS.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// Registers an extra SVG icon asset (such as a plugin-specific brand icon)
+/// Registers an extra static SVG icon asset (such as a plugin-specific brand icon)
 /// under `path` so [`load_extra_icon`] and host [`gpui_kit::AssetSource`]
 /// wrappers can serve it without bundling plugin assets in `githunk-ui`.
 pub fn register_extra_icon(path: &'static str, bytes: &'static [u8]) {
@@ -17,7 +17,7 @@ pub fn register_extra_icon(path: &'static str, bytes: &'static [u8]) {
     }
 }
 
-/// Resolves an extra plugin-registered SVG icon asset by path.
+/// Resolves an extra static plugin-registered SVG icon asset by path.
 pub fn load_extra_icon(path: &str) -> Option<&'static [u8]> {
     extra_icons()
         .read()
@@ -25,16 +25,18 @@ pub fn load_extra_icon(path: &str) -> Option<&'static [u8]> {
         .and_then(|map| map.get(path).copied())
 }
 
-/// Lists all registered extra SVG icon asset paths matching `prefix`.
+/// Lists all registered extra static SVG icon asset paths matching `prefix`.
 pub fn list_extra_icons(prefix: &str) -> Vec<SharedString> {
-    let Ok(map) = extra_icons().read() else {
-        return Vec::new();
-    };
-    let mut paths: Vec<&'static str> = map
-        .keys()
-        .copied()
-        .filter(|path| prefix.is_empty() || path.starts_with(prefix))
-        .collect();
+    let mut paths: Vec<&'static str> = extra_icons()
+        .read()
+        .ok()
+        .map(|map| {
+            map.keys()
+                .copied()
+                .filter(|path| prefix.is_empty() || path.starts_with(prefix))
+                .collect()
+        })
+        .unwrap_or_default();
     paths.sort_unstable();
     paths.into_iter().map(SharedString::from).collect()
 }

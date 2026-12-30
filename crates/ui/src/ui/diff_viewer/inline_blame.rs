@@ -351,7 +351,7 @@ pub fn render_inline_blame_trailing(
         s
     };
 
-    let font_size = crate::app::current_code_diff_font_size(cx);
+    let font_size = crate::types::current_code_diff_font_size(cx);
     let trigger = div()
         .h(row_height)
         .max_w(px(520.0))

@@ -24,7 +24,7 @@ pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
     {
         return cached.clone();
     }
-    match fs::canonicalize(path) {
+    match githunk_util::path::canonicalize_path(path) {
         Ok(canonical) => {
             if let Ok(mut guard) = cache.lock() {
                 guard.put(path.to_path_buf(), canonical.clone());
@@ -34,7 +34,7 @@ pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
             }
             canonical
         }
-        Err(_) => path.to_path_buf(),
+        Err(_) => githunk_util::path::strip_windows_verbatim_prefix(path),
     }
 }
 

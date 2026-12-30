@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, div, rems};
 
@@ -104,7 +104,7 @@ pub(super) fn render_member_inline_detail(
                                 h_flex()
                                     .gap_2()
                                     .items_center()
-                                    .child(Tag::secondary().small().child(short.to_owned()))
+                                    .child(Tag::secondary().child(short.to_owned()))
                                     .child(div().text_xs().child(commit.repo_name.clone()))
                                     .child(
                                         div()
@@ -158,7 +158,6 @@ pub(super) fn render_member_inline_detail(
                         .child(
                             TabBar::new("monthly-member-detail-tabs")
                                 .segmented()
-                                .small()
                                 .selected_index(detail_tab.min(3))
                                 .on_click(move |index, window, cx| on_tab(*index, window, cx))
                                 .child(
@@ -189,7 +188,6 @@ pub(super) fn render_member_inline_detail(
                     Button::new("monthly-drawer-close")
                         .icon(Icon::new(AssetIconName::X).size_3p5())
                         .ghost()
-                        .small()
                         .on_click(move |_, window, cx| on_close(None, window, cx)),
                 ),
         )
@@ -238,11 +236,11 @@ pub(super) fn render_review_list(
         .gap_2()
         .children(reviews.iter().map(|record| {
             let verdict_tag = match record.verdict {
-                ReviewVerdict::Approved => Tag::success().small().child(verdict_approved.clone()),
-                ReviewVerdict::Commented => Tag::info().small().child(verdict_commented.clone()),
-                ReviewVerdict::ChangesRequested => Tag::warning()
-                    .small()
-                    .child(verdict_changes_requested.clone()),
+                ReviewVerdict::Approved => Tag::success().child(verdict_approved.clone()),
+                ReviewVerdict::Commented => Tag::info().child(verdict_commented.clone()),
+                ReviewVerdict::ChangesRequested => {
+                    Tag::warning().child(verdict_changes_requested.clone())
+                }
             };
             let target_label = match &record.target {
                 ReviewTarget::Commit { oid } => oid.chars().take(7).collect::<String>(),
@@ -328,7 +326,7 @@ pub(super) fn render_review_list(
                                 .items_center()
                                 .gap_1p5()
                                 .child(verdict_tag)
-                                .child(Tag::secondary().small().child(repo_display_name))
+                                .child(Tag::secondary().child(repo_display_name))
                                 .child(div().text_xs().child(target_label))
                                 .child(
                                     div()
@@ -356,7 +354,6 @@ pub(super) fn render_review_list(
                                     Button::new(preview_btn_id)
                                         .icon(Icon::new(AssetIconName::Eye).size_3())
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(preview_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
@@ -387,7 +384,6 @@ pub(super) fn render_review_list(
                                     Button::new(copy_btn_id)
                                         .icon(Icon::new(AssetIconName::Copy).size_3())
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(copy_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
@@ -424,7 +420,6 @@ pub(super) fn render_review_list(
                                     Button::new(export_btn_id)
                                         .icon(Icon::new(AssetIconName::Download).size_3())
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(export_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
@@ -458,7 +453,6 @@ pub(super) fn render_review_list(
                                     Button::new(delete_btn_id)
                                         .icon(Icon::new(AssetIconName::Trash).size_3())
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(delete_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();

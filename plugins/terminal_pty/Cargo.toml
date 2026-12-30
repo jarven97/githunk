@@ -13,6 +13,7 @@ test-support = []
 alacritty_terminal.workspace = true
 futures.workspace = true
 githunk-logger.workspace = true
+githunk-util.workspace = true
 
 [lints]
 workspace = true

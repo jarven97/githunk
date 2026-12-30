@@ -300,7 +300,10 @@ fn category_for_target(target: &str) -> &'static str {
         "update"
     } else if target.contains("terminal") {
         "terminal"
-    } else if target.contains("settings") {
+    } else if target.contains("settings")
+        || target.contains("theme")
+        || target.contains("external_apps")
+    {
         "settings"
     } else if target.contains("shell_environment") {
         "env"

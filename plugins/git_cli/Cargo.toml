@@ -8,6 +8,7 @@ description = "Built-in Git CLI subcommand plugin (show, blame, log, ws) for Git
 
 [dependencies]
 githunk-plugin-api.workspace = true
+githunk-util.workspace = true
 gpui-kit.workspace = true
 
 [lints]

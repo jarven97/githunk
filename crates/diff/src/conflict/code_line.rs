@@ -186,7 +186,7 @@ pub(super) fn extract_word_at_offset(text: &str, byte_offset: usize) -> Option<(
 pub(super) fn line_syntax_highlights(
     text: &str,
     byte_range: Option<&Range<usize>>,
-    highlighter: Option<&gpui_kit::component::highlighter::SyntaxHighlighter>,
+    highlighter: Option<&crate::SyntaxHighlighter>,
     highlight_theme: &gpui_kit::component::highlighter::HighlightTheme,
 ) -> Vec<(Range<usize>, gpui_kit::HighlightStyle)> {
     let (Some(hl), Some(range)) = (highlighter, byte_range) else {

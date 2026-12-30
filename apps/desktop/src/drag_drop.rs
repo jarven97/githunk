@@ -265,7 +265,7 @@ fn normalize_directories(paths: &[PathBuf]) -> Vec<PathBuf> {
     normalize_directories_with(
         paths,
         |path| !path.as_os_str().is_empty() && path.is_dir(),
-        |path| std::fs::canonicalize(path),
+        githunk_util::path::canonicalize_path,
     )
 }
 
@@ -294,7 +294,7 @@ fn normalize_directories_with(
 fn insert_shallowest(directories: &mut Vec<PathBuf>, path: PathBuf) {
     if directories
         .iter()
-        .any(|directory| path.starts_with(directory))
+        .any(|directory| githunk_util::path::path_starts_with_lexical(&path, directory))
     {
         return;
     }
@@ -303,8 +303,8 @@ fn insert_shallowest(directories: &mut Vec<PathBuf>, path: PathBuf) {
     // ancestor retains the drop's original ordering.
     let first_nested = directories
         .iter()
-        .position(|directory| directory.starts_with(&path));
-    directories.retain(|directory| !directory.starts_with(&path));
+        .position(|directory| githunk_util::path::path_starts_with_lexical(directory, &path));
+    directories.retain(|directory| !githunk_util::path::path_starts_with_lexical(directory, &path));
     let insertion_index = first_nested
         .unwrap_or(directories.len())
         .min(directories.len());

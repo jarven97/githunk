@@ -6,6 +6,8 @@ use gpui_kit::Hsla;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::ThemeColor;
 
+const STACK_LOWER_BUF_LEN: usize = 128;
+
 /// Semantic color category for file type icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileIconAccent {
@@ -77,16 +79,42 @@ impl FileIconSpec {
     }
 }
 
+#[inline]
+fn with_ascii_lowercase<R>(input: &str, f: impl FnOnce(&str) -> R) -> R {
+    if !input.bytes().any(|b| b.is_ascii_uppercase()) {
+        return f(input);
+    }
+    if input.len() <= STACK_LOWER_BUF_LEN {
+        let mut buf = [0u8; STACK_LOWER_BUF_LEN];
+        for (dst, &src) in buf.iter_mut().zip(input.as_bytes()) {
+            *dst = src.to_ascii_lowercase();
+        }
+        let lowered = std::str::from_utf8(&buf[..input.len()]).unwrap_or(input);
+        return f(lowered);
+    }
+    let lowered = input.to_ascii_lowercase();
+    f(&lowered)
+}
+
 /// Recognizes the file type, programming language, icon, and accent for `path`,
-/// following VS Code's filename-first then extension-based matching rules.
+/// following VS Code's filename-first then extension-based matching rules with
+/// zero heap allocations for standard filenames (<= 128 bytes or lowercase).
 pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
-    let lower_name = file_name.to_ascii_lowercase();
+    file_icon_for_name(file_name)
+}
 
-    match lower_name.as_str() {
+/// Recognizes the file type, programming language, icon, and accent directly
+/// from a file name with zero heap allocations for standard names.
+pub fn file_icon_for_name(file_name: &str) -> FileIconSpec {
+    with_ascii_lowercase(file_name, match_lowercase_file_name)
+}
+
+fn match_lowercase_file_name(lower_name: &str) -> FileIconSpec {
+    match lower_name {
         "cargo.toml" => {
             return FileIconSpec::new(
                 AssetIconName::Package,
@@ -155,11 +183,10 @@ pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
         );
     }
 
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
+    let ext = lower_name
+        .rsplit_once('.')
+        .and_then(|(stem, ext)| (!stem.is_empty() && !ext.is_empty()).then_some(ext));
+    match ext {
         Some("rs") => FileIconSpec::new(
             AssetIconName::FileCode,
             "rust",
@@ -424,5 +451,13 @@ mod tests {
             file_icon_for_path(Path::new("unknown.xyz")).language_id,
             "plaintext"
         );
+    }
+
+    #[test]
+    fn recognizes_long_mixed_case_filenames_beyond_stack_buffer() {
+        let long_path = format!("dir/{}.RS", "A".repeat(160));
+        let spec = file_icon_for_path(Path::new(&long_path));
+        assert_eq!(spec.language_id, "rust");
+        assert_eq!(spec.icon, AssetIconName::FileCode);
     }
 }

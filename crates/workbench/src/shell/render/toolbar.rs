@@ -128,14 +128,16 @@ impl AppShell {
     pub(crate) fn repo_switcher_candidates(&self, cx: &App) -> Vec<RepoSwitcherItem> {
         let home = self.host.home_dir();
         let format_detail = |path: &Path| {
-            let parent = path.parent().unwrap_or(path);
+            let clean = githunk_platform::strip_windows_verbatim_prefix(path);
+            let parent = clean.parent().unwrap_or(&clean);
             if let Some(home) = home.as_deref()
-                && let Ok(stripped) = parent.strip_prefix(home)
+                && let Some(stripped) =
+                    githunk_platform::strip_path_prefix_posix_lexical(parent, home)
             {
-                return if stripped.as_os_str().is_empty() {
+                return if stripped.is_empty() {
                     "~".to_owned()
                 } else {
-                    format!("~/{}", stripped.display())
+                    format!("~/{stripped}")
                 };
             }
             parent.display().to_string()

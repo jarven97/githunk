@@ -24,7 +24,9 @@ fn parse_cli_args_handles_version_help_flags_and_relative_paths() {
     assert_eq!(
         parse_cli_args(["-psn_0_12345", "."], &cwd, true, GIT_CLI_COMMANDS),
         CliAction::Launch {
-            paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
+            paths: vec![
+                githunk_util::path::canonicalize_path(&cwd).unwrap_or_else(|_| cwd.clone())
+            ],
             detach: true,
             foreground: false,
             silent: false,
@@ -34,7 +36,9 @@ fn parse_cli_args_handles_version_help_flags_and_relative_paths() {
     assert_eq!(
         parse_cli_args(["--wait", "."], &cwd, true, GIT_CLI_COMMANDS),
         CliAction::Launch {
-            paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
+            paths: vec![
+                githunk_util::path::canonicalize_path(&cwd).unwrap_or_else(|_| cwd.clone())
+            ],
             detach: false,
             foreground: true,
             silent: false,
@@ -120,7 +124,7 @@ fn parse_cli_args_dispatches_subcommands_aliases_help_and_path_disambiguation() 
     assert_eq!(
         parse_cli_args(["show"], &cwd, false, GIT_CLI_COMMANDS),
         CliAction::Launch {
-            paths: vec![std::fs::canonicalize(&show_dir).unwrap_or(show_dir)],
+            paths: vec![githunk_util::path::canonicalize_path(&show_dir).unwrap_or(show_dir)],
             detach: false,
             foreground: false,
             silent: false,
@@ -217,8 +221,6 @@ fn unix_ipc_server_receives_forwarded_paths_and_synchronous_command_replies() {
         Some("workspace not found: ghost")
     );
 
-    // 4. Legacy "OK" response remains backwards-compatible
-    assert_eq!(parse_ipc_response("OK\n"), Some(IpcResponse::ok()));
 
     // 5. When the host environment permits AF_UNIX bind, exercise full socket lifecycle
     let socket_dir = PathBuf::from(format!(

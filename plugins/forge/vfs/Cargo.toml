@@ -12,6 +12,7 @@ workspace = true
 githunk-backend.workspace = true
 githunk-core.workspace = true
 githunk-plugin-forge-api.workspace = true
+githunk-util.workspace = true
 gix-imara-diff.workspace = true
 lru.workspace = true
 parking_lot.workspace = true

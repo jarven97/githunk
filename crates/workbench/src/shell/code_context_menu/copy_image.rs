@@ -280,7 +280,7 @@ pub fn compute_code_image_highlights(
     else {
         return Vec::new();
     };
-    githunk_ui::syntax::highlight_source_with_injections(&language, &joined, theme)
+    githunk_diff::highlight_source(&language, &joined, theme)
         .into_iter()
         .map(|(range, style)| (range, highlight_style_to_svg(&style)))
         .collect()

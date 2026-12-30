@@ -87,15 +87,15 @@ pub fn load_line_history(
     end_line: usize,
     limit: usize,
 ) -> Result<Vec<FileHistoryEntry>, CliError> {
-    let canon_work_dir =
-        std::fs::canonicalize(&context.work_dir).unwrap_or_else(|_| context.work_dir.clone());
+    let canon_work_dir = githunk_util::path::canonicalize_path(&context.work_dir)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&context.work_dir));
     let resolved =
         crate::resolve_worktree_path(&canon_work_dir, path).map_err(|source| CliError::Output {
             program: format!("git log -L {}", path.display()),
             source,
         })?;
-    let rel = resolved.strip_prefix(&canon_work_dir).unwrap_or(path);
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    let rel_str = githunk_util::path::strip_path_prefix_posix_lexical(&resolved, &canon_work_dir)
+        .unwrap_or_else(|| githunk_util::path::to_posix_path_string(path));
     if rel_str
         .chars()
         .any(|c| matches!(c, '\0' | '\r' | '\n' | ':'))

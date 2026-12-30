@@ -2,7 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
-use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService};
+use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService, RepoBackend};
+use githunk_core::RepoTargetKind;
 
 use super::fixtures::{
     LINKED_WORKTREE_PATH, MAIN_WORKTREE_PATH, OID_C5, OID_C7, SUB_OID_2, SUB_OID_3,

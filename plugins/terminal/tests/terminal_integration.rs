@@ -27,7 +27,7 @@ impl AppHost for TestDesktopAppHost {
     }
 
     fn normalize_path(&self, path: &Path) -> PathBuf {
-        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        githunk_platform::canonicalize_path(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
     fn path_exists(&self, path: &Path) -> bool {
@@ -268,8 +268,10 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
 
     let repo_a = test_repo();
     let repo_b = test_repo();
-    let repo_a_dir = fs::canonicalize(&repo_a.path).unwrap_or_else(|_| repo_a.path.clone());
-    let repo_b_dir = fs::canonicalize(&repo_b.path).unwrap_or_else(|_| repo_b.path.clone());
+    let repo_a_dir =
+        githunk_platform::canonicalize_path(&repo_a.path).unwrap_or_else(|_| repo_a.path.clone());
+    let repo_b_dir =
+        githunk_platform::canonicalize_path(&repo_b.path).unwrap_or_else(|_| repo_b.path.clone());
     let marker = "bottom-panel-app-log-marker";
     let started = Instant::now();
     githunk_logger::app_log::timed("repo", "load-snapshot", format!("{marker} ok"), started);

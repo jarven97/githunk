@@ -724,39 +724,15 @@ fn open_add_submodule_dialog(
                                                             let display = cx
                                                                 .background_executor()
                                                                 .spawn(async move {
-                                                                    #[cfg(not(
-                                                                        target_family = "wasm"
-                                                                    ))]
-                                                                    let canonical_root =
-                                                                        std::fs::canonicalize(
-                                                                            &repo_root,
-                                                                        )
-                                                                        .unwrap_or_else(|_| {
-                                                                            repo_root.clone()
-                                                                        });
-                                                                    #[cfg(target_family = "wasm")]
-                                                                    let canonical_root =
-                                                                        repo_root.clone();
-                                                                    #[cfg(not(
-                                                                        target_family = "wasm"
-                                                                    ))]
-                                                                    let canonical_chosen =
-                                                                        std::fs::canonicalize(
-                                                                            &chosen,
-                                                                        )
-                                                                        .unwrap_or_else(|_| {
-                                                                            chosen.clone()
-                                                                        });
-                                                                    #[cfg(target_family = "wasm")]
-                                                                    let canonical_chosen =
-                                                                        chosen.clone();
-                                                                    canonical_chosen
-                                                                        .strip_prefix(
-                                                                            &canonical_root,
-                                                                        )
-                                                                        .unwrap_or(&chosen)
-                                                                        .to_string_lossy()
-                                                                        .into_owned()
+                                                                    githunk_util::path::strip_path_prefix_posix(
+                                                                        &chosen,
+                                                                        &repo_root,
+                                                                    )
+                                                                    .filter(|rel| !rel.is_empty())
+                                                                    .unwrap_or_else(|| {
+                                                                        let clean = githunk_util::path::strip_windows_verbatim_prefix(&chosen);
+                                                                        githunk_util::path::to_posix_path_string(&clean)
+                                                                    })
                                                                 })
                                                                 .await;
                                                             let _ = window_handle.update(

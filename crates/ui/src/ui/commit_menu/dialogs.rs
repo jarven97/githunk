@@ -708,7 +708,8 @@ pub(super) fn open_worktree_dialog(
     cx: &mut gpui_kit::App,
 ) {
     let target = target.clone();
-    let worktree = target.tab.read(cx).active_worktree.clone();
+    let worktree =
+        githunk_util::path::strip_windows_verbatim_prefix(&target.tab.read(cx).active_worktree);
     let name = worktree
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

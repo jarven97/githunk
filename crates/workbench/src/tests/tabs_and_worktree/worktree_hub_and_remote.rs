@@ -220,8 +220,10 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
     repo.extra_paths.push(worktree_dir.clone());
     reload_test_repo(&mut repo);
 
-    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
-    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+    let canonical_main =
+        githunk_platform::canonicalize_path(&repo.path).expect("canonical main worktree");
+    let canonical_wt =
+        githunk_platform::canonicalize_path(&worktree_dir).expect("canonical linked worktree");
     let expected_repo_name = canonical_main
         .file_name()
         .expect("main repo name")

@@ -222,7 +222,7 @@ fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestApp
         .into_iter()
         .flat_map(|repo| {
             let raw = repo.path.display().to_string();
-            let canon = std::fs::canonicalize(&repo.path)
+            let canon = githunk_platform::canonicalize_path(&repo.path)
                 .map(|p| p.display().to_string())
                 .ok();
             std::iter::once(raw).chain(canon)
@@ -563,8 +563,10 @@ fn linked_worktree_breadcrumb_returns_to_main_worktree(cx: &mut gpui_kit::TestAp
     )
     .expect("create linked worktree");
     repo.extra_paths.push(worktree_dir.clone());
-    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
-    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+    let canonical_main =
+        githunk_platform::canonicalize_path(&repo.path).expect("canonical main worktree");
+    let canonical_wt =
+        githunk_platform::canonicalize_path(&worktree_dir).expect("canonical linked worktree");
 
     let (app, cx) = mount_repo(cx, &repo);
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
@@ -625,8 +627,10 @@ fn switching_to_branch_checked_out_in_other_worktree_enters_that_worktree(
     .expect("create linked worktree");
     repo.extra_paths.push(worktree_dir.clone());
     reload_test_repo(&mut repo);
-    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
-    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+    let canonical_main =
+        githunk_platform::canonicalize_path(&repo.path).expect("canonical main worktree");
+    let canonical_wt =
+        githunk_platform::canonicalize_path(&worktree_dir).expect("canonical linked worktree");
 
     let (app, cx) = mount_repo(cx, &repo);
     let (tab_entity, oid) = with_app(cx, |cx| {

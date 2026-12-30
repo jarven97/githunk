@@ -56,33 +56,6 @@ struct IpcServerGlobal(#[allow(dead_code)] Option<cli::IpcServerGuard>);
 
 impl Global for IpcServerGlobal {}
 
-#[cfg(target_os = "macos")]
-fn register_system_fonts(cx: &mut App) {
-    use std::borrow::Cow;
-
-    let text_system = cx.text_system();
-    let available = text_system.all_font_names();
-    let missing: Vec<&'static str> = [
-        ("Helvetica", "/System/Library/Fonts/Helvetica.ttc"),
-        ("Menlo", "/System/Library/Fonts/Menlo.ttc"),
-    ]
-    .into_iter()
-    .filter_map(|(family, path)| (!available.iter().any(|name| name == family)).then_some(path))
-    .collect();
-    if missing.is_empty() {
-        return;
-    }
-    let fonts = missing
-        .into_iter()
-        .filter_map(|path| std::fs::read(path).ok().map(Cow::Owned))
-        .collect::<Vec<_>>();
-    if !fonts.is_empty()
-        && let Err(err) = text_system.add_fonts(fonts)
-    {
-        log::warn!("failed to register macOS system fonts: {err}");
-    }
-}
-
 const MAIN_WINDOW_MIN_WIDTH: f32 = 960.0;
 const MAIN_WINDOW_MIN_HEIGHT: f32 = 640.0;
 
@@ -649,12 +622,17 @@ fn main() {
         let startup_config = preload_config
             .join()
             .unwrap_or_else(|_| platform_host::load_startup_config());
-        let startup_theme = startup_config.settings.theme;
+        let startup_theme = startup_config.settings.theme.clone();
         let startup_zoom = settings::sanitize_ui_zoom(startup_config.settings.ui_zoom);
         cx.set_global(CurrentUiZoom(startup_zoom));
         let startup_code_font_size =
             settings::sanitize_code_diff_font_size(startup_config.settings.code_diff_font_size);
         cx.set_global(app::CurrentCodeDiffFontSize(startup_code_font_size));
+        let startup_code_font_family =
+            settings::sanitize_code_font_family(&startup_config.settings.code_font_family);
+        cx.set_global(githunk_ui::CurrentCodeFontFamily(
+            startup_code_font_family.into(),
+        ));
         let startup_recent_paths = startup_config.workspaces.repository_paths();
         i18n::apply(startup_config.settings.language);
         let oplog_enable_err = settings::default_path().parent().and_then(|directory| {
@@ -687,9 +665,8 @@ fn main() {
         }
         let config_ms = config_started.elapsed().as_millis() as u64;
         let fonts_theme_started = Instant::now();
-        #[cfg(target_os = "macos")]
-        register_system_fonts(cx);
-        apply_theme(startup_theme, None, cx);
+        githunk_ui::fonts::register_builtin_fonts(cx);
+        apply_theme(startup_theme.clone(), None, cx);
         let fonts_theme_ms = fonts_theme_started.elapsed().as_millis() as u64;
 
         let dock_tray_started = Instant::now();

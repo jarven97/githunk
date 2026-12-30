@@ -196,6 +196,7 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
                     false,
                     super::super::Rc::new(|_, _, _| {}),
                     colors,
+                    cx.theme().mono_font_family.clone(),
                 ),
                 ResourceFixture::Image => self
                     .rendered_view

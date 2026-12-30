@@ -11,7 +11,7 @@ use githunk_core::format_bytes_human;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, ElementId, Entity, FontWeight, Subscription, Window, div};
 
@@ -250,7 +250,6 @@ impl Render for ActivitySettingsPanelView {
                                                     format!("settings-alias-remove-{id}").into(),
                                                 ))
                                                 .ghost()
-                                                .small()
                                                 .label(rust_i18n::t!("common.remove").to_string())
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.remove_row(&remove_id, cx);
@@ -297,9 +296,9 @@ impl Render for ActivitySettingsPanelView {
                                     .when(!parsed_emails.is_empty(), |col| {
                                         col.child(
                                             div().flex().flex_wrap().gap_1p5().children(
-                                                parsed_emails.into_iter().map(|email| {
-                                                    Tag::secondary().small().child(email)
-                                                }),
+                                                parsed_emails
+                                                    .into_iter()
+                                                    .map(|email| Tag::secondary().child(email)),
                                             ),
                                         )
                                     })
@@ -374,7 +373,6 @@ impl Render for ActivitySettingsPanelView {
                             )
                             .child(
                                 Button::new("settings-activity-clear-cache")
-                                    .small()
                                     .label(
                                         rust_i18n::t!("settings.activity.cache_clear").to_string(),
                                     )

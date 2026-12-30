@@ -73,6 +73,56 @@ impl AppShell {
                 .branch_grouping_rule_subscriptions
                 .push(subscription);
         }
+        if self.settings_form.code_diff_font_size_input.is_none() {
+            let initial = format!("{}", self.code_diff_font_size().round() as u32);
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(initial)
+                    .min(settings::CODE_DIFF_FONT_SIZE_MIN as f64)
+                    .max(settings::CODE_DIFF_FONT_SIZE_MAX as f64)
+            });
+            let sub = cx.subscribe_in(&input, window, |app, state, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let raw = state.read(cx).value().trim().to_owned();
+                    if let Ok(parsed) = raw.parse::<f32>() {
+                        app.set_code_diff_font_size(parsed, window, cx);
+                    }
+                }
+            });
+            self.settings_form.code_diff_font_size_input = Some(input);
+            self.settings_form._code_diff_font_size_subscription = Some(sub);
+        }
+        if self.settings_form.code_font_family_combobox.is_none() {
+            let current_family = self.code_font_family().to_owned();
+            let options = githunk_ui::fonts::code_font_options(cx);
+            let selected_ix = options
+                .iter()
+                .position(|opt| opt.name == current_family)
+                .map(|ix| vec![gpui_kit::component::IndexPath::default().row(ix)])
+                .unwrap_or_default();
+            let combo = cx.new(|cx| {
+                ComboboxState::new(SearchableVec::new(options), selected_ix, window, cx)
+                    .multiple(false)
+                    .searchable(true)
+            });
+            let sub = cx.subscribe_in(
+                &combo,
+                window,
+                |app,
+                 _state,
+                 event: &ComboboxEvent<SearchableVec<githunk_ui::fonts::CodeFontOption>>,
+                 window,
+                 cx| {
+                    if let ComboboxEvent::Change(values) = event
+                        && let Some(selected) = values.first()
+                    {
+                        app.set_code_font_family(selected.to_string(), window, cx);
+                    }
+                },
+            );
+            self.settings_form.code_font_family_combobox = Some(combo);
+            self.settings_form._code_font_family_subscription = Some(sub);
+        }
         self.ensure_plugin_setting_inputs_initialized(window, cx);
     }
 
@@ -174,6 +224,59 @@ impl AppShell {
                             .insert(map_key, input);
                         self.settings_form._plugin_input_subscriptions.push(sub);
                     }
+                    crate::plugin::SettingFieldKind::Number { default, min, max } => {
+                        if self.settings_form.plugin_text_inputs.contains_key(&map_key) {
+                            continue;
+                        }
+                        let initial = self
+                            .plugins
+                            .settings_store()
+                            .get(&plugin_id, &field.key)
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(*default);
+                        let initial_str = if (initial - initial.round()).abs() < 1e-6 {
+                            format!("{:.0}", initial)
+                        } else {
+                            format!("{initial}")
+                        };
+                        let min_v = *min;
+                        let max_v = *max;
+                        let input = cx.new(|cx| {
+                            let mut state = InputState::new(window, cx).default_value(initial_str);
+                            if let Some(m) = min_v {
+                                state = state.min(m);
+                            }
+                            if let Some(m) = max_v {
+                                state = state.max(m);
+                            }
+                            state
+                        });
+                        let pid = plugin_id.clone();
+                        let fkey = field.key.clone();
+                        let sub = cx.subscribe(&input, move |app, state, event, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                let raw = state.read(cx).value().trim().to_owned();
+                                if let Ok(mut parsed) = raw.parse::<f64>() {
+                                    if let Some(m) = min_v {
+                                        parsed = parsed.max(m);
+                                    }
+                                    if let Some(m) = max_v {
+                                        parsed = parsed.min(m);
+                                    }
+                                    if let Some(num) = serde_json::Number::from_f64(parsed) {
+                                        app.set_plugin_setting(
+                                            &pid,
+                                            &fkey,
+                                            serde_json::Value::Number(num),
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                        self.settings_form.plugin_text_inputs.insert(map_key, input);
+                        self.settings_form._plugin_input_subscriptions.push(sub);
+                    }
                     _ => {}
                 }
             }
@@ -217,7 +320,7 @@ impl AppShell {
     }
 
     pub fn set_theme(&mut self, theme: ThemePreference, cx: &mut Context<Self>) {
-        self.settings_form.settings.theme = theme;
+        self.settings_form.settings.theme = theme.clone();
         self.apply_shell_theme(theme, None, cx);
         self.save_settings();
         cx.notify();
@@ -279,6 +382,24 @@ impl AppShell {
             rule.pattern().update(cx, |input, cx| {
                 input.set_placeholder(
                     t!("settings.branch_grouping.placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        if let Some(name_input) = self.settings_form.theme_editor.name_input.clone() {
+            name_input.update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.theme_editor.name_placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        if let Some(json_input) = self.settings_form.theme_editor.json_input.clone() {
+            json_input.update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.theme_editor.json_placeholder").to_string(),
                     window,
                     cx,
                 );
@@ -354,10 +475,11 @@ impl AppShell {
     pub fn settings_section_page_index(&self, section: SettingsSection) -> usize {
         match section {
             SettingsSection::General => 0,
-            SettingsSection::Repository => 1,
-            // Pages 0..=1 are General, Repository; injected feature
-            // pages follow at 2..2+N, and Shortcuts is always the final page.
-            SettingsSection::Shortcuts => 2 + self.plugin_settings_page_count(),
+            // Page 1 is Appearance/Themes.
+            SettingsSection::Repository => 2,
+            // Pages 0..=2 are General, Appearance, Repository; injected feature
+            // pages follow at 3..3+N, and Shortcuts is always the final page.
+            SettingsSection::Shortcuts => 3 + self.plugin_settings_page_count(),
         }
     }
 
@@ -400,7 +522,7 @@ impl AppShell {
                 && !seen.contains(&id.as_str())
             {
                 if id == page_id {
-                    return Some(2 + seen.len());
+                    return Some(3 + seen.len());
                 }
                 seen.push(id.as_str());
             }
@@ -575,6 +697,11 @@ impl AppShell {
         self.settings_form
             .branch_grouping_rule_subscriptions
             .clear();
+        self.settings_form.code_diff_font_size_input = None;
+        self.settings_form._code_diff_font_size_subscription = None;
+        self.settings_form.code_font_family_combobox = None;
+        self.settings_form._code_font_family_subscription = None;
+        self.settings_form.theme_editor.close();
         self.settings_form.plugin_text_inputs.clear();
         self.settings_form.plugin_textarea_inputs.clear();
         self.settings_form._plugin_input_subscriptions.clear();

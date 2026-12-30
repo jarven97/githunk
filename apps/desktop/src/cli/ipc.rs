@@ -25,11 +25,7 @@ pub(super) fn read_bounded_ipc_line<R: Read>(stream: R) -> Option<String> {
 }
 
 pub(super) fn parse_ipc_response(line: &str) -> Option<IpcResponse> {
-    let trimmed = line.trim();
-    if trimmed == "OK" {
-        return Some(IpcResponse::ok());
-    }
-    serde_json::from_str::<IpcResponse>(trimmed).ok()
+    serde_json::from_str::<IpcResponse>(line.trim()).ok()
 }
 
 pub(super) fn send_ipc_request_on<S: Read + Write>(
@@ -73,7 +69,7 @@ pub(super) fn handle_ipc_connection<S: Read + Write>(
         && expected_token.is_none_or(|token| ct_eq(req.token.as_bytes(), token.as_bytes()))
     {
         let response = on_request(req);
-        let mut encoded = serde_json::to_string(&response).unwrap_or_else(|_| "OK".to_owned());
+        let mut encoded = serde_json::to_string(&response).unwrap_or_else(|_| r#"{"ok":true,"exit_code":0}"#.to_owned());
         encoded.push('\n');
         let _ = stream.write_all(encoded.as_bytes());
         let _ = stream.flush();

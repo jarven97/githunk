@@ -256,7 +256,10 @@ where
             }
         }
         let path = resolve_cli_path(Path::new(&arg), cwd);
-        if !paths.contains(&path) {
+        if !paths
+            .iter()
+            .any(|existing: &PathBuf| githunk_util::path::paths_equivalent_lexical(existing, &path))
+        {
             paths.push(path);
         }
     }
@@ -275,7 +278,8 @@ fn resolve_cli_path(path: &Path, cwd: &Path) -> PathBuf {
     } else {
         cwd.join(path)
     };
-    std::fs::canonicalize(&joined).unwrap_or(joined)
+    githunk_util::path::canonicalize_path(&joined)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(&joined))
 }
 
 #[cfg(target_os = "macos")]

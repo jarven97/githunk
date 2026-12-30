@@ -571,7 +571,7 @@ impl AppShell {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
                     app.watch_active(cx);
-                    let lfs_worktree = current.read(cx).path.clone();
+                    let lfs_worktree = current.read(cx).active_worktree.clone();
                     app.check_repo_git_lfs_on_open(current.clone(), lfs_worktree, cx);
                     app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
                     app.file_tree_diff.file_tree_revision = None;

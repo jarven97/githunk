@@ -62,6 +62,7 @@ pub(super) fn validate_server_remote_url(url: &str, require_network: bool) -> Re
         && !trimmed.starts_with('/')
         && !trimmed.starts_with('\\')
         && !trimmed.starts_with('.')
+        && !githunk_util::path::is_windows_drive_path(trimmed)
         && trimmed.split_once(':').is_some_and(|(host, path)| {
             let host_only = host.rsplit_once('@').map_or(host, |(_, h)| h);
             !host.is_empty()
@@ -762,6 +763,43 @@ impl ServerState {
                 Ok(RpcResponse::Unit)
             }
             other => self.dispatch_full_parity_extended(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_server_remote_url;
+
+    #[test]
+    fn scoped_remote_url_validation_rejects_windows_drive_and_unc_paths() {
+        for blocked in [
+            r"C:\secret\repo",
+            "C:/secret/repo",
+            "c:relative-repo",
+            r"\\?\D:\secret\repo",
+            r"\\fileserver\share\repo",
+            "/etc/repo",
+            "../relative",
+        ] {
+            assert!(
+                validate_server_remote_url(blocked, true).is_err(),
+                "expected scoped server to reject local/Windows path URL: {blocked}"
+            );
+        }
+
+        for allowed in [
+            "https://github.com/org/repo.git",
+            "http://git.internal/org/repo.git",
+            "ssh://git@github.com/org/repo.git",
+            "git://example.com/repo.git",
+            "git@github.com:org/repo.git",
+            "myhost:org/repo.git",
+        ] {
+            assert!(
+                validate_server_remote_url(allowed, true).is_ok(),
+                "expected scoped server to allow network URL: {allowed}"
+            );
         }
     }
 }

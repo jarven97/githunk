@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, div, px, rems};
 use std::path::PathBuf;
@@ -126,7 +126,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                             row.child(
                                 Button::new(SharedString::from(format!("hub-ws-pull-all:{ws_id}")))
                                     .ghost()
-                                    .xsmall()
                                     .icon(Icon::new(IconName::CloudDownload))
                                     .label(
                                         if is_pulling {
@@ -152,7 +151,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                     "hub-ws-pull-rebase:{ws_id}"
                                 )))
                                 .ghost()
-                                .xsmall()
                                 .icon(Icon::new(IconName::GitBranch))
                                 .tooltip(crate::t!("workspace.pull_all_rebase_tooltip").to_string())
                                 .disabled(is_pulling)
@@ -170,7 +168,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                             .child(
                                 Button::new(SharedString::from(format!("hub-ws-open-all:{ws_id}")))
                                     .ghost()
-                                    .xsmall()
                                     .label(crate::t!("workspace.open_all").to_string())
                                     .on_click(move |_, window, cx| {
                                         on_open_all(open_all_id.clone(), window, cx);
@@ -180,7 +177,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .child(
                             Button::new(SharedString::from(format!("hub-ws-edit:{ws_id}")))
                                 .ghost()
-                                .xsmall()
                                 .icon(Icon::new(IconName::Settings))
                                 .tooltip(crate::t!("workspace.edit").to_string())
                                 .on_click(move |_, window, cx| {
@@ -190,7 +186,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .child(
                             Button::new(SharedString::from(format!("hub-ws-delete:{ws_id}")))
                                 .ghost()
-                                .xsmall()
                                 .icon(Icon::new(IconName::Close))
                                 .tooltip(crate::t!("workspace.delete").to_string())
                                 .on_click(move |_, window, cx| {
@@ -408,7 +403,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
             .child(
                 Button::new("hub-single-workspace-chip")
                     .ghost()
-                    .xsmall()
                     .tooltip(crate::t!("workspace.edit").to_string())
                     .child(
                         h_flex()
@@ -428,7 +422,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
             .child(
                 Button::new("hub-single-workspace-pull-all")
                     .ghost()
-                    .xsmall()
                     .icon(Icon::new(IconName::CloudDownload))
                     .label(
                         if is_pulling {
@@ -558,7 +551,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                             let active = active_filter == filter;
                                             let on_filter = on_filter.clone();
                                             let btn = Button::new(id)
-                                                .xsmall()
                                                 .label(label)
                                                 .on_click(move |_, window, cx| {
                                                     on_filter(filter, window, cx);
@@ -634,7 +626,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                         .child(
                                             Button::new("hub-refresh-statuses")
                                                 .ghost()
-                                                .xsmall()
                                                 .when(!props.refreshing_statuses, |b| {
                                                     b.icon(Icon::new(IconName::RefreshCw))
                                                 })
@@ -659,7 +650,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                         .child(
                                             Button::new("hub-recent-new-workspace")
                                                 .ghost()
-                                                .xsmall()
                                                 .icon(Icon::new(IconName::Plus))
                                                 .label(crate::t!("workspace.new").to_string())
                                                 .on_click(move |e, w, cx| {
@@ -700,7 +690,6 @@ pub fn render_hub_action_buttons(
     let mut actions = Vec::with_capacity(4 + props.plugin_actions.len());
 
     let open_btn = Button::new("hub-open")
-        .small()
         .icon(Icon::new(IconName::FolderOpen))
         .label(crate::t!("hub.open").to_string())
         .primary()
@@ -713,7 +702,6 @@ pub fn render_hub_action_buttons(
         let dropdown_items = props.open_repo_dropdown_items;
         let on_plugin_dropdown = on_plugin_action.clone();
         DropdownButton::new("hub-open-dropdown")
-            .small()
             .primary()
             .disabled(busy)
             .button(open_btn)
@@ -751,7 +739,6 @@ pub fn render_hub_action_buttons(
                 "hub-plugin-action:{}",
                 action.id
             )))
-            .small()
             .icon(icon)
             .label(action.label)
             .outline()
@@ -763,7 +750,6 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-new-workspace")
-            .small()
             .icon(Icon::new(IconName::Plus))
             .label(crate::t!("workspace.new").to_string())
             .outline()
@@ -774,7 +760,6 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-clone")
-            .small()
             .icon(Icon::new(IconName::Download))
             .label(crate::t!("hub.clone").to_string())
             .outline()
@@ -785,7 +770,6 @@ pub fn render_hub_action_buttons(
 
     actions.push(
         Button::new("hub-init")
-            .small()
             .icon(Icon::new(IconName::FolderPlus))
             .label(crate::t!("hub.init").to_string())
             .outline()

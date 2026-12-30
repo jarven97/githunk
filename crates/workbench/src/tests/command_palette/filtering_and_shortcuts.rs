@@ -349,7 +349,10 @@ fn injected_host_callbacks_isolate_theme_and_locale_from_native_globals() {
 
         assert_eq!(theme_calls.load(Ordering::SeqCst), 1);
         assert_eq!(
-            cx.update(|_, cx| cx.global::<crate::shell::CurrentThemePreference>().0),
+            cx.update(|_, cx| cx
+                .global::<crate::shell::CurrentThemePreference>()
+                .0
+                .clone()),
             ThemePreference::Dark,
             "injected on_theme_change must not overwrite global CurrentThemePreference"
         );

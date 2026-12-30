@@ -16,6 +16,44 @@ fn command_palette_exposes_submodules_and_return_to_parent() {
         } && !disabled
     }));
 
+    // Shorthand keywords `sub` and `wt` as well as relative worktree paths match directly.
+    assert!(
+        catalog
+            .filter("> sub")
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| {
+                *a == CommandPaletteAction::EnterSubmodule {
+                    tab_id: 1,
+                    path: PathBuf::from("/tmp/repo/libs/core"),
+                } && !disabled
+            })
+    );
+    assert!(
+        catalog
+            .filter("> .worktrees/palette")
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| {
+                *a == CommandPaletteAction::SwitchWorktree {
+                    tab_id: 1,
+                    path: PathBuf::from("/tmp/repo/.worktrees/palette"),
+                } && !disabled
+            })
+    );
+    assert!(
+        catalog
+            .filter("> wt")
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| {
+                *a == CommandPaletteAction::SwitchWorktree {
+                    tab_id: 1,
+                    path: PathBuf::from("/tmp/repo/.worktrees/palette"),
+                } && !disabled
+            })
+    );
+
     // When inside a submodule, ReturnToParentRepo is shown and searchable.
     let repo = snapshot.repo.as_mut().unwrap();
     repo.parent_repo_name = Some("repo".into());

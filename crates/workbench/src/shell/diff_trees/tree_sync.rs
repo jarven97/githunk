@@ -628,23 +628,8 @@ impl AppShell {
             // Per-file size/line-length guards run inside `build_side_highlighter`
             // so one oversized/minified file never disables highlighting for its
             // siblings in a multi-file diff.
-            let has_highlightable_vue = state.files().iter().any(|file| {
-                extra_language_for_path(file.path()) == Some("vue")
-                    && !should_bypass_syntax_highlighting(std::slice::from_ref(file))
-            });
-            if has_highlightable_vue {
-                let theme_key = Arc::as_ptr(&highlight_theme) as usize;
-                let theme = highlight_theme.clone();
-                state.set_syntax_highlighter_with_key(
-                    theme_key,
-                    move |language, text| {
-                        highlight_source_with_injections(language, text, theme.as_ref())
-                    },
-                    cx,
-                );
-            } else {
-                state.clear_syntax_highlighter(cx);
-            }
+            let _ = highlight_theme;
+            state.clear_syntax_highlighter(cx);
         });
     }
 

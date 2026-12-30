@@ -5,13 +5,14 @@ pub use theme_and_layout::*;
 #[cfg(test)]
 mod navigator_tests;
 mod plugins_and_nav;
+mod theme_studio;
 #[cfg(test)]
 use plugins_and_nav::parse_hex_oid;
 
 pub mod code_context_menu;
 pub mod command_palette;
 pub mod diff_trees;
-pub use diff_trees::{normalize_diff_line_range, register_extra_languages};
+pub use diff_trees::normalize_diff_line_range;
 pub mod git_ops;
 pub mod history;
 pub mod plugin_runtime;
@@ -542,9 +543,17 @@ pub struct SettingsFormState {
     pub recording_keymap_action: Option<String>,
     pub global_hotkey_error: Option<String>,
     pub pending_settings_page_id: Option<String>,
+    pub code_font_family_combobox: Option<Entity<githunk_ui::fonts::CodeFontComboboxState>>,
+    pub _code_font_family_subscription: Option<Subscription>,
+    pub code_diff_font_size_input: Option<Entity<InputState>>,
+    pub _code_diff_font_size_subscription: Option<Subscription>,
     pub plugin_text_inputs: HashMap<(String, String), Entity<InputState>>,
     pub plugin_textarea_inputs: HashMap<(String, String), Entity<TextareaState>>,
     pub _plugin_input_subscriptions: Vec<Subscription>,
+    pub theme_editor: theme_studio::ThemeEditorState,
+    pub discovered_external_themes: Vec<githunk_ui::themes::DiscoveredExternalTheme>,
+    pub external_themes_scanning: bool,
+    pub external_theme_error: Option<String>,
 }
 
 impl SettingsFormState {
@@ -573,9 +582,17 @@ impl SettingsFormState {
             recording_keymap_action: None,
             global_hotkey_error: None,
             pending_settings_page_id: None,
+            code_font_family_combobox: None,
+            _code_font_family_subscription: None,
+            code_diff_font_size_input: None,
+            _code_diff_font_size_subscription: None,
             plugin_text_inputs: HashMap::new(),
             plugin_textarea_inputs: HashMap::new(),
             _plugin_input_subscriptions: Vec::new(),
+            theme_editor: theme_studio::ThemeEditorState::default(),
+            discovered_external_themes: Vec::new(),
+            external_themes_scanning: false,
+            external_theme_error: None,
         }
     }
 }
@@ -679,9 +696,9 @@ pub struct AppShell {
     pub sync_registry: sync_registry::RepoSyncRegistry,
 }
 
-#[derive(Default)]
 pub struct NavPopoverState {
     pub open: bool,
+    pub focus_handle: FocusHandle,
     pub pointer_in_activity_bar: bool,
     pub pointer_in_sidebar: bool,
     pub hovered_item: Option<ui::ActivityBarTarget>,
@@ -689,6 +706,22 @@ pub struct NavPopoverState {
     pub pending_open_task: Option<Task<()>>,
     pub close_gen: u64,
     pub pending_close_task: Option<Task<()>>,
+}
+
+impl NavPopoverState {
+    pub fn new(focus_handle: FocusHandle) -> Self {
+        Self {
+            open: false,
+            focus_handle,
+            pointer_in_activity_bar: false,
+            pointer_in_sidebar: false,
+            hovered_item: None,
+            open_gen: 0,
+            pending_open_task: None,
+            close_gen: 0,
+            pending_close_task: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -742,7 +775,7 @@ pub fn retain_cached<K: std::hash::Hash + Eq + Clone, V>(
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct CurrentThemePreference(pub ThemePreference);
 
 impl Global for CurrentThemePreference {}

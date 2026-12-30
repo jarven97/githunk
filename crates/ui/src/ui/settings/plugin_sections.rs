@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use githunk_plugin_api::{SettingFieldKind, SettingsPlacement, SettingsSectionSpec};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::{Input, NumberInput, Textarea};
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{ElementId, FontWeight, div, px};
 
@@ -370,7 +370,6 @@ fn build_plugin_group(
                             let mut btn = Button::new(ElementId::Name(
                                 format!("plugin-setting-select-{pid}-{k}-{}", opt.value).into(),
                             ))
-                            .small()
                             .label(opt.label.resolve(&locale_owned).to_owned());
                             btn = if is_active {
                                 btn.secondary()
@@ -390,84 +389,24 @@ fn build_plugin_group(
                         }
                         row.into_any_element()
                     }
-                    SettingFieldKind::Number { default, min, max } => {
-                        let val = current_val
-                            .as_ref()
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(*default);
-                        let min_v = *min;
-                        let max_v = *max;
-                        let dec_val = (val - 1.0).max(min_v.unwrap_or(f64::NEG_INFINITY));
-                        let inc_val = (val + 1.0).min(max_v.unwrap_or(f64::INFINITY));
-                        let can_dec = min_v.is_none_or(|m| val > m);
-                        let can_inc = max_v.is_none_or(|m| val < m);
-                        let on_set_dec = on_set.clone();
-                        let pid_dec = plugin_id.clone();
-                        let k_dec = key.clone();
-                        let on_set_inc = on_set.clone();
-                        let pid_inc = plugin_id.clone();
-                        let k_inc = key.clone();
-                        h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new(ElementId::Name(
-                                    format!("plugin-setting-num-dec-{plugin_id}-{key}").into(),
-                                ))
-                                .xsmall()
-                                .ghost()
-                                .label("-")
-                                .accessibility_label(format!("Decrease {key}"))
-                                .disabled(!can_dec)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(cb) = &on_set_dec
-                                        && let Some(num) = serde_json::Number::from_f64(dec_val)
-                                    {
-                                        cb(
-                                            pid_dec.clone(),
-                                            k_dec.clone(),
-                                            serde_json::Value::Number(num),
-                                            cx,
-                                        );
-                                    }
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(36.0))
-                                    .text_center()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colors.foreground)
-                                    .child(if (val - val.round()).abs() < 1e-6 {
-                                        format!("{:.0}", val)
-                                    } else {
-                                        format!("{val:.1}")
-                                    }),
-                            )
-                            .child(
-                                Button::new(ElementId::Name(
-                                    format!("plugin-setting-num-inc-{plugin_id}-{key}").into(),
-                                ))
-                                .xsmall()
-                                .ghost()
-                                .label("+")
-                                .accessibility_label(format!("Increase {key}"))
-                                .disabled(!can_inc)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(cb) = &on_set_inc
-                                        && let Some(num) = serde_json::Number::from_f64(inc_val)
-                                    {
-                                        cb(
-                                            pid_inc.clone(),
-                                            k_inc.clone(),
-                                            serde_json::Value::Number(num),
-                                            cx,
-                                        );
-                                    }
-                                }),
-                            )
-                            .into_any_element()
+                    SettingFieldKind::Number { default, .. } => {
+                        if let Some(input_state) = &text_input {
+                            NumberInput::new(input_state)
+                                .accessibility_label(label.clone())
+                                .w(px(140.0))
+                                .into_any_element()
+                        } else {
+                            let val = current_val
+                                .as_ref()
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(*default);
+                            let formatted = if (val - val.round()).abs() < 1e-6 {
+                                format!("{:.0}", val)
+                            } else {
+                                format!("{val:.1}")
+                            };
+                            Tag::secondary().child(formatted).into_any_element()
+                        }
                     }
                     SettingFieldKind::String { default, .. } => {
                         if let Some(input_state) = &text_input {

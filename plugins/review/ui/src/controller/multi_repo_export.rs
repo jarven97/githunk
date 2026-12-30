@@ -232,7 +232,6 @@ fn open_multi_repo_export_dialog_window(
 ) {
     use gpui_kit::base::Disableable as _;
     use gpui_kit::component::ActiveTheme as _;
-    use gpui_kit::component::Sizable as _;
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::checkbox::Checkbox;
@@ -369,7 +368,6 @@ fn open_multi_repo_export_dialog_window(
                         .child(
                             Button::new("multi-repo-review-select-all")
                                 .ghost()
-                                .xsmall()
                                 .label(select_all_label.clone())
                                 .disabled(selected_count == total_count)
                                 .on_click(move |_, window, cx| {
@@ -384,7 +382,6 @@ fn open_multi_repo_export_dialog_window(
                         .child(
                             Button::new("multi-repo-review-clear-selection")
                                 .ghost()
-                                .xsmall()
                                 .label(clear_selection_label.clone())
                                 .disabled(selected_count == 0)
                                 .on_click(move |_, window, cx| {

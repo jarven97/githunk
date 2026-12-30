@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::{
     BranchReviewBookmark, ReviewLedgerError, ReviewLedgerStore, ReviewQuery, ReviewRecord,
@@ -12,37 +12,26 @@ use chrono::{Datelike, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 
 fn canonicalize_store_key(root: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(root) {
-        return canon;
-    }
-    let mut suffix = Vec::new();
-    let mut cur = Some(root);
-    while let Some(p) = cur {
-        if let Ok(canon) = fs::canonicalize(p) {
-            let mut res = canon;
-            for part in suffix.into_iter().rev() {
-                res.push(part);
-            }
-            return res;
-        }
-        if let Some(name) = p.file_name() {
-            suffix.push(name.to_os_string());
-            cur = p.parent().filter(|parent| !parent.as_os_str().is_empty());
-        } else {
-            break;
-        }
-    }
-    root.to_path_buf()
+    PathBuf::from(githunk_util::path::normalize_path_key(root))
+}
+
+fn store_lock_registry() -> &'static Mutex<HashMap<PathBuf, Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn store_lock_for(root: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
     let key = canonicalize_store_key(root);
-    let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = registry
+    let mut guard = store_lock_registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+    if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    guard.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    guard.insert(key, Arc::downgrade(&lock));
+    lock
 }
 
 const BOOKMARKS_FILE: &str = "bookmarks.json";
@@ -155,17 +144,23 @@ impl LocalReviewStore {
     ) -> Result<Option<BranchReviewBookmark>, ReviewLedgerError> {
         let bookmarks = self.load_bookmarks()?;
         Ok(bookmarks.into_iter().find(|bookmark| {
-            bookmark.repo_common_dir == common_dir && bookmark.branch_ref == branch_ref
+            githunk_util::path::paths_equivalent(&bookmark.repo_common_dir, common_dir)
+                && bookmark.branch_ref == branch_ref
         }))
     }
 
-    pub fn upsert_bookmark(&self, bookmark: BranchReviewBookmark) -> Result<(), ReviewLedgerError> {
+    pub fn upsert_bookmark(
+        &self,
+        mut bookmark: BranchReviewBookmark,
+    ) -> Result<(), ReviewLedgerError> {
         let lock = store_lock_for(&self.root);
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        bookmark.repo_common_dir =
+            githunk_util::path::strip_windows_verbatim_prefix(&bookmark.repo_common_dir);
         let path = self.root.join(BOOKMARKS_FILE);
         let mut bookmarks: Vec<BranchReviewBookmark> = load_json_list_strict(&path)?;
         if let Some(existing) = bookmarks.iter_mut().find(|item| {
-            item.repo_common_dir == bookmark.repo_common_dir
+            githunk_util::path::paths_equivalent(&item.repo_common_dir, &bookmark.repo_common_dir)
                 && item.branch_ref == bookmark.branch_ref
         }) {
             *existing = bookmark;
@@ -189,8 +184,10 @@ impl LocalReviewStore {
         }
         let mut bookmarks: Vec<BranchReviewBookmark> = load_json_list_strict(&path)?;
         let before = bookmarks.len();
-        bookmarks
-            .retain(|item| !(item.repo_common_dir == common_dir && item.branch_ref == branch_ref));
+        bookmarks.retain(|item| {
+            !(githunk_util::path::paths_equivalent(&item.repo_common_dir, common_dir)
+                && item.branch_ref == branch_ref)
+        });
         if bookmarks.len() == before {
             return Ok(false);
         }
@@ -658,5 +655,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn store_lock_registry_reuses_live_lock_and_prunes_dropped_entries() {
+        let dir_a = TempDir::new("lock-prune-a");
+        let dir_b = TempDir::new("lock-prune-b");
+
+        let lock_a1 = store_lock_for(&dir_a.0);
+        let lock_a2 = store_lock_for(&dir_a.0);
+        assert!(Arc::ptr_eq(&lock_a1, &lock_a2));
+
+        let weak_a = Arc::downgrade(&lock_a1);
+        drop(lock_a1);
+        drop(lock_a2);
+        assert!(weak_a.upgrade().is_none());
+
+        let _lock_b = store_lock_for(&dir_b.0);
+        let key_a = canonicalize_store_key(&dir_a.0);
+        let guard = store_lock_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(!guard.contains_key(&key_a));
     }
 }

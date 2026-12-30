@@ -36,9 +36,7 @@ impl SshConfigHost {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    githunk_util::path::home_dir_from_env()
 }
 
 /// Returns the default path to the user's `~/.ssh/config`.
@@ -47,7 +45,7 @@ pub fn ssh_config_path() -> Option<PathBuf> {
 }
 
 fn expand_tilde(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/")
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix(r"~\"))
         && let Some(home) = home_dir()
     {
         return home.join(rest);

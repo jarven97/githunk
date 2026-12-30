@@ -35,17 +35,9 @@ fn apply_app_theme_defaults(
     theme: &mut gpui_kit::component::Theme,
     zoom: f32,
     code_font_size: f32,
+    code_font_family: SharedString,
 ) {
-    #[cfg(target_os = "macos")]
-    {
-        theme.font_family = "Helvetica".into();
-        theme.mono_font_family = "Menlo".into();
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        theme.font_family = "Noto Sans".into();
-        theme.mono_font_family = "Fira Mono".into();
-    }
+    theme.mono_font_family = code_font_family;
     theme.font_size = DEFAULT_APP_FONT_SIZE * zoom;
     // Scale diff/blame code font size with UI zoom: gpui-component Diff computes
     // `window.rem_size() * (mono_font_size / 16.0)` where `window.rem_size() = 16.0 * zoom`.
@@ -70,6 +62,7 @@ fn apply_app_theme_defaults(
     theme.tokens.scrollbar_thumb_hover = thumb_hover.into();
     theme.colors.caret = theme.colors.foreground;
     theme.tokens.caret = theme.colors.foreground.into();
+    githunk_ui::themes::ThemeService::normalize_runtime_theme(theme);
 }
 
 pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
@@ -117,6 +110,28 @@ pub fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &
     window.refresh();
 }
 
+pub fn apply_code_font_family_to_window(
+    family: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let family: SharedString = settings::sanitize_code_font_family(family.into().as_ref()).into();
+    cx.set_global(githunk_ui::CurrentCodeFontFamily(family.clone()));
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.mono_font_family = family.clone();
+    });
+    apply_githunk_scrollbar_motion(cx);
+    let current_id = window.window_handle().window_id();
+    for handle in cx.windows() {
+        if handle.window_id() != current_id {
+            let _ = handle.update(cx, |_, other_window, _| {
+                other_window.refresh();
+            });
+        }
+    }
+    window.refresh();
+}
+
 /// Applies `locale` directly to GitHunk's i18n globals.
 /// Embedded hosts call this inside a render/layout scope to isolate GitHunk's locale.
 pub fn apply_locale_direct(locale: &str) {
@@ -134,17 +149,60 @@ pub fn apply_theme_direct(preference: ThemePreference, window: Option<&mut Windo
     apply_theme_inner(preference, window, false, cx);
 }
 
+/// Applies a transient live-preview color [`ThemeConfig`] without modifying
+/// persisted settings. Call [`revert_color_theme_preview`] to restore the
+/// committed theme.
+pub fn apply_color_theme_preview(
+    draft: gpui_kit::component::ThemeConfig,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) {
+    githunk_ui::themes::ThemeService::set_color_preview(draft.clone(), cx);
+    let zoom = current_ui_zoom(cx);
+    let code_font_size = base_code_diff_font_size_f32(cx);
+    let code_font_family = githunk_ui::current_code_font_family(cx);
+    let appearance = if draft.mode.is_dark() {
+        WindowAppearance::Dark
+    } else {
+        WindowAppearance::Light
+    };
+    cx.set_window_appearance(Some(appearance));
+    let draft_rc = Rc::new(draft);
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.apply_config(&draft_rc);
+        apply_app_theme_defaults(theme, zoom, code_font_size, code_font_family.clone());
+    });
+    apply_githunk_scrollbar_motion(cx);
+    if let Some(window) = window {
+        window.refresh();
+    }
+}
+
+/// Discards any active live-preview color theme and restores the committed theme.
+pub fn revert_color_theme_preview(window: Option<&mut Window>, cx: &mut App) {
+    githunk_ui::themes::ThemeService::revert_color_preview(cx);
+    let committed = githunk_ui::themes::ThemeService::committed_color_preference(cx);
+    apply_theme(committed, window, cx);
+}
+
 fn apply_theme_inner(
     preference: ThemePreference,
     window: Option<&mut Window>,
     sync_window_appearance: bool,
     cx: &mut App,
 ) {
-    cx.set_global(CurrentThemePreference(preference));
+    githunk_ui::themes::ThemeService::ensure_initialized(cx);
+    githunk_ui::themes::ThemeService::revert_color_preview(cx);
+    githunk_ui::themes::ThemeService::set_committed_color_preference(preference.clone(), cx);
+    cx.set_global(CurrentThemePreference(preference.clone()));
     let zoom = current_ui_zoom(cx);
     let code_font_size = base_code_diff_font_size_f32(cx);
-    if let Some(spec) = githunk_ui::themes::builtin_theme_spec(preference) {
-        let appearance = if spec.is_dark {
+    let code_font_family = githunk_ui::current_code_font_family(cx);
+    if let ThemePreference::Named(ref name) = preference
+        && let Some(config) =
+            githunk_ui::themes::ThemeService::resolve_color_theme(name.as_str(), cx)
+    {
+        let appearance = if config.mode.is_dark() {
             WindowAppearance::Dark
         } else {
             WindowAppearance::Light
@@ -152,43 +210,36 @@ fn apply_theme_inner(
         if sync_window_appearance {
             cx.set_window_appearance(Some(appearance));
         }
-        let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
-            apply_app_theme_defaults(theme, zoom, code_font_size);
+            apply_app_theme_defaults(theme, zoom, code_font_size, code_font_family.clone());
         });
         apply_githunk_scrollbar_motion(cx);
         let _ = window;
         return;
     }
 
-    // Reset back to gpui-kit's built-in default light/dark themes and apply
-    // mode + app defaults in a single Theme::update pass.
-    let default_light = gpui_kit::component::ThemeRegistry::global(cx)
-        .default_light_theme()
-        .clone();
-    let default_dark = gpui_kit::component::ThemeRegistry::global(cx)
-        .default_dark_theme()
-        .clone();
+    // Reset back to GitHunk's built-in default light/dark themes (Light Modern / Dark Modern)
+    // and apply mode + app defaults in a single Theme::update pass.
+    let default_light = githunk_ui::themes::ThemeService::default_light_theme(cx);
+    let default_dark = githunk_ui::themes::ThemeService::default_dark_theme(cx);
     if sync_window_appearance {
         cx.set_window_appearance(match preference {
-            ThemePreference::System => None,
             ThemePreference::Light => Some(WindowAppearance::Light),
             ThemePreference::Dark => Some(WindowAppearance::Dark),
-            _ => unreachable!(),
+            ThemePreference::System | ThemePreference::Named(_) => None,
         });
     }
     let target_dark = match preference {
         ThemePreference::Light => false,
         ThemePreference::Dark => true,
-        ThemePreference::System => matches!(
+        ThemePreference::System | ThemePreference::Named(_) => matches!(
             window
                 .as_ref()
                 .map(|w| w.appearance())
                 .unwrap_or_else(|| cx.window_appearance()),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
-        _ => unreachable!(),
     };
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.light_theme = default_light.clone();
@@ -203,7 +254,7 @@ fn apply_theme_inner(
     // Apply GitHunk overrides after mode transitions settle so gpui-component's
     // `Theme::edit` mode-change re-apply cannot overwrite custom scrollbar/caret colors.
     gpui_kit::component::Theme::update(cx, |theme| {
-        apply_app_theme_defaults(theme, zoom, code_font_size);
+        apply_app_theme_defaults(theme, zoom, code_font_size, code_font_family.clone());
     });
     apply_githunk_scrollbar_motion(cx);
 }
@@ -267,7 +318,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        githunk_ui::register_extra_languages();
+        githunk_ui::themes::register_builtin_themes(cx);
         // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
         cx.bind_keys([
             KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
@@ -308,6 +359,11 @@ impl AppShell {
         let initial_code_font_size =
             settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
         cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
+        let initial_code_font_family =
+            settings::sanitize_code_font_family(&settings.code_font_family);
+        cx.set_global(githunk_ui::CurrentCodeFontFamily(
+            initial_code_font_family.into(),
+        ));
         let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
         if let Some(on_ui_zoom_change) = platform_callbacks.on_ui_zoom_change.as_ref() {
             cx.set_global(CurrentUiZoom(initial_zoom));
@@ -354,9 +410,15 @@ impl AppShell {
                 } else {
                     let zoom = current_ui_zoom(cx);
                     let code_font_size = base_code_diff_font_size_f32(cx);
+                    let code_font_family = githunk_ui::current_code_font_family(cx);
                     gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
                     gpui_kit::component::Theme::update(cx, |theme| {
-                        apply_app_theme_defaults(theme, zoom, code_font_size);
+                        apply_app_theme_defaults(
+                            theme,
+                            zoom,
+                            code_font_size,
+                            code_font_family.clone(),
+                        );
                     });
                 }
             }
@@ -539,7 +601,7 @@ impl AppShell {
             active_plugin_sidebar_view: None,
             activity_bar_drag_indicator: None,
             sidebar_panel_overrides: HashMap::new(),
-            nav_popover: NavPopoverState::default(),
+            nav_popover: NavPopoverState::new(cx.focus_handle()),
             vertical_tab_hover: VerticalTabHoverState::default(),
             focus_handle,
             _focus_lost_subscription,

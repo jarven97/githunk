@@ -42,7 +42,8 @@ pub fn scoped_data_dir(base_data_dir: &Path, allowed_root: Option<&Path>) -> Pat
     let Some(root) = allowed_root else {
         return base_data_dir.to_path_buf();
     };
-    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = githunk_util::path::canonicalize_path(root)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(root));
     base_data_dir
         .join("scoped")
         .join(repo_cache_key_prefix(&canonical))
@@ -283,7 +284,8 @@ pub fn merge_workspaces_json_within_root(
 
 fn repo_cache_key_prefix(common_dir: &Path) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(common_dir.to_string_lossy().as_bytes());
+    let key = githunk_util::path::normalize_path_key_lexical(common_dir);
+    hasher.update(key.as_bytes());
     let digest = hasher.finalize();
     githunk_util::hex::encode_hex_lower(&digest[..8])
 }

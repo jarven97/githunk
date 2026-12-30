@@ -128,6 +128,7 @@ pub struct WorkspaceDockRenderProps {
     pub sidebar_panel: crate::settings::SidebarPanel,
     pub sidebar_placement: SidebarPlacement,
     pub nav_popover_open: bool,
+    pub nav_popover_focus_handle: FocusHandle,
     pub embedded_tabs_panel: Option<AnyElement>,
     pub activity_items: Vec<ActivityBarItem>,
     pub activity_drag_indicator: Option<(String, ActivityBarDropEdge)>,
@@ -417,6 +418,10 @@ impl WorkspaceDock {
         self.popover_exiting.get()
     }
 
+    pub fn is_sidebar_resizing(&self) -> bool {
+        self.drag.borrow().active
+    }
+
     pub fn set_dock_active(&self, active: bool, cx: &mut App) {
         let was_active = self.dock_active.replace(active);
         if !was_active && active {
@@ -566,9 +571,9 @@ impl WorkspaceDock {
         self.rem_size.set(rem_size);
         let nav_on_right = props.sidebar_placement.is_swapped();
         let popover_open = props.sidebar_collapsed && props.nav_popover_open;
-        let rail_min = rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
-        let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
-        let threshold = rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        let rail_min = rems(crate::types::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
+        let max_width = rems(crate::types::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+        let threshold = rems(crate::types::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         let (drag_active, live_width) = {
             let mut drag = self.drag.borrow_mut();
             drag.nav_on_right = nav_on_right;
@@ -735,10 +740,12 @@ impl WorkspaceDock {
                 );
             if is_open {
                 card = card
+                    .track_focus(&props.nav_popover_focus_handle)
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
+                    .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
                     .on_hover(move |hovered, window, cx| {
                         on_sidebar_hover(*hovered, window, cx);
                     })
@@ -826,6 +833,7 @@ impl WorkspaceDock {
                     .h_full()
                     .w(sidebar_width)
                     .overflow_hidden()
+                    .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
                     .on_hover(move |hovered, window, cx| {
                         on_sidebar_hover(*hovered, window, cx);
                     })

@@ -14,9 +14,9 @@ pub fn read_merge_message_bounded(context: &RepoContext) -> Option<String> {
     if !meta.file_type().is_file() {
         return None;
     }
-    let canon_git_dir = std::fs::canonicalize(&context.git_dir).ok()?;
-    let canon_msg = std::fs::canonicalize(&merge_msg_path).ok()?;
-    if !canon_msg.starts_with(&canon_git_dir) {
+    let canon_git_dir = githunk_util::path::canonicalize_path(&context.git_dir).ok()?;
+    let canon_msg = githunk_util::path::canonicalize_path(&merge_msg_path).ok()?;
+    if !githunk_util::path::path_starts_with_lexical(&canon_msg, &canon_git_dir) {
         return None;
     }
     let file = std::fs::File::open(&canon_msg).ok()?;

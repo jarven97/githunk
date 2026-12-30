@@ -19,7 +19,7 @@ pub(super) struct CodeLineStyle<'a> {
     pub(super) gutter_hovered: bool,
     pub(super) pane_origin_x: Rc<std::cell::Cell<Pixels>>,
     pub(super) horizontal_scroll: ScrollHandle,
-    pub(super) highlighter: Option<&'a gpui_kit::component::highlighter::SyntaxHighlighter>,
+    pub(super) highlighter: Option<&'a crate::SyntaxHighlighter>,
     pub(super) highlight_theme: &'a gpui_kit::component::highlighter::HighlightTheme,
     pub(super) colors: ThemeColor,
     pub(super) caret_state: Rc<std::cell::RefCell<ConflictCaretState>>,

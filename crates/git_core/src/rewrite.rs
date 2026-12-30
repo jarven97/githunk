@@ -141,7 +141,8 @@ pub fn execute_interactive_rebase(
     }
     let commit_editor = sequential_message_editor(directory.path(), &editor_messages)?;
 
-    let to_env = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let seq_env = format_git_editor_env_path(&sequence_editor);
+    let commit_env = format_git_editor_env_path(&commit_editor);
     let mut args = vec!["rebase".to_string(), "-i".into(), "--autostash".into()];
     match &resolved_base {
         Some(base) => args.push(base.clone()),
@@ -152,8 +153,8 @@ pub fn execute_interactive_rebase(
         &context.work_dir,
         &args,
         &[
-            ("GIT_SEQUENCE_EDITOR", to_env(&sequence_editor).as_str()),
-            ("GIT_EDITOR", to_env(&commit_editor).as_str()),
+            ("GIT_SEQUENCE_EDITOR", seq_env.as_str()),
+            ("GIT_EDITOR", commit_env.as_str()),
         ],
     )
     .map_err(RewriteError::Cli)
@@ -235,7 +236,8 @@ pub fn rewrite(
     }
     let sequence_editor = script(directory.path(), "sequence-editor", &todo_path)?;
     let commit_editor = script(directory.path(), "commit-editor", &message_path)?;
-    let to_env = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let seq_env = format_git_editor_env_path(&sequence_editor);
+    let commit_env = format_git_editor_env_path(&commit_editor);
     let mut args = vec!["rebase".to_string(), "-i".into(), "--autostash".into()];
     match &range {
         Some((base, _)) => args.push(base.clone()),
@@ -246,8 +248,8 @@ pub fn rewrite(
         &context.work_dir,
         &args,
         &[
-            ("GIT_SEQUENCE_EDITOR", to_env(&sequence_editor).as_str()),
-            ("GIT_EDITOR", to_env(&commit_editor).as_str()),
+            ("GIT_SEQUENCE_EDITOR", seq_env.as_str()),
+            ("GIT_EDITOR", commit_env.as_str()),
         ],
     )
     .map_err(RewriteError::Cli)
@@ -466,12 +468,20 @@ fn scratch_dir() -> std::io::Result<ScratchDir> {
     ))
 }
 
+/// Formats a helper script path for `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` so
+/// Git's `sh -c` invocation preserves spaces and never sees Windows `\\?\`.
+fn format_git_editor_env_path(path: &Path) -> String {
+    let clean = githunk_util::path::strip_windows_verbatim_prefix(path);
+    let posix = githunk_util::path::to_posix_path_string(&clean);
+    format!("'{}'", posix.replace('\'', "'\\''"))
+}
+
 /// A sequence editor that replaces Git's todo list with `source` verbatim, so
 /// no interactive editor has to run.
 fn script(directory: &Path, name: &str, source: &Path) -> std::io::Result<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        let contents = source.to_string_lossy().replace('/', "\\");
+        let contents = githunk_util::path::format_windows_shell_path_str(&source.to_string_lossy());
         let path = directory.join(format!("{name}.cmd"));
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "@echo off")?;
@@ -511,8 +521,10 @@ fn sequential_message_editor(
     }
     #[cfg(target_os = "windows")]
     {
-        let dir_str = directory.to_string_lossy().replace('/', "\\");
-        let counter_str = counter_path.to_string_lossy().replace('/', "\\");
+        let dir_str =
+            githunk_util::path::format_windows_shell_path_str(&directory.to_string_lossy());
+        let counter_str =
+            githunk_util::path::format_windows_shell_path_str(&counter_path.to_string_lossy());
         let path = directory.join("seq-editor.cmd");
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "@echo off")?;

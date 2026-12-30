@@ -20,7 +20,7 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
             RpcRequest::LoadFileBlame {
                 repo_path: context.work_dir.to_string_lossy().into_owned(),
                 rev,
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
             },
             "FileBlame",
         )
@@ -35,7 +35,7 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         self.call_bytes(
             RpcRequest::LoadFileHistory {
                 repo_path: context.work_dir.to_string_lossy().into_owned(),
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
                 limit: u32::try_from(limit).unwrap_or(u32::MAX),
             },
             "Vec<FileHistoryEntry>",
@@ -53,7 +53,7 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         self.call_bytes(
             RpcRequest::LoadLineHistory {
                 repo_path: context.work_dir.to_string_lossy().into_owned(),
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
                 start_line: u32::try_from(start_line).unwrap_or(u32::MAX),
                 end_line: u32::try_from(end_line).unwrap_or(u32::MAX),
                 limit: u32::try_from(limit).unwrap_or(u32::MAX),

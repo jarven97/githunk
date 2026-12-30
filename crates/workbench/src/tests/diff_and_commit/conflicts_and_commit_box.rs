@@ -11,10 +11,10 @@ fn apply_theme_sets_default_font_size_to_14() {
                 crate::settings::ThemePreference::Light,
                 crate::settings::ThemePreference::Dark,
                 crate::settings::ThemePreference::Light,
-                crate::settings::ThemePreference::Dracula,
+                crate::settings::ThemePreference::named("Tokyo Night"),
                 crate::settings::ThemePreference::Dark,
             ] {
-                crate::apply_theme(preference, None, cx);
+                crate::apply_theme(preference.clone(), None, cx);
                 let theme = cx.theme();
                 assert_eq!(
                     theme.font_size,

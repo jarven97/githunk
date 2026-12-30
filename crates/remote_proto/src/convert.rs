@@ -69,8 +69,11 @@ pub fn change_kind_from_wire(kind: WireChangeKind) -> ChangeKind {
 
 pub fn file_change_to_wire(change: FileChange) -> WireFileChange {
     WireFileChange {
-        path: change.path.to_string_lossy().into_owned(),
-        old_path: change.old_path.map(|p| p.to_string_lossy().into_owned()),
+        path: githunk_util::path::to_posix_path_string(&change.path),
+        old_path: change
+            .old_path
+            .as_deref()
+            .map(githunk_util::path::to_posix_path_string),
         staged: change.staged.map(change_kind_to_wire),
         unstaged: change.unstaged.map(change_kind_to_wire),
     }

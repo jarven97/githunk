@@ -317,7 +317,7 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
         truncated: false,
         timings: Default::default(),
     };
-    let layout = crate::app::layout_history_graph_with_colors(&history, true, false, None, None);
+    let layout = crate::types::layout_history_graph_with_colors(&history, true, false, None, None);
     tab.apply_history(history, layout);
     tab.select_commit(oid);
     tab.apply_commit_files(
@@ -365,7 +365,7 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
         timings: Default::default(),
     };
     let refreshed_layout =
-        crate::app::layout_history_graph_with_colors(&refreshed_history, true, false, None, None);
+        crate::types::layout_history_graph_with_colors(&refreshed_history, true, false, None, None);
     tab.apply_history(refreshed_history, refreshed_layout);
     assert_eq!(tab.active_diff_target(), Some(target));
     assert_eq!(
@@ -381,8 +381,78 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
         timings: Default::default(),
     };
     let without_layout =
-        crate::app::layout_history_graph_with_colors(&without_oid, true, false, None, None);
+        crate::types::layout_history_graph_with_colors(&without_oid, true, false, None, None);
     tab.apply_history(without_oid, without_layout);
     assert!(tab.diff().is_none());
     assert!(tab.active_diff_target().is_none());
+}
+
+#[test]
+fn normalized_path_components_handles_windows_verbatim_case_and_separators() {
+    use super::history::normalized_path_components;
+
+    let parent = normalized_path_components(
+        Path::new(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\repo"),
+        true,
+        false,
+    );
+    let child = normalized_path_components(
+        Path::new(r"c:\Users\RunnerAdmin\AppData\Local\Temp\repo\vendor/sub"),
+        true,
+        false,
+    );
+    let sibling = normalized_path_components(
+        Path::new(r"C:\Users\runneradmin\AppData\Local\Temp\repo-other"),
+        true,
+        false,
+    );
+    assert!(child.starts_with(&parent));
+    assert_ne!(child, parent);
+    assert!(!sibling.starts_with(&parent));
+
+    let unc_parent =
+        normalized_path_components(Path::new(r"\\?\UNC\Server\Share\Repo"), true, false);
+    let unc_child =
+        normalized_path_components(Path::new(r"\\server\share\repo\vendor/sub"), true, false);
+    assert!(unc_child.starts_with(&unc_parent));
+
+    let remote_parent = normalized_path_components(Path::new("/srv/repo"), true, false);
+    let remote_child = normalized_path_components(Path::new("/srv/repo/vendor/sub"), true, false);
+    assert!(remote_child.starts_with(&remote_parent));
+
+    let mac_parent = normalized_path_components(Path::new("/private/var/tmp/repo"), false, true);
+    let mac_child = normalized_path_components(Path::new("/var/tmp/repo/vendor/sub"), false, true);
+    assert!(mac_child.starts_with(&mac_parent));
+}
+
+#[cfg(unix)]
+#[test]
+fn clear_solo_under_parent_resolves_symlinked_ancestor_for_nonexistent_submodule_path() {
+    let base =
+        std::env::temp_dir().join(format!("githunk-solo-symlink-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let real_parent = base.join("real_repo");
+    let link_parent = base.join("link_repo");
+    std::fs::create_dir_all(&real_parent).expect("create real_repo");
+    std::os::unix::fs::symlink(&real_parent, &link_parent).expect("create symlink");
+
+    let canonical_parent =
+        githunk_util::path::canonicalize_path(&real_parent).expect("canonicalize real_repo");
+    let unmaterialized_sub = link_parent.join("vendor/sub");
+
+    let mut tab = RepoTab::new(1, canonical_parent.clone());
+    assert!(tab.begin_context_switch(unmaterialized_sub.clone(), vec![canonical_parent.clone()]));
+    assert!(tab.toggle_solo(githunk_core::VisibilityTarget::LocalBranch("main".into())));
+    assert_eq!(tab.history_visibility().solo.len(), 1);
+
+    assert!(tab.begin_context_switch(canonical_parent.clone(), Vec::new()));
+    assert!(tab.clear_solo_under_parent(&canonical_parent, &[]));
+
+    assert!(tab.begin_context_switch(unmaterialized_sub, vec![canonical_parent]));
+    assert!(
+        tab.history_visibility().solo.is_empty(),
+        "clearing solo under canonical parent must clear cached child submodule under symlinked alias"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

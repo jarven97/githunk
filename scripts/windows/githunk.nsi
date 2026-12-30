@@ -19,6 +19,9 @@ Unicode true
 !ifndef LICENSE
   !define LICENSE "..\..\LICENSE"
 !endif
+!ifndef THEMES_DIR
+  !define THEMES_DIR "..\..\crates\theme\builtin"
+!endif
 !ifndef OUT
   !define OUT "GitHunk-setup.exe"
 !endif
@@ -93,6 +96,9 @@ Section "GitHunk" SecMain
   File "/oname=GitHunk.exe" "${BIN}"
   File "/oname=GitHunk.ico" "${ICON}"
   File "/oname=LICENSE.txt" "${LICENSE}"
+  SetOutPath "$INSTDIR\themes"
+  File /r "${THEMES_DIR}\*.*"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\GitHunk"
   CreateShortcut "$SMPROGRAMS\GitHunk\GitHunk.lnk" "$INSTDIR\GitHunk.exe" "" "$INSTDIR\GitHunk.exe" 0
@@ -130,6 +136,7 @@ Section "Uninstall"
   Delete "$INSTDIR\GitHunk.ico"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\uninstall.exe"
+  RMDir /r "$INSTDIR\themes"
   RMDir "$INSTDIR"
   Delete "$DESKTOP\GitHunk.lnk"
   Delete "$SMPROGRAMS\GitHunk\GitHunk.lnk"

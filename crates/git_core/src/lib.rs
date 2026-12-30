@@ -32,7 +32,9 @@ const REPO_CACHE_CAPACITY: usize = 4;
 
 struct CachedRepoEntry {
     dir: PathBuf,
+    dir_key: String,
     common_dir: PathBuf,
+    common_dir_key: String,
     config_path: PathBuf,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     repo: Arc<gix::ThreadSafeRepository>,
@@ -43,7 +45,9 @@ fn repo_cache() -> &'static Mutex<Vec<CachedRepoEntry>> {
     CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(REPO_CACHE_CAPACITY)))
 }
 
-fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+pub(crate) type FileStamp = (std::time::SystemTime, u64);
+
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
@@ -54,9 +58,16 @@ fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
 pub fn evict_cached_repo(work_dir: &Path, common_dir: Option<&Path>) {
     #[cfg(test)]
     let _cache_read_guard = repo_cache_tests::acquire_shared_access();
+    let work_key = githunk_util::path::normalize_path_key(work_dir);
+    let common_key = common_dir.map(githunk_util::path::normalize_path_key);
     let mut entries = repo_cache().lock();
     entries.retain(|entry| {
-        entry.dir != work_dir && common_dir.is_none_or(|cd| entry.common_dir != cd)
+        entry.dir != work_dir
+            && entry.dir_key != work_key
+            && common_dir.is_none_or(|cd| entry.common_dir != cd)
+            && common_key
+                .as_deref()
+                .is_none_or(|cd| entry.common_dir_key != cd)
     });
     drop(entries);
     cli_runner::evict_restricted_cache(work_dir, common_dir);
@@ -73,9 +84,19 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
     let _cache_read_guard = repo_cache_tests::acquire_shared_access();
     let cache = repo_cache();
     let key = dir.to_path_buf();
+    let mut computed_dir_key: Option<String> = None;
     {
         let mut entries = cache.lock();
-        if let Some(pos) = entries.iter().position(|e| e.dir == key) {
+        let pos = entries.iter().position(|e| e.dir == key).or_else(|| {
+            if entries.is_empty() {
+                return None;
+            }
+            let norm = computed_dir_key
+                .get_or_insert_with(|| githunk_util::path::normalize_path_key(dir))
+                .as_str();
+            entries.iter().position(|e| e.dir_key == norm)
+        });
+        if let Some(pos) = pos {
             let fresh = file_stamp(&entries[pos].config_path) == entries[pos].config_stamp;
             if fresh {
                 let entry = entries.remove(pos);
@@ -89,18 +110,25 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
     let opened = Arc::new(gix::ThreadSafeRepository::open(dir)?);
     let local = opened.to_thread_local();
     let common_dir = local.common_dir().to_path_buf();
+    let dir_key = computed_dir_key.unwrap_or_else(|| githunk_util::path::normalize_path_key(dir));
+    let common_dir_key = githunk_util::path::normalize_path_key(&common_dir);
     let config_path = common_dir.join("config");
     let config_stamp = file_stamp(&config_path);
     {
         let mut entries = cache.lock();
-        if let Some(pos) = entries.iter().position(|e| e.dir == key) {
+        if let Some(pos) = entries
+            .iter()
+            .position(|e| e.dir == key || e.dir_key == dir_key)
+        {
             entries.remove(pos);
         } else if entries.len() >= REPO_CACHE_CAPACITY {
             entries.remove(0);
         }
         entries.push(CachedRepoEntry {
             dir: key,
+            dir_key,
             common_dir,
+            common_dir_key,
             config_path,
             config_stamp,
             repo: opened,
@@ -116,7 +144,14 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
 pub fn open_repo_uncached(dir: &Path) -> Result<gix::Repository, gix::Error> {
     {
         let entries = repo_cache().lock();
-        if let Some(entry) = entries.iter().find(|e| e.dir == dir)
+        let matched = entries.iter().find(|e| e.dir == dir).or_else(|| {
+            if entries.is_empty() {
+                return None;
+            }
+            let dir_key = githunk_util::path::normalize_path_key(dir);
+            entries.iter().find(|e| e.dir_key == dir_key)
+        });
+        if let Some(entry) = matched
             && file_stamp(&entry.config_path) == entry.config_stamp
         {
             return Ok(entry.repo.to_thread_local());

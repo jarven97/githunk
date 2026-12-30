@@ -43,7 +43,7 @@ impl AppHost for TestDesktopAppHost {
     }
 
     fn normalize_path(&self, path: &Path) -> PathBuf {
-        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        githunk_platform::canonicalize_path(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
     fn path_exists(&self, path: &Path) -> bool {
@@ -332,8 +332,8 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let local_canonical =
-        fs::canonicalize(&local_repo.path).unwrap_or_else(|_| local_repo.path.clone());
+    let local_canonical = githunk_platform::canonicalize_path(&local_repo.path)
+        .unwrap_or_else(|_| local_repo.path.clone());
     let rev_count = |dir: &Path| {
         let out = Command::new("git")
             .args(["-C", &dir.to_string_lossy(), "rev-list", "--count", "HEAD"])

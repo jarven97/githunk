@@ -26,9 +26,9 @@ impl ForgeVirtualBackendService {
         let mut out = Vec::new();
         for file in files.iter().filter(|file| {
             requested.is_empty()
-                || requested
-                    .iter()
-                    .any(|change| change.path.to_string_lossy() == file.path)
+                || requested.iter().any(|change| {
+                    githunk_util::path::to_posix_path_string(&change.path) == file.path
+                })
         }) {
             if let Some(cached) = self.cache.get_file_diff(&base_hex, &head_hex, &file.path) {
                 out.push((*cached).clone());
@@ -390,7 +390,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
             let overlay = self.overlay.borrow();
             let mut out = Vec::with_capacity(changes.len());
             for change in changes {
-                let path_str = change.path.to_string_lossy();
+                let path_str = githunk_util::path::to_posix_path_string(&change.path);
                 let diff = if staged {
                     overlay.diff_staged_file(&path_str)
                 } else {
@@ -483,7 +483,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoFilePreview, BackendError>> {
         Box::pin(async move {
-            let path_str = path.to_string_lossy().to_string();
+            let path_str = githunk_util::path::to_posix_path_string(&path);
             let (overlay_hit, sha) = {
                 let overlay = self.overlay.borrow();
                 (
@@ -583,7 +583,7 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.overlay
             .borrow_mut()
-            .stage_file(&path.to_string_lossy());
+            .stage_file(&githunk_util::path::to_posix_path_string(&path));
         Box::pin(async { Ok(()) })
     }
 
@@ -599,7 +599,7 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.overlay
             .borrow_mut()
-            .unstage_file(&path.to_string_lossy());
+            .unstage_file(&githunk_util::path::to_posix_path_string(&path));
         Box::pin(async { Ok(()) })
     }
 
@@ -621,7 +621,7 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.overlay
             .borrow_mut()
-            .discard_working(&path.to_string_lossy());
+            .discard_working(&githunk_util::path::to_posix_path_string(&path));
         Box::pin(async { Ok(()) })
     }
 

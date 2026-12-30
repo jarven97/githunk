@@ -451,7 +451,7 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         self.call_bytes(
             RpcRequest::LoadSubmoduleConflictDiff {
                 context: repo_context_to_wire(&context),
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
             },
             "Option<FileDiff>",
         )
@@ -464,7 +464,7 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<ConflictStages, BackendError>> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
-        let relative_path = path.to_string_lossy().into_owned();
+        let relative_path = githunk_util::path::to_posix_path_string(&path);
         Box::pin(async move {
             match call_logged(
                 &caller,
@@ -489,7 +489,7 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         self.call_bytes(
             RpcRequest::LoadRepoFileContent {
                 context: repo_context_to_wire(&context),
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
             },
             "RepoFilePreview",
         )

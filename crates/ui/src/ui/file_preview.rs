@@ -173,7 +173,7 @@ pub fn render_file_preview(
                     )
                 } else if let Some(editor_state) = props.editor_state.as_ref() {
                     let theme = cx.theme().clone();
-                    let font_size = crate::app::current_code_diff_font_size(cx);
+                    let font_size = crate::types::current_code_diff_font_size(cx);
                     let editor_line_height = (font_size * 1.6).max(window.rem_size() * 1.125);
                     let on_context_menu = callbacks.pointer.on_context_menu.clone();
                     let surface_origin_state = window.use_keyed_state(
@@ -379,9 +379,12 @@ pub fn render_file_preview(
                 callbacks.on_open_default.clone(),
                 colors,
             ),
-            RepoFilePreviewContent::Submodule { oid, dirty } => {
-                render_submodule_preview(oid.as_deref(), *dirty, colors)
-            }
+            RepoFilePreviewContent::Submodule { oid, dirty } => render_submodule_preview(
+                oid.as_deref(),
+                *dirty,
+                colors,
+                cx.theme().mono_font_family.clone(),
+            ),
             RepoFilePreviewContent::Missing => div()
                 .flex_1()
                 .flex()
@@ -704,13 +707,13 @@ pub fn render_file_preview(
                 .flex()
                 .flex_row()
                 .child(body)
-                .children(
-                    props
-                        .file_history
-                        .as_ref()
-                        .filter(|h| h.open)
-                        .map(|h| crate::ui::diff_viewer::render_file_history_panel(h, colors)),
-                ),
+                .children(props.file_history.as_ref().filter(|h| h.open).map(|h| {
+                    crate::ui::diff_viewer::render_file_history_panel(
+                        h,
+                        colors,
+                        cx.theme().mono_font_family.clone(),
+                    )
+                })),
         )
 }
 
@@ -761,7 +764,12 @@ fn render_notice_card(
         .into_any_element()
 }
 
-fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) -> AnyElement {
+fn render_submodule_preview(
+    oid: Option<&str>,
+    dirty: bool,
+    colors: ThemeColor,
+    mono_font_family: SharedString,
+) -> AnyElement {
     div()
         .debug_selector(|| "file-preview-submodule".into())
         .flex_1()
@@ -814,7 +822,7 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
                                     .flex_1()
                                     .min_w_0()
                                     .cursor_text()
-                                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                                    .font_family(mono_font_family)
                                     .text_color(colors.foreground)
                                     .child(SelectableText::new(
                                         gpui_kit::ElementId::Name(

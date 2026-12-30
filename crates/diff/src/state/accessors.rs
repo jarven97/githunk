@@ -293,6 +293,35 @@ impl NativeDiffState {
             .find_map(carried)
     }
 
+    /// Returns whether `pos` is at or after the current top visible row of the
+    /// viewport. Used by multi-file diff search to anchor fresh queries to the
+    /// user's current scroll position instead of jumping back to the first file.
+    pub fn is_position_at_or_after_viewport_top(&self, pos: &DiffLinePosition) -> bool {
+        let top_row = self.list_state.logical_scroll_top().item_ix;
+        if top_row == 0 {
+            return true;
+        }
+        if let Some(row_ix) = self.projected.row_for_line(pos) {
+            return row_ix >= top_row;
+        }
+        let Some(pos_file_ix) = self
+            .document
+            .files()
+            .iter()
+            .position(|f| f.path == pos.path())
+        else {
+            return false;
+        };
+        let Some(top_file_ix) = self.projected.rows.get(top_row).map(|r| r.file_ix) else {
+            return false;
+        };
+        if pos_file_ix != top_file_ix {
+            return pos_file_ix > top_file_ix;
+        }
+        self.top_visible_line(pos.side())
+            .is_none_or(|top_pos| pos.line() >= top_pos.line())
+    }
+
     pub fn sticky_file(&self) -> Option<(usize, String)> {
         if !self.sticky_header || !self.show_file_headers || self.document.files().len() <= 1 {
             return None;

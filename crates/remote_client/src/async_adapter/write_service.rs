@@ -19,7 +19,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::StageFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -30,7 +30,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::StageDirectory {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_dir: dir.to_string_lossy().into_owned(),
+            relative_dir: githunk_util::path::to_posix_path_string(&dir),
         })
     }
 
@@ -58,7 +58,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::UnstageFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -69,7 +69,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::UnstageDirectory {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_dir: dir.to_string_lossy().into_owned(),
+            relative_dir: githunk_util::path::to_posix_path_string(&dir),
         })
     }
 
@@ -98,7 +98,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::DiscardFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -126,7 +126,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::DiscardSubmoduleChanges {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -137,7 +137,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::DeleteWorktreeFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -149,7 +149,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::WriteWorktreeFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
             content,
         })
     }
@@ -162,7 +162,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::WriteResolvedFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
             content,
         })
     }
@@ -176,7 +176,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         match encode_rpc_payload(&resolution) {
             Ok(resolution_bytes) => self.call_unit(RpcRequest::ResolveSubmoduleConflict {
                 repo_path: context.work_dir.to_string_lossy().into_owned(),
-                relative_path: path.to_string_lossy().into_owned(),
+                relative_path: githunk_util::path::to_posix_path_string(&path),
                 resolution_bytes,
             }),
             Err(err) => Box::pin(async move { Err(err) }),
@@ -222,7 +222,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::CommitSubmodule {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
             message,
         })
     }
@@ -273,7 +273,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::RestoreFileFromRevision {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             revision,
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -448,7 +448,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::StashFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -461,7 +461,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::StashDirectory {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_dir: dir.to_string_lossy().into_owned(),
+            relative_dir: githunk_util::path::to_posix_path_string(&dir),
             message,
             include_untracked,
         })
@@ -755,7 +755,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::AddSubmodule {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             url,
-            path,
+            path: path.map(|p| githunk_util::path::to_posix_str(&p).into_owned()),
         })
     }
 
@@ -766,7 +766,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::InitSubmodule {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -777,7 +777,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::UpdateSubmodule {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 
@@ -788,7 +788,7 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::RemoveSubmodule {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
+            relative_path: githunk_util::path::to_posix_path_string(&path),
         })
     }
 }

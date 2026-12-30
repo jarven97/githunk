@@ -28,7 +28,7 @@ impl AppHost for TestDesktopAppHost {
     }
 
     fn normalize_path(&self, path: &Path) -> PathBuf {
-        fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        githunk_platform::canonicalize_path(path).unwrap_or_else(|_| path.to_path_buf())
     }
 
     fn path_exists(&self, path: &Path) -> bool {

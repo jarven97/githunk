@@ -10,6 +10,7 @@ chrono.workspace = true
 futures.workspace = true
 githunk-executor.workspace = true
 githunk-core.workspace = true
+githunk-util.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

@@ -30,6 +30,7 @@ pub mod renderer;
 mod row_chrome;
 pub mod search;
 pub mod state;
+pub mod syntax_highlighter;
 pub mod toolbar;
 pub mod types;
 pub mod view;
@@ -79,7 +80,7 @@ pub use image::{
 };
 pub use image_renderer::{ImageDiffRenderer, ImageDiffView};
 pub use labels::{CountLabelFn, DiffLabels};
-pub use language::{detect_language, set_extra_languages_hook};
+pub use language::detect_language;
 pub use line_render::{
     ExpandContextCallback, FileViewedCallback, GutterAddCommentCallback, HunkActionRenderFn,
     LineClickCallback, LineHoverCallback, SplitRatioChangeCallback, TextHoverCallback,
@@ -113,6 +114,7 @@ pub use state::{
     CustomSyntaxHighlighterFn, DEFAULT_DIFF_SPLIT_RATIO, DIFF_SPLIT_RATIO_MAX,
     DIFF_SPLIT_RATIO_MIN, NativeDiffEvent, NativeDiffState,
 };
+pub use syntax_highlighter::{SyntaxHighlighter, highlight_source};
 pub use toolbar::{DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, render_diff_toolbar};
 pub use types::{
     DiffHunkHeaderMode, DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffInlineUnit,

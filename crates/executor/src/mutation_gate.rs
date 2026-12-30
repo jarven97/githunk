@@ -60,8 +60,7 @@ impl MutationGate {
         if let Some(cached) = self.canonical_paths.lock().get(common_dir) {
             return cached.clone();
         }
-        let resolved =
-            std::fs::canonicalize(common_dir).unwrap_or_else(|_| common_dir.to_path_buf());
+        let resolved = PathBuf::from(githunk_util::path::normalize_path_key(common_dir));
         let mut cache = self.canonical_paths.lock();
         if cache.len() >= CANONICAL_PATH_CACHE_CAP {
             cache.clear();
@@ -86,10 +85,12 @@ impl MutationGate {
     /// Removes cached canonical path and lock state for `common_dir` if no thread
     /// currently holds an active lock handle for it.
     pub fn evict(&self, common_dir: &Path) {
-        let cached_key = self.canonical_paths.lock().remove(common_dir);
-        let key = cached_key
-            .or_else(|| std::fs::canonicalize(common_dir).ok())
-            .unwrap_or_else(|| common_dir.to_path_buf());
+        let key = PathBuf::from(githunk_util::path::normalize_path_key(common_dir));
+        {
+            let mut cache = self.canonical_paths.lock();
+            cache.remove(common_dir);
+            cache.retain(|_, v| v != &key);
+        }
         let mut guard = self.locks.lock();
         if guard
             .get(&key)

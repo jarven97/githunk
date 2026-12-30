@@ -153,11 +153,8 @@ impl LocalAsyncGitService {
     }
 
     fn refresh_slot_for(&self, path: &Path) -> LatestTaskSlot {
-        self.refresh_slots
-            .lock()
-            .entry(path.to_path_buf())
-            .or_default()
-            .clone()
+        let key = PathBuf::from(githunk_util::path::normalize_path_key(path));
+        self.refresh_slots.lock().entry(key).or_default().clone()
     }
 
     fn spawn_git<T: Send + 'static>(

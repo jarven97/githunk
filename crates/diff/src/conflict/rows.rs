@@ -13,7 +13,7 @@ pub(super) struct CachedSideHighlighter {
     model_id: u64,
     side_id: u8,
     lang: String,
-    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    highlighter: Option<Arc<crate::SyntaxHighlighter>>,
     line_ranges: Arc<HashMap<usize, Range<usize>>>,
     max_line_no: usize,
 }
@@ -21,7 +21,7 @@ pub(super) struct CachedSideHighlighter {
 pub(super) struct CachedBaseHighlighter {
     model_id: u64,
     lang: String,
-    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    highlighter: Option<Arc<crate::SyntaxHighlighter>>,
     line_ranges: Arc<HashMap<(usize, usize), Range<usize>>>,
 }
 
@@ -189,7 +189,7 @@ pub(super) fn side_indent_meta_for(
 }
 
 pub(super) type SideHighlighterResult = (
-    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    Option<Arc<crate::SyntaxHighlighter>>,
     Arc<HashMap<usize, Range<usize>>>,
     usize,
 );
@@ -271,17 +271,10 @@ pub(super) fn side_highlighter_for(
             }
         }
     }
-    // Skip tree-sitter parsing on huge files (> 1 MB) to keep conflict opening instant.
+    // Skip syntax parsing on huge files (> 1 MB) to keep conflict opening instant.
     let hl = if full_text.len() <= 1024 * 1024 {
-        lang.as_deref().map(|lang| {
-            if lang == "vue" || lang == "scss" {
-                crate::language::register_extra_languages();
-            }
-            let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(lang);
-            let rope = gpui_kit::component::Rope::from_str(&full_text);
-            hl.update(None, &rope, None);
-            Arc::new(hl)
-        })
+        lang.as_deref()
+            .map(|lang| Arc::new(crate::SyntaxHighlighter::new(lang, &full_text)))
     } else {
         None
     };
@@ -310,7 +303,7 @@ pub(super) fn side_highlighter_for(
 }
 
 pub(super) type BaseHighlighterResult = (
-    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    Option<Arc<crate::SyntaxHighlighter>>,
     Arc<HashMap<(usize, usize), Range<usize>>>,
 );
 
@@ -353,13 +346,7 @@ pub(super) fn base_highlighter_for(
         }
     }
     let hl = if !full_text.is_empty() && full_text.len() <= 1024 * 1024 {
-        if lang == "vue" || lang == "scss" {
-            crate::language::register_extra_languages();
-        }
-        let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
-        let rope = gpui_kit::component::Rope::from_str(&full_text);
-        hl.update(None, &rope, None);
-        Some(Arc::new(hl))
+        Some(Arc::new(crate::SyntaxHighlighter::new(&lang, &full_text)))
     } else {
         None
     };

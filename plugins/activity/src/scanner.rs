@@ -67,18 +67,10 @@ pub fn resolve_repos_and_self_emails(
     combined.extend(open_paths.iter().cloned());
     combined.extend(recent_paths.iter().cloned());
 
-    let canonicalize = |path: &PathBuf| -> PathBuf {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            std::fs::canonicalize(path).unwrap_or_else(|_| path.clone())
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            path.clone()
-        }
-    };
-
-    let open_set: HashSet<PathBuf> = open_paths.iter().map(canonicalize).collect();
+    let open_set: HashSet<String> = open_paths
+        .iter()
+        .map(|p| githunk_util::path::normalize_path_key(p))
+        .collect();
 
     let entries = backend.resolve_repositories(&combined);
     let mut work_dirs = Vec::new();
@@ -86,12 +78,9 @@ pub fn resolve_repos_and_self_emails(
     for entry in &entries {
         if let ActivityRepoStatus::Ready { context, .. } = &entry.status {
             work_dirs.push(context.work_dir.clone());
-            let canonical_input = canonicalize(&entry.input_path);
-            let canonical_work = canonicalize(&context.work_dir);
-            if open_set.contains(&canonical_input)
-                || open_set.contains(&canonical_work)
-                || open_set.contains(&entry.input_path)
-            {
+            let canonical_input = githunk_util::path::normalize_path_key(&entry.input_path);
+            let canonical_work = githunk_util::path::normalize_path_key(&context.work_dir);
+            if open_set.contains(&canonical_input) || open_set.contains(&canonical_work) {
                 open_common_dirs.insert(context.common_dir.clone());
             }
         }
@@ -381,11 +370,14 @@ pub async fn resolve_repos_and_self_emails_async(
     recent_paths: &[PathBuf],
 ) -> ResolvedRepositoriesBatch {
     let mut ordered_roots = Vec::with_capacity(open_paths.len() + recent_paths.len());
-    let mut seen_input = HashSet::new();
-    let open_set: HashSet<&PathBuf> = open_paths.iter().collect();
+    let mut seen_input: HashSet<String> = HashSet::new();
+    let open_set: HashSet<String> = open_paths
+        .iter()
+        .map(|p| githunk_util::path::normalize_path_key(p))
+        .collect();
 
     for path in open_paths.iter().chain(recent_paths.iter()) {
-        if seen_input.insert(path.clone()) {
+        if seen_input.insert(githunk_util::path::normalize_path_key(path)) {
             ordered_roots.push(path.clone());
         }
     }
@@ -395,7 +387,9 @@ pub async fn resolve_repos_and_self_emails_async(
     let mut ready_work_dirs = Vec::new();
     for entry in &entries {
         if let ActivityRepoStatus::Ready { context, .. } = &entry.status {
-            if open_set.contains(&entry.input_path) {
+            let input_key = githunk_util::path::normalize_path_key(&entry.input_path);
+            let work_key = githunk_util::path::normalize_path_key(&context.work_dir);
+            if open_set.contains(&input_key) || open_set.contains(&work_key) {
                 open_common_dirs.insert(context.common_dir.clone());
             }
             ready_work_dirs.push(context.work_dir.clone());

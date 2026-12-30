@@ -4,7 +4,7 @@ use githunk_plugin_forge_api::ForgePluginConfig;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, ThemeColor, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable as _, ThemeColor, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, div};
 use rust_i18n::t;
@@ -54,7 +54,6 @@ pub(super) fn render_connect_panel(
             let prov_id = p.id();
             let label = p.display_name().to_owned();
             let mut btn = Button::new(SharedString::from(format!("forge-page-prov-{prov_id}")))
-                .small()
                 .label(label)
                 .aria_selected(selected);
             if let Some(icon_path) = p.icon_path() {
@@ -112,7 +111,6 @@ pub(super) fn render_connect_panel(
             .child(
                 Button::new("forge-page-cancel-update-token")
                     .ghost()
-                    .xsmall()
                     .label(t!("forge.common.cancel").to_string())
                     .on_click(move |_, _, cx| {
                         state_cancel.update(cx, |s, cx| {
@@ -202,7 +200,6 @@ pub(super) fn render_connect_panel(
                             row.child(
                                 Button::new("forge-accounts-close-panel")
                                     .ghost()
-                                    .xsmall()
                                     .icon(Icon::new(AssetIconName::X).size_3p5())
                                     .tooltip(t!("forge.common.close").to_string())
                                     .accessibility_label(t!("forge.common.close").to_string())

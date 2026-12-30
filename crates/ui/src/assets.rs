@@ -2,24 +2,36 @@ use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, Result, SharedString};
 
-/// Resolves extra plugin-registered SVG icon assets not shipped in `gpui-kit-assets`.
+/// Resolves extra static plugin-registered SVG icon assets not shipped in `gpui-kit-assets`.
 pub fn load_extra_icon(path: &str) -> Option<&'static [u8]> {
     githunk_plugin_api::load_extra_icon(path)
 }
 
-/// Lists extra plugin-registered SVG icon asset paths under `prefix`.
-pub fn list_extra_icons(prefix: &str) -> Vec<SharedString> {
-    githunk_plugin_api::list_extra_icons(prefix)
+/// Resolves static plugin icons or runtime-loaded `githunk-theme` SVG icon assets.
+pub fn load_extra_icon_bytes(path: &str) -> Option<Cow<'static, [u8]>> {
+    if let Some(bytes) = githunk_plugin_api::load_extra_icon(path) {
+        return Some(Cow::Borrowed(bytes));
+    }
+    githunk_theme::load_dynamic_icon_bytes(path)
 }
 
-/// [`AssetSource`] wrapper that serves plugin-registered extra icons before
-/// delegating to the underlying `gpui-kit` asset source.
+/// Lists static plugin-registered and runtime-loaded theme SVG icon asset paths under `prefix`.
+pub fn list_extra_icons(prefix: &str) -> Vec<SharedString> {
+    let mut items = githunk_plugin_api::list_extra_icons(prefix);
+    items.extend(githunk_theme::list_dynamic_icons(prefix));
+    items.sort_unstable();
+    items.dedup();
+    items
+}
+
+/// [`AssetSource`] wrapper that serves static plugin and runtime-loaded theme SVG icon
+/// assets before delegating to the underlying `gpui-kit` asset source.
 pub struct GitHunkAssets<A>(pub A);
 
 impl<A: AssetSource> AssetSource for GitHunkAssets<A> {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = load_extra_icon(path) {
-            return Ok(Some(Cow::Borrowed(bytes)));
+        if let Some(bytes) = load_extra_icon_bytes(path) {
+            return Ok(Some(bytes));
         }
         self.0.load(path)
     }

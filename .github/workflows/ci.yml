@@ -39,6 +39,9 @@ jobs:
           echo "rust-toolchain.toml channel=$channel"
           rustup toolchain install "$channel" --profile minimal
           rustup component add rustfmt clippy --toolchain "$channel"
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
+            rustup target add wasm32-unknown-unknown --toolchain "$channel"
+          fi
           rustc --version
       - uses: Swatinem/rust-cache@v2
         with:

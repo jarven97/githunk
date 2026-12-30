@@ -19,7 +19,7 @@ impl TestRepo {
             std::process::id()
         ));
         std::fs::create_dir_all(&path).unwrap();
-        let path = std::fs::canonicalize(path).unwrap();
+        let path = githunk_util::path::canonicalize_path(&path).unwrap();
         let status = Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .arg(&path)

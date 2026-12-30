@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+
+use crate::{FileStamp, file_stamp};
 
 const RESTRICTED_OVERRIDE_CACHE_CAP: usize = 16;
 
-type FileStamp = (SystemTime, u64);
 type IncludeStamp = (PathBuf, Option<FileStamp>);
 
 struct CachedRestrictedOverrides {
@@ -23,11 +23,6 @@ struct CachedRestrictedOverrides {
 fn override_cache() -> &'static Mutex<Vec<CachedRestrictedOverrides>> {
     static CACHE: OnceLock<Mutex<Vec<CachedRestrictedOverrides>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(RESTRICTED_OVERRIDE_CACHE_CAP)))
-}
-
-fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
 }
 
 fn dir_inside_git_repo(dir: &Path) -> bool {
@@ -102,7 +97,9 @@ pub(crate) fn evict_restricted_cache(work_dir: &Path, common_dir: Option<&Path>)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     entries.retain(|entry| {
-        entry.dir != work_dir && common_dir.is_none_or(|cd| entry.common_dir != cd)
+        !githunk_util::path::paths_equivalent(&entry.dir, work_dir)
+            && common_dir
+                .is_none_or(|cd| !githunk_util::path::paths_equivalent(&entry.common_dir, cd))
     });
 }
 

@@ -87,23 +87,28 @@ impl RepoIgnoreMatcher {
     }
 
     fn is_ignored_with_dir(&self, path: &Path, is_dir: bool) -> bool {
-        let Some(relative) = self
+        let Some(normalized) = self
             .work_roots
             .iter()
-            .find_map(|root| path.strip_prefix(root).ok())
+            .find_map(|root| githunk_util::path::strip_path_prefix_posix_lexical(path, root))
+            .or_else(|| {
+                let resolved = githunk_util::path::canonicalize_best_effort(path);
+                self.work_roots.iter().find_map(|root| {
+                    githunk_util::path::strip_path_prefix_posix_lexical(&resolved, root)
+                })
+            })
         else {
             return false;
         };
-        if relative.as_os_str().is_empty() {
+        if normalized.is_empty() {
             return false;
         }
         if matches!(
-            relative.file_name().and_then(|n| n.to_str()),
+            normalized.rsplit('/').next(),
             Some(".gitignore" | ".gitmodules")
         ) {
             return false;
         }
-        let normalized = relative.to_string_lossy().replace('\\', "/");
         let case = if cfg!(any(target_os = "macos", target_os = "windows")) {
             gix::glob::pattern::Case::Fold
         } else {
@@ -162,12 +167,13 @@ pub fn spawn_watcher_with_callback(
         }
     };
     for path in &paths {
-        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let canonical = githunk_util::path::canonicalize_path(path)
+            .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(path));
         push_unique(&mut work_roots, canonical.clone());
         push_unique(&mut work_roots, path.clone());
         push_unique(&mut watch_paths, path.clone());
         if let Ok(repo) = crate::open_repo_cached(path) {
-            let repo_roots = if canonical == *path {
+            let repo_roots = if githunk_util::path::paths_equivalent_lexical(&canonical, path) {
                 vec![canonical.clone()]
             } else {
                 vec![canonical.clone(), path.clone()]
@@ -181,8 +187,10 @@ pub fn spawn_watcher_with_callback(
                 repo.git_dir().to_path_buf(),
                 repo.common_dir().to_path_buf(),
             ] {
-                let canonical_meta =
-                    std::fs::canonicalize(&directory).unwrap_or_else(|_| directory.clone());
+                let canonical_meta = githunk_util::path::canonicalize_path(&directory)
+                    .unwrap_or_else(|_| {
+                        githunk_util::path::strip_windows_verbatim_prefix(&directory)
+                    });
                 push_unique(&mut metadata_paths, canonical_meta);
                 push_unique(&mut metadata_paths, directory.clone());
                 push_unique(&mut watch_paths, directory);
@@ -382,16 +390,31 @@ fn classify_fast_path(
     work_roots: &[PathBuf],
     metadata_paths: &[PathBuf],
 ) -> FastPathOutcome {
-    if let Some(metadata_root) = metadata_paths
-        .iter()
-        .find(|metadata_root| path.starts_with(metadata_root))
-    {
-        let Ok(relative) = path.strip_prefix(metadata_root) else {
-            return FastPathOutcome::Resolved {
-                scope: WatchScope::ALL,
-                reload_ignores: false,
-            };
-        };
+    classify_fast_path_for_os(
+        path,
+        work_roots,
+        metadata_paths,
+        cfg!(windows),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn classify_fast_path_for_os(
+    path: &Path,
+    work_roots: &[PathBuf],
+    metadata_paths: &[PathBuf],
+    windows_semantics: bool,
+    strip_macos_private: bool,
+) -> FastPathOutcome {
+    if let Some(rel_str) = metadata_paths.iter().find_map(|metadata_root| {
+        githunk_util::path::strip_path_prefix_posix_for_os(
+            path,
+            metadata_root,
+            windows_semantics,
+            strip_macos_private,
+        )
+    }) {
+        let relative = Path::new(&rel_str);
         if is_metadata_info_exclude(relative) {
             return FastPathOutcome::Resolved {
                 scope: WatchScope::EMPTY,
@@ -404,7 +427,7 @@ fn classify_fast_path(
         };
     }
 
-    if is_ignored_build_path(path, work_roots) {
+    if is_ignored_build_path_for_os(path, work_roots, windows_semantics, strip_macos_private) {
         return FastPathOutcome::Resolved {
             scope: WatchScope::EMPTY,
             reload_ignores: false,
@@ -424,17 +447,25 @@ fn classify_fast_path(
     }
 }
 
-fn is_ignored_build_path(path: &Path, work_roots: &[PathBuf]) -> bool {
-    let relative = work_roots
-        .iter()
-        .find_map(|root| path.strip_prefix(root).ok())
-        .unwrap_or(path);
-    relative.components().any(|component| {
-        component
-            .as_os_str()
-            .to_str()
-            .is_some_and(|name| IGNORED_BUILD_DIRS.contains(&name))
-    })
+fn is_ignored_build_path_for_os(
+    path: &Path,
+    work_roots: &[PathBuf],
+    windows_semantics: bool,
+    strip_macos_private: bool,
+) -> bool {
+    let Some(relative) = work_roots.iter().find_map(|root| {
+        githunk_util::path::strip_path_prefix_posix_for_os(
+            path,
+            root,
+            windows_semantics,
+            strip_macos_private,
+        )
+    }) else {
+        return false;
+    };
+    relative
+        .split('/')
+        .any(|segment| IGNORED_BUILD_DIRS.contains(&segment))
 }
 
 #[cfg(test)]
@@ -554,6 +585,48 @@ mod tests {
             &metadata,
         );
         assert!(src.is_worktree_files_only());
+
+        // Windows verbatim/case/separator mismatch must still classify `.git/index.lock`
+        // as metadata (EMPTY) and NOT drop events because an ancestor is named "build".
+        let win_roots = vec![PathBuf::from(r"\\?\C:\Users\dev\build\repo")];
+        let win_meta = vec![PathBuf::from(r"\\?\C:\Users\dev\build\repo\.git")];
+        assert!(matches!(
+            classify_fast_path_for_os(
+                Path::new(r"C:\Users\Dev\Build\Repo\.git\index.lock"),
+                &win_roots,
+                &win_meta,
+                true,
+                false,
+            ),
+            FastPathOutcome::Resolved { scope, .. } if scope.is_empty()
+        ));
+        assert!(matches!(
+            classify_fast_path_for_os(
+                Path::new("c:/users/dev/build/repo/src/main.rs"),
+                &win_roots,
+                &win_meta,
+                true,
+                false,
+            ),
+            FastPathOutcome::NeedsIgnoreCheck
+        ));
+        assert!(matches!(
+            classify_fast_path_for_os(
+                Path::new(r"C:\Users\dev\build\repo\target\debug\app.exe"),
+                &win_roots,
+                &win_meta,
+                true,
+                false,
+            ),
+            FastPathOutcome::Resolved { scope, .. } if scope.is_empty()
+        ));
+        // Path outside work_roots whose ancestors contain "build" must NOT be falsely ignored.
+        assert!(!is_ignored_build_path_for_os(
+            Path::new(r"C:\Users\dev\build\other-repo\src\lib.rs"),
+            &win_roots,
+            true,
+            false,
+        ));
 
         // Build/cache directories inside the repo are ignored.
         for ignored in [
@@ -744,7 +817,7 @@ mod tests {
         .unwrap();
         std::fs::write(repo.0.join(".git/info/exclude"), "local_scratch/\n").unwrap();
 
-        let canonical = std::fs::canonicalize(&repo.0).unwrap();
+        let canonical = githunk_util::path::canonicalize_path(&repo.0).unwrap();
         let common_dir = canonical.join(".git");
         let work_roots = vec![canonical.clone(), repo.0.clone()];
         let metadata = vec![common_dir.clone()];

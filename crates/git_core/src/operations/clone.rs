@@ -100,9 +100,10 @@ pub fn build_clone_args(
         }
         args.push(trimmed.into());
     }
+    let clean_dest = githunk_util::path::strip_windows_verbatim_prefix(destination);
     args.push("--".into());
     args.push(url.into());
-    args.push(destination.as_os_str().to_os_string());
+    args.push(clean_dest.into_os_string());
     Ok(args)
 }
 
@@ -171,8 +172,9 @@ pub fn clone_repository_with_options(
     if cli.is_restricted() {
         reject_unsafe_clone_flags(options)?;
     }
-    let args = build_clone_args(url, destination, options)?;
-    let cwd = destination
+    let clean_dest = githunk_util::path::strip_windows_verbatim_prefix(destination);
+    let args = build_clone_args(url, &clean_dest, options)?;
+    let cwd = clean_dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .map(Path::to_path_buf)
@@ -202,7 +204,7 @@ pub fn clone_repository_with_options(
             for path in paths {
                 sparse_args.push(OsStr::new(path));
             }
-            cli.run(destination, &sparse_args)?;
+            cli.run(&clean_dest, &sparse_args)?;
         }
     }
     Ok(())

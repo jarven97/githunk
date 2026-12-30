@@ -61,11 +61,11 @@ impl Future for ManualSignal {
 }
 
 #[gpui_kit::test]
-async fn clone_dialog_stays_open_during_clone_shows_error_and_closes_on_success(
-    cx: &mut TestAppContext,
-) {
+fn clone_dialog_stays_open_during_clone_shows_error_and_closes_on_success(cx: &mut TestAppContext) {
+    let _locale_guard = crate::lock_locale_read_for_test();
     cx.update(|cx| {
         gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         let inner = cx.new(|_| TestDialogHost);
@@ -94,6 +94,10 @@ async fn clone_dialog_stays_open_during_clone_shows_error_and_closes_on_success(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    assert!(
+        cx.update(|w, cx| w.has_focused_input(cx)),
+        "clone dialog should focus the repository URL input before typing"
+    );
 
     // Fill URL and click submit -> dialog must stay open with progress banner.
     cx.simulate_input("https://github.com/org/demo.git");

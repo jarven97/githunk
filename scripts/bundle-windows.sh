@@ -175,10 +175,12 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-mkdir -p "$TEMP_STAGE"
+mkdir -p "$TEMP_STAGE/themes"
 cp "$BIN" "$TEMP_STAGE/GitHunk.exe"
 cp "$ICON" "$TEMP_STAGE/GitHunk.ico"
 cp "$LICENSE" "$TEMP_STAGE/LICENSE.txt"
+cp -R "$ROOT/crates/theme/builtin/color" "$TEMP_STAGE/themes/color"
+cp -R "$ROOT/crates/theme/builtin/icons" "$TEMP_STAGE/themes/icons"
 if [[ -e "$STAGE" || -L "$STAGE" ]]; then
   PREVIOUS="$STAGE_WORK/GitHunk.previous"
   mv "$STAGE" "$PREVIOUS"
@@ -203,6 +205,7 @@ if is_windows_host; then export MSYS_NO_PATHCONV=1; fi
   "$(makensis_flag "DBIN=$(native_path "$STAGE/GitHunk.exe")")" \
   "$(makensis_flag "DICON=$(native_path "$ICON")")" \
   "$(makensis_flag "DLICENSE=$(native_path "$LICENSE")")" \
+  "$(makensis_flag "DTHEMES_DIR=$(native_path "$STAGE/themes")")" \
   "$(makensis_flag "DOUT=$(native_path "$TEMP_SETUP")")" \
   "$(native_path "$ROOT/scripts/windows/githunk.nsi")"
 [[ -s "$TEMP_SETUP" ]] || { echo "NSIS did not produce a non-empty installer" >&2; exit 1; }

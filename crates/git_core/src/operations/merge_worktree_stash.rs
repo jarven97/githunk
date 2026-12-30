@@ -243,7 +243,8 @@ pub fn add_worktree(
     if start.trim().is_empty() || start.starts_with('-') {
         return Err(invalid_remote_input("invalid start commit reference"));
     }
-    let path = path.as_os_str();
+    let clean_path = githunk_util::path::strip_windows_verbatim_prefix(path);
+    let path = clean_path.as_os_str();
     match branch {
         Some(branch) => {
             validate_branch_name(branch)?;
@@ -284,13 +285,14 @@ pub fn classify_worktree_removal_blocker(error: &CliError) -> Option<WorktreeRem
 }
 
 pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    let clean_path = githunk_util::path::strip_windows_verbatim_prefix(path);
     cli.run_with_environment(
         &context.work_dir,
         &[
             OsStr::new("worktree"),
             OsStr::new("remove"),
             OsStr::new("--"),
-            path.as_os_str(),
+            clean_path.as_os_str(),
         ],
         &[("LC_ALL", "C")],
     )
@@ -301,6 +303,7 @@ pub fn remove_worktree_force(
     context: &RepoContext,
     path: &Path,
 ) -> Result<(), CliError> {
+    let clean_path = githunk_util::path::strip_windows_verbatim_prefix(path);
     cli.run_with_environment(
         &context.work_dir,
         &[
@@ -308,7 +311,7 @@ pub fn remove_worktree_force(
             OsStr::new("remove"),
             OsStr::new("--force"),
             OsStr::new("--"),
-            path.as_os_str(),
+            clean_path.as_os_str(),
         ],
         &[("LC_ALL", "C")],
     )

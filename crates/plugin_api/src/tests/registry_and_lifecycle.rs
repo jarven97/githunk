@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::assets::IconName;
 use std::cell::Cell;
 
 struct DepPlugin {
@@ -131,108 +130,6 @@ fn service_registry_and_plugin_settings_store_isolate_correctly() {
         plugin_secret_key("forge", "github.com"),
         "plugin:forge:github.com"
     );
-}
-
-#[test]
-fn file_icon_registry_caches_and_falls_back_across_providers() {
-    struct PathAwareProvider;
-    impl FileIconProvider for PathAwareProvider {
-        fn id(&self) -> &'static str {
-            "demo.path"
-        }
-        fn display_name(&self) -> &str {
-            "Demo Path"
-        }
-        fn uses_full_path(&self) -> bool {
-            true
-        }
-        fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon> {
-            if query.rel_path == ".github/workflows/ci.yml" {
-                return Some(ResolvedFileIcon::SvgAsset {
-                    path: "icons/ci.svg".into(),
-                    tint: None,
-                });
-            }
-            if query.extension == Some("rs") {
-                return Some(ResolvedFileIcon::SvgAsset {
-                    path: if is_dark {
-                        "icons/rust.svg".into()
-                    } else {
-                        "icons/rust-light.svg".into()
-                    },
-                    tint: None,
-                });
-            }
-            None
-        }
-    }
-
-    struct FallbackProvider;
-    impl FileIconProvider for FallbackProvider {
-        fn id(&self) -> &'static str {
-            "demo.fallback"
-        }
-        fn display_name(&self) -> &str {
-            "Demo Fallback"
-        }
-        fn resolve(&self, query: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
-            Some(ResolvedFileIcon::Builtin {
-                icon: if query.is_dir {
-                    if query.is_expanded {
-                        IconName::FolderOpen
-                    } else {
-                        IconName::FolderClosed
-                    }
-                } else {
-                    IconName::File
-                },
-                color: None,
-            })
-        }
-    }
-
-    let mut registry = FileIconRegistry::new();
-    registry.register(Rc::new(PathAwareProvider));
-    registry.register(Rc::new(FallbackProvider));
-
-    assert_eq!(
-        registry.resolve(&FileIconQuery::for_file(".github/workflows/ci.yml"), true),
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "icons/ci.svg".into(),
-            tint: None,
-        })
-    );
-    assert_eq!(
-        registry.resolve(&FileIconQuery::for_file("src/main.rs"), true),
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "icons/rust.svg".into(),
-            tint: None,
-        })
-    );
-    assert_eq!(
-        registry.resolve(&FileIconQuery::for_file("src/main.rs"), false),
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "icons/rust-light.svg".into(),
-            tint: None,
-        })
-    );
-    assert_eq!(
-        registry.resolve(&FileIconQuery::for_dir("src", false), true),
-        Some(ResolvedFileIcon::Builtin {
-            icon: IconName::FolderClosed,
-            color: None,
-        })
-    );
-    assert_eq!(
-        registry.resolve(&FileIconQuery::for_dir("src", true), true),
-        Some(ResolvedFileIcon::Builtin {
-            icon: IconName::FolderOpen,
-            color: None,
-        })
-    );
-    assert_eq!(registry.cache_len(), 5);
-    registry.invalidate_cache();
-    assert_eq!(registry.cache_len(), 0);
 }
 
 #[test]

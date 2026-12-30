@@ -3,7 +3,7 @@ use githunk_logger::app_log;
 use githunk_plugin_api::PluginContext;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, Entity, SharedString, Window, div, px, rems};
+use gpui_kit::{App, Entity, SharedString, Window, div, px};
 use rust_i18n::t;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -58,7 +58,12 @@ pub(super) fn open_connect_dialog(
     let path_input = cx.new(|cx| {
         InputState::new(window, cx).placeholder(t!("remote_ssh.path_placeholder").to_string())
     });
-    let port_input = cx.new(|cx| InputState::new(window, cx).placeholder("22"));
+    let port_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("22")
+            .min(1.0)
+            .max(65535.0)
+    });
     let socket_input = cx.new(|cx| {
         InputState::new(window, cx).placeholder(t!("remote_ssh.socket_placeholder").to_string())
     });
@@ -108,8 +113,8 @@ pub(super) fn open_connect_dialog(
         use gpui_kit::component::Icon;
         use gpui_kit::component::checkbox::Checkbox;
         use gpui_kit::component::dialog::{DialogClose, DialogFooter};
-        use gpui_kit::component::input::Input;
-        use gpui_kit::component::{ActiveTheme as _, Disableable, Sizable, h_flex, v_flex};
+        use gpui_kit::component::input::{Input, NumberInput};
+        use gpui_kit::component::{ActiveTheme as _, Disableable, h_flex, v_flex};
 
         let colors = cx.theme().colors;
         #[cfg(not(target_family = "wasm"))]
@@ -399,7 +404,6 @@ pub(super) fn open_connect_dialog(
             let err_to_ws = error_state.clone();
             let ws_focus = ws_url_input.clone();
             let mut ssh_btn = Button::new("remote-mode-ssh")
-                .xsmall()
                 .disabled(is_connecting)
                 .label(t!("remote_ssh.mode_ssh").to_string())
                 .aria_selected(mode == ConnectMode::Ssh)
@@ -421,7 +425,6 @@ pub(super) fn open_connect_dialog(
                 ssh_btn = ssh_btn.outline();
             }
             let mut ws_btn = Button::new("remote-mode-wss")
-                .xsmall()
                 .disabled(is_connecting)
                 .label(t!("remote_ssh.mode_wss").to_string())
                 .aria_selected(mode == ConnectMode::WebSocket)
@@ -482,7 +485,6 @@ pub(super) fn open_connect_dialog(
                 let path_in = path_input.clone();
                 chips = chips.child(
                     Button::new(SharedString::from(format!("ssh-connected-chip:{dest_val}")))
-                        .xsmall()
                         .outline()
                         .disabled(is_connecting)
                         .accessibility_label(label.clone())
@@ -529,7 +531,6 @@ pub(super) fn open_connect_dialog(
                 let path_in = path_input.clone();
                 chips = chips.child(
                     Button::new(SharedString::from(format!("ws-connected-chip:{url_val}")))
-                        .xsmall()
                         .outline()
                         .disabled(is_connecting)
                         .accessibility_label(label.clone())
@@ -589,7 +590,6 @@ pub(super) fn open_connect_dialog(
                         let path_in = path_input.clone();
                         chips = chips.child(
                             Button::new(SharedString::from(format!("ssh-config-host:{alias}")))
-                                .xsmall()
                                 .outline()
                                 .disabled(is_connecting)
                                 .icon(Icon::new(IconName::Globe))
@@ -735,7 +735,6 @@ pub(super) fn open_connect_dialog(
                         col.child(
                             Button::new("remote-ssh-advanced-toggle")
                                 .ghost()
-                                .xsmall()
                                 .accessibility_label(advanced_label.clone())
                                 .aria_expanded(show_advanced)
                                 .icon(Icon::new(if show_advanced {
@@ -764,7 +763,7 @@ pub(super) fn open_connect_dialog(
                                         .gap_2()
                                         .child(
                                             v_flex()
-                                                .w(rems(7.5))
+                                                .w(px(140.0))
                                                 .gap_1()
                                                 .child(
                                                     div()
@@ -774,9 +773,14 @@ pub(super) fn open_connect_dialog(
                                                             t!("remote_ssh.port_label").to_string(),
                                                         ),
                                                 )
-                                                .child(Input::new(&ssh_port_input).aria_label(
-                                                    t!("remote_ssh.port_label").to_string(),
-                                                )),
+                                                .child(
+                                                    NumberInput::new(&ssh_port_input)
+                                                        .placeholder("22")
+                                                        .accessibility_label(
+                                                            t!("remote_ssh.port_label").to_string(),
+                                                        )
+                                                        .disabled(is_connecting),
+                                                ),
                                         )
                                         .child(
                                             v_flex()

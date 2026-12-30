@@ -15,7 +15,7 @@ pub(super) struct RegisteredPlugin {
 }
 
 /// Microkernel plugin host owning lifecycle ordering, fault isolation,
-/// hot activate/deactivate, command/view/icon/settings registries, event bus,
+/// hot activate/deactivate, command/view/settings registries, event bus,
 /// and cross-plugin services.
 pub struct PluginHost {
     pub(super) entries: Vec<RegisteredPlugin>,
@@ -28,7 +28,6 @@ pub struct PluginHost {
     pub(super) views: Vec<ViewContribution>,
     pub(super) runtime_view_ids: HashSet<&'static str>,
     overwritten_static_views: HashMap<(&'static str, &'static str), ViewContribution>,
-    file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
     pub(super) settings_store: Rc<PluginSettingsStore>,
     services: Rc<ServiceRegistry>,
@@ -73,7 +72,6 @@ impl PluginHost {
             views: Vec::new(),
             runtime_view_ids: HashSet::new(),
             overwritten_static_views: HashMap::new(),
-            file_icons: FileIconRegistry::new(),
             settings_sections: Vec::new(),
             settings_store: Rc::new(PluginSettingsStore::default()),
             services,
@@ -199,14 +197,6 @@ impl PluginHost {
 
     pub fn cli_registry(&self) -> &CliCommandRegistry {
         &self.cli_registry
-    }
-
-    pub fn file_icons(&self) -> &FileIconRegistry {
-        &self.file_icons
-    }
-
-    pub fn file_icons_mut(&mut self) -> &mut FileIconRegistry {
-        &mut self.file_icons
     }
 
     pub fn settings_sections(&self) -> &[SettingsSectionSpec] {

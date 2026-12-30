@@ -19,7 +19,7 @@ pub use self::git_builder::{
     selected_item_id_for_section, selection_from_item_id,
 };
 pub use self::icon_plugin::{
-    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal, ThemePlugin,
+    BUILTIN_FILE_ICON_THEME_ID, FileIconRegistryGlobal, builtin_file_icon_theme,
     render_tree_item_icon, set_global_file_icon_registry,
 };
 pub use self::repo_files::{

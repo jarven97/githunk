@@ -18,7 +18,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use types::{
@@ -317,9 +317,7 @@ impl TableDelegate for MonthlyReportTableDelegate {
                     )
                     .when(row.is_me, |col| {
                         col.child(
-                            Tag::primary()
-                                .small()
-                                .child(rust_i18n::t!("report.me_chip").into_owned()),
+                            Tag::primary().child(rust_i18n::t!("report.me_chip").into_owned()),
                         )
                     })
                     .into_any_element()
@@ -655,15 +653,12 @@ pub(super) fn render_monthly_report(
                         )),
                 )
                 .child(
-                    Tag::secondary()
-                        .small()
-                        .child(rust_i18n::t!("report.local_source_hint").into_owned()),
+                    Tag::secondary().child(rust_i18n::t!("report.local_source_hint").into_owned()),
                 ),
         )
         .child(
             Button::new("monthly-export-btn")
                 .outline()
-                .small()
                 .icon(Icon::new(AssetIconName::Download).size_3p5())
                 .label(rust_i18n::t!("report.export").into_owned())
                 .dropdown_caret(true)
@@ -790,12 +785,7 @@ pub(super) fn render_monthly_report(
             .id("monthly-table")
             .w_full()
             .h(px(table_height))
-            .child(
-                DataTable::new(table_state)
-                    .small()
-                    .stripe(true)
-                    .bordered(true),
-            )
+            .child(DataTable::new(table_state).stripe(true).bordered(true))
             .into_any_element()
     };
 

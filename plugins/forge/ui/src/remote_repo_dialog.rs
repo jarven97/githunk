@@ -13,7 +13,6 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Selectable as _;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
@@ -535,7 +534,6 @@ fn open_forge_remote_repo_dialog_with_initial(
                         "forge-remote-account-{}",
                         acc.id
                     )))
-                    .xsmall()
                     .disabled(st.busy)
                     .label(pill_label)
                     .aria_selected(is_selected);
@@ -569,7 +567,6 @@ fn open_forge_remote_repo_dialog_with_initial(
                 let host_anon = Arc::clone(&host_api);
                 let cache_anon = Rc::clone(&account_repos_cache);
                 let anon_btn = Button::new("forge-remote-account-anonymous")
-                    .xsmall()
                     .disabled(st.busy)
                     .label(t!("forge.remote_repo.account_anonymous").to_string())
                     .aria_selected(is_anonymous);
@@ -648,7 +645,6 @@ fn open_forge_remote_repo_dialog_with_initial(
                         .child(
                             Button::new("forge-remote-repo-refresh")
                                 .ghost()
-                                .xsmall()
                                 .icon(Icon::new(AssetIconName::RefreshCw).size_3())
                                 .label(t!("forge.remote_repo.refresh").to_string())
                                 .disabled(st.repos_loading || st.busy)
@@ -794,7 +790,6 @@ fn open_forge_remote_repo_dialog_with_initial(
                         .child(
                             Button::new("forge-remote-repo-connect")
                                 .primary()
-                                .small()
                                 .disabled(st.busy)
                                 .label(connect_label)
                                 .on_click(move |_, window, cx| {

@@ -7,7 +7,7 @@ use crate::runtime::{PetFacing, PetMicroAction, PetMotion};
 use crate::sprites::{PetSpriteParams, render_pet_canvas};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FontWeight, SharedString, Window, div, px, relative};
 
@@ -97,9 +97,9 @@ pub fn render_pet_growth_card_with_physics(
     });
 
     let mood_tag = match growth.mood {
-        PetMood::OnFire => Tag::primary().small().child(mood_name),
-        PetMood::Chill => Tag::secondary().small().child(mood_name),
-        PetMood::Sleepy | PetMood::Hibernate => Tag::secondary().outline().small().child(mood_name),
+        PetMood::OnFire => Tag::primary().child(mood_name),
+        PetMood::Chill => Tag::secondary().child(mood_name),
+        PetMood::Sleepy | PetMood::Hibernate => Tag::secondary().outline().child(mood_name),
     };
 
     let on_pet_click = callbacks.on_pet_click;
@@ -178,7 +178,6 @@ pub fn render_pet_growth_card_with_physics(
                         Button::new("activity-pet-feed-btn")
                             .debug_selector(|| "activity-pet-feed-btn".into())
                             .label(crate::tr("pet.action.feed_treat"))
-                            .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 on_feed_treat(window, cx);
@@ -188,7 +187,6 @@ pub fn render_pet_growth_card_with_physics(
                         Button::new("activity-pet-trick-btn")
                             .debug_selector(|| "activity-pet-trick-btn".into())
                             .label(crate::tr("pet.action.do_trick"))
-                            .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 on_do_trick(window, cx);
@@ -198,7 +196,6 @@ pub fn render_pet_growth_card_with_physics(
                         Button::new("activity-pet-toggle-habitat")
                             .debug_selector(|| "activity-pet-toggle-habitat".into())
                             .label(habitat_label)
-                            .small()
                             .secondary()
                             .on_click(move |_, window, cx| {
                                 on_toggle_habitat(window, cx);
@@ -208,7 +205,6 @@ pub fn render_pet_growth_card_with_physics(
                         Button::new("activity-pet-open-settings")
                             .debug_selector(|| "activity-pet-open-settings".into())
                             .label(crate::tr("pet.action.open_settings"))
-                            .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 on_open_settings(window, cx);
@@ -363,9 +359,9 @@ pub(super) fn render_pet_growth_card_v3(
     });
 
     let mood_tag = match growth.mood {
-        PetMood::OnFire => Tag::primary().small().child(mood_name),
-        PetMood::Chill => Tag::secondary().small().child(mood_name),
-        PetMood::Sleepy | PetMood::Hibernate => Tag::secondary().outline().small().child(mood_name),
+        PetMood::OnFire => Tag::primary().child(mood_name),
+        PetMood::Chill => Tag::secondary().child(mood_name),
+        PetMood::Sleepy | PetMood::Hibernate => Tag::secondary().outline().child(mood_name),
     };
 
     let on_pet_click = callbacks.on_pet_click;
@@ -378,17 +374,14 @@ pub(super) fn render_pet_growth_card_v3(
         PetFocusStatus::Idle => Button::new("activity-pet-focus-btn")
             .debug_selector(|| "activity-pet-focus-btn".into())
             .label(focus_label)
-            .small()
             .ghost(),
         PetFocusStatus::Running | PetFocusStatus::Paused => Button::new("activity-pet-focus-btn")
             .debug_selector(|| "activity-pet-focus-btn".into())
             .label(focus_label)
-            .small()
             .secondary(),
         PetFocusStatus::Completed => Button::new("activity-pet-focus-btn")
             .debug_selector(|| "activity-pet-focus-btn".into())
             .label(focus_label)
-            .small()
             .primary(),
     }
     .on_click(move |_, window, cx| {
@@ -456,7 +449,7 @@ pub(super) fn render_pet_growth_card_v3(
                                             .child(nickname),
                                     )
                                     .child(mood_tag)
-                                    .child(Tag::secondary().small().child(bond_tier_name)),
+                                    .child(Tag::secondary().child(bond_tier_name)),
                             )
                             .child(
                                 h_flex()
@@ -508,7 +501,6 @@ pub(super) fn render_pet_growth_card_v3(
                                 Button::new("activity-pet-feed-btn")
                                     .debug_selector(|| "activity-pet-feed-btn".into())
                                     .label(crate::tr("pet.action.feed_treat"))
-                                    .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
                                         on_feed_treat(window, cx);
@@ -518,7 +510,6 @@ pub(super) fn render_pet_growth_card_v3(
                                 Button::new("activity-pet-trick-btn")
                                     .debug_selector(|| "activity-pet-trick-btn".into())
                                     .label(crate::tr("pet.action.do_trick"))
-                                    .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
                                         on_do_trick(window, cx);
@@ -529,7 +520,6 @@ pub(super) fn render_pet_growth_card_v3(
                                 Button::new("activity-pet-atlas-btn")
                                     .debug_selector(|| "activity-pet-atlas-btn".into())
                                     .label(crate::tr("pet.action.open_atlas"))
-                                    .small()
                                     .when(atlas_open, |b| b.secondary())
                                     .when(!atlas_open, |b| b.ghost())
                                     .selected(atlas_open)
@@ -542,7 +532,6 @@ pub(super) fn render_pet_growth_card_v3(
                                 Button::new("activity-pet-toggle-habitat")
                                     .debug_selector(|| "activity-pet-toggle-habitat".into())
                                     .label(habitat_label)
-                                    .small()
                                     .secondary()
                                     .on_click(move |_, window, cx| {
                                         on_toggle_habitat(window, cx);
@@ -552,7 +541,6 @@ pub(super) fn render_pet_growth_card_v3(
                                 Button::new("activity-pet-open-settings")
                                     .debug_selector(|| "activity-pet-open-settings".into())
                                     .label(crate::tr("pet.action.open_settings"))
-                                    .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
                                         on_open_settings(window, cx);
@@ -596,13 +584,10 @@ pub(super) fn render_pet_growth_card_v3(
                                     let ratio = (item.current as f32 / item.target.max(1) as f32)
                                         .clamp(0.0, 1.0);
                                     let status_tag = if item.unlocked {
-                                        Tag::primary()
-                                            .small()
-                                            .child(crate::tr("pet.atlas.unlocked"))
+                                        Tag::primary().child(crate::tr("pet.atlas.unlocked"))
                                     } else {
                                         Tag::secondary()
                                             .outline()
-                                            .small()
                                             .child(crate::tr("pet.atlas.locked"))
                                     };
                                     let reward = achievement_reward_label(item.achievement);

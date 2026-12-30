@@ -418,6 +418,8 @@ impl RenderOnce for NativeDiff {
             },
         );
 
+        let has_sticky_header = sticky_header_el.is_some();
+
         let approx_char_w = (f32::from(font_size) * 0.62).max(6.0);
         let content_unified_w = px(projected.max_code_chars as f32 * approx_char_w + 16.0);
         let content_left_w = px(projected.max_left_chars as f32 * approx_char_w + 16.0);
@@ -870,7 +872,17 @@ impl RenderOnce for NativeDiff {
                         .left_0()
                         .size_full(),
                     )
-                    .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
+                    .child(selection_auto_scroll(
+                        self.state.clone(),
+                        mode == DiffMode::Split,
+                        split_ratio,
+                        max_scroll_bar,
+                        if has_sticky_header {
+                            crate::viewport::FILE_HEADER_ROW_HEIGHT
+                        } else {
+                            px(0.0)
+                        },
+                    ))
                     .children(overview_strip_el)
                     .child(Scrollbar::vertical(&list_state))
                     .child(Scrollbar::horizontal(&h_scroll))

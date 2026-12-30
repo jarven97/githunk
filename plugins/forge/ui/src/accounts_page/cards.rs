@@ -5,7 +5,7 @@ use githunk_plugin_forge_api::{AccountAuthStatus, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _, ThemeColor, h_flex, v_flex};
+use gpui_kit::component::{Icon, ThemeColor, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, div, px};
 use rust_i18n::t;
@@ -90,7 +90,6 @@ pub(super) fn render_account_card(
                     "forge-page-default-{account_id}"
                 )))
                 .ghost()
-                .xsmall()
                 .label(t!("forge.auth.set_default").to_string())
                 .on_click(move |_, _, cx| {
                     let mut next = load_forge_config(&settings);
@@ -118,7 +117,6 @@ pub(super) fn render_account_card(
             let btn = Button::new(SharedString::from(format!(
                 "forge-page-update-token-{account_id}"
             )))
-            .xsmall()
             .label(update_label);
             let btn = if acc.is_active() {
                 btn.ghost()
@@ -146,7 +144,6 @@ pub(super) fn render_account_card(
                     "forge-page-signout-{account_id}"
                 )))
                 .ghost()
-                .xsmall()
                 .label(t!("forge.auth.sign_out").to_string())
                 .on_click(move |_, _, cx| {
                     let token_clear_err = clear_token_for_account(
@@ -186,7 +183,6 @@ pub(super) fn render_account_card(
                 "forge-page-remove-{account_id}"
             )))
             .danger()
-            .xsmall()
             .label(t!("forge.common.remove").to_string())
             .on_click(move |_, _, cx| {
                 let token_clear_err = clear_token_for_account(
@@ -303,7 +299,6 @@ pub(super) fn render_account_card(
                             acc.id
                         )))
                         .ghost()
-                        .xsmall()
                         .icon(Icon::new(AssetIconName::X).size_3())
                         .tooltip(t!("forge.accounts_page.unbind_repo_tooltip").to_string())
                         .accessibility_label(

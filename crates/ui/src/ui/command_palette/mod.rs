@@ -347,14 +347,17 @@ pub(super) fn entry(
 }
 
 pub(super) fn shorten_path_for_display(path: &std::path::Path) -> String {
-    let full = path.display().to_string();
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home).display().to_string();
-        if let Some(stripped) = full.strip_prefix(&home) {
-            return format!("~{stripped}");
-        }
+    let clean = githunk_util::path::strip_windows_verbatim_prefix(path);
+    if let Some(home) = githunk_util::path::home_dir_from_env()
+        && let Some(stripped) = githunk_util::path::strip_path_prefix_posix_lexical(&clean, &home)
+    {
+        return if stripped.is_empty() {
+            "~".to_owned()
+        } else {
+            format!("~/{stripped}")
+        };
     }
-    full
+    clean.display().to_string()
 }
 
 pub struct CommandPaletteCatalog {

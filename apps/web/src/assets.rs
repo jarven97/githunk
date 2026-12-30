@@ -192,8 +192,8 @@ fn current_origin() -> String {
 
 impl AssetSource for WebAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = githunk_ui::assets::load_extra_icon(path) {
-            return Ok(Some(Cow::Borrowed(bytes)));
+        if let Some(bytes) = githunk_ui::assets::load_extra_icon_bytes(path) {
+            return Ok(Some(bytes));
         }
         if let Some(bytes) = EmbeddedWebIcons.load(path)? {
             return Ok(Some(bytes));

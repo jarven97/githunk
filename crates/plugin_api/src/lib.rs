@@ -15,7 +15,6 @@ pub mod diff_renderer;
 pub mod events;
 pub mod export_preview;
 pub mod extensions;
-pub mod file_icon;
 pub mod git_http_auth;
 pub mod handle;
 pub mod remote_web_url;
@@ -76,7 +75,6 @@ pub use extensions::{
     OriginExtension, OriginExtensionRegistry, OriginExtensionServiceKey, TextDecorationRegistry,
     TextDecorationServiceKey, TextDecorator,
 };
-pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use git_http_auth::{
     BlockedBoundRemoteAuth, BlockedBoundRemoteAuthReason, BoundRemoteAuthResolution,
     CommitEmailMismatchHint, GitHttpAuthProvider, GitHttpAuthServiceKey, RemoteAccountBadge,
@@ -393,14 +391,13 @@ fn register_owned_view(
 }
 
 /// Registrar passed to [`WorkbenchPlugin::on_mount`] allowing a plugin to
-/// statically declare commands, keybindings, views, icon providers, settings
-/// schemas, CLI subcommands, origin extensions, and cross-plugin services.
+/// statically declare commands, keybindings, views, settings schemas, CLI
+/// subcommands, origin extensions, and cross-plugin services.
 pub struct PluginRegistrar<'a> {
     plugin_id: &'static str,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
     views: &'a mut Vec<ViewContribution>,
     origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
-    file_icons: &'a mut FileIconRegistry,
     settings_sections: &'a mut Vec<SettingsSectionSpec>,
     settings_store: &'a Rc<PluginSettingsStore>,
     services: &'a Rc<ServiceRegistry>,
@@ -457,11 +454,6 @@ impl<'a> PluginRegistrar<'a> {
         }
     }
 
-    pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
-        self.file_icons
-            .register_static_owned(self.plugin_id, provider);
-    }
-
     pub fn register_settings_section(&mut self, mut section: SettingsSectionSpec) {
         section.plugin_id = self.plugin_id;
         if let SettingsPlacement::Page { ref mut id, .. } = section.placement
@@ -498,9 +490,8 @@ impl<'a> PluginRegistrar<'a> {
 }
 
 /// Registrar passed to [`WorkbenchPlugin::on_activate`]. Every command
-/// provider, shortcut, view, file icon provider, extension, and service
-/// registered here is tagged with `plugin_id` and automatically reclaimed when
-/// the plugin deactivates.
+/// provider, shortcut, view, extension, and service registered here is tagged
+/// with `plugin_id` and automatically reclaimed when the plugin deactivates.
 pub struct ActivePluginRegistrar<'a> {
     plugin_id: &'static str,
     shortcuts: &'a mut Vec<PluginShortcutSpec>,
@@ -511,7 +502,6 @@ pub struct ActivePluginRegistrar<'a> {
     runtime_view_ids: &'a mut std::collections::HashSet<&'static str>,
     overwritten_static_views:
         &'a mut std::collections::HashMap<(&'static str, &'static str), ViewContribution>,
-    file_icons: &'a mut FileIconRegistry,
     settings_store: &'a Rc<PluginSettingsStore>,
     services: &'a Rc<ServiceRegistry>,
     active_token: Rc<Cell<bool>>,
@@ -602,10 +592,6 @@ impl<'a> ActivePluginRegistrar<'a> {
         }
     }
 
-    pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
-        self.file_icons.register_owned(self.plugin_id, provider);
-    }
-
     pub fn register_code_view_extension(&mut self, ext: Rc<dyn CodeViewExtension>) {
         if let Some(registry) = self.services.get::<CodeViewExtensionServiceKey>() {
             registry.register(self.plugin_id, ext);
@@ -647,7 +633,7 @@ impl<'a> ActivePluginRegistrar<'a> {
 }
 
 /// Unified microkernel plugin contract implemented by both built-in modules
-/// (Terminal, Pet, Activity, LogPanel, ThemePlugin) and external extensions
+/// (Terminal, Pet, Activity, LogPanel) and external extensions
 /// (Remote-SSH, Forge GitHub/GitLab, AI Review).
 pub trait WorkbenchPlugin: 'static {
     fn id(&self) -> &'static str;

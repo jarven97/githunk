@@ -6,7 +6,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, h_flex, v_flex};
 use gpui_kit::div;
 use gpui_kit::prelude::*;
 
@@ -90,7 +90,6 @@ pub(super) fn build_repository_page(
                         let selected = interval == secs;
                         let cb = on_set_interval.clone();
                         Button::new(id)
-                            .small()
                             .label(label)
                             .when(selected, |b| b.secondary())
                             .when(!selected, |b| b.ghost())
@@ -171,7 +170,6 @@ pub(super) fn build_repository_page(
                                 let selected = retention == days;
                                 let cb = on_set_retention.clone();
                                 Button::new(id)
-                                    .small()
                                     .label(label)
                                     .when(selected, |b| b.secondary())
                                     .when(!selected, |b| b.ghost())
@@ -232,7 +230,6 @@ pub(super) fn build_repository_page(
                                             .gap_2()
                                             .child(
                                                 Button::new("settings-logs-clear")
-                                                    .small()
                                                     .label(
                                                         crate::t!("settings.logs.clear")
                                                             .to_string(),
@@ -247,7 +244,6 @@ pub(super) fn build_repository_page(
                                                 row.child(
                                                     Button::new("settings-logs-open-dir")
                                                         .ghost()
-                                                        .small()
                                                         .label(
                                                             crate::t!("settings.logs.open_folder")
                                                                 .to_string(),

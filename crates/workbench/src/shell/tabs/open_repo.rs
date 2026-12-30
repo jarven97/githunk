@@ -31,7 +31,13 @@ impl AppShell {
                     githunk_platform::normalize_lexical_path(p)
                 }
             });
-        if origin.is_local() && self.tab_state.last_active_repository.as_deref() == Some(path) {
+        if origin.is_local()
+            && self
+                .tab_state
+                .last_active_repository
+                .as_deref()
+                .is_some_and(|p| githunk_platform::paths_equivalent(p, path))
+        {
             self.tab_state.last_active_repository = None;
         }
         self.save_workspaces(cx);
@@ -684,7 +690,9 @@ impl AppShell {
                 && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Hub));
         self.tab_state.last_active_repository = active_tab_id
             .as_deref()
-            .and_then(|active_id| self.tab_state.workspaces.repo_path(active_id).cloned());
+            .and_then(|active_id| self.tab_state.workspaces.repo_entry(active_id))
+            .filter(|entry| entry.origin.is_local())
+            .map(|entry| entry.path.clone());
         if should_activate {
             self.dismiss_restore_hub();
         }

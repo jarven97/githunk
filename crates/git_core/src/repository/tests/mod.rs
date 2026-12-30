@@ -184,12 +184,13 @@ fn loads_local_remote_tags_and_stashes_for_the_sidebar() {
     assert_eq!(linked_snapshot.branch, "feature/linked");
     assert_eq!(linked_snapshot.worktrees.len(), 2);
     assert!(linked_snapshot.worktrees.iter().any(|worktree| {
-        worktree.path == std::fs::canonicalize(&linked.0).unwrap()
+        worktree.path == githunk_util::path::canonicalize_path(&linked.0).unwrap()
             && worktree.branch.as_deref() == Some("feature/linked")
             && worktree.is_current
     }));
     assert!(!linked_snapshot.worktrees.iter().any(|worktree| {
-        worktree.path == std::fs::canonicalize(&temp.0).unwrap() && worktree.is_current
+        worktree.path == githunk_util::path::canonicalize_path(&temp.0).unwrap()
+            && worktree.is_current
     }));
 
     cli.run(&temp.0, &["checkout", "--detach"])
@@ -197,7 +198,7 @@ fn loads_local_remote_tags_and_stashes_for_the_sidebar() {
     let detached = load_snapshot(&temp.0, &cli).expect("load detached snapshot");
     assert_eq!(detached.branch, "HEAD");
     assert!(detached.worktrees.iter().any(|worktree| {
-        worktree.path == std::fs::canonicalize(&temp.0).unwrap()
+        worktree.path == githunk_util::path::canonicalize_path(&temp.0).unwrap()
             && worktree.branch.is_none()
             && worktree.is_current
     }));
@@ -637,8 +638,8 @@ fn loads_stash_oids_and_worktree_main_dirty_and_ahead_behind_counts() {
     assert_eq!(snapshot.stashes.len(), 1);
     assert_eq!(snapshot.stashes[0].oid, expected_stash_oid);
 
-    let main_canon = std::fs::canonicalize(&temp.0).unwrap();
-    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    let main_canon = githunk_util::path::canonicalize_path(&temp.0).unwrap();
+    let linked_canon = githunk_util::path::canonicalize_path(&linked.0).unwrap();
     let main_wt = snapshot
         .worktrees
         .iter()
@@ -685,7 +686,7 @@ fn untracked_files_are_left_out_of_the_count_for_other_worktrees() {
     std::fs::write(linked.0.join("untracked-only.txt"), "1\n").expect("untracked file");
 
     let snapshot = load_snapshot(&temp.0, &cli).expect("load snapshot");
-    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    let linked_canon = githunk_util::path::canonicalize_path(&linked.0).unwrap();
     let linked_wt = snapshot
         .worktrees
         .iter()
@@ -694,7 +695,7 @@ fn untracked_files_are_left_out_of_the_count_for_other_worktrees() {
     assert_eq!(linked_wt.uncommitted_changes, 0);
 
     // The worktree on screen still reports its untracked files.
-    let main_canon = std::fs::canonicalize(&temp.0).unwrap();
+    let main_canon = githunk_util::path::canonicalize_path(&temp.0).unwrap();
     std::fs::write(temp.0.join("untracked-main.txt"), "1\n").expect("untracked file");
     let snapshot = load_snapshot(&temp.0, &cli).expect("reload snapshot");
     let main_wt = snapshot
@@ -734,7 +735,7 @@ fn scoped_worktree_only_refresh_skips_other_worktrees_until_requested() {
     .expect("create linked worktree");
 
     let initial = load_snapshot(&temp.0, &cli).expect("initial snapshot");
-    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    let linked_canon = githunk_util::path::canonicalize_path(&linked.0).unwrap();
     assert_eq!(
         initial
             .worktrees

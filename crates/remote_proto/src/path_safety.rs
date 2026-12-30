@@ -90,16 +90,20 @@ pub fn validate_root_path(raw: &str) -> Result<(), PathSafetyError> {
 
 /// Canonicalizes `candidate` on native hosts and verifies that it resides inside
 /// `allowed_root` (preventing symlink escapes outside the configured root).
+///
+/// Strips safe Windows verbatim (`\\?\` / `\\?\UNC\`) prefixes so the returned
+/// path is safe for Git CLI, shells, and display, and compares roots with
+/// OS-appropriate path semantics.
 #[cfg(not(target_family = "wasm"))]
 pub fn canonicalize_within_root(
     allowed_root: &Path,
     candidate: &Path,
 ) -> Result<std::path::PathBuf, PathSafetyError> {
-    let root = std::fs::canonicalize(allowed_root)
+    let root = githunk_util::path::canonicalize_path(allowed_root)
         .map_err(|e| PathSafetyError::Io(format!("{}: {e}", allowed_root.display())))?;
-    let resolved = std::fs::canonicalize(candidate)
+    let resolved = githunk_util::path::canonicalize_path(candidate)
         .map_err(|e| PathSafetyError::Io(format!("{}: {e}", candidate.display())))?;
-    if !resolved.starts_with(&root) {
+    if !githunk_util::path::path_starts_with_lexical(&resolved, &root) {
         return Err(PathSafetyError::EscapesRoot(
             candidate.display().to_string(),
         ));

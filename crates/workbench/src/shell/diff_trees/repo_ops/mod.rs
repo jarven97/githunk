@@ -30,6 +30,9 @@ impl AppShell {
             self.active_sidebar_panel = panel;
             self.sidebar_panel_overrides
                 .insert((tab_id, worktree), panel);
+            if !next_open && self.is_focus_inside_nav_popover(window, cx) {
+                self.focus_handle.focus(window, cx);
+            }
             self.nav_popover.open = next_open;
             if next_open && panel == settings::SidebarPanel::FileTree {
                 if !tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
@@ -186,6 +189,9 @@ impl AppShell {
             let next_open = !(self.nav_popover.open && same_view);
             self.notify_plugin_view_opened(view_id, cx);
             self.active_plugin_sidebar_view = Some(view_id.to_owned());
+            if !next_open && self.is_focus_inside_nav_popover(window, cx) {
+                self.focus_handle.focus(window, cx);
+            }
             self.nav_popover.open = next_open;
             cx.notify();
             return;

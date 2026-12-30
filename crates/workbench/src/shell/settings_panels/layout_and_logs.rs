@@ -22,6 +22,18 @@ impl AppShell {
             self.apply_embedded_or_global_language(parsed.language, window, cx);
             self.apply_embedded_or_global_ui_zoom(parsed.ui_zoom, window, cx);
             apply_code_diff_font_size_to_window(parsed.code_diff_font_size, window, cx);
+            if let Some(input) = self.settings_form.code_diff_font_size_input.clone() {
+                let text = format!("{}", parsed.code_diff_font_size.round() as u32);
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            apply_code_font_family_to_window(&parsed.code_font_family, window, cx);
+            if let Some(combo) = self.settings_form.code_font_family_combobox.clone() {
+                let target = parsed.code_font_family.clone();
+                combo.update(cx, |state, cx| {
+                    state.set_selected_values(&[target], window, cx);
+                });
+            }
+            self.settings_form.theme_editor.close();
             self.file_tree_diff.diff_mode = parsed.diff_mode;
             self.file_tree_diff.diff_split_ratio = parsed
                 .diff_split_ratio
@@ -267,6 +279,18 @@ impl AppShell {
         self.restart_auto_refresh_timer(cx);
 
         apply_code_diff_font_size_to_window(defaults.code_diff_font_size, window, cx);
+        if let Some(input) = self.settings_form.code_diff_font_size_input.clone() {
+            let text = format!("{}", defaults.code_diff_font_size.round() as u32);
+            input.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        apply_code_font_family_to_window(&defaults.code_font_family, window, cx);
+        if let Some(combo) = self.settings_form.code_font_family_combobox.clone() {
+            let target = defaults.code_font_family.clone();
+            combo.update(cx, |state, cx| {
+                state.set_selected_values(&[target], window, cx);
+            });
+        }
+        self.settings_form.theme_editor.close();
         self.apply_embedded_or_global_ui_zoom(defaults.ui_zoom, window, cx);
         self.apply_shell_theme(defaults.theme, Some(window), cx);
         self.set_language(defaults.language, window, cx);

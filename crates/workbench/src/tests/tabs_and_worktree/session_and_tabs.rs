@@ -553,8 +553,27 @@ fn settings_page_opens_cleanly_without_group_box_outlines(cx: &mut gpui_kit::Tes
     cx.update(|window, cx| window.render_frame(cx));
 
     assert!(cx.debug_bounds("settings-page").is_some());
+    assert!(cx.update(|window, _| window.try_find("settings-language-en").is_some()));
+
+    // Switch to Appearance page (page_ix = 1) and verify unified theme controls render.
+    app.update(cx, |app, cx| {
+        if let Some(state) = &app.settings_form.settings_view_state {
+            state.update(cx, |state, cx| {
+                state.set_selected_index(
+                    gpui_kit::component::setting::SelectIndex {
+                        page_ix: 1,
+                        group_ix: None,
+                    },
+                    cx,
+                );
+            });
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
     assert!(cx.update(|window, _| window.try_find("settings-theme-system").is_some()));
-    assert!(cx.update(|window, _| window.try_find("settings-theme-dracula").is_some()));
+    assert!(cx.update(|window, _| window.try_find("settings-theme-chip-Dark Modern").is_some()));
 }
 
 #[gpui_kit::test]

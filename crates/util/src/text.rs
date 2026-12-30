@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+
+pub use crate::path::normalize_lexical_path;
 
 pub const MAX_DISPLAY_LINE_BYTES: usize = 4096;
 
@@ -228,30 +229,6 @@ pub fn replace_lines_in_text(
     Ok(result)
 }
 
-/// Pure lexical path normalization (collapses `.` and `..` without touching
-/// the local filesystem), safe on WASM and remote paths.
-pub fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut stack: Vec<Component<'_>> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match stack.last() {
-                Some(Component::Normal(_)) => {
-                    stack.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                _ => stack.push(component),
-            },
-            other => stack.push(other),
-        }
-    }
-    let mut out = PathBuf::new();
-    for component in stack {
-        out.push(component.as_os_str());
-    }
-    out
-}
-
 /// Format a byte count into a compact human-readable string (B, KB, MB, GB).
 pub fn format_bytes_human(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -424,8 +401,8 @@ mod tests {
         assert_eq!(format_optional_line_range_label(Some(4), None), "L4");
         assert_eq!(format_optional_line_range_label(None, None), "");
         assert_eq!(
-            normalize_lexical_path(Path::new("/a/./b/../c")),
-            PathBuf::from("/a/c")
+            normalize_lexical_path(std::path::Path::new("/a/./b/../c")),
+            std::path::PathBuf::from("/a/c")
         );
         assert_eq!(
             sanitize_filename_segment("my repo/v1!", "repo"),

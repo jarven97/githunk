@@ -375,10 +375,7 @@ pub fn extra_language_for_path(path: &str) -> Option<&'static str> {
 
 pub fn apply_extra_language_override(file: DiffFile) -> DiffFile {
     match extra_language_for_path(file.path()) {
-        Some(language) => {
-            register_extra_languages();
-            file.with_language(language)
-        }
+        Some(language) => file.with_language(language),
         None => file,
     }
 }

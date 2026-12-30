@@ -444,6 +444,16 @@ fn elevated_installer_revalidates_a_protected_copy() {
     assert!(!outer.contains("Set-Acl"));
     assert!(!outer.contains("GitHunk-update-"));
     assert!(outer.contains("Start-Process -FilePath 'C:\\Program Files\\GitHunk\\GitHunk.exe'"));
+
+    // Verbatim `\\?\` paths from fs::canonicalize must be stripped before PowerShell 5.1 sees them.
+    let verbatim_setup = Path::new(r"\\?\C:\Users\O'Brien\setup.exe");
+    let verbatim_exe = Path::new(r"\\?\C:\Program Files\GitHunk\GitHunk.exe");
+    let elevated_v = elevated_installer_script(verbatim_setup, 123, &sha);
+    assert!(!elevated_v.contains(r"\\?\"));
+    assert!(elevated_v.contains("'C:\\Users\\O''Brien\\setup.exe'"));
+    let outer_v = installer_script(verbatim_setup, verbatim_exe, 42, 123, &sha);
+    assert!(!outer_v.contains(r"\\?\"));
+    assert!(outer_v.contains("Start-Process -FilePath 'C:\\Program Files\\GitHunk\\GitHunk.exe'"));
 }
 
 #[test]

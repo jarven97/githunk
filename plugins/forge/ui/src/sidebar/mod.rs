@@ -14,7 +14,6 @@ pub(crate) use avatar::forge_user_profile_url;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -176,7 +175,7 @@ pub(crate) struct ForgeSidebarPanelView {
     mode: ForgeSidebarMode,
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
-    selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
+    selected_remote_by_worktree: Rc<RefCell<HashMap<String, String>>>,
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
@@ -243,7 +242,7 @@ pub(crate) fn render_or_create_sidebar_view(
     mode: ForgeSidebarMode,
     registry: &Rc<ForgeRegistry>,
     auth_revision: &Rc<Cell<u64>>,
-    selected_remote_by_worktree: &Rc<RefCell<HashMap<PathBuf, String>>>,
+    selected_remote_by_worktree: &Rc<RefCell<HashMap<String, String>>>,
     settings: &PluginSettingsScope,
     ctx: &PluginReadContext<'_>,
     window: &mut Window,
@@ -289,7 +288,7 @@ impl ForgeSidebarPanelView {
         mode: ForgeSidebarMode,
         registry: Rc<ForgeRegistry>,
         auth_revision: Rc<Cell<u64>>,
-        selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
+        selected_remote_by_worktree: Rc<RefCell<HashMap<String, String>>>,
         settings: PluginSettingsScope,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -645,12 +644,16 @@ impl ForgeSidebarPanelView {
         else {
             return;
         };
-        if let Some(worktree) = self.active_repo.as_ref().map(|r| r.worktree_path.clone()) {
+        if let Some(worktree_key) = self
+            .active_repo
+            .as_ref()
+            .map(|r| githunk_util::path::normalize_path_key_lexical(&r.worktree_path))
+        {
             let mut map = self.selected_remote_by_worktree.borrow_mut();
-            if map.len() >= 64 && !map.contains_key(&worktree) {
+            if map.len() >= 64 && !map.contains_key(&worktree_key) {
                 map.clear();
             }
-            map.insert(worktree, chosen.remote_name.clone());
+            map.insert(worktree_key, chosen.remote_name.clone());
         }
         let next_key = Some(Self::remote_key_for(&chosen));
         if next_key == self.repo_key {
@@ -712,10 +715,8 @@ impl ForgeSidebarPanelView {
             .unwrap_or_default();
 
         let preferred_remote_name = active_repo.as_ref().and_then(|repo| {
-            self.selected_remote_by_worktree
-                .borrow()
-                .get(&repo.worktree_path)
-                .cloned()
+            let key = githunk_util::path::normalize_path_key_lexical(&repo.worktree_path);
+            self.selected_remote_by_worktree.borrow().get(&key).cloned()
         });
         let chosen = preferred_remote_name
             .as_deref()

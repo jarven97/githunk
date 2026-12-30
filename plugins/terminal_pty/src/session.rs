@@ -233,15 +233,13 @@ pub(super) fn pty_options(working_dir: &Path) -> PtyOptions {
     let lc_ctype = resolve_utf8_locale(std::env::var("LC_CTYPE").ok().as_deref());
     env.insert("LANG".to_owned(), lang);
     env.insert("LC_CTYPE".to_owned(), lc_ctype);
-    let working_directory = working_dir
-        .is_dir()
-        .then(|| working_dir.to_path_buf())
-        .or_else(|| {
-            working_dir
-                .parent()
-                .filter(|parent| parent.is_dir())
-                .map(Path::to_path_buf)
-        });
+    let clean_dir = githunk_util::path::windows_shell_path(working_dir);
+    let working_directory = clean_dir.is_dir().then(|| clean_dir.clone()).or_else(|| {
+        clean_dir
+            .parent()
+            .filter(|parent| parent.is_dir())
+            .map(githunk_util::path::windows_shell_path)
+    });
     #[allow(clippy::needless_update)]
     PtyOptions {
         shell: default_shell(),

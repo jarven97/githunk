@@ -1,8 +1,8 @@
 use super::*;
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
 mod extra_language_tests {
-    use super::{extra_language_for_path, highlight_source_with_injections};
+    use super::{extra_language_for_path, highlight_source};
 
     #[test]
     fn vue_diff_highlighter_highlights_script_ts_and_style_scss_injections() {
@@ -20,7 +20,7 @@ mod extra_language_tests {
             "</style>\n",
         );
         let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
-        let spans = highlight_source_with_injections("vue", sfc, &theme);
+        let spans = highlight_source("vue", sfc, &theme);
 
         let script_start = sfc.find("interface Item").expect("script content");
         let script_end = sfc.find("</script>").expect("script close");
@@ -126,7 +126,7 @@ mod extra_language_tests {
         let long_line = "x".repeat(MAX_SYNTAX_HIGHLIGHT_LINE_BYTES + 1);
         assert!(exceeds_syntax_highlight_limits(&long_line));
         let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
-        assert!(highlight_source_with_injections("vue", &long_line, &theme).is_empty());
+        assert!(highlight_source("vue", &long_line, &theme).is_empty());
     }
 
     #[test]

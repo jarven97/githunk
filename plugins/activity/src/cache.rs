@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use githunk_backend::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
@@ -10,17 +10,21 @@ pub use crate::preferences::DiskCacheSummary;
 
 #[derive(Default)]
 pub struct ActivityMemoryCache {
-    headers: HashMap<(PathBuf, ActivityBranchScope, bool), Arc<RepoActivityHeaderScan>>,
-    line_stats: HashMap<PathBuf, Arc<HashMap<[u8; 20], CommitLineStats>>>,
-    repo_order: VecDeque<PathBuf>,
+    headers: HashMap<(String, ActivityBranchScope, bool), Arc<RepoActivityHeaderScan>>,
+    line_stats: HashMap<String, Arc<HashMap<[u8; 20], CommitLineStats>>>,
+    repo_order: VecDeque<String>,
 }
 
 impl ActivityMemoryCache {
-    fn touch_repo(&mut self, common_dir: &Path) {
-        if let Some(ix) = self.repo_order.iter().position(|dir| dir == common_dir) {
+    fn repo_key(common_dir: &Path) -> String {
+        githunk_util::path::normalize_path_key_lexical(common_dir)
+    }
+
+    fn touch_repo(&mut self, key: &str) {
+        if let Some(ix) = self.repo_order.iter().position(|dir| dir == key) {
             self.repo_order.remove(ix);
         }
-        self.repo_order.push_back(common_dir.to_path_buf());
+        self.repo_order.push_back(key.to_owned());
         while self.repo_order.len() > MAX_CACHED_REPOS {
             if let Some(evicted) = self.repo_order.pop_front() {
                 self.headers.retain(|(dir, _, _), _| dir != &evicted);
@@ -35,7 +39,7 @@ impl ActivityMemoryCache {
         use_mailmap: bool,
         refs_fingerprint: u64,
     ) -> Option<&RepoActivityHeaderScan> {
-        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        let key = (Self::repo_key(common_dir), scope.clone(), use_mailmap);
         self.headers
             .get(&key)
             .filter(|scan| scan.refs_fingerprint == refs_fingerprint)
@@ -48,7 +52,7 @@ impl ActivityMemoryCache {
         scope: &ActivityBranchScope,
         use_mailmap: bool,
     ) -> Option<u64> {
-        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        let key = (Self::repo_key(common_dir), scope.clone(), use_mailmap);
         self.headers.get(&key).map(|scan| scan.refs_fingerprint)
     }
 
@@ -58,7 +62,7 @@ impl ActivityMemoryCache {
         scope: &ActivityBranchScope,
         use_mailmap: bool,
     ) -> Option<&RepoActivityHeaderScan> {
-        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        let key = (Self::repo_key(common_dir), scope.clone(), use_mailmap);
         self.headers.get(&key).map(Arc::as_ref)
     }
 
@@ -68,7 +72,7 @@ impl ActivityMemoryCache {
         scope: &ActivityBranchScope,
         use_mailmap: bool,
     ) -> Option<Arc<RepoActivityHeaderScan>> {
-        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        let key = (Self::repo_key(common_dir), scope.clone(), use_mailmap);
         self.headers.get(&key).cloned()
     }
 
@@ -78,24 +82,26 @@ impl ActivityMemoryCache {
         use_mailmap: bool,
         scan: RepoActivityHeaderScan,
     ) {
-        let common_dir = scan.common_dir.clone();
+        let repo_key = Self::repo_key(&scan.common_dir);
         // Evict previous (scope, use_mailmap) snapshots for the same repo so
         // toggling options doesn't pin multiple full-history commit vectors.
-        self.headers.retain(|(dir, _, _), _| dir != &common_dir);
-        let key = (common_dir.clone(), scope, use_mailmap);
+        self.headers.retain(|(dir, _, _), _| dir != &repo_key);
+        let key = (repo_key.clone(), scope, use_mailmap);
         self.headers.insert(key, Arc::new(scan));
-        self.touch_repo(&common_dir);
+        self.touch_repo(&repo_key);
     }
 
     pub fn line_stats_for(&self, common_dir: &Path) -> Option<&HashMap<[u8; 20], CommitLineStats>> {
-        self.line_stats.get(common_dir).map(Arc::as_ref)
+        self.line_stats
+            .get(&Self::repo_key(common_dir))
+            .map(Arc::as_ref)
     }
 
     pub fn line_stats_arc(
         &self,
         common_dir: &Path,
     ) -> Option<Arc<HashMap<[u8; 20], CommitLineStats>>> {
-        self.line_stats.get(common_dir).cloned()
+        self.line_stats.get(&Self::repo_key(common_dir)).cloned()
     }
 
     pub fn merge_line_stats(
@@ -103,18 +109,20 @@ impl ActivityMemoryCache {
         common_dir: &Path,
         stats: HashMap<[u8; 20], CommitLineStats>,
     ) {
+        let key = Self::repo_key(common_dir);
         let entry = self
             .line_stats
-            .entry(common_dir.to_path_buf())
+            .entry(key.clone())
             .or_insert_with(|| Arc::new(HashMap::new()));
         Arc::make_mut(entry).extend(stats);
-        self.touch_repo(common_dir);
+        self.touch_repo(&key);
     }
 
     pub fn invalidate_repo(&mut self, common_dir: &Path) {
-        self.headers.retain(|(dir, _, _), _| dir != common_dir);
-        if !self.line_stats.contains_key(common_dir) {
-            self.repo_order.retain(|dir| dir != common_dir);
+        let key = Self::repo_key(common_dir);
+        self.headers.retain(|(dir, _, _), _| dir != &key);
+        if !self.line_stats.contains_key(&key) {
+            self.repo_order.retain(|dir| dir != &key);
         }
     }
 
@@ -132,6 +140,7 @@ mod disk {
     use sha2::{Digest, Sha256};
     use std::fs::{self, File};
     use std::io::{self, ErrorKind, Read};
+    use std::path::PathBuf;
 
     const HEADERS_CACHE_MAGIC: &[u8; 8] = b"GHHDR001";
     const COMMIT_HEADER_RECORD_BYTES: usize = 41;
@@ -144,7 +153,8 @@ mod disk {
 
     fn repo_cache_key_prefix(common_dir: &Path) -> String {
         let mut hasher = Sha256::new();
-        hasher.update(common_dir.to_string_lossy().as_bytes());
+        let key = githunk_util::path::normalize_path_key_lexical(common_dir);
+        hasher.update(key.as_bytes());
         let digest = hasher.finalize();
         githunk_util::hex::encode_hex_lower(&digest[..8])
     }

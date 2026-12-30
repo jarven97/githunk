@@ -89,6 +89,25 @@ pub fn is_default_code_diff_font_size(value: &f32) -> bool {
     (*value - CODE_DIFF_FONT_SIZE_DEFAULT).abs() < 0.001
 }
 
+pub const CODE_FONT_FAMILY_DEFAULT: &str = crate::fonts::DEFAULT_CODE_FONT_FAMILY;
+
+pub fn default_code_font_family() -> String {
+    CODE_FONT_FAMILY_DEFAULT.to_owned()
+}
+
+pub fn sanitize_code_font_family(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        CODE_FONT_FAMILY_DEFAULT.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub fn is_default_code_font_family(value: &str) -> bool {
+    value.trim() == CODE_FONT_FAMILY_DEFAULT
+}
+
 pub use githunk_diff::ConflictViewMode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +291,11 @@ pub struct AppSettings {
         skip_serializing_if = "is_default_code_diff_font_size"
     )]
     pub code_diff_font_size: f32,
+    #[serde(
+        default = "default_code_font_family",
+        skip_serializing_if = "is_default_code_font_family"
+    )]
+    pub code_font_family: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<SavedWindowBounds>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -351,6 +375,8 @@ pub(super) struct AppSettingsWire {
     ui_zoom: f32,
     #[serde(default = "default_code_diff_font_size")]
     code_diff_font_size: f32,
+    #[serde(default = "default_code_font_family")]
+    code_font_family: String,
     #[serde(default)]
     window_bounds: Option<SavedWindowBounds>,
     #[serde(default)]
@@ -417,6 +443,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_sort_order: wire.branch_sort_order,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
             code_diff_font_size: sanitize_code_diff_font_size(wire.code_diff_font_size),
+            code_font_family: sanitize_code_font_family(&wire.code_font_family),
             window_bounds: wire.window_bounds.and_then(SavedWindowBounds::sanitized),
             file_icon_theme: wire
                 .file_icon_theme
@@ -463,6 +490,7 @@ impl Default for AppSettings {
             branch_sort_order: BranchSortOrder::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
             code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
+            code_font_family: default_code_font_family(),
             window_bounds: None,
             file_icon_theme: None,
             disabled_plugins: std::collections::BTreeSet::new(),

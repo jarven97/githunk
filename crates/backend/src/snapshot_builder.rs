@@ -121,8 +121,9 @@ pub fn build_remote_snapshot(
         .into_iter()
         .map(|wt| {
             let path = PathBuf::from(&wt.path);
+            let is_current = githunk_util::path::paths_equivalent_lexical(&path, &context.work_dir);
             RepoWorktreeInfo {
-                is_current: path == context.work_dir,
+                is_current,
                 path,
                 branch: wt.branch,
                 is_main: wt.is_main,

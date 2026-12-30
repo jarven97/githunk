@@ -16,6 +16,7 @@ githunk-util.workspace = true
 githunk-commit-graph.workspace = true
 githunk-diff.workspace = true
 githunk-motion.workspace = true
+githunk-theme.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 log.workspace = true
@@ -27,18 +28,13 @@ serde_json.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-arborium-scss.workspace = true
-arborium-vue.workspace = true
-gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 sys-locale = "0.3"
-tree-sitter.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui-kit = { workspace = true, features = ["syntect"] }
 web-sys = { version = "0.3", features = ["Navigator", "Window"] }
 
 [lints]
 workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -22,7 +22,8 @@ pub(super) fn worktrees_with_options(
     previous_counts: Option<&HashMap<PathBuf, usize>>,
 ) -> Result<Vec<WorktreeInfo>, SnapshotError> {
     let repo = crate::open_repo_cached(work_dir)?;
-    let current = std::fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+    let current = githunk_util::path::canonicalize_path(work_dir)
+        .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(work_dir));
     let mut worktrees = Vec::new();
     let proxies = match repo.worktrees_including_main() {
         Ok(list) => list,
@@ -42,17 +43,22 @@ pub(super) fn worktrees_with_options(
         let Some(path) = worktree.workdir() else {
             continue;
         };
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let is_current = path == current;
+        let path = githunk_util::path::canonicalize_path(path)
+            .unwrap_or_else(|_| githunk_util::path::strip_windows_verbatim_prefix(path));
+        let is_current = githunk_util::path::paths_equivalent_lexical(&path, &current);
         let is_main = worktree
             .worktree()
             .map(|wt| wt.is_main())
             .unwrap_or_else(|| {
-                let git_dir = std::fs::canonicalize(worktree.git_dir())
-                    .unwrap_or_else(|_| worktree.git_dir().to_path_buf());
-                let common_dir = std::fs::canonicalize(worktree.common_dir())
-                    .unwrap_or_else(|_| worktree.common_dir().to_path_buf());
-                git_dir == common_dir
+                let git_dir = githunk_util::path::canonicalize_path(worktree.git_dir())
+                    .unwrap_or_else(|_| {
+                        githunk_util::path::strip_windows_verbatim_prefix(worktree.git_dir())
+                    });
+                let common_dir = githunk_util::path::canonicalize_path(worktree.common_dir())
+                    .unwrap_or_else(|_| {
+                        githunk_util::path::strip_windows_verbatim_prefix(worktree.common_dir())
+                    });
+                githunk_util::path::paths_equivalent_lexical(&git_dir, &common_dir)
             });
         let branch = match branch_name(&worktree) {
             Ok(name) => (name != "HEAD").then_some(name),
@@ -202,7 +208,7 @@ fn is_safe_submodule_relative(relative: &std::path::Path) -> bool {
 }
 
 fn initialized_submodules(dir: &std::path::Path, paths: &[String]) -> Vec<String> {
-    let Ok(work_dir) = std::fs::canonicalize(dir) else {
+    let Ok(work_dir) = githunk_util::path::canonicalize_path(dir) else {
         return Vec::new();
     };
     paths
@@ -213,11 +219,11 @@ fn initialized_submodules(dir: &std::path::Path, paths: &[String]) -> Vec<String
                 return false;
             }
             let candidate = work_dir.join(rel_path);
-            let Ok(canonical) = std::fs::canonicalize(&candidate) else {
+            let Ok(canonical) = githunk_util::path::canonicalize_path(&candidate) else {
                 return false;
             };
-            canonical != work_dir
-                && canonical.starts_with(&work_dir)
+            !githunk_util::path::paths_equivalent_lexical(&canonical, &work_dir)
+                && githunk_util::path::path_starts_with_lexical(&canonical, &work_dir)
                 && canonical.join(".git").exists()
         })
         .cloned()

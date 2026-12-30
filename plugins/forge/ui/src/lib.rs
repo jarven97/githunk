@@ -1,6 +1,5 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -102,7 +101,7 @@ fn brand_color_to_workspace_color(color: ForgeBrandColor) -> WorkspaceColor {
 pub struct ForgePlugin {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
-    selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
+    selected_remote_by_worktree: Rc<RefCell<HashMap<String, String>>>,
     account_repos_cache: AccountReposCache,
     author_identity_service: RefCell<Option<Rc<author_identity::ForgeAuthorIdentityService>>>,
     accounts_page_view: Rc<RefCell<Option<Entity<accounts_page::ForgeAccountsPageView>>>>,

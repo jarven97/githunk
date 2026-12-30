@@ -1,21 +1,20 @@
 use super::*;
 
-use crate::settings::{LanguagePreference, ThemePreference};
+use crate::settings::LanguagePreference;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{FontWeight, div, px};
 
 pub(super) fn build_general_and_repo_pages(
     props: &mut SettingsProps<'_>,
     callbacks: &mut SettingsCallbacks,
-    current_theme: ThemePreference,
     current_language: LanguagePreference,
 ) -> (SettingPage, SettingPage) {
-    let general_page = build_general_page(props, callbacks, current_theme, current_language);
+    let general_page = build_general_page(props, callbacks, current_language);
     let repository_page = super::repo_page::build_repository_page(props, callbacks);
     (general_page, repository_page)
 }
@@ -23,317 +22,8 @@ pub(super) fn build_general_and_repo_pages(
 fn build_general_page(
     props: &mut SettingsProps<'_>,
     callbacks: &mut SettingsCallbacks,
-    current_theme: ThemePreference,
     current_language: LanguagePreference,
 ) -> SettingPage {
-    let appearance_group = {
-        let on_set_theme = callbacks.on_set_theme.clone();
-        SettingGroup::new()
-            .title(crate::t!("settings.appearance").to_string())
-            .item(
-                SettingItem::render(move |_, _, cx| {
-                    let colors = cx.theme().colors;
-                    let theme_button = |id: &'static str,
-                                        label: String,
-                                        preference: ThemePreference,
-                                        selected: bool| {
-                        let cb = on_set_theme.clone();
-                        Button::new(id)
-                            .label(label)
-                            .when(selected, |button| button.secondary())
-                            .when(!selected, |button| button.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .on_click(move |_, window, cx| cb(preference, window, cx))
-                    };
-                    v_flex()
-                        .id("settings-appearance")
-                        .gap_3()
-                        .child(h_flex().id("settings-theme-options").gap_2().children([
-                            theme_button(
-                                "settings-theme-system",
-                                crate::t!("settings.theme.system").to_string(),
-                                ThemePreference::System,
-                                current_theme == ThemePreference::System,
-                            ),
-                            theme_button(
-                                "settings-theme-light",
-                                crate::t!("settings.theme.light").to_string(),
-                                ThemePreference::Light,
-                                current_theme == ThemePreference::Light,
-                            ),
-                            theme_button(
-                                "settings-theme-dark",
-                                crate::t!("settings.theme.dark").to_string(),
-                                ThemePreference::Dark,
-                                current_theme == ThemePreference::Dark,
-                            ),
-                        ]))
-                        .child(
-                            div()
-                                .id("settings-theme-presets")
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .children(crate::themes::BUILTIN_THEMES.iter().map(|spec| {
-                                    let selected = current_theme == spec.preference;
-                                    let cb = on_set_theme.clone();
-                                    let preference = spec.preference;
-                                    let bg =
-                                        gpui_kit::component::Colorize::parse_hex(spec.background)
-                                            .unwrap_or(colors.background);
-                                    let accent =
-                                        gpui_kit::component::Colorize::parse_hex(spec.primary)
-                                            .unwrap_or(colors.primary);
-                                    let id = format!("settings-theme-{}", preference.as_str());
-                                    Button::new(id)
-                                        .when(selected, |button| button.secondary().selected(true))
-                                        .when(!selected, |button| button.ghost())
-                                        .selected(selected)
-                                        .toggled(selected)
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .w_3()
-                                                        .h_3()
-                                                        .rounded_full()
-                                                        .bg(bg)
-                                                        .border_1()
-                                                        .border_color(accent),
-                                                )
-                                                .child(spec.name),
-                                        )
-                                        .on_click(move |_, window, cx| cb(preference, window, cx))
-                                })),
-                        )
-                })
-                .keywords([
-                    crate::t!("settings.appearance").to_string(),
-                    crate::t!("settings.theme.system").to_string(),
-                    crate::t!("settings.theme.light").to_string(),
-                    crate::t!("settings.theme.dark").to_string(),
-                    "theme".to_owned(),
-                    "appearance".to_owned(),
-                    "dark".to_owned(),
-                    "light".to_owned(),
-                    "主题".to_owned(),
-                    "外观".to_owned(),
-                    "深色".to_owned(),
-                    "浅色".to_owned(),
-                ]),
-            )
-            .item({
-                let current_size =
-                    crate::settings::sanitize_code_diff_font_size(props.code_diff_font_size);
-                let on_set_size = callbacks.on_set_code_diff_font_size.clone();
-                SettingItem::render(move |_, _, cx| {
-                    let colors = &cx.theme().colors;
-                    let mono_font = cx.theme().mono_font_family.clone();
-                    let is_min = current_size <= crate::settings::CODE_DIFF_FONT_SIZE_MIN + 0.001;
-                    let is_max = current_size >= crate::settings::CODE_DIFF_FONT_SIZE_MAX - 0.001;
-                    let is_default = crate::settings::is_default_code_diff_font_size(&current_size);
-                    let on_dec = on_set_size.clone();
-                    let on_inc = on_set_size.clone();
-                    let on_reset = on_set_size.clone();
-                    v_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(setting_row(
-                            "settings-code-font-size-row",
-                            crate::t!("settings.code_diff_font_size.label").to_string(),
-                            Some(crate::t!("settings.code_diff_font_size.description").to_string()),
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    Button::new("settings-code-font-size-out")
-                                        .debug_selector(|| "settings-code-font-size-out".into())
-                                        .ghost()
-                                        .small()
-                                        .label("-")
-                                        .accessibility_label(
-                                            crate::t!("settings.keymap.action.zoom_out")
-                                                .to_string(),
-                                        )
-                                        .disabled(is_min)
-                                        .on_click(move |_, window, cx| {
-                                            on_dec(
-                                                crate::settings::code_diff_font_size_step_out(
-                                                    current_size,
-                                                ),
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("settings-code-font-size-value")
-                                        .debug_selector(|| "settings-code-font-size-value".into())
-                                        .min_w(px(44.0))
-                                        .text_center()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(format!("{}px", current_size.round() as u32)),
-                                )
-                                .child(
-                                    Button::new("settings-code-font-size-in")
-                                        .debug_selector(|| "settings-code-font-size-in".into())
-                                        .ghost()
-                                        .small()
-                                        .label("+")
-                                        .accessibility_label(
-                                            crate::t!("settings.keymap.action.zoom_in").to_string(),
-                                        )
-                                        .disabled(is_max)
-                                        .on_click(move |_, window, cx| {
-                                            on_inc(
-                                                crate::settings::code_diff_font_size_step_in(
-                                                    current_size,
-                                                ),
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                )
-                                .child(
-                                    Button::new("settings-code-font-size-reset")
-                                        .debug_selector(|| "settings-code-font-size-reset".into())
-                                        .ghost()
-                                        .small()
-                                        .label(
-                                            crate::t!("settings.code_diff_font_size.reset")
-                                                .to_string(),
-                                        )
-                                        .disabled(is_default)
-                                        .on_click(move |_, window, cx| {
-                                            on_reset(
-                                                crate::settings::CODE_DIFF_FONT_SIZE_DEFAULT,
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                ),
-                            colors,
-                        ))
-                        .child(
-                            div()
-                                .w_full()
-                                .px_2p5()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(colors.secondary)
-                                .border_1()
-                                .border_color(colors.border)
-                                .font_family(mono_font)
-                                .text_size(px(current_size))
-                                .text_color(colors.foreground)
-                                .child("let diff = \"hello\"; // 0123456789"),
-                        )
-                })
-                .keywords([
-                    crate::t!("settings.code_diff_font_size.label").to_string(),
-                    "font".to_owned(),
-                    "size".to_owned(),
-                    "code".to_owned(),
-                    "diff".to_owned(),
-                    "字号".to_owned(),
-                    "字体".to_owned(),
-                    "代码".to_owned(),
-                ])
-            })
-            .item({
-                let highlight_commit_chain = props.highlight_commit_chain;
-                let on_set_highlight = callbacks.on_set_highlight_commit_chain.clone();
-                SettingItem::render(move |_, _, cx| {
-                    let colors = &cx.theme().colors;
-                    let on_set = on_set_highlight.clone();
-                    setting_row(
-                        "settings-highlight-commit-chain-row",
-                        crate::t!("settings.highlight_commit_chain.label").to_string(),
-                        Some(crate::t!("settings.highlight_commit_chain.description").to_string()),
-                        Switch::new("settings-highlight-commit-chain")
-                            .checked(highlight_commit_chain)
-                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
-                        colors,
-                    )
-                })
-                .keywords([
-                    crate::t!("settings.highlight_commit_chain.label").to_string(),
-                    "graph".to_owned(),
-                    "commit".to_owned(),
-                    "chain".to_owned(),
-                    "highlight".to_owned(),
-                    "dim".to_owned(),
-                    "关联".to_owned(),
-                    "高亮".to_owned(),
-                    "提交链".to_owned(),
-                ])
-            })
-            .item({
-                let inline_blame_enabled = props.inline_blame_enabled;
-                let on_set_inline_blame = callbacks.on_set_inline_blame_enabled.clone();
-                SettingItem::render(move |_, _, cx| {
-                    let colors = &cx.theme().colors;
-                    let on_set = on_set_inline_blame.clone();
-                    setting_row(
-                        "settings-inline-blame-row",
-                        crate::t!("settings.inline_blame.label").to_string(),
-                        Some(crate::t!("settings.inline_blame.description").to_string()),
-                        Switch::new("settings-inline-blame")
-                            .checked(inline_blame_enabled)
-                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
-                        colors,
-                    )
-                })
-                .keywords([
-                    crate::t!("settings.inline_blame.label").to_string(),
-                    "blame".to_owned(),
-                    "gitlens".to_owned(),
-                    "inline".to_owned(),
-                    "author".to_owned(),
-                    "commit".to_owned(),
-                    "行内".to_owned(),
-                    "作者".to_owned(),
-                    "追溯".to_owned(),
-                ])
-            })
-            .item({
-                let show_avatars = props.graph_show_author_avatars;
-                let on_set_avatars = callbacks.on_set_graph_show_author_avatars.clone();
-                SettingItem::render(move |_, _, cx| {
-                    let colors = &cx.theme().colors;
-                    let on_set = on_set_avatars.clone();
-                    setting_row(
-                        "settings-graph-show-author-avatars-row",
-                        crate::t!("settings.graph_show_author_avatars.label").to_string(),
-                        Some(
-                            crate::t!("settings.graph_show_author_avatars.description").to_string(),
-                        ),
-                        Switch::new("settings-graph-show-author-avatars")
-                            .checked(show_avatars)
-                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
-                        colors,
-                    )
-                })
-                .keywords([
-                    crate::t!("settings.graph_show_author_avatars.label").to_string(),
-                    "avatar".to_owned(),
-                    "graph".to_owned(),
-                    "commit".to_owned(),
-                    "author".to_owned(),
-                    "头像".to_owned(),
-                    "图谱".to_owned(),
-                    "作者".to_owned(),
-                ])
-            })
-    };
-
     let language_group = {
         let on_set_language = callbacks.on_set_language.clone();
         SettingGroup::new()
@@ -421,7 +111,7 @@ fn build_general_page(
                         let hotkey_box = h_flex()
                             .id("settings-global-hotkey-input-box")
                             .w(px(220.0))
-                            .h(px(30.0))
+                            .min_h(px(32.0))
                             .items_center()
                             .rounded_md()
                             .border_1()
@@ -481,10 +171,7 @@ fn build_general_page(
                                 box_el.child(
                                     Button::new("settings-global-hotkey-clear")
                                         .ghost()
-                                        .xsmall()
-                                        .compact()
-                                        .mr_1()
-                                        .icon(Icon::new(AssetIconName::X).size_3())
+                                        .icon(Icon::new(AssetIconName::X))
                                         .tooltip(if is_recording_global_hotkey {
                                             crate::t!("common.cancel").to_string()
                                         } else {
@@ -721,10 +408,9 @@ fn build_general_page(
                         crate::t!("layout.tab_bar_placement").to_string(),
                         None,
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .child(
                                 Button::new("settings-tab-bar-top")
-                                    .small()
                                     .label(crate::t!("layout.tab_bar_top").to_string())
                                     .when(layout.tab_bar_placement == TabBarPlacement::Top, |b| {
                                         b.secondary().selected(true)
@@ -738,7 +424,6 @@ fn build_general_page(
                             )
                             .child(
                                 Button::new("settings-tab-bar-standalone")
-                                    .small()
                                     .label(crate::t!("layout.tab_bar_standalone").to_string())
                                     .when(
                                         layout.tab_bar_placement
@@ -760,7 +445,6 @@ fn build_general_page(
                             )
                             .child(
                                 Button::new("settings-tab-bar-embedded")
-                                    .small()
                                     .label(crate::t!("layout.tab_bar_embedded").to_string())
                                     .when(
                                         layout.tab_bar_placement
@@ -803,10 +487,9 @@ fn build_general_page(
                         crate::t!("layout.standalone_side").to_string(),
                         None,
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .child(
                                 Button::new("settings-standalone-side-left")
-                                    .small()
                                     .disabled(!is_standalone)
                                     .label(crate::t!("layout.side_left").to_string())
                                     .when(
@@ -825,7 +508,6 @@ fn build_general_page(
                             )
                             .child(
                                 Button::new("settings-standalone-side-right")
-                                    .small()
                                     .disabled(!is_standalone)
                                     .label(crate::t!("layout.side_right").to_string())
                                     .when(
@@ -865,10 +547,9 @@ fn build_general_page(
                         crate::t!("layout.sidebar_placement").to_string(),
                         None,
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .child(
                                 Button::new("settings-sidebar-nav-left")
-                                    .small()
                                     .label(crate::t!("layout.sidebar_nav_left").to_string())
                                     .when(
                                         layout.sidebar_placement == SidebarPlacement::NavLeft,
@@ -884,7 +565,6 @@ fn build_general_page(
                             )
                             .child(
                                 Button::new("settings-sidebar-nav-right")
-                                    .small()
                                     .label(crate::t!("layout.sidebar_nav_right").to_string())
                                     .when(
                                         layout.sidebar_placement == SidebarPlacement::NavRight,
@@ -939,7 +619,6 @@ fn build_general_page(
         .icon(Icon::new(AssetIconName::Settings))
         .default_open(true)
         .resettable(false)
-        .group(appearance_group)
         .group(layout_group)
         .group(language_group);
     if let Some(group) = startup_group {

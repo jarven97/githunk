@@ -60,9 +60,6 @@ impl AppShell {
     /// during `on_mount`, syncs the global file icon registry, and installs
     /// plugin default keybindings into GPUI.
     pub fn mount_plugins(&mut self, cx: &mut App) {
-        if self.plugins.status(ui::ThemePlugin::ID).is_none() {
-            self.plugins.register(Rc::new(ui::ThemePlugin::new()));
-        }
         self.plugins
             .settings_store()
             .replace_all(self.settings_form.settings.plugins.clone());
@@ -79,10 +76,10 @@ impl AppShell {
                 log::warn!("plugin host mount failed: {err}");
             }
         }
-        if let Some(theme_id) = self.settings_form.settings.file_icon_theme.as_deref() {
-            self.plugins.file_icons_mut().set_active_provider(theme_id);
-        }
-        ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
+        githunk_ui::themes::ThemeService::set_active_icon_theme(
+            self.settings_form.settings.file_icon_theme.as_deref(),
+            cx,
+        );
         self.apply_plugin_keybindings_only(cx);
         self.sync_workspace_catalog(cx);
     }
@@ -192,7 +189,6 @@ impl AppShell {
             }
         }
         self.sync_workspace_catalog(cx);
-        ui::set_global_file_icon_registry(Rc::new(self.plugins.file_icons().clone()), cx);
         self.reapply_all_keybindings(cx);
         self.save_settings();
         cx.notify();
@@ -645,6 +641,36 @@ impl AppShell {
         self.set_ui_zoom(settings::UI_ZOOM_DEFAULT, window, cx);
     }
 
+    pub fn code_font_family(&self) -> String {
+        settings::sanitize_code_font_family(&self.settings_form.settings.code_font_family)
+    }
+
+    pub fn set_code_font_family(
+        &mut self,
+        next: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.code_font_family();
+        let next = settings::sanitize_code_font_family(&next);
+        if let Some(combo) = &self.settings_form.code_font_family_combobox {
+            let current_selected = combo.read(cx).selected_value();
+            if current_selected.as_deref() != Some(next.as_str()) {
+                combo.update(cx, |state, cx| {
+                    state.set_selected_values(std::slice::from_ref(&next), window, cx);
+                });
+            }
+        }
+        if next == prev {
+            apply_code_font_family_to_window(next, window, cx);
+            return;
+        }
+        self.settings_form.settings.code_font_family = next.clone();
+        apply_code_font_family_to_window(next, window, cx);
+        self.save_settings();
+        cx.notify();
+    }
+
     pub fn code_diff_font_size(&self) -> f32 {
         settings::sanitize_code_diff_font_size(self.settings_form.settings.code_diff_font_size)
     }
@@ -657,6 +683,19 @@ impl AppShell {
     ) {
         let prev = self.code_diff_font_size();
         let next = settings::sanitize_code_diff_font_size(next);
+        let formatted = format!("{}", next.round() as u32);
+        if let Some(input) = &self.settings_form.code_diff_font_size_input {
+            let current_text = input.read(cx).value().trim().to_owned();
+            if current_text
+                .parse::<f32>()
+                .ok()
+                .is_none_or(|v| (v - next).abs() > 0.001)
+            {
+                input.update(cx, |state, cx| {
+                    state.set_value(formatted, window, cx);
+                });
+            }
+        }
         if (next - prev).abs() < 0.001 {
             apply_code_diff_font_size_to_window(next, window, cx);
             return;

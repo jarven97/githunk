@@ -62,7 +62,36 @@ pub(super) fn open_path_in_editor_on_host(
         reveal_path_on_host(target)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let app_id = match normalized.as_deref() {
+            Some("vscode" | "code" | "visual-studio-code") => Some("vscode"),
+            Some("cursor") => Some("cursor"),
+            Some("zed") => Some("zed"),
+            Some("windsurf") => Some("windsurf"),
+            Some("sublime" | "subl" | "sublime-text") => Some("sublime"),
+            Some("rustrover") => Some("rustrover"),
+            Some("webstorm") => Some("webstorm"),
+            Some("idea" | "intellij") => Some("intellij"),
+            Some("finder" | "explorer") => return reveal_path_on_host(target),
+            Some(other) => {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    format!("unsupported editor identifier: {other}"),
+                ));
+            }
+            None => None,
+        };
+        let app = githunk_external_apps::resolve_selected_app(app_id);
+        return githunk_external_apps::open_path_in_app(&app, target).map_err(|e| {
+            RpcError::new(
+                RpcErrorCode::Internal,
+                format!("open in {} failed: {e}", app.default_label),
+            )
+        });
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         let bin = match normalized.as_deref() {
             Some("vscode" | "code" | "visual-studio-code") | None => "code",

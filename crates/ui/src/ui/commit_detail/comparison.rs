@@ -669,7 +669,7 @@ pub(super) fn commit_card(
                                         .debug_selector(|| "commit-card-sha".into())
                                         .cursor_text()
                                         .text_xs()
-                                        .font_family(crate::ui::MONO_FONT_FAMILY)
+                                        .font_family(cx.theme().mono_font_family.clone())
                                         .text_color(colors.muted_foreground)
                                         .child(SelectableText::new(
                                             gpui_kit::ElementId::Name(

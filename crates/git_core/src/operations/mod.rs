@@ -219,13 +219,13 @@ pub fn load_commit_template(
         context.work_dir.join(path)
     };
     if cli.is_restricted() || from_repo_local_config {
-        let Ok(canon_work_dir) = std::fs::canonicalize(&context.work_dir) else {
+        let Ok(canon_work_dir) = githunk_util::path::canonicalize_path(&context.work_dir) else {
             return Ok(None);
         };
-        let Ok(canon_resolved) = std::fs::canonicalize(&resolved) else {
+        let Ok(canon_resolved) = githunk_util::path::canonicalize_path(&resolved) else {
             return Ok(None);
         };
-        if !canon_resolved.starts_with(&canon_work_dir) {
+        if !githunk_util::path::path_starts_with_lexical(&canon_resolved, &canon_work_dir) {
             return Ok(None);
         }
     }

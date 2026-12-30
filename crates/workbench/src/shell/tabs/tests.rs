@@ -69,7 +69,7 @@ mod submodule_path_tests {
         }
 
         fn normalize_path(&self, path: &Path) -> PathBuf {
-            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+            githunk_platform::canonicalize_path(path).unwrap_or_else(|_| path.to_path_buf())
         }
 
         fn path_exists(&self, path: &Path) -> bool {
@@ -105,7 +105,7 @@ mod submodule_path_tests {
         std::fs::create_dir_all(&uninitialized).expect("create uninitialized dir");
         std::fs::create_dir_all(&outside).expect("create outside dir");
 
-        let expected = std::fs::canonicalize(&sub_dir).expect("canonical sub_dir");
+        let expected = githunk_platform::canonicalize_path(&sub_dir).expect("canonical sub_dir");
         assert_eq!(
             AppShell::resolve_submodule_entry_path(
                 &host,

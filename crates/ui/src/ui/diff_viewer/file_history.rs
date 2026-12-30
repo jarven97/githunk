@@ -9,7 +9,11 @@ use super::blame::format_blame_date;
 use super::types::FileHistoryViewLayer;
 
 /// Renders the collapsible right-hand File History / Selection History panel.
-pub fn render_file_history_panel(history: &FileHistoryViewLayer, colors: ThemeColor) -> AnyElement {
+pub fn render_file_history_panel(
+    history: &FileHistoryViewLayer,
+    colors: ThemeColor,
+    mono_font_family: SharedString,
+) -> AnyElement {
     let title = match history.line_range {
         Some((lo, hi)) => crate::t!("history.selection_title", start = lo, end = hi).to_string(),
         None => crate::t!("history.title").to_string(),
@@ -206,7 +210,7 @@ pub fn render_file_history_panel(history: &FileHistoryViewLayer, colors: ThemeCo
                                             .border_1()
                                             .border_color(colors.border)
                                             .bg(colors.background)
-                                            .font_family(crate::ui::MONO_FONT_FAMILY)
+                                            .font_family(mono_font_family.clone())
                                             .text_xs()
                                             .text_color(colors.foreground)
                                             .overflow_hidden()

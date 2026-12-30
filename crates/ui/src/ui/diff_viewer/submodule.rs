@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ElementId, div};
+use gpui_kit::{AnyElement, ElementId, SharedString, div};
 
 use super::types::DiffSubmoduleCallback;
 
@@ -18,6 +18,7 @@ pub(super) fn render_submodule_diff(
     is_conflict: bool,
     on_enter_submodule: DiffSubmoduleCallback,
     colors: ThemeColor,
+    mono_font_family: SharedString,
 ) -> AnyElement {
     let before_label = if is_conflict {
         crate::t!("conflict.pane_current").to_string()
@@ -88,7 +89,7 @@ pub(super) fn render_submodule_diff(
                                 .flex_1()
                                 .min_w_0()
                                 .cursor_text()
-                                .font_family(crate::ui::MONO_FONT_FAMILY)
+                                .font_family(mono_font_family.clone())
                                 .text_color(accent)
                                 .child(SelectableText::new(
                                     ElementId::Name(format!("{selector}-oid-{oid}").into()),

@@ -223,4 +223,4 @@ pub fn resolve_code_selection_range(
     None
 }
 
-pub use githunk_ui::{highlight_source_with_injections, register_extra_languages};
+pub use githunk_ui::highlight_source;

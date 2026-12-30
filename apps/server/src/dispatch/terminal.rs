@@ -69,9 +69,7 @@ pub(super) fn run_terminal_command(
         let next_path = if cd_arg.is_empty() {
             match allowed_root {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map(std::path::PathBuf::from)
+                None => githunk_util::path::home_dir_from_env()
                     .unwrap_or_else(|| canonical_cwd.to_path_buf()),
             }
         } else {
@@ -84,7 +82,7 @@ pub(super) fn run_terminal_command(
         };
         let resolved = match allowed_root {
             Some(root) => canonicalize_within_root(root, &next_path).map_err(|e| e.to_string()),
-            None => std::fs::canonicalize(&next_path).map_err(|e| e.to_string()),
+            None => githunk_util::path::canonicalize_path(&next_path).map_err(|e| e.to_string()),
         };
         match resolved {
             Ok(dir) if dir.is_dir() => {
@@ -134,7 +132,8 @@ pub(super) fn run_terminal_command(
         c
     };
 
-    cmd.current_dir(canonical_cwd)
+    let shell_cwd = githunk_util::path::windows_shell_path(canonical_cwd);
+    cmd.current_dir(&shell_cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

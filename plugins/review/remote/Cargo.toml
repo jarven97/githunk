@@ -11,6 +11,7 @@ githunk-backend.workspace = true
 githunk-remote-client.workspace = true
 githunk-remote-proto.workspace = true
 githunk-plugin-review-ledger.workspace = true
+githunk-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

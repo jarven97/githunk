@@ -169,7 +169,7 @@ fn canonicalize_allowed_path(
 ) -> Result<PathBuf, RpcError> {
     match allowed_root {
         Some(root) => canonicalize_within_root(root, path).map_err(map_path_error),
-        None => std::fs::canonicalize(path).map_err(|e| {
+        None => githunk_util::path::canonicalize_path(path).map_err(|e| {
             RpcError::new(
                 RpcErrorCode::InvalidPath,
                 format!("cannot resolve path {}: {e}", path.display()),

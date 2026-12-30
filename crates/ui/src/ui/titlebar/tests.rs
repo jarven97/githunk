@@ -240,6 +240,7 @@ fn macos_traffic_light_position_centers_in_h10_titlebar_across_zoom_levels() {
 
 #[test]
 fn tab_directional_close_labels_switch_between_horizontal_and_vertical_modes() {
+    let _locale_guard = crate::lock_locale_write_for_test();
     rust_i18n::set_locale("en");
     assert_eq!(
         super::menus::tab_directional_close_labels(false),
@@ -267,6 +268,7 @@ fn tab_directional_close_labels_switch_between_horizontal_and_vertical_modes() {
 
 #[gpui_kit::test]
 fn unified_non_repo_header_centers_title_and_actions_vertically(cx: &mut gpui_kit::TestAppContext) {
+    let _locale_guard = crate::lock_locale_read_for_test();
     use gpui_kit::assets::IconName;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::{Icon, Sizable as _};

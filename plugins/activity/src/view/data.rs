@@ -25,17 +25,10 @@ use super::*;
 impl ActivityView {
     pub(super) fn apply_pending_targets(&mut self) {
         if let Some(target_path) = &self.pending_target_repo {
-            #[cfg(not(target_family = "wasm"))]
-            let target_canon =
-                std::fs::canonicalize(target_path).unwrap_or_else(|_| target_path.clone());
-            #[cfg(target_family = "wasm")]
-            let target_canon = target_path.clone();
             for entry in &self.repos {
                 if let ActivityRepoStatus::Ready { context, .. } = &entry.status
-                    && (context.common_dir == *target_path
-                        || context.work_dir == *target_path
-                        || context.common_dir == target_canon
-                        || context.work_dir == target_canon)
+                    && (githunk_util::path::paths_equivalent(&context.common_dir, target_path)
+                        || githunk_util::path::paths_equivalent(&context.work_dir, target_path))
                 {
                     self.selected_repos =
                         Some(std::iter::once(context.common_dir.clone()).collect());

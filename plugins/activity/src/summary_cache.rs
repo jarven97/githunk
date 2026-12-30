@@ -207,9 +207,17 @@ pub async fn scan_activity_summary_with_cache_impl(
         let ActivityRepoStatus::Ready { context, .. } = entry.status else {
             continue;
         };
-        let cached_digest = reusable_repos.and_then(|map| map.get(&context.common_dir));
+        let cached_digest = reusable_repos.and_then(|map| {
+            map.get(&context.common_dir).or_else(|| {
+                map.iter()
+                    .find(|(k, _)| {
+                        githunk_util::path::paths_equivalent_lexical(k, &context.common_dir)
+                    })
+                    .map(|(_, v)| v)
+            })
+        });
         if let Some(target) = scope_repo
-            && &context.common_dir != target
+            && !githunk_util::path::paths_equivalent_lexical(&context.common_dir, target)
         {
             if let Some(digest) = cached_digest {
                 next_repos.insert(context.common_dir.clone(), digest.clone());

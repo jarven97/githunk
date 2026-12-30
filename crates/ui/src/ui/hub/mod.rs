@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Hsla, Render, SharedString, Window, div,
@@ -804,7 +804,6 @@ fn render_repo_row(
                         row.child(
                             Button::new(SharedString::from(format!("hub-repo-editor:{id}")))
                                 .ghost()
-                                .xsmall()
                                 .tooltip(preferred_tooltip)
                                 .opacity(0.0)
                                 .group_hover(hover_group, |s| s.opacity(1.0))
@@ -823,7 +822,6 @@ fn render_repo_row(
                     row.child(
                         Button::new(SharedString::from(format!("hub-repo-browser:{id}")))
                             .ghost()
-                            .xsmall()
                             .icon(Icon::new(IconName::ExternalLink).size_3p5())
                             .tooltip(browser_tooltip)
                             .opacity(0.0)
@@ -842,7 +840,6 @@ fn render_repo_row(
                     row.child(
                         Button::new(SharedString::from(format!("hub-repo-finder:{id}")))
                             .ghost()
-                            .xsmall()
                             .icon(Icon::new(IconName::FolderOpen).size_3p5())
                             .tooltip(finder_tooltip)
                             .opacity(0.0)
@@ -857,7 +854,6 @@ fn render_repo_row(
                 .child(
                     Button::new(SharedString::from(format!("hub-repo-remove:{id}")))
                         .ghost()
-                        .xsmall()
                         .icon(Icon::new(IconName::Trash).size_3p5())
                         .tooltip(remove_tooltip)
                         .opacity(0.0)
