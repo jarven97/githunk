@@ -185,9 +185,62 @@ mod submodule_path_tests {
                 &host,
                 &remote,
                 Path::new("/srv/repo"),
+                Path::new("/srv/repo/vendor/lib"),
+            ),
+            Some(PathBuf::from("/srv/repo/vendor/lib"))
+        );
+        assert_eq!(
+            AppShell::resolve_submodule_entry_path(
+                &host,
+                &remote,
+                Path::new("/srv/repo"),
+                Path::new("/srv/repo"),
+            ),
+            None
+        );
+        assert_eq!(
+            AppShell::resolve_submodule_entry_path(
+                &host,
+                &remote,
+                Path::new("/srv/repo"),
+                Path::new("/srv/other/vendor/lib"),
+            ),
+            None
+        );
+        assert_eq!(
+            AppShell::resolve_submodule_entry_path(
+                &host,
+                &remote,
+                Path::new("/srv/repo"),
+                Path::new("/srv/repo/../../outside"),
+            ),
+            None
+        );
+        assert_eq!(
+            AppShell::resolve_submodule_entry_path(
+                &host,
+                &remote,
+                Path::new("/srv/repo"),
                 Path::new("../outside"),
             ),
             None
+        );
+
+        let demo = RepoOrigin::Virtual {
+            provider_id: "demo".to_owned(),
+            locator: "playground".to_owned(),
+            display_name: Some("Demo".to_owned()),
+        };
+        assert_eq!(
+            AppShell::resolve_submodule_entry_path(
+                &host,
+                &demo,
+                Path::new("/demo/githunk-playground"),
+                Path::new("/demo/githunk-playground/third_party/gpui-kit"),
+            ),
+            Some(PathBuf::from(
+                "/demo/githunk-playground/third_party/gpui-kit"
+            ))
         );
 
         let _ = std::fs::remove_dir_all(&root);

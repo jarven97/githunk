@@ -543,7 +543,9 @@ impl AppShell {
         }
 
         let norm_worktree = githunk_platform::normalize_lexical_path(active_worktree);
-        let norm_target = if path.is_absolute() {
+        // Remote/virtual origins commonly use Unix-rooted paths (e.g. `/demo/...`),
+        // where `Path::is_absolute()` is `false` on Windows without a drive prefix.
+        let norm_target = if path.is_absolute() || path.has_root() {
             githunk_platform::normalize_lexical_path(path)
         } else {
             if path.components().any(|component| {
