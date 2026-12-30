@@ -309,13 +309,16 @@ fn unified_non_repo_header_centers_title_and_actions_vertically(cx: &mut gpui_ki
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     let bar = cx.debug_bounds("app-titlebar").expect("app-titlebar drawn");
+    let toolbar = cx
+        .debug_bounds("app-non-repo-toolbar")
+        .expect("app-non-repo-toolbar drawn");
     let action = cx.debug_bounds("test-hub-open").expect("hub button drawn");
     let trailing = cx
         .debug_bounds("test-trailing-settings")
         .expect("trailing button drawn");
     assert!((f32::from(action.center().y) - f32::from(trailing.center().y)).abs() <= 1.0);
     assert!((f32::from(action.center().y) - (f32::from(bar.size.height) - 1.0) * 0.5).abs() <= 1.5);
-    let right_inset = f32::from(bar.right()) - f32::from(trailing.right());
+    let right_inset = f32::from(toolbar.right()) - f32::from(trailing.right());
     assert!(
         (right_inset - 12.0).abs() <= 1.0,
         "expected px_3 (12px) trailing inset matching repo toolbar, got {right_inset}px"

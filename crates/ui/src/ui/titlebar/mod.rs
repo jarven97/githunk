@@ -319,11 +319,7 @@ pub fn render(
         .flex_shrink_0()
         .items_center()
         .gap_2()
-        .pl_2()
-        .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
-        .when(cfg!(target_os = "windows"), |actions| {
-            actions.pr(rems(10.5).to_pixels(window.rem_size()))
-        })
+        .px_2()
         .when_some(
             props
                 .show_tab_mode_toggle
@@ -515,14 +511,12 @@ pub fn render_unified_non_repo_header(
 
     let toolbar_row = gpui_kit::component::h_flex()
         .id("app-non-repo-toolbar")
+        .debug_selector(|| "app-non-repo-toolbar".into())
         .role(gpui_kit::Role::Toolbar)
         .size_full()
         .min_h_0()
         .h_full()
         .px_3()
-        .when(cfg!(target_os = "windows"), |bar| {
-            bar.pr(rems(10.5).to_pixels(window.rem_size()))
-        })
         .gap_2()
         .items_center()
         .child(left_slot)

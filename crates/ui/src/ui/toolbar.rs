@@ -763,9 +763,6 @@ pub fn render(
         .min_h_0()
         .h_full()
         .px_3()
-        .when(has_unified_header && cfg!(target_os = "windows"), |bar| {
-            bar.pr(rems(10.5).to_pixels(window.rem_size()))
-        })
         .gap_2()
         .items_center()
         .child(left_slot)
