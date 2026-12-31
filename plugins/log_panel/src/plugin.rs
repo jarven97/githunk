@@ -11,9 +11,10 @@ use githunk_core::{ReflogEntry, RepoOrigin};
 use githunk_logger::{app_log, oplog};
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActiveRepoInfo, CommandMarker, CommandProvider,
-    CommandSpec, GitOperationKind, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, ServiceRegistryView, ShellNavigatorKey, ViewContribution,
-    ViewSlot, WorkbenchEvent, WorkbenchPlugin,
+    CommandSpec, GitOperationKind, KeybindingContext, KeybindingSpec, LocalizedText, PluginContext,
+    PluginError, PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec,
+    ServiceRegistryView, ShellNavigatorKey, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme as _;
@@ -394,6 +395,10 @@ impl LogPanelPlugin {
                 rust_i18n::t!("command_palette.action.toggle_log_panel").to_string(),
                 IconName::PanelBottomOpen,
             )
+            .with_default_keybinding(
+                KeybindingSpec::new("cmd-j", KeybindingContext::Global)
+                    .with_non_macos("ctrl-j"),
+            )
             .with_mru_key("view.log_panel")
             .with_keywords(vec![
                 "open".into(),
@@ -674,6 +679,17 @@ impl WorkbenchPlugin for LogPanelPlugin {
             .with_localized_title(LocalizedText::bilingual("App Log", "应用日志"))
             .with_debug_selector("bottom-panel-tab-app")
             .with_order(40),
+        );
+
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<LogTogglePanelCommand>(
+                LocalizedText::bilingual("View", "视图"),
+                LocalizedText::bilingual("Toggle Console", "切换控制台"),
+            )
+            .with_default_keybinding(
+                KeybindingSpec::new("cmd-j", KeybindingContext::Global)
+                    .with_non_macos("ctrl-j"),
+            ),
         );
 
         Ok(())

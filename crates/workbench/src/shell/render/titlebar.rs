@@ -537,7 +537,7 @@ impl AppShell {
                 .icon(Icon::new(AssetIconName::Search))
                 .ghost()
                 .p_0()
-                .tooltip(t!("command_palette.tooltip").to_string())
+                .tooltip(githunk_ui::keymap::format_command_palette_tooltip(cx))
                 .accessibility_label(t!("command_palette.title").to_string())
                 .on_click(move |_, window, cx| {
                     app_search

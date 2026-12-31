@@ -51,7 +51,7 @@ activity.week_monday: Monday
 activity.date_basis: Timestamp Basis
 activity.date_author: Author Date
 activity.date_committer: Commit Date
-activity.manage_aliases: Manage author email aliases…
+activity.manage_aliases: "Manage author aliases…"
 activity.kpi.total_commits: Commits
 activity.kpi.active_days: Active Days
 activity.kpi.current_streak: Current Streak
@@ -80,9 +80,9 @@ activity.day.loading: Loading commit details…
 activity.day.empty: No commits recorded on this day.
 activity.open_repo: Open repository
 activity.empty.repos_title: No repositories to analyze
-activity.empty.repos_description: Open a repository in GitHunk to see multi-repository activity statistics.
+activity.empty.repos_description: "Open a Git repository to view activity stats."
 activity.empty.commits_title: No matching commits
-activity.empty.commits_description: Try expanding the date range, changing branch scope, or clearing filters.
+activity.empty.commits_description: "Try adjusting the date range, branch scope, or filters."
 activity.missing_repo: Missing
 activity.partial_line_stats: Loading line stats…
 activity.weekday.mon: Mon
@@ -102,12 +102,12 @@ common.copy: Copy
 common.export: Export
 common.close: Close
 settings.activity.aliases_title: Author Aliases
-settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
+settings.activity.aliases_description: "Merge emails for the same author; groups with your email count as Me."
 settings.activity.aliases_empty: No alias groups configured.
 settings.activity.alias_add: Add alias group
 settings.activity.alias_name_label: Display name
 settings.activity.alias_name_placeholder: e.g. Jarven
-settings.activity.alias_emails_label: Email addresses (comma or semicolon separated)
+settings.activity.alias_emails_label: "Emails (comma or semicolon separated)"
 settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
 settings.activity.alias_conflict: "Duplicate email %{email} is already claimed by %{group}"
 settings.activity.cache_title: Stats Cache

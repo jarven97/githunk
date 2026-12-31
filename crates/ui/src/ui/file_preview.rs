@@ -493,7 +493,11 @@ pub fn render_file_preview(
                                 .primary()
                                 .compact()
                                 .disabled(!props.is_dirty || props.is_saving)
-                                .tooltip(crate::t!("preview.save_tooltip").to_string())
+                                .tooltip(crate::keymap::format_tooltip_with_shortcut(
+                                    crate::t!("preview.save_tooltip").to_string(),
+                                    "conflict.save",
+                                    cx,
+                                ))
                                 .debug_selector(|| "file-preview-save".into())
                                 .on_click(move |event, window, cx| {
                                     on_save(event, window, cx);

@@ -68,10 +68,9 @@ pub(crate) use crate::t;
 use githunk_logger::app_log;
 use githunk_ui::actions::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
-    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
-    DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
-    FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, NextWorkspaceGroup,
-    OpenCommandPalette, OpenFilePalette, OpenRepository, PrevWorkspaceGroup,
+    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffNextHunk, DiffPrevHunk,
+    DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch,
+    NextDiffSearchMatch, NextTab, OpenCommandPalette, OpenFilePalette, OpenRepository, PrevTab,
     PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn,
     ZoomOut, ZoomReset,
 };
@@ -517,8 +516,6 @@ pub type BottomPanelVisibilitySnapshot = (bool, String, Option<(u64, PathBuf)>);
 pub struct BottomPanelState {
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
-    pub non_repo_log_panel_open: bool,
-    pub non_repo_log_panel_minimized: bool,
     pub bottom_panel_tab: BottomPanelTab,
     pub last_bottom_panel_visibility: Option<BottomPanelVisibilitySnapshot>,
     pub last_handled_repo_error: Option<(u64, String)>,

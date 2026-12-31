@@ -398,7 +398,7 @@ impl Render for AppShell {
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
-            let bottom_console = self.bottom_panel.non_repo_log_panel_open.then(|| {
+            let bottom_console = self.bottom_panel.log_panel_open.then(|| {
                 let panel = self.render_workspace_log_panel(window, cx);
                 let panel_height = self
                     .settings_form
@@ -415,7 +415,7 @@ impl Render for AppShell {
                     .key_context("BottomPanel")
                     .flex_shrink_0()
                     .w_full()
-                    .when(!self.bottom_panel.non_repo_log_panel_minimized, |el| {
+                    .when(!self.bottom_panel.log_panel_minimized, |el| {
                         el.h(panel_height)
                     })
                     .border_t_1()
@@ -516,7 +516,13 @@ impl Render for AppShell {
             .when(
                 self.settings_form.recording_keymap_action.is_some(),
                 |this| {
-                    this.capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+                    this.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|app, _, _, cx| {
+                            app.cancel_recording_keymap_action(cx);
+                        }),
+                    )
+                    .capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
                         let key = event.keystroke.key.to_ascii_lowercase();
                         let no_mods = !event.keystroke.modifiers.control
                             && !event.keystroke.modifiers.alt
@@ -700,21 +706,6 @@ impl Render for AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|app, _: &DiffStageHunk, window, cx| {
-                if !app.diff_active_hunk_action(PartialPatchKind::Stage, window, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|app, _: &DiffUnstageHunk, window, cx| {
-                if !app.diff_active_hunk_action(PartialPatchKind::Unstage, window, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|app, _: &DiffDiscardHunk, window, cx| {
-                if !app.diff_active_hunk_action(PartialPatchKind::Discard, window, cx) {
-                    cx.propagate();
-                }
-            }))
             .on_action(cx.listener(|app, _: &CodeCursorUp, window, cx| {
                 if !app.step_code_cursor(-1, window, cx) {
                     cx.propagate();
@@ -750,11 +741,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
                 app.zoom_reset(window, cx);
             }))
-            .on_action(cx.listener(|app, _: &NextWorkspaceGroup, _, cx| {
-                app.switch_workspace_group(1, cx);
+            .on_action(cx.listener(|app, _: &NextTab, _, cx| {
+                app.switch_tab(1, cx);
             }))
-            .on_action(cx.listener(|app, _: &PrevWorkspaceGroup, _, cx| {
-                app.switch_workspace_group(-1, cx);
+            .on_action(cx.listener(|app, _: &PrevTab, _, cx| {
+                app.switch_tab(-1, cx);
             }))
             .map(|this| {
                 if let Some(vtabs) = vertical_standalone_bar {

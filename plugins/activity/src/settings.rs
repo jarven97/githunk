@@ -266,8 +266,8 @@ pub(crate) fn register_activity_settings_sections(registrar: &mut PluginRegistra
         order: 0,
         title: LocalizedText::bilingual("Defaults", "默认统计"),
         description: Some(LocalizedText::bilingual(
-            "Default branch scope, calendar boundaries, and thresholds.",
-            "配置默认分支范围、周起始日与大提交阈值。",
+            "Default branch scope, week start, and thresholds.",
+            "默认分支范围、周起始日与大提交阈值。",
         )),
         fields: vec![
             SettingFieldSpec {

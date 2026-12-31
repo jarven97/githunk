@@ -1,33 +1,33 @@
 page:
   title: 代码审查
-  description: 配置本地代码审查批注、分支书签与导出选项。
+  description: "代码审查批注、书签与导出选项。"
 
 nav:
   report: 报表
 
 settings:
   section_title: 批注与书签
-  section_description: 配置本地代码审查批注与分支增量审查书签行为。
+  section_description: "审查批注显示与分支书签。"
   show_gutter_annotations: 显示差异行审查批注
-  show_gutter_annotations_desc: 在差异视图中被批注代码行旁显示评论标记。
+  show_gutter_annotations_desc: "在差异行旁显示批注标记。"
   auto_update_bookmark: 提交后自动更新分支审查书签
-  auto_update_bookmark_desc: 保存分支范围审查后自动将书签推进到最新提交。
+  auto_update_bookmark_desc: "保存审查后自动推进分支书签。"
 
 export:
   section_title: Markdown 导出模板
-  section_description: 自定义预览、复制与导出审查报告及单条批注时使用的 Markdown 格式。
+  section_description: "自定义审查报告与批注的 Markdown 格式。"
   preset: 模板预设
-  preset_desc: 选择内置导出风格，或选择「自定义」以使用下方模板。
+  preset_desc: "选择内置风格或「自定义」。"
   preset_standard: 标准报告
   preset_compact: 紧凑列表
   preset_ai_agent: AI Agent (XML)
   preset_custom: 自定义
   include_resolved: 包含已解决批注
-  include_resolved_desc: 导出完整审查报告时包含已标记为解决的批注。
+  include_resolved_desc: "导出报告时包含已解决批注。"
   include_code_excerpts: 包含代码片段
-  include_code_excerpts_desc: 在每条审查批注下方附带对应的代码上下文片段。
+  include_code_excerpts_desc: "每条批注下方附带代码片段。"
   default_dir: 默认导出目录
-  default_dir_desc: 导出 Markdown 审阅文件时直接保存到此目录，留空则每次弹出选择框。
+  default_dir_desc: "默认保存目录，留空则每次询问。"
   default_dir_placeholder: 每次询问保存位置
 
 command:
@@ -56,7 +56,7 @@ inspector:
   filter_all: 全部
   filter_unresolved: 未解决
   filter_resolved: 已解决
-  comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
+  comments_empty: "暂无批注，右键代码行或选区即可添加。"
   comment_copy: 复制批注
   comment_resolve: 标记已解决
   comment_unresolve: 重新打开
@@ -75,7 +75,7 @@ inspector:
 
 report:
   title: 产出与 Code Review 报表
-  local_source_hint: "数据源：本地 Review（远程平台留占位）"
+  local_source_hint: "数据源：本地 Review"
   export: 导出报表
   preview_markdown: 预览 Markdown
   copy_markdown: 复制 Markdown 摘要
@@ -145,12 +145,12 @@ runtime:
   bookmark_cleared: 已清除分支审阅书签
   close_guard_drafts_summary: "%{count} 份未保存的代码审查草稿（%{comments} 条批注）"
   template_header_title: 自定义 Markdown 导出模板
-  template_header_desc: "当前自定义模板：%{name}。支持自定义报告与单条批注格式并实时预览。"
-  template_header_desc_empty: 支持自定义报告与单条批注 Markdown 格式并实时预览。
+  template_header_desc: "当前模板：%{name}。"
+  template_header_desc_empty: "自定义报告与批注 Markdown 格式。"
   template_header_button: 打开模板编辑器…
   multi_export_empty: 暂无包含批注或总结的审阅草稿可导出。
   multi_export_dialog_title: 合并导出多仓库审阅 Markdown
-  multi_export_description: 选择一个或多个审阅草稿，合并生成单份 Markdown 报告。
+  multi_export_description: "选择要合并导出的审阅草稿。"
   multi_export_title_label: 报告标题（可选）
   multi_export_title_placeholder: 例如：Sprint 24 发布代码审查
   multi_export_select_all: 全选
@@ -175,7 +175,7 @@ template_editor:
   tab_comment: 单条批注模板
   reset: 恢复默认
   insert_var_hint: "点击插入变量："
-  live_preview: "实时预览（含单段与多段合并批注样例）"
+  live_preview: "实时预览"
   preview_rendered: 渲染预览
   preview_raw: Markdown 源码
   dialog_title: 批注导出 Markdown 模板编辑器

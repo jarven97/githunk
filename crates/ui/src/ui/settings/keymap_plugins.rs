@@ -27,6 +27,21 @@ fn build_shortcut_row(
     let row_label = action_label.clone();
     let row_id = action_id.clone();
     let has_binding = primary_keystroke.is_some();
+    let mut keywords = vec![
+        action_label,
+        cat_title,
+        action_id,
+        "shortcut".to_owned(),
+        "keymap".to_owned(),
+        "快捷键".to_owned(),
+    ];
+    if let Some(ref ks) = primary_keystroke {
+        keywords.push(ks.clone());
+        let formatted = crate::keymap::format_keystroke_for_display(ks);
+        if formatted != *ks {
+            keywords.push(formatted);
+        }
+    }
 
     SettingItem::render(move |_, _, cx| {
         let colors = cx.theme().colors;
@@ -64,6 +79,9 @@ fn build_shortcut_row(
                                     .id(ElementId::Name(
                                         format!("settings-keymap-input-box-{row_id}").into(),
                                     ))
+                                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
                                     .w(px(220.0))
                                     .min_h(px(32.0))
                                     .items_center()
@@ -171,14 +189,7 @@ fn build_shortcut_row(
                 )
             })
     })
-    .keywords([
-        action_label,
-        cat_title,
-        action_id,
-        "shortcut".to_owned(),
-        "keymap".to_owned(),
-        "快捷键".to_owned(),
-    ])
+    .keywords(keywords)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -209,7 +220,7 @@ pub(super) fn build_keymap_and_plugin_pages(
     };
 
     let mut shortcuts_page = SettingPage::new(crate::t!("settings.keymap.title").to_string())
-        .icon(Icon::new(AssetIconName::Terminal))
+        .icon(Icon::new(AssetIconName::Keyboard))
         .default_open(true)
         .resettable(false)
         .group({

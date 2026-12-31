@@ -362,7 +362,7 @@ pub fn render(
                 .icon(Icon::new(AssetIconName::Search))
                 .ghost()
                 .p_0()
-                .tooltip(t!("command_palette.tooltip").to_string())
+                .tooltip(crate::keymap::format_command_palette_tooltip(cx))
                 .accessibility_label(t!("command_palette.title").to_string())
                 .on_click(move |_: &ClickEvent, window, cx| {
                     on_open_command_palette(window, cx);

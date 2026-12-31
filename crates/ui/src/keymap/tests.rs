@@ -68,19 +68,51 @@ fn normalize_and_format_handles_dash_and_modifiers() {
 #[test]
 fn diff_hunk_actions_are_registered_in_code_cursor_context_without_conflicts() {
     let store = KeymapStore::default();
-    for id in [
-        "diff.next_hunk",
-        "diff.prev_hunk",
-        "diff.stage_hunk",
-        "diff.unstage_hunk",
-        "diff.discard_hunk",
-    ] {
+    for id in ["diff.next_hunk", "diff.prev_hunk"] {
         let spec = action_spec(id).expect("diff hunk action spec must exist");
         assert_eq!(spec.category, ActionCategory::Diff);
         assert_eq!(spec.context, Some("CodeCursorView"));
         assert!(!store.effective_keystrokes(id).is_empty());
     }
+    for removed_id in ["diff.stage_hunk", "diff.unstage_hunk", "diff.discard_hunk"] {
+        assert!(
+            action_spec(removed_id).is_none(),
+            "single-key hunk shortcut {removed_id} must not be registered"
+        );
+    }
     assert!(store.detect_conflicts().is_empty());
+}
+
+#[test]
+fn macos_shifted_punctuation_translates_for_gpui_and_recorder() {
+    assert_eq!(
+        gpui_binding_string_for_platform("cmd-shift-[", true),
+        "cmd-{"
+    );
+    assert_eq!(
+        gpui_binding_string_for_platform("cmd-shift-]", true),
+        "cmd-}"
+    );
+    assert_eq!(
+        gpui_binding_string_for_platform("shift-cmd-[", true),
+        "cmd-{"
+    );
+    assert_eq!(
+        gpui_binding_string_for_platform("cmd-shift-p", true),
+        "cmd-shift-p"
+    );
+    assert_eq!(
+        gpui_binding_string_for_platform("cmd-shift-[", false),
+        "cmd-shift-["
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("ctrl-pageup", false),
+        vec!["Ctrl", "PgUp"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("ctrl-pagedown", false),
+        vec!["Ctrl", "PgDn"]
+    );
 }
 
 #[test]
@@ -278,4 +310,128 @@ fn apply_plugin_keybindings_clears_previous_entries_when_empty(cx: &mut gpui_kit
             .unwrap_or_default();
         assert!(applied_after.is_empty());
     });
+}
+
+#[test]
+fn default_keystrokes_are_normalized_and_rerecording_default_clears_override() {
+    let mut store = KeymapStore::default();
+    let expected = if is_macos_platform() {
+        "shift-cmd-p"
+    } else {
+        "ctrl-shift-p"
+    };
+    assert_eq!(
+        store.primary_keystroke("view.command_palette").as_deref(),
+        Some(expected)
+    );
+
+    // Binding another action to the non-canonical spelling ("cmd-shift-p" / "shift-ctrl-p")
+    // must detect a conflict against view.command_palette's normalized default.
+    let non_canonical = if is_macos_platform() {
+        "cmd-shift-p"
+    } else {
+        "shift-ctrl-p"
+    };
+    assert!(store.set_keystroke("git.refresh", non_canonical));
+    let conflicts = store.detect_conflicts();
+    assert!(
+        conflicts
+            .get("git.refresh")
+            .is_some_and(|list| list.contains(&"view.command_palette".to_owned())),
+        "expected conflict with view.command_palette, got {conflicts:?}"
+    );
+    assert!(store.reset_action("git.refresh"));
+
+    // Customizing view.command_palette and then re-recording its default clears the override.
+    assert!(store.set_keystroke("view.command_palette", "alt-k"));
+    assert!(store.is_customized("view.command_palette"));
+    assert!(store.set_keystroke("view.command_palette", non_canonical));
+    assert!(
+        !store.is_customized("view.command_palette"),
+        "re-recording the default keystroke should clear the override"
+    );
+}
+
+#[gpui_kit::test]
+fn display_plugin_shortcut_respects_defaults_overrides_and_unbinds(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use githunk_plugin_api::{
+        KeybindingContext, KeybindingSpec, LocalizedText, PluginShortcutSpec,
+    };
+
+    let log_spec = PluginShortcutSpec {
+        plugin_id: "log_panel",
+        command_id: "log_panel.toggle".to_owned(),
+        category: LocalizedText::bilingual("Console", "控制台"),
+        label: LocalizedText::bilingual("Toggle Console", "切换控制台"),
+        default_keybinding: Some(
+            KeybindingSpec::new("cmd-j", KeybindingContext::Global).with_non_macos("ctrl-j"),
+        ),
+        context: KeybindingContext::Global,
+    };
+    let specs = vec![log_spec.clone()];
+
+    cx.update(|cx| {
+        let mut store = KeymapStore::default();
+        apply_keybindings(&store, cx);
+        let default_display = display_plugin_shortcut(
+            "log_panel.toggle",
+            log_spec.default_keybinding.as_ref(),
+            &specs,
+            cx,
+        );
+        assert_eq!(
+            default_display.as_deref(),
+            Some(if is_macos_platform() { "⌘J" } else { "Ctrl+J" })
+        );
+
+        assert!(store.set_plugin_keystroke(&log_spec, "alt-l"));
+        apply_keybindings(&store, cx);
+        let custom_display = display_plugin_shortcut(
+            "log_panel.toggle",
+            log_spec.default_keybinding.as_ref(),
+            &specs,
+            cx,
+        );
+        assert_eq!(
+            custom_display.as_deref(),
+            Some(if is_macos_platform() { "⌥L" } else { "Alt+L" })
+        );
+
+        assert!(store.unbind_plugin(&log_spec));
+        apply_keybindings(&store, cx);
+        assert_eq!(
+            display_plugin_shortcut(
+                "log_panel.toggle",
+                log_spec.default_keybinding.as_ref(),
+                &specs,
+                cx,
+            ),
+            None
+        );
+
+        // Fallback to command default_keybinding when not listed in plugin_shortcuts.
+        let fallback_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
+        assert_eq!(
+            display_plugin_shortcut("terminal.toggle", Some(&fallback_kb), &[], cx).as_deref(),
+            Some(if is_macos_platform() { "⌃`" } else { "Ctrl+`" })
+        );
+    });
+}
+
+#[test]
+fn tooltip_helpers_append_shortcuts_when_present() {
+    assert_eq!(
+        append_shortcut_to_tooltip("Save changes", Some("⌘S")),
+        "Save changes (⌘S)"
+    );
+    assert_eq!(
+        append_shortcut_to_tooltip("Save changes", None),
+        "Save changes"
+    );
+    assert_eq!(
+        append_shortcut_to_tooltip("Save changes", Some("")),
+        "Save changes"
+    );
 }

@@ -383,7 +383,12 @@ impl AppShell {
                 .collect_commands(&self.plugin_read_context(cx))
                 .into_iter()
                 .map(|spec| {
-                    let shortcut = githunk_ui::keymap::display_shortcut(&spec.id, cx);
+                    let shortcut = githunk_ui::keymap::display_plugin_shortcut(
+                        &spec.id,
+                        spec.default_keybinding.as_ref(),
+                        self.plugins.shortcuts(),
+                        cx,
+                    );
                     crate::plugin::command_spec_to_palette_item(spec, shortcut)
                 })
                 .collect(),

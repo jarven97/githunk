@@ -135,6 +135,7 @@ impl AppShell {
     }
 
     pub fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_log_panel_open(!self.is_active_log_panel_open(), window, cx);
+        let next = !self.is_active_log_panel_open() || self.is_active_log_panel_minimized();
+        self.set_log_panel_open(next, window, cx);
     }
 }

@@ -469,6 +469,7 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
                         if app.is_active_log_panel_open()
+                            && !app.is_active_log_panel_minimized()
                             && app.bottom_panel.bottom_panel_tab == tab
                         {
                             app.set_log_panel_open(false, window, cx);
@@ -491,7 +492,8 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
             {
                 let _ = win.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
-                        let next = !app.is_active_log_panel_open();
+                        let next = !app.is_active_log_panel_open()
+                            || app.is_active_log_panel_minimized();
                         app.set_log_panel_open(next, window, cx);
                     });
                 });

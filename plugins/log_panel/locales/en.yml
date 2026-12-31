@@ -14,28 +14,28 @@ log_panel.copy_entry: Copy Log Entry
 log_panel.copy_detail: Copy Detail
 log_panel.clear: Clear
 log_panel.close: Close Console
-log_panel.empty: No operations recorded for this repository yet.
-log_panel.empty_errors: No failed commands recorded for this repository.
-log_panel.app_empty: No application log entries recorded yet.
-log_panel.no_repo: Open a repository to view repository execution logs.
+log_panel.empty: "No repository logs."
+log_panel.empty_errors: "No failed commands."
+log_panel.app_empty: "No application logs."
+log_panel.no_repo: "Open a repository to view logs."
 log_panel.status_action: action
 log_panel.status_running: Running
 log_panel.status_ok: ok
 log_panel.status_exit: "exit %{code}"
 log_panel.status_failed: failed
-log_panel.exit_terminated_by_signal: "Process was terminated by a signal without producing stdout or stderr output."
-log_panel.exit_no_output: "Process exited with code %{code} without producing stdout or stderr output."
-log_panel.exit_failed_no_output: "Command failed without producing stdout or stderr output."
+log_panel.exit_terminated_by_signal: "Terminated by signal (no output)."
+log_panel.exit_no_output: "Exited with code %{code} (no output)."
+log_panel.exit_failed_no_output: "Command failed (no output)."
 command_palette.category.view: View
 command_palette.category.logs: Logs
 command_palette.action.toggle_log_panel: Toggle Console
 command_palette.action.open_app_log: Open Application Log
 command_palette.action.open_repo_log: Open Repository Git Log
 command_palette.action.open_reflog: Open Git Reflog
-log_panel.minimize: Minimize Console to header
+log_panel.minimize: "Minimize Console"
 log_panel.restore: Expand Console
 reflog.button: Reflog
-reflog.description: "Recent HEAD movements (%{count} entries). Recover dropped commits via Checkout, Create Branch, or Reset."
+reflog.description: "Recent %{count} HEAD entries. Recover via Checkout, Branch, or Reset."
 reflog.empty: No reflog entries found for this repository.
 reflog.loading: Loading reflog…
 reflog.checkout: Checkout

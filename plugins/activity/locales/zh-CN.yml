@@ -51,7 +51,7 @@ activity.week_monday: 周一
 activity.date_basis: 时间口径
 activity.date_author: 作者时间
 activity.date_committer: 提交时间
-activity.manage_aliases: 管理作者邮箱别名分组…
+activity.manage_aliases: "管理作者邮箱别名…"
 activity.kpi.total_commits: 提交次数
 activity.kpi.active_days: 活跃天数
 activity.kpi.current_streak: 当前连续活跃
@@ -80,9 +80,9 @@ activity.day.loading: 正在加载提交明细…
 activity.day.empty: 当天没有提交记录。
 activity.open_repo: 打开仓库
 activity.empty.repos_title: 暂无可统计的仓库
-activity.empty.repos_description: 打开任意 Git 仓库后，即可在此查看多仓库聚合活跃度统计。
+activity.empty.repos_description: "打开任意 Git 仓库即可查看活跃度统计。"
 activity.empty.commits_title: 没有匹配的提交
-activity.empty.commits_description: 尝试放宽时间范围、切换分支统计范围或清除作者筛选条件。
+activity.empty.commits_description: "尝试调整时间范围、分支范围或筛选条件。"
 activity.missing_repo: 路径失效
 activity.partial_line_stats: 正在统计代码行…
 activity.weekday.mon: 周一
@@ -102,12 +102,12 @@ common.copy: 复制
 common.export: 导出
 common.close: 关闭
 settings.activity.aliases_title: 作者邮箱别名
-settings.activity.aliases_description: 合并同一作者的多个邮箱；包含本人邮箱的分组自动计入「我」。
+settings.activity.aliases_description: "合并同一作者的多个邮箱；含本人邮箱的分组计入「我」。"
 settings.activity.aliases_empty: 暂无别名分组。
 settings.activity.alias_add: 添加别名分组
 settings.activity.alias_name_label: 显示名称
 settings.activity.alias_name_placeholder: 例如：Jarven
-settings.activity.alias_emails_label: 邮箱列表（英文逗号或分号分隔）
+settings.activity.alias_emails_label: "邮箱列表（逗号或分号分隔）"
 settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
 settings.activity.alias_conflict: "重复邮箱 %{email} 已被分组 %{group} 占用"
 settings.activity.cache_title: 统计缓存

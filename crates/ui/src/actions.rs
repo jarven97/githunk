@@ -22,9 +22,6 @@ gpui_kit::actions!(
         DiffSelectNextMatch,
         DiffNextHunk,
         DiffPrevHunk,
-        DiffStageHunk,
-        DiffUnstageHunk,
-        DiffDiscardHunk,
         CodeCursorUp,
         CodeCursorDown,
         SaveResolvedConflict,
@@ -33,8 +30,8 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
-        NextWorkspaceGroup,
-        PrevWorkspaceGroup,
+        NextTab,
+        PrevTab,
         ToggleInspector,
     ]
 );

@@ -3,21 +3,21 @@ hub.title: GitHunk 工作台
 hub.open: 打开仓库
 hub.open_workspace: 打开工作区
 hub.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
-hub.drop_hint: 也可以将仓库文件夹拖入此窗口
+hub.drop_hint: "拖入仓库文件夹即可打开"
 hub.remove_repo: 从工作台移除
 hub.rename_repo: 重命名仓库…
 hub.rename_repo_title: 重命名仓库
-hub.rename_repo_placeholder: 自定义显示名称（留空恢复默认目录名）
-hub.rename_repo_hint: 仅修改 GitHunk 内的显示别名，不会重命名本地文件夹或 Git 仓库。
+hub.rename_repo_placeholder: "自定义别名（留空恢复默认）"
+hub.rename_repo_hint: "仅修改 GitHunk 内显示名称，不影响本地目录。"
 hub.rename_repo_reset: 恢复默认名称
 hub.copy_repo_path: 复制仓库路径
 hub.copy_repo_url: 复制仓库地址
 hub.open_in_browser: 在浏览器中打开
 hub.recent: 最近仓库
-hub.empty_recent: 最近打开的仓库会显示在这里。
+hub.empty_recent: "暂无最近仓库。"
 hub.open_error: 无法打开 %{error}
 hub.refresh_statuses: 刷新仓库状态
-hub.cancel_queued_syncs: 取消排队中的后台同步任务
+hub.cancel_queued_syncs: "取消排队同步"
 sync.never: 尚未同步
 sync.just_now: 刚刚
 sync.minutes_ago: "%{count} 分钟前"
@@ -27,8 +27,8 @@ sync.last_synced: "上次同步：%{time}"
 sync.refresh_tooltip_synced: "刷新（上次同步：%{time}）"
 sync.refresh_tooltip_never: "刷新（尚未同步）"
 sync.last_error_tooltip: "上次同步失败：%{error}"
-sync.auth_hint_local: "提示：请检查本机 SSH 密钥（ssh-agent）或 Git 凭据助手配置。"
-sync.auth_hint_remote: "提示：Git 鉴权使用远端主机的 SSH 密钥（ssh-agent）或 Git 凭据助手，请检查远端主机配置。"
+sync.auth_hint_local: "请检查本机 SSH 密钥或 Git 凭据助手。"
+sync.auth_hint_remote: "请检查远端主机的 SSH 密钥或 Git 凭据助手。"
 hub.status_missing: 路径不存在
 hub.status_clean: 干净
 hub.status_no_upstream: 未关联上游
@@ -38,12 +38,12 @@ settings.title: 设置
 settings.general: 通用
 settings.repository: 仓库
 settings.reset.title: 恢复默认设置
-settings.reset.description: 重置所有偏好与布局为默认值。
+settings.reset.description: 将所有设置恢复为默认。
 settings.reset.action: 恢复默认设置
 settings.reset.confirm_title: 确认恢复默认设置？
 settings.reset.confirm_body: 所有自定义偏好与布局都将恢复为默认值。
 settings.logs.title: 日志存储
-settings.logs.description: 管理本地日志的保留时长与磁盘占用。
+settings.logs.description: 管理本地日志保留时长。
 settings.logs.summary: "%{files} 个日志文件 · %{size}"
 settings.logs.retention_label: 保留时长
 settings.logs.retention_7: 7 天
@@ -53,7 +53,7 @@ settings.logs.retention_forever: 永久保留
 settings.logs.clear: 清理日志
 settings.logs.open_folder: 打开目录
 settings.auto_refresh.title: 自动刷新
-settings.auto_refresh.description: 定期在后台同步当前仓库状态。
+settings.auto_refresh.description: 后台定时刷新仓库状态。
 settings.auto_refresh.interval_label: 刷新间隔
 settings.auto_refresh.off: 关闭
 settings.auto_refresh.1m: 1 分钟
@@ -65,27 +65,26 @@ settings.appearance: 外观
 settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
-settings.code_font_family.label: 代码与 Diff 字体
-settings.code_font_family.description: 用于 Diff、Blame 与文件预览的等宽字体
-settings.code_font_family.search_placeholder: 搜索内置或本机已安装字体…
-settings.code_font_family.builtin_badge: 内置
-settings.code_diff_font_size.label: 代码与 Diff 字号
-settings.code_diff_font_size.description: 用于 Diff、Blame 与文件预览（10–24px）
+settings.code_font_family.label: 编辑器字体
+settings.code_font_family.description: 控制 Diff、Blame 与预览的等宽字体。
+settings.code_font_family.search_placeholder: 搜索等宽字体…
+settings.code_diff_font_size.label: 编辑器字号
+settings.code_diff_font_size.description: 控制字体大小（10–24px）。
 settings.code_diff_font_size.reset: 重置
 settings.highlight_commit_chain.label: 高亮关联提交
-settings.highlight_commit_chain.description: 选中提交时淡化无关提交与连线
-settings.inline_blame.label: 当前行内联 Blame
-settings.inline_blame.description: 在当前激活行末尾显示提交人、时间与摘要，悬停可查看详情与改动片段
-settings.graph_show_author_avatars.label: 提交图谱节点显示作者头像
-settings.graph_show_author_avatars.description: 在提交节点内显示 GitHub/GitLab 头像并保留分支色外环
+settings.highlight_commit_chain.description: 选中提交时淡化无关节点。
+settings.inline_blame.label: 行内 Blame
+settings.inline_blame.description: 在当前行尾显示提交摘要。
+settings.graph_show_author_avatars.label: 图谱作者头像
+settings.graph_show_author_avatars.description: 在提交节点中显示作者头像。
 settings.language: 语言
 settings.language.auto: 自动
 settings.language.zh_cn: 简体中文
 settings.language.en: English
 settings.modules.title: 功能模块
-settings.modules.description: 启用或停用可选功能模块。
+settings.modules.description: 管理可选功能模块。
 settings.branch_grouping.label: 分支分组
-settings.branch_grouping.description: 按顺序用正则表达式拆分分支层级，空或非法规则将被忽略。
+settings.branch_grouping.description: 按正则顺序拆分分支层级。
 settings.branch_grouping.placeholder: "/"
 settings.branch_grouping.rule_label: 规则 %{position}
 settings.branch_grouping.add_rule: 添加规则
@@ -101,17 +100,17 @@ files.list_view: 列表视图
 files.tree_view: 树视图
 files.discard_all: 全部丢弃
 files.discard_all_confirm_title: 确认全部丢弃？
-files.discard_all_confirm_description: "这将永久丢弃工作区中全部 %{count} 项未提交改动，且无法撤销。"
+files.discard_all_confirm_description: "永久丢弃工作区全部 %{count} 项改动，无法撤销。"
 files.discarding: 正在丢弃改动…
 files.discarded: 已丢弃改动
 files.discard_changes: 丢弃改动
 files.discard_changes_confirm_title: 确认丢弃改动？
-files.discard_changes_confirm_description: "这将永久丢弃 %{path} 中的未提交改动，且无法撤销。"
+files.discard_changes_confirm_description: "永久丢弃 %{path} 的未提交改动，无法撤销。"
 files.stashing_file: 正在储藏文件…
 files.stashed_file: 已储藏文件
 files.stashing_dir: 正在储藏目录…
 files.stashed_dir: 已储藏目录
-files.stash_dir_conflict_blocked: "目录 '%{dir}' 内存在未解决的冲突，已拦截部分储藏。"
+files.stash_dir_conflict_blocked: "目录 '%{dir}' 存在未解决冲突，无法部分储藏。"
 files.ignore: 忽略
 files.ignored_pattern: "已将 '%{pattern}' 添加到 .gitignore"
 files.open_default: 用默认程序打开
@@ -119,7 +118,7 @@ files.show_in_finder: 在访达中显示
 files.copy_path: 复制文件路径
 files.delete_file: 删除文件
 files.delete_file_confirm_title: 确认删除文件？
-files.delete_file_confirm_description: "这将从磁盘永久删除 %{path}，且无法撤销。"
+files.delete_file_confirm_description: "从磁盘永久删除 %{path}，无法撤销。"
 files.deleted_file: 已删除文件
 commit.title: 提交
 commit.action: 提交
@@ -172,7 +171,7 @@ diff.search_placeholder: 查找…
 diff.search_match_case: 区分大小写
 diff.search_whole_word: 全字匹配
 diff.search_regex: 使用正则表达式
-diff.select_next_match: 选中下一个匹配项（Cmd/Ctrl+D）
+diff.select_next_match: 选中下一个匹配项
 blame.toggle: Blame
 blame.tooltip: 显示/隐藏 Git Blame 追溯信息
 blame.loading: 正在加载 Blame 信息…
@@ -190,16 +189,16 @@ preview.close: 关闭预览
 preview.source: 源码
 preview.lines: "%{count} 行"
 preview.binary_title: 二进制文件
-preview.binary_description: "二进制文件（%{size}）无法以文本形式预览。"
-preview.too_large_title: 文件过大，无法内联预览
-preview.too_large_description: "当前文件大小为 %{size}，已超出内联预览上限。"
-preview.missing: 工作树中未找到该文件。
+preview.binary_description: "无法以文本预览二进制文件（%{size}）。"
+preview.too_large_title: "文件过大，无法预览"
+preview.too_large_description: "文件大小 %{size}，超出内联预览上限。"
+preview.missing: "工作树中找不到此文件。"
 preview.edit: 编辑
 preview.edit_tooltip: 在工作树中编辑此文件
 preview.save: 保存
 preview.saving: 保存中…
 preview.saved: "已保存 %{path}"
-preview.save_tooltip: 保存修改（Cmd/Ctrl+S）
+preview.save_tooltip: 保存修改
 preview.discard_edits: 放弃修改
 preview.done_editing: 完成
 preview.unsaved: 未保存
@@ -271,16 +270,16 @@ sidebar_menu.submodule_committed: 已提交子模块
 sidebar_menu.removing_submodule: 正在删除子模块…
 sidebar_menu.submodule_removed: 已删除子模块
 sidebar_menu.remove_submodule_title: 删除子模块？
-sidebar_menu.remove_submodule_description: "删除子模块 %{path}？这会反初始化该子模块、将其从 .gitmodules 和工作区移除，并清理其缓存的 git 模块目录。"
+sidebar_menu.remove_submodule_description: "移除子模块 %{path}（将反初始化并清理 .gitmodules 与缓存）。"
 sidebar_menu.remove_submodule: 删除子模块
 sidebar_menu.delete_tag_title: 删除标签？
 sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
 sidebar_menu.delete_tag: 删除标签
 sidebar_menu.drop_stash_title: 丢弃储藏？
-sidebar_menu.drop_stash_description: "丢弃 %{reference}？GitHunk 将无法恢复其中保存的改动。"
+sidebar_menu.drop_stash_description: "丢弃 %{reference}？丢弃后无法恢复。"
 sidebar_menu.drop_stash: 丢弃储藏
 sidebar_menu.remove_worktree_title: 移除工作树？
-sidebar_menu.remove_worktree_description: "移除位于 %{path} 的工作树？Git 会拒绝移除有改动或锁定的工作树。"
+sidebar_menu.remove_worktree_description: "移除工作树 %{path}？（有未提交改动或锁定时会失败）"
 sidebar_menu.remove_worktree: 移除工作树
 sidebar_menu.apply_stash: "应用 %{reference}"
 sidebar_menu.pop_stash: "弹出 %{reference}"
@@ -294,7 +293,7 @@ sidebar_menu.discard_submodule: 丢弃改动
 sidebar_menu.discarding_submodule: 正在丢弃子模块改动…
 sidebar_menu.submodule_discarded: 已丢弃子模块改动
 sidebar_menu.discard_submodule_title: 丢弃子模块改动？
-sidebar_menu.discard_submodule_description: "丢弃子模块 %{path} 中所有未提交的改动，并将其重置回父仓库记录的提交？此操作无法撤销。"
+sidebar_menu.discard_submodule_description: "丢弃子模块 %{path} 的未提交改动并重置？无法撤销。"
 sidebar_menu.invalid_ref: "无法将 %{reference} 解析为提交"
 sidebar_menu.fetch_remote: "拉取 %{name}"
 sidebar_menu.edit_remote: "编辑 %{name}…"
@@ -309,7 +308,7 @@ sidebar_menu.remote_updated: "已更新远程 %{name}"
 sidebar_menu.removing_remote: "正在移除远程 %{name}…"
 sidebar_menu.remote_removed: "已移除远程 %{name}"
 sidebar_menu.remove_remote_title: "移除远程仓库 %{name}？"
-sidebar_menu.remove_remote_description: "将移除 %{name} 的本地远程配置及其远程跟踪分支，远端服务器不受影响。"
+sidebar_menu.remove_remote_description: "仅移除 %{name} 的本地配置与跟踪分支，不影响远端服务器。"
 sidebar_menu.remove_remote_confirm: 移除
 sidebar_menu.hide: 隐藏
 sidebar_menu.show: 显示
@@ -319,10 +318,10 @@ remote_dialog.add_title: 添加远程仓库
 remote_dialog.edit_title: "编辑远程仓库 %{name}"
 remote_dialog.name_label: 名称
 remote_dialog.name_placeholder: origin
-remote_dialog.fetch_url_label: 拉取地址（Fetch URL）
+remote_dialog.fetch_url_label: "拉取地址"
 remote_dialog.fetch_url_placeholder: "https://github.com/org/repo.git"
-remote_dialog.push_url_label: 推送地址（Push URL，选填）
-remote_dialog.push_url_placeholder: 留空则与拉取地址相同
+remote_dialog.push_url_label: "推送地址（可选）"
+remote_dialog.push_url_placeholder: "留空则同拉取地址"
 remote_dialog.add_submit: 添加
 remote_dialog.save_submit: 保存
 remote_dialog.name_required: 请输入远程仓库名称。
@@ -331,37 +330,37 @@ remote_dialog.name_exists: "远程仓库 %{name} 已存在。"
 remote_dialog.fetch_url_required: 请输入拉取地址。
 remote_dialog.url_invalid: "地址不能以 '-' 开头。"
 remote_checkout.diverged_title: "本地分支“%{local}”已存在"
-remote_checkout.diverged_description: "本地分支“%{local}”当前位于 %{local_oid}，而远程分支“%{remote}”位于 %{remote_oid}。是否将本地分支重置到远程分支位置，或直接切换到现有本地分支？"
+remote_checkout.diverged_description: "本地「%{local}」位于 %{local_oid}，远程「%{remote}」位于 %{remote_oid}。要重置本地分支，还是直接切换？"
 remote_checkout.reset_local: 将本地重置到此处
 remote_checkout.switch_local: "切换到“%{local}”"
 remote_checkout.reset_complete: "已将“%{local}”重置到远程分支"
-push_rejected.title: 推送被拒绝：远程分支有更新
-push_rejected.description: 远程分支包含本地尚未同步的新提交。建议先拉取（Pull）合并远程更新，或者选择强制推送以覆盖远程分支？
-push_rejected.description_branch: "远程分支“%{remote}/%{remote_branch}”包含本地分支“%{local}”尚未同步的新提交。是否先拉取远程更新，或强制推送覆盖远程分支？"
+push_rejected.title: "推送被拒绝：远程有更新"
+push_rejected.description: "远程分支有本地缺少的新提交。请先拉取合并，或强制推送覆盖。"
+push_rejected.description_branch: "远程「%{remote}/%{remote_branch}」有本地「%{local}」缺少的提交。先拉取，或强制推送覆盖？"
 push_rejected.pull: 拉取 (Pull)
 push_rejected.force_push: 强制推送
 push_rejected.force_pushing: 正在强制推送…
 push_rejected.force_push_complete: 强制推送完成
-pull_no_tracking.title: 选择远程与分支并拉取
-pull_no_tracking.description: "当前本地分支“%{local}”尚未关联远程跟踪分支。请选择要拉取并设为上游的远程仓库和分支。"
-pull_no_tracking.description_detached: 当前处于分离 HEAD 状态且未关联远程分支。请选择要拉取的远程仓库和分支。
+pull_no_tracking.title: "拉取并设置上游"
+pull_no_tracking.description: "分支「%{local}」未关联上游。选择要拉取的远程与分支。"
+pull_no_tracking.description_detached: "当前为分离 HEAD。选择要拉取的远程与分支。"
 pull_no_tracking.remote_label: 远程仓库
 pull_no_tracking.branch_label: 远程分支
 pull_no_tracking.branch_placeholder: 例如：main 或 dev
-pull_no_tracking.tracking_hint: "将从 “%{remote}/%{branch}” 拉取更新，并将其设为 “%{local}” 的上游分支。"
+pull_no_tracking.tracking_hint: "从 %{remote}/%{branch} 拉取并设为 %{local} 的上游。"
 pull_no_tracking.branch_required: 请输入远程分支名称。
 pull_no_tracking.submit: 拉取并关联上游
 pull_no_tracking.submit_detached: 拉取
-push_no_upstream.title: 选择远程与分支并推送
-push_no_upstream.description: "当前本地分支“%{local}”尚未关联远程分支。请选择要推送并设为上游的远程仓库和目标分支名。"
+push_no_upstream.title: "推送并设置上游"
+push_no_upstream.description: "分支「%{local}」未关联上游。选择要推送的远程与分支。"
 push_no_upstream.remote_label: 远程仓库
 push_no_upstream.branch_label: 远程分支
 push_no_upstream.branch_placeholder: 例如：main 或 dev
-push_no_upstream.tracking_hint: "将把本地分支 “%{local}” 推送到 “%{remote}/%{branch}” 并设为上游分支。"
+push_no_upstream.tracking_hint: "推送 %{local} 到 %{remote}/%{branch} 并设为上游。"
 push_no_upstream.branch_required: 请输入远程分支名称。
 push_no_upstream.submit: 推送并关联上游
-push_upstream_mismatch.title: 上游分支名称不匹配
-push_upstream_mismatch.description: "当前本地分支“%{local}”关联的上游分支是“%{upstream}”（名称不一致）。请选择要推送并重新关联的远程仓库和目标分支名。"
+push_upstream_mismatch.title: "上游分支名不匹配"
+push_upstream_mismatch.description: "本地「%{local}」当前跟踪「%{upstream}」。选择要推送并更新的远程分支。"
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
@@ -392,21 +391,21 @@ update.install_restart: 安装并重启
 update.open_release_page: 打开发布页面
 update.checking: 正在检查 GitHub 发布…
 update.check_failed: 无法检查更新
-update.check_failed_hint: 请检查网络连接后重试。已安装的版本未发生更改。
+update.check_failed_hint: "请检查网络后重试，当前版本未受影响。"
 update.check_description: 检查 GitHub 上的新版本。
 update.up_to_date: GitHunk %{version} 已是最新版本。
 update.installed_version: 已安装版本 %{version}
 update.available: GitHunk %{version} 可更新
 update.prerelease: 预发布版
-update.prerelease_warning: "%{version} 是预发布版，可能不如当前版本稳定。"
+update.prerelease_warning: "%{version} 为预发布版，可能不稳定。"
 update.downloading: "正在下载 — %{downloaded} MB / %{total} MB（%{percent}%）"
 update.download_complete: 下载完成并已验证。
-update.finder_handoff: 磁盘映像将在 Finder 中显示，安装由你手动完成。
+update.finder_handoff: "将在 Finder 中显示安装包，请手动安装。"
 update.waiting_installer: 正在等待安装程序…
 update.failed: "更新失败：%{error}"
 update.no_release_notes: 未提供发布说明。
-update.no_asset: 此发布版本没有适用于你平台的已验证安装包。请打开发布页面手动下载。
-update.not_configured: 此构建未配置更新仓库。请在构建时设置 GITHUNK_UPDATE_REPO。
+update.no_asset: "此版本暂无适用于当前平台的安装包，请前往发布页下载。"
+update.not_configured: "未配置更新源（需设置 GITHUNK_UPDATE_REPO）。"
 tray.show_window: 显示 GitHunk
 tray.open_repository: 打开仓库
 tray.recent_repositories: 最近打开
@@ -493,11 +492,11 @@ toolbar.redo_action: "重做：%{action}"
 toolbar.redo_empty: 没有可重做的操作
 toolbar.redoing: "正在重做 %{action}…"
 toolbar.redone: "已重做 %{action}"
-undo.head_moved_externally: "无法撤销：HEAD 已被外部操作修改，请通过 Reflog 恢复。"
-undo.dirty_confirm_title: "工作区存在未提交改动，仍要撤销？"
-undo.dirty_confirm_description: "当前工作区有未提交的改动，撤销「%{action}」可能会覆盖或影响未暂存修改。是否继续？"
+undo.head_moved_externally: "无法撤销：HEAD 已被外部修改，请用 Reflog 恢复。"
+undo.dirty_confirm_title: "工作区有未提交改动，仍要撤销？"
+undo.dirty_confirm_description: "撤销「%{action}」可能覆盖未暂存修改，是否继续？"
 undo.dirty_confirm_ok: "继续撤销"
-undo.dirty_worktree_blocked: "当前工作区有未提交改动，请先储藏或提交后再撤销。"
+undo.dirty_worktree_blocked: "工作区有未提交改动，请先储藏或提交。"
 open_in.finder: 访达
 open_in.terminal: 终端
 open_in.tooltip: 在 %{app} 中打开
@@ -523,7 +522,7 @@ commit_menu.create_branch: 在此创建分支
 commit_menu.delete_branch: 删除分支
 commit_menu.delete_branch_named: "删除 %{name}"
 commit_menu.delete_branch_title: "删除分支 %{name}？"
-commit_menu.delete_branch_description: "将从仓库中删除本地分支 %{name}。GitHunk 无法为你恢复它。"
+commit_menu.delete_branch_description: "删除本地分支 %{name}，无法恢复。"
 commit_menu.delete_branch_is_current: 删除分支（当前检出的分支不能删除）
 commit_menu.delete_branch_no_local: 删除分支（此提交没有本地分支）
 commit_menu.deleting_branch: 正在删除分支…
@@ -551,7 +550,7 @@ commit_menu.worktree_branch_label: 新分支名（留空则分离 HEAD）
 commit_menu.worktree_branch_placeholder: feature/my-worktree
 commit_menu.edit_message: 修改提交信息
 commit_menu.edit_message_title: "修改 %{oid} 的提交信息"
-commit_menu.edit_message_description: 只改写这条提交的信息，其后的提交会重放到新的哈希上。
+commit_menu.edit_message_description: "仅改写此提交信息，后续提交将重放。"
 commit_menu.commit_message_label: 提交信息
 commit_menu.commit_message_placeholder: 说明这次改动的原因
 commit_menu.text_required: 请输入内容。
@@ -562,11 +561,11 @@ commit_menu.apply_patch: 应用补丁（从剪贴板）
 commit_menu.rename_branch: 重命名分支
 commit_menu.rename_named: "重命名 %{name}"
 commit_menu.rename_branch_title: "重命名分支 %{name}"
-commit_menu.rename_branch_description: 只改本地分支名，远程分支不受影响。
+commit_menu.rename_branch_description: "仅重命名本地分支，不影响远程。"
 commit_menu.rename_branch_label: 新名称
 commit_menu.rename_branch_unavailable: 重命名分支（此提交没有其它本地分支）
 commit_menu.delete_remote_branch_title: "删除远程分支 %{name}？"
-commit_menu.delete_remote_branch_description: "将在 %{remote} 上删除分支 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_remote_branch_description: "在 %{remote} 上删除分支 %{name}，立即对协作者生效。"
 commit_menu.delete_both: 删除本地与远程分支
 commit_menu.delete_both_named: "删除 %{name} 和 %{remote}"
 commit_menu.delete_both_title: "删除 %{name} 及其远程分支？"
@@ -612,7 +611,7 @@ commit_menu.delete_tag: 删除标签
 commit_menu.delete_tag_named: "删除标签 %{name}"
 commit_menu.delete_remote_tag: 删除远程标签
 commit_menu.delete_remote_tag_title: "删除远程标签 %{name}？"
-commit_menu.delete_remote_tag_description: "将在远程仓库 %{remote} 上删除标签 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_remote_tag_description: "在 %{remote} 上删除标签 %{name}，立即对协作者生效。"
 commit_menu.delete_tag_everywhere: 删除本地与远程标签
 commit_menu.delete_tag_everywhere_named: "删除标签 %{name}（本地 + %{remote}）"
 commit_menu.delete_tag_everywhere_title: "删除本地与远程标签 %{name}？"
@@ -626,7 +625,7 @@ commit_menu.pushing_tag: 正在推送标签…
 commit_menu.tag_pushed: "已推送标签 %{name} 到 %{remote}"
 commit_menu.annotate_tag: "编辑 %{name} 附注"
 commit_menu.annotate_tag_title: "为标签 %{name} 添加/编辑附注"
-commit_menu.annotate_tag_description: 将此标签更新为同一提交上的附注标签。
+commit_menu.annotate_tag_description: "将此标签更新为附注标签。"
 commit_menu.annotating_tag: 正在更新标签附注…
 commit_menu.tag_annotated: "已更新标签 %{name} 附注"
 commit_menu.rebase_onto: "将 %{current} 变基到 %{target}"
@@ -656,7 +655,7 @@ commit_menu.branch_name_required: 请输入分支名称。
 commit_menu.tag_name_required: 请输入标签名称。
 commit_menu.tag_message_required: 请输入附注信息。
 commit_menu.hard_reset_title: 确定硬重置当前工作树？
-commit_menu.hard_reset_description: "将重置到 %{oid}，并丢弃所有已暂存和未暂存改动。GitHunk 无法为你撤销此操作。"
+commit_menu.hard_reset_description: "重置到 %{oid} 并丢弃全部未提交改动，无法撤销。"
 commit_menu.hard_reset_confirm: 丢弃改动并硬重置
 commit_menu.checking_out: 正在检出提交…
 commit_menu.creating_branch: 正在创建分支…
@@ -709,7 +708,7 @@ dock.inspector: 检查器
 inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
 command_palette.title: 命令面板
-command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P）· 文件搜索（Cmd/Ctrl+P）"
+command_palette.tooltip: "命令面板 · 快速打开文件"
 command_palette.group.tabs: 已打开标签页
 command_palette.group.files: 工作区文件
 command_palette.group.git: Git
@@ -769,7 +768,7 @@ command_palette.action.open_settings_general: 打开通用设置
 command_palette.action.install_cli: "Shell 命令：在 PATH 中安装 'githunk' 命令"
 command_palette.action.uninstall_cli: "Shell 命令：从 PATH 中卸载 'githunk' 命令"
 settings.cli.title: "命令行工具 (githunk)"
-settings.cli.description: "安装到 PATH 后可在终端运行 githunk . 打开仓库。"
+settings.cli.description: "安装后可在终端使用 githunk . 打开仓库。"
 settings.cli.install: "安装 'githunk'"
 settings.cli.uninstall: "卸载 'githunk'"
 settings.cli.status_checking: "正在检查 CLI 状态…"
@@ -781,7 +780,7 @@ settings.cli.uninstalled_notice: "已从 %{path} 移除 'githunk' 命令"
 settings.cli.install_failed: "安装 CLI 失败：%{error}"
 settings.cli.uninstall_failed: "卸载 CLI 失败：%{error}"
 settings.keymap.title: "快捷键"
-settings.keymap.hint: "选中输入框录制快捷键，Esc 取消，× 清除。"
+settings.keymap.hint: "点击录制，Esc 取消，× 清除。"
 settings.keymap.reset_all: "全部重置"
 settings.keymap.recording: "请按下快捷键…"
 settings.keymap.unbind: "解绑"
@@ -803,9 +802,6 @@ settings.keymap.action.search_branches: "搜索分支"
 settings.keymap.action.diff_select_next_match: "Diff：选中下一处匹配"
 settings.keymap.action.diff_next_hunk: "Diff：下一个变更块"
 settings.keymap.action.diff_prev_hunk: "Diff：上一个变更块"
-settings.keymap.action.diff_stage_hunk: "Diff：暂存变更块"
-settings.keymap.action.diff_unstage_hunk: "Diff：取消暂存变更块"
-settings.keymap.action.diff_discard_hunk: "Diff：丢弃变更块"
 settings.keymap.action.close_diff: "关闭 Diff / 返回提交图"
 settings.keymap.action.save_conflict: "保存冲突解决结果"
 settings.keymap.action.conflict_undo: "冲突编辑器：撤销"
@@ -813,8 +809,8 @@ settings.keymap.action.conflict_redo: "冲突编辑器：重做"
 settings.keymap.action.zoom_in: "放大界面"
 settings.keymap.action.zoom_out: "缩小界面"
 settings.keymap.action.zoom_reset: "重置界面缩放"
-settings.keymap.action.prev_workspace_group: "切换到上一个工作区分组"
-settings.keymap.action.next_workspace_group: "切换到下一个工作区分组"
+settings.keymap.action.prev_tab: "切换到上一个标签页"
+settings.keymap.action.next_tab: "切换到下一个标签页"
 command_palette.action.theme: "主题：%{name}"
 conflict.progress: "已解决 %{resolved} / %{total} 处冲突"
 conflict.all_resolved: "全部 %{count} 处冲突已解决 — 可以保存并暂存"
@@ -883,28 +879,28 @@ repo_dialog.clone_dir_placeholder: 选择克隆保存的父目录
 repo_dialog.clone_target_preview: "将克隆到 %{path}"
 repo_dialog.clone_branch_label: 分支（选填）
 repo_dialog.clone_branch_placeholder: 默认分支
-repo_dialog.clone_branch_hint: 默认分支通常为 main 或 master，也可指定其他分支。
+repo_dialog.clone_branch_hint: "留空则使用默认分支（如 main / master）。"
 repo_dialog.clone_recursive: 同时初始化子模块（--recurse-submodules）
 repo_dialog.clone_shallow: 浅克隆（Shallow Clone）
 repo_dialog.clone_limit_history_by: 限制历史方式
 repo_dialog.clone_limit_depth: 提交深度
 repo_dialog.clone_limit_since_date: 起始日期
 repo_dialog.clone_depth_label: 深度
-repo_dialog.clone_depth_hint: 从目标分支克隆最近多少条提交。
+repo_dialog.clone_depth_hint: "克隆最近的提交条数。"
 repo_dialog.clone_depth_invalid: 提交深度必须是大于 0 的整数。
 repo_dialog.clone_since_date_label: 起始日期
 repo_dialog.clone_since_date_placeholder: "例如 2025-01-01 或 2 weeks ago"
-repo_dialog.clone_since_date_hint: 仅克隆指定日期之后的提交历史（--shallow-since）。
+repo_dialog.clone_since_date_hint: "仅克隆此日期之后的提交（--shallow-since）。"
 repo_dialog.clone_since_date_required: 请输入有效的起始日期。
 repo_dialog.clone_custom_flags_label: 自定义参数
 repo_dialog.clone_custom_flags_placeholder: "例如 --single-branch --no-tags"
-repo_dialog.clone_custom_flags_hint: 可传递任何额外的 git clone 命令行参数，格式与终端输入一致。
+repo_dialog.clone_custom_flags_hint: "额外的 git clone 命令行参数。"
 repo_dialog.clone_sparse_checkout: 稀疏检出（Sparse Checkout）
 repo_dialog.clone_blobless: 无 Blob 克隆（Blobless Clone）
-repo_dialog.clone_blobless_hint: 初始仅拉取树与提交对象而不下载文件内容，按需拉取以显著减小克隆体积。
+repo_dialog.clone_blobless_hint: "初始跳过文件内容，按需拉取以减小体积。"
 repo_dialog.clone_sparse_paths_label: 包含路径
 repo_dialog.clone_sparse_paths_placeholder: "例如\nsrc/\ndocs/\nREADME.md"
-repo_dialog.clone_sparse_paths_hint: 每行输入一个路径，工作区仅检出这些路径；留空时仅检出根目录文件。
+repo_dialog.clone_sparse_paths_hint: "每行一个路径；留空仅检出根目录文件。"
 repo_dialog.clone_submit: 克隆
 repo_dialog.clone_submitting: 克隆中…
 repo_dialog.clone_in_background: 后台运行
@@ -912,7 +908,7 @@ repo_dialog.clone_url_required: 请输入仓库地址。
 repo_dialog.clone_url_invalid: 仓库地址格式无效或包含不受支持的协议。
 repo_dialog.clone_dir_not_empty: "目标路径 %{path} 已存在且非空。"
 repo_dialog.cloning_status: "正在克隆到 %{target}…"
-repo_dialog.cloning_hint: "克隆完成后将自动打开仓库标签页。"
+repo_dialog.cloning_hint: "完成后自动打开仓库。"
 repo_dialog.init_title: 初始化仓库
 repo_dialog.init_dir_label: 目录路径
 repo_dialog.init_dir_placeholder: 选择或输入要初始化的目录
@@ -928,7 +924,7 @@ diff.stage_hunk: 暂存此块
 diff.unstage_hunk: 取消暂存此块
 diff.discard_hunk: 丢弃此块
 diff.discard_hunk_confirm_title: 确认丢弃选中改动？
-diff.discard_hunk_confirm_description: "这将永久丢弃工作区中对应的变更块或选中行，且无法撤销。"
+diff.discard_hunk_confirm_description: "永久丢弃选中的改动，无法撤销。"
 diff.stage_lines: "暂存选中行 (L%{start}–L%{end})"
 diff.unstage_lines: "取消暂存选中行 (L%{start}–L%{end})"
 diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"
@@ -960,7 +956,7 @@ rebase.menu_action: "从此提交开始交互式变基…"
 rebase.continue_action: 继续变基
 rebase.skip_action: 跳过当前变基提交
 rebase.title: "交互式变基工作台（基点 %{base}）"
-rebase.description: "调整提交顺序，或设置 pick / reword / squash / fixup / drop（共 %{count} 个提交，按时间从旧到新）。"
+rebase.description: "调整顺序或选择操作（%{count} 个提交，旧→新）。"
 rebase.new_message_placeholder: 输入新的提交信息…
 rebase.start: 开始变基
 rebase.loading_plan: 正在加载变基计划…
@@ -1001,12 +997,12 @@ code_menu.accept_both_current_first: 保留双方（当前在前）
 code_menu.accept_both_incoming_first: 保留双方（传入在前）
 code_menu.next_unresolved_conflict: 下一处未解决冲突
 settings.startup.title: 启动设置
-settings.startup.launch_at_login.label: 开机自动启动
-settings.startup.launch_at_login.description: 登录系统时自动启动
-settings.startup.silent_start.label: 静默启动到托盘
-settings.startup.silent_start.description: 启动后驻留托盘，不显示主窗口
+settings.startup.launch_at_login.label: 开机启动
+settings.startup.launch_at_login.description: 登录系统时自动运行 GitHunk。
+settings.startup.silent_start.label: 静默启动
+settings.startup.silent_start.description: 启动后最小化到系统托盘。
 settings.startup.global_hotkey.label: 全局快捷键
-settings.startup.global_hotkey.description: 在任意应用下快速唤起或前置主窗口
+settings.startup.global_hotkey.description: 全局唤起或前置主窗口。
 settings.startup.global_hotkey.unset: 录制快捷键
 settings.startup.global_hotkey.clear: 清除全局快捷键
 settings.startup.global_hotkey.invalid: 无效的全局快捷键。
@@ -1014,14 +1010,14 @@ settings.startup.global_hotkey.modifier_required: 全局快捷键必须包含 Ct
 settings.startup.global_hotkey.unsupported_key: "不支持用于全局快捷键的按键：%{key}"
 settings.startup.global_hotkey.register_failed: "注册全局快捷键失败（可能已被其他应用占用）：%{error}"
 git_lfs_missing.title: 未安装 Git LFS
-git_lfs_missing.description_open: "当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。在安装 Git LFS 之前，签出、重置、拉取、暂存等 Git 操作可能会失败。"
-git_lfs_missing.description_error: "该 Git 操作失败，因为当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。"
-git_lfs_missing.install_hint: "请在终端运行以下命令安装 Git LFS，安装完成后再重试："
+git_lfs_missing.description_open: "此仓库使用了 Git LFS，但未检测到 git-lfs。安装前部分 Git 操作可能失败。"
+git_lfs_missing.description_error: "操作失败：仓库使用了 Git LFS，但未检测到 git-lfs。"
+git_lfs_missing.install_hint: "在终端安装 Git LFS 后重试："
 git_lfs_missing.copy_command: 复制安装命令
 git_lfs_missing.copied_notice: 已复制 Git LFS 安装命令。
 worktree_force_remove.title: 确定强制删除工作树？
-worktree_force_remove.description_changes: "工作树「%{path}」包含未提交的修改或未跟踪文件。强制删除将永久丢弃这些未提交的改动，且无法恢复。"
-worktree_force_remove.description_submodules: "工作树「%{path}」包含子模块，无法常规删除。强制删除将永久移除该工作树目录及其中的未提交改动。"
+worktree_force_remove.description_changes: "「%{path}」含未提交改动，强制删除将永久丢弃它们。"
+worktree_force_remove.description_submodules: "「%{path}」含子模块，强制删除将永久移除目录及未提交改动。"
 worktree_force_remove.confirm: 强制删除
 worktree_force_remove.forcing: 正在强制删除 worktree…
 hub.filter_all: "全部 (%{count})"
@@ -1067,7 +1063,7 @@ layout.sidebar_placement: 侧边栏位置
 layout.sidebar_nav_left: 导航在左
 layout.sidebar_nav_right: 检视在左
 layout.hover_open: 悬停自动弹出
-layout.hover_open_hint: 侧栏折叠时鼠标移至活动栏自动展开浮层
+layout.hover_open_hint: 侧栏折叠时悬停活动栏自动展开。
 layout.reset: 重置默认布局
 layout.tabs_section: 标签页
 layout.close_hub: 关闭工作台
@@ -1104,38 +1100,38 @@ inline_blame.year_ago: "%{count} 年前"
 inline_blame.years_ago: "%{count} 年前"
 ephemeral_auth_failed.title: 绑定账号凭证已失效
 ephemeral_auth_failed.title_blocked: 绑定账号当前不可用
-ephemeral_auth_failed.description: "使用绑定账号 @%{account}（%{host}）访问远程仓库失败（401/403）。为避免串号，GitHunk 未静默回退到其他账号或系统凭证管理器。"
-ephemeral_auth_failed.description_token_expired: "绑定账号 @%{account}（%{host}）的 Token 已过期。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
-ephemeral_auth_failed.description_signed_out: "绑定账号 @%{account}（%{host}）当前已登出。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
-ephemeral_auth_failed.description_missing_token: "系统钥匙串中未找到绑定账号 @%{account}（%{host}）的有效 Token。为避免串号，GitHunk 已在本地拦截此次 Git 操作，未静默回退到其他账号或系统凭证管理器。"
+ephemeral_auth_failed.description: "绑定账号 @%{account}（%{host}）鉴权失败（401/403）。为防串号，未回退到其他账号。"
+ephemeral_auth_failed.description_token_expired: "绑定账号 @%{account}（%{host}）Token 已过期，已拦截操作以防串号。"
+ephemeral_auth_failed.description_signed_out: "绑定账号 @%{account}（%{host}）已登出，已拦截操作以防串号。"
+ephemeral_auth_failed.description_missing_token: "钥匙串中未找到 @%{account}（%{host}）的 Token，已拦截操作以防串号。"
 ephemeral_auth_failed.update_token: 更新 Token
 ephemeral_auth_failed.unbind_gcm: 解除绑定，改用系统 GCM
-ephemeral_auth_failed.unbound_notice: "已解除与 @%{account} 的仓库绑定，后续 Git 操作将改用系统 GCM。"
+ephemeral_auth_failed.unbound_notice: "已解除 @%{account} 绑定，后续改用系统 GCM。"
 commit.email_mismatch_hint: "当前仓库绑定了 @%{account}，但本地 user.email（%{email}）不在该账号邮箱列表中"
 settings.themes.title: 外观
-settings.themes.description: 统一管理配色主题、文件图标包、代码与视图显示、本地编辑器主题导入，以及 JSON 主题编辑。
+settings.themes.description: 配色、图标与编辑器显示。
 settings.themes.color_themes_group: 配色主题
-settings.themes.custom_themes_label: 自定义与已导入主题
-settings.themes.builtin_themes_label: 内置主题
+settings.themes.custom_themes_label: 自定义
+settings.themes.builtin_themes_label: 内置
 settings.themes.icon_themes_group: 文件图标主题
-settings.themes.icon_themes_hint: 可在内置 VS Code 风格 SVG 图标，或导入的 VS Code / Zed 图标包之间切换。
-settings.themes.display_group: 代码与视图显示
-settings.themes.import_group: 从本地编辑器导入
-settings.themes.scan_hint: 扫描本机已安装的 VS Code、Cursor、Windsurf、Trae、Qoder IDE、Antigravity IDE 与 Zed 扩展目录中的配色和图标主题。
-settings.themes.scan_btn: 扫描本地主题
+settings.themes.icon_themes_hint: 控制文件树与标签页使用的图标主题。
+settings.themes.display_group: 编辑器与视图
+settings.themes.import_group: 导入本地主题
+settings.themes.scan_hint: 扫描本机 VS Code、Cursor、Zed 等编辑器的配色与图标主题。
+settings.themes.scan_btn: 扫描
 settings.themes.scanning_btn: 扫描中...
-settings.themes.import_btn: 导入并应用
+settings.themes.import_btn: 导入
 settings.themes.kind_color: 配色
 settings.themes.kind_icons: 图标
 settings.themes.editor_group: 主题编辑器
-settings.themes.editor_hint: 复制当前主题进入可视化编辑器逐项微调配色，或直接粘贴 Zed / VS Code / gpui-kit 主题 JSON 保存。
-settings.themes.clone_edit_btn: 复制当前主题并编辑
+settings.themes.editor_hint: 基于当前主题微调配色，或直接编辑主题 JSON。
+settings.themes.clone_edit_btn: 自定义当前主题
 settings.themes.save_btn: 保存主题
 settings.theme_editor.back: 返回外观设置
 settings.theme_editor.reset: 重置修改
 settings.theme_editor.save_apply: 保存并应用
-settings.theme_editor.editing_subtitle: "正在编辑自定义主题：%{name}"
-settings.theme_editor.new_subtitle: "基于当前主题创建新的自定义配色方案。"
+settings.theme_editor.editing_subtitle: "正在编辑：%{name}"
+settings.theme_editor.new_subtitle: "基于当前主题新建配色。"
 settings.theme_editor.name_label: 主题名称
 settings.theme_editor.name_placeholder: 我的自定义主题
 settings.theme_editor.base_mode_label: 明暗模式
@@ -1145,7 +1141,7 @@ settings.theme_editor.tab_json: JSON
 settings.theme_editor.auto_badge: 自动继承
 settings.theme_editor.clear_tooltip: 清除自定义值并恢复自动继承
 settings.theme_editor.json_group: 主题 JSON
-settings.theme_editor.json_hint: 可直接编辑 gpui-kit 主题 JSON，或粘贴 Zed / VS Code 配色主题 JSON；切回「可视化」时自动双向同步。
+settings.theme_editor.json_hint: 支持 gpui-kit、VS Code 与 Zed 主题 JSON，与可视化视图双向同步。
 settings.theme_editor.json_placeholder: 粘贴或编辑 gpui-kit / Zed / VS Code 主题 JSON…
 settings.theme_editor.edit_tooltip: 编辑主题
 settings.themes.delete_tooltip: 删除主题
@@ -1160,52 +1156,52 @@ settings.theme_editor.group.interactive_accent: 交互与强调色
 settings.theme_editor.group.status_git: 状态与 Git 语义色
 settings.theme_editor.group.lists_surfaces: 列表与表面
 settings.theme_editor.field.background: 窗口主背景
-settings.theme_editor.field.background_desc: 主画布与内容区域底色
+settings.theme_editor.field.background_desc: "主画布底色"
 settings.theme_editor.field.foreground: 主文字色
-settings.theme_editor.field.foreground_desc: 正文文本与图标的默认前景色
+settings.theme_editor.field.foreground_desc: "正文与图标前景色"
 settings.theme_editor.field.border: 边框与分隔线
-settings.theme_editor.field.border_desc: 面板分隔线、卡片与输入框边框
+settings.theme_editor.field.border_desc: "分隔线与控件边框"
 settings.theme_editor.field.muted: 弱化容器背景
-settings.theme_editor.field.muted_desc: 次要容器、标签底色与轨道背景
+settings.theme_editor.field.muted_desc: "次要容器与轨道背景"
 settings.theme_editor.field.muted_foreground: 次要文字色
-settings.theme_editor.field.muted_foreground_desc: 说明文字、时间戳与提示信息
+settings.theme_editor.field.muted_foreground_desc: "辅助文字与提示"
 settings.theme_editor.field.popover: 浮层与菜单背景
-settings.theme_editor.field.popover_desc: 下拉菜单、右键菜单与提示浮层底色
+settings.theme_editor.field.popover_desc: "菜单与浮层底色"
 settings.theme_editor.field.sidebar: 侧边栏背景
-settings.theme_editor.field.sidebar_desc: 左侧导航栏与文件树面板底色
+settings.theme_editor.field.sidebar_desc: "侧边栏底色"
 settings.theme_editor.field.sidebar_foreground: 侧边栏文字
-settings.theme_editor.field.sidebar_foreground_desc: 侧边栏内的主文字前景色
+settings.theme_editor.field.sidebar_foreground_desc: "侧边栏文字色"
 settings.theme_editor.field.sidebar_border: 侧边栏边框
-settings.theme_editor.field.sidebar_border_desc: 侧边栏与主内容区之间的分隔线
+settings.theme_editor.field.sidebar_border_desc: "侧边栏分隔线"
 settings.theme_editor.field.title_bar: 标题栏背景
-settings.theme_editor.field.title_bar_desc: 顶部窗口标题栏与工具栏底色
+settings.theme_editor.field.title_bar_desc: "标题栏与工具栏底色"
 settings.theme_editor.field.tab_bar: 标签栏背景
-settings.theme_editor.field.tab_bar_desc: 顶部仓库标签栏的整体底色
+settings.theme_editor.field.tab_bar_desc: "标签栏底色"
 settings.theme_editor.field.tab_active: 当前激活标签
-settings.theme_editor.field.tab_active_desc: 当前选中仓库标签页的背景色
+settings.theme_editor.field.tab_active_desc: "激活标签底色"
 settings.theme_editor.field.primary: 主强调色
-settings.theme_editor.field.primary_desc: 主要按钮、选中指示与核心高亮色
+settings.theme_editor.field.primary_desc: "主按钮与高亮色"
 settings.theme_editor.field.primary_foreground: 主强调色文字
-settings.theme_editor.field.primary_foreground_desc: 主强调色按钮或徽章上的文字与图标色
+settings.theme_editor.field.primary_foreground_desc: "主按钮文字色"
 settings.theme_editor.field.secondary: 次要表面色
-settings.theme_editor.field.secondary_desc: 次要按钮与标签芯片的背景色
+settings.theme_editor.field.secondary_desc: "次要按钮与标签底色"
 settings.theme_editor.field.accent: 强调表面色
-settings.theme_editor.field.accent_desc: 悬停与轻度强调区域的底色
+settings.theme_editor.field.accent_desc: "悬停与强调底色"
 settings.theme_editor.field.link: 链接颜色
-settings.theme_editor.field.link_desc: 可点击链接与提交引用文字颜色
+settings.theme_editor.field.link_desc: "链接与引用文字色"
 settings.theme_editor.field.selection: 文本选区背景
-settings.theme_editor.field.selection_desc: 代码与文本拖选时的高亮背景色
+settings.theme_editor.field.selection_desc: "文本选区高亮"
 settings.theme_editor.field.success: 成功 / 新增色
-settings.theme_editor.field.success_desc: 成功提示与 Git 新增状态指示色
+settings.theme_editor.field.success_desc: "成功与新增状态色"
 settings.theme_editor.field.warning: 警告 / 修改色
-settings.theme_editor.field.warning_desc: 警告提示与文件修改状态指示色
+settings.theme_editor.field.warning_desc: "警告与修改状态色"
 settings.theme_editor.field.danger: 危险 / 删除色
-settings.theme_editor.field.danger_desc: 危险操作、错误提示与删除状态指示色
+settings.theme_editor.field.danger_desc: "错误与删除状态色"
 settings.theme_editor.field.info: 信息提示色
-settings.theme_editor.field.info_desc: 中性信息横幅与辅助状态徽章色
+settings.theme_editor.field.info_desc: "信息与中性状态色"
 settings.theme_editor.field.list: 列表背景
-settings.theme_editor.field.list_desc: 文件树与提交列表的默认行背景
+settings.theme_editor.field.list_desc: "列表默认行底色"
 settings.theme_editor.field.list_active: 列表选中行
-settings.theme_editor.field.list_active_desc: 列表中当前选中行的高亮背景
+settings.theme_editor.field.list_active_desc: "列表选中行底色"
 settings.theme_editor.field.list_hover: 列表悬停行
-settings.theme_editor.field.list_hover_desc: 鼠标悬停在列表行上时的背景色
+settings.theme_editor.field.list_hover_desc: "列表悬停行底色"

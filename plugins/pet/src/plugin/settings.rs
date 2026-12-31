@@ -201,8 +201,8 @@ pub(super) fn pet_settings_placement() -> SettingsPlacement {
         id: PetPlugin::ID.to_owned(),
         title: LocalizedText::bilingual("Desktop Pet", "桌面宠物"),
         description: Some(LocalizedText::bilingual(
-            "Choose a companion that reacts to your Git workflow.",
-            "选择一只陪伴你完成 Git 工作流的桌面小宠。",
+            "A companion that reacts to your Git workflow.",
+            "响应 Git 工作流的桌面小宠。",
         )),
         icon: Some(IconName::House),
     }
@@ -258,8 +258,8 @@ pub(super) fn register_pet_settings_sections(registrar: &mut PluginRegistrar<'_>
                 key: "allow_wander".to_owned(),
                 label: LocalizedText::bilingual("Allow wandering", "允许自由走动"),
                 description: Some(LocalizedText::bilingual(
-                    "Let the pet stroll across the window while in free-roam mode.",
-                    "在自由漫游模式下允许小宠在窗口内四处走动。",
+                    "Let the pet stroll in free-roam mode.",
+                    "自由漫游模式下允许在窗口内走动。",
                 )),
                 kind: SettingFieldKind::Bool { default: true },
             },

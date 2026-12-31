@@ -231,18 +231,29 @@ impl AppShell {
                             )
                     })
                     .child({
-                        let open = self.is_active_log_panel_open();
+                        let active_visible = self.is_active_log_panel_open()
+                            && !self.is_active_log_panel_minimized();
+                        let log_shortcut = githunk_ui::keymap::display_plugin_shortcut(
+                            "log_panel.toggle",
+                            None,
+                            self.plugins.shortcuts(),
+                            cx,
+                        );
+                        let log_tooltip = githunk_ui::keymap::append_shortcut_to_tooltip(
+                            t!("log_panel.tooltip").to_string(),
+                            log_shortcut.as_deref(),
+                        );
                         div()
                             .debug_selector(|| "status-bar-log-toggle".into())
                             .child(
                                 Button::new("status-bar-log-toggle")
                                     .icon(Icon::new(AssetIconName::Terminal).size_3p5())
                                     .small()
-                                    .when(open, |button| button.secondary())
-                                    .when(!open, |button| button.ghost())
-                                    .selected(open)
-                                    .toggled(open)
-                                    .tooltip(t!("log_panel.tooltip").to_string())
+                                    .when(active_visible, |button| button.secondary())
+                                    .when(!active_visible, |button| button.ghost())
+                                    .selected(active_visible)
+                                    .toggled(active_visible)
+                                    .tooltip(log_tooltip)
                                     .accessibility_label(t!("log_panel.tooltip").to_string())
                                     .on_click(cx.listener(|app, _, window, cx| {
                                         app.toggle_log_panel(window, cx)

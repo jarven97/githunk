@@ -51,78 +51,100 @@ impl AppShell {
         }
     }
 
-    /// Jumps to the previous (`direction < 0`) or next (`direction > 0`)
-    /// workspace group in the tab bar's visual display order, expanding the
-    /// target group if collapsed and activating its first open tab.
-    pub fn switch_workspace_group(&mut self, direction: isize, cx: &mut Context<Self>) {
-        if direction == 0 {
-            return;
-        }
-        let repo_tabs: Vec<(usize, Option<String>)> = self
+    /// Returns open tab indices in exact visual tab-bar order, excluding
+    /// pinned/non-tabbar tabs (`Hub`, `Plugin(_)`, and vertical-mode `Settings`)
+    /// and grouping by workspace order when WorkspaceGroups mode is active.
+    pub(crate) fn ordered_switchable_tab_indices(&self, cx: &App) -> Vec<usize> {
+        let vertical_tabs = self
+            .settings_form
+            .settings
+            .dock
+            .tab_bar_placement
+            .is_vertical();
+        let candidates: Vec<(usize, Option<String>)> = self
             .tab_state
             .tabs
             .iter()
             .enumerate()
-            .filter_map(|(idx, tab)| {
-                let repo = tab.repository.as_ref()?.read(cx);
-                let ws_id = self
-                    .tab_state
-                    .workspaces
-                    .workspace_for_repo_id(&repo.session_id)
-                    .map(|ws| ws.id.clone());
-                Some((idx, ws_id))
+            .filter(|(_, tab)| {
+                !matches!(tab.id, AppTabId::Hub | AppTabId::Plugin(_))
+                    && !(vertical_tabs && tab.id == AppTabId::Settings)
+            })
+            .map(|(idx, tab)| {
+                let session_id = tab
+                    .repository
+                    .as_ref()
+                    .map(|repo| repo.read(cx).session_id.clone());
+                (idx, session_id)
             })
             .collect();
 
-        // Build groups in the exact same order as `titlebar.rs`:
-        // configured workspaces with open tabs, followed by ungrouped tabs (if any).
-        let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+        let should_group_tabs = self.tab_state.workspaces.should_group()
+            && self.settings_form.settings.tab_bar_display_mode
+                == TabBarDisplayMode::WorkspaceGroups;
+        if !should_group_tabs {
+            return candidates.into_iter().map(|(idx, _)| idx).collect();
+        }
+
+        let mut ordered = Vec::with_capacity(candidates.len());
+        let mut remaining = candidates;
         for ws in self.tab_state.workspaces.workspaces() {
-            let member_indices: Vec<usize> = repo_tabs
-                .iter()
-                .filter_map(|(idx, ws_id)| {
-                    (ws_id.as_deref() == Some(ws.id.as_str())).then_some(*idx)
-                })
-                .collect();
-            if !member_indices.is_empty() {
-                groups.push((Some(ws.id.clone()), member_indices));
+            let mut next_remaining = Vec::new();
+            for (idx, session_id) in remaining {
+                let belongs = session_id
+                    .as_deref()
+                    .and_then(|rid| self.tab_state.workspaces.workspace_for_repo_id(rid))
+                    .is_some_and(|found| found.id == ws.id);
+                if belongs {
+                    ordered.push(idx);
+                } else {
+                    next_remaining.push((idx, session_id));
+                }
             }
+            remaining = next_remaining;
         }
-        let ungrouped: Vec<usize> = repo_tabs
-            .iter()
-            .filter_map(|(idx, ws_id)| ws_id.is_none().then_some(*idx))
-            .collect();
-        if !ungrouped.is_empty() {
-            groups.push((None, ungrouped));
-        }
+        ordered.extend(remaining.into_iter().map(|(idx, _)| idx));
+        ordered
+    }
 
-        if groups.len() < 2 {
+    /// Switches to the previous (`direction < 0`) or next (`direction > 0`)
+    /// open tab in visual tab-bar order, wrapping around at both ends and
+    /// expanding the target tab's workspace group if collapsed.
+    pub fn switch_tab(&mut self, direction: isize, cx: &mut Context<Self>) {
+        if direction == 0 {
             return;
         }
-
-        let current_group_idx = self.tab_state.active_tab.and_then(|active_idx| {
-            groups
-                .iter()
-                .position(|(_, indices)| indices.contains(&active_idx))
-        });
-
-        let target_group_idx = match current_group_idx {
-            Some(idx) => {
-                let len = groups.len() as isize;
-                ((idx as isize + direction).rem_euclid(len)) as usize
-            }
-            None if direction > 0 => 0,
-            None => groups.len() - 1,
-        };
-
-        let (target_ws_id, target_indices) = &groups[target_group_idx];
-        let Some(&first_tab_idx) = target_indices.first() else {
+        let order = self.ordered_switchable_tab_indices(cx);
+        if order.is_empty() {
             return;
-        };
-        if let Some(ws_id) = target_ws_id {
-            self.set_workspace_tabbar_collapsed(ws_id, false, cx);
         }
-        self.activate_app_tab(first_tab_idx, cx);
+        let target_idx = match self
+            .tab_state
+            .active_tab
+            .and_then(|active| order.iter().position(|&idx| idx == active))
+        {
+            Some(pos) => {
+                if order.len() < 2 {
+                    return;
+                }
+                let next_pos = ((pos as isize + direction).rem_euclid(order.len() as isize)) as usize;
+                order[next_pos]
+            }
+            None if direction > 0 => order[0],
+            None => *order.last().expect("non-empty order"),
+        };
+        if let Some(repo) = self.tab_state.tabs[target_idx].repository.as_ref() {
+            let session_id = repo.read(cx).session_id.clone();
+            if let Some(ws_id) = self
+                .tab_state
+                .workspaces
+                .workspace_for_repo_id(&session_id)
+                .map(|ws| ws.id.clone())
+            {
+                self.set_workspace_tabbar_collapsed(&ws_id, false, cx);
+            }
+        }
+        self.activate_app_tab(target_idx, cx);
     }
 
     pub fn open_workspace_repositories(&mut self, workspace_id: &str, cx: &mut Context<Self>) {

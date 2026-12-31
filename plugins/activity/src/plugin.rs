@@ -6,10 +6,9 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActivitySummaryService, ActivitySummaryServiceKey,
-    CommandMarker, CommandProvider, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
-    MenuTarget, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
-    PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin,
+    CommandMarker, CommandProvider, CommandSpec, LocalizedText, MenuTarget, PluginContext,
+    PluginError, PluginManifest, PluginReadContext, PluginRegistrar, UiItemContribution, UiSlot,
+    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_shell_services::{
     ActivityMonthlyReportHostService, ActivityMonthlyReportHostServiceKey, MailmapPreferenceKey,
@@ -62,10 +61,6 @@ impl CommandProvider for ActivityCommandProvider {
                 cat_view.clone(),
                 rust_i18n::t!("command_palette.action.open_activity").into_owned(),
                 IconName::Activity,
-            )
-            .with_default_keybinding(
-                KeybindingSpec::new("cmd-shift-a", KeybindingContext::Global)
-                    .with_non_macos("ctrl-shift-a"),
             )
             .with_mru_key("view.open_activity")
             .with_keywords(vec![
@@ -299,16 +294,6 @@ impl WorkbenchPlugin for ActivityPlugin {
             .with_order(20),
         );
         registrar.register_command_provider(Rc::new(ActivityCommandProvider { controller }));
-        registrar.register_shortcut(
-            PluginShortcutSpec::for_marker::<ActivityOpenCommand>(
-                LocalizedText::bilingual("Navigation", "导航"),
-                LocalizedText::bilingual("Open Activity Overview", "打开活动统计"),
-            )
-            .with_default_keybinding(
-                KeybindingSpec::new("cmd-shift-a", KeybindingContext::Global)
-                    .with_non_macos("ctrl-shift-a"),
-            ),
-        );
         Ok(())
     }
 

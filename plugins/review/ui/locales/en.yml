@@ -1,33 +1,33 @@
 page:
   title: Code Review
-  description: Configure local review ledger annotations, branch bookmarks, and export preferences.
+  description: "Review annotations, bookmarks, and export."
 
 nav:
   report: Reports
 
 settings:
   section_title: Annotations & Bookmarks
-  section_description: Configure local review ledger annotations and branch bookmarks.
+  section_description: "Review annotations and branch bookmarks."
   show_gutter_annotations: Show review gutter annotations
-  show_gutter_annotations_desc: Display comment badges next to annotated lines in the diff viewer.
+  show_gutter_annotations_desc: "Show comment badges in the diff gutter."
   auto_update_bookmark: Update branch review bookmark on submit
-  auto_update_bookmark_desc: Automatically advance the branch review bookmark after saving a range review.
+  auto_update_bookmark_desc: "Advance branch bookmark after saving a review."
 
 export:
   section_title: Markdown Export Templates
-  section_description: Customize the format used when previewing, copying, or exporting review reports and comments.
+  section_description: "Customize Markdown format for reports and comments."
   preset: Template preset
-  preset_desc: Choose a built-in format or select Custom to use your own template below.
+  preset_desc: "Choose a built-in style or Custom."
   preset_standard: Standard
   preset_compact: Compact
   preset_ai_agent: AI Agent (XML)
   preset_custom: Custom
   include_resolved: Include resolved comments
-  include_resolved_desc: Include comments marked as resolved in exported Markdown reports.
+  include_resolved_desc: "Include resolved comments in reports."
   include_code_excerpts: Include code excerpts
-  include_code_excerpts_desc: Embed surrounding code snippets under each review comment.
+  include_code_excerpts_desc: "Include code snippets under each comment."
   default_dir: Default export directory
-  default_dir_desc: Save exported Markdown review files directly here without prompting. Leave empty to ask each time.
+  default_dir_desc: "Default save folder; leave empty to prompt."
   default_dir_placeholder: "Ask every time"
 
 command:
@@ -56,7 +56,7 @@ inspector:
   filter_all: All
   filter_unresolved: Open
   filter_resolved: Resolved
-  comments_empty: "No comments yet. Right-click a line or selection in code to add one."
+  comments_empty: "No comments. Right-click a line or selection to add."
   comment_copy: Copy comment
   comment_resolve: Mark resolved
   comment_unresolve: Reopen comment
@@ -75,7 +75,7 @@ inspector:
 
 report:
   title: Output & Review Report
-  local_source_hint: "Source: Local Reviews (Remote sync reserved)"
+  local_source_hint: "Source: Local Reviews"
   export: Export
   preview_markdown: Preview Markdown
   copy_markdown: Copy Markdown
@@ -145,12 +145,12 @@ runtime:
   bookmark_cleared: Branch review bookmark cleared
   close_guard_drafts_summary: "%{count} unsaved code review draft(s) (%{comments} comment(s))"
   template_header_title: Custom Markdown Export Templates
-  template_header_desc: "Active custom template: %{name}. Customize report and per-comment Markdown formats with live preview."
-  template_header_desc_empty: Customize report and per-comment Markdown formats with live preview.
+  template_header_desc: "Active template: %{name}."
+  template_header_desc_empty: "Customize report and comment Markdown formats."
   template_header_button: "Open Template Editor…"
   multi_export_empty: No review drafts with comments or summary to export.
   multi_export_dialog_title: Export Multi-Repo Review Markdown
-  multi_export_description: Select one or more review drafts to merge into a single Markdown report.
+  multi_export_description: "Select drafts to merge into one Markdown report."
   multi_export_title_label: Report title (optional)
   multi_export_title_placeholder: "e.g. Sprint 24 Release Review"
   multi_export_select_all: Select all
@@ -175,7 +175,7 @@ template_editor:
   tab_comment: Comment Template
   reset: Reset
   insert_var_hint: "Click to insert variable:"
-  live_preview: "Live Preview (single & multi-snippet samples)"
+  live_preview: "Live Preview"
   preview_rendered: Rendered
   preview_raw: Raw Markdown
   dialog_title: Review Export Markdown Template Editor

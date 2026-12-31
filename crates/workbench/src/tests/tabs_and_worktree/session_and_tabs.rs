@@ -900,3 +900,93 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
         );
     });
 }
+
+#[gpui_kit::test]
+fn switch_tab_follows_workspace_group_visual_order_and_skips_hidden_tabs(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo1 = test_repo();
+    let (app, cx) = mount_repo(cx, &repo1);
+    let path2 = PathBuf::from("/repos/order-test/repo-two");
+    let path3 = PathBuf::from("/repos/order-test/repo-three");
+
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.tab_bar_display_mode =
+            crate::settings::TabBarDisplayMode::WorkspaceGroups;
+        let tab2 = cx.new(|_| RepoTab::new(2, path2.clone()));
+        let tab3 = cx.new(|_| RepoTab::new(3, path3.clone()));
+        app.push_test_repository_tab(2, tab2, cx);
+        app.push_test_repository_tab(3, tab3, cx);
+        app.tab_state.restored_tabs.insert(2);
+        app.tab_state.restored_tabs.insert(3);
+        app.tab_state.next_tab_id = 4;
+
+        app.tab_state.workspaces.create_workspace_with(
+            "Alpha".to_owned(),
+            crate::workspaces::WorkspaceColor::Blue,
+            None,
+            vec![repo1.path.clone(), path3.clone()],
+            crate::workspaces::canonicalize_cached,
+        );
+        app.tab_state.workspaces.create_workspace(
+            "Beta".to_owned(),
+            crate::workspaces::WorkspaceColor::Green,
+            None,
+            vec![path2.clone()],
+        );
+        app.open_hub(cx);
+        app.open_settings(cx);
+        app.activate_app_tab(0, cx);
+    });
+
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.dock.tab_bar_placement =
+            crate::settings::TabBarPlacement::Top;
+        app.switch_tab(1, cx);
+        assert_eq!(app.active_tab().map(|t| t.read(cx).id), Some(3));
+        app.switch_tab(1, cx);
+        assert_eq!(app.active_tab().map(|t| t.read(cx).id), Some(2));
+        app.switch_tab(1, cx);
+        assert_eq!(
+            app.tab_state
+                .active_tab
+                .and_then(|idx| app.tab_state.tabs.get(idx))
+                .map(|t| t.id.clone()),
+            Some(crate::shell::AppTabId::Settings)
+        );
+        app.switch_tab(1, cx);
+        assert_eq!(app.active_tab().map(|t| t.read(cx).id), Some(1));
+
+        app.settings_form.settings.dock.tab_bar_placement =
+            crate::settings::TabBarPlacement::SidebarStandalone;
+        app.switch_tab(-1, cx);
+        assert_eq!(app.active_tab().map(|t| t.read(cx).id), Some(2));
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_outside_keymap_recorder_cancels_recording(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    app.update(cx, |app, cx| {
+        app.open_settings(cx);
+        app.settings_form.recording_keymap_action = Some("git.refresh".to_owned());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let bounds = cx.debug_bounds("settings-page").expect("settings bounds");
+    cx.simulate_click(
+        gpui_kit::point(
+            bounds.origin.x + gpui_kit::px(8.0),
+            bounds.origin.y + gpui_kit::px(8.0),
+        ),
+        gpui_kit::Modifiers::default(),
+    );
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        assert_eq!(app.read(cx).settings_form.recording_keymap_action, None);
+    });
+}

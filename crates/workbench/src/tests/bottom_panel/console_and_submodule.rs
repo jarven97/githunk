@@ -403,8 +403,8 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
         draw_frames(cx);
         with_app(cx, |cx| {
             let app_ref = app.read(cx);
-            assert!(app_ref.bottom_panel.non_repo_log_panel_open);
-            assert!(!app_ref.bottom_panel.log_panel_open);
+            assert!(app_ref.bottom_panel.log_panel_open);
+            assert!(!app_ref.bottom_panel.log_panel_minimized);
             assert!(app_ref.is_active_log_panel_open());
             assert_eq!(
                 app_ref.bottom_panel.bottom_panel_tab,
@@ -415,6 +415,26 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
             cx.debug_bounds("non-repo-bottom-log-panel").is_some(),
             "bottom log panel should mount on hub page"
         );
+
+        // Minimizing and then clicking status-bar toggle expands the panel instead of closing it.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.set_log_panel_minimized(true, window, cx);
+            });
+        });
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            assert!(app_ref.is_active_log_panel_open());
+            assert!(app_ref.is_active_log_panel_minimized());
+        });
+        cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            assert!(app_ref.is_active_log_panel_open());
+            assert!(!app_ref.is_active_log_panel_minimized());
+        });
 
         // Switching to Settings keeps both the status-bar toggle and bottom panel mounted.
         app.update(cx, |app, cx| {
@@ -435,7 +455,7 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
         draw_frames(cx);
         with_app(cx, |cx| {
             let app_ref = app.read(cx);
-            assert!(!app_ref.bottom_panel.non_repo_log_panel_open);
+            assert!(!app_ref.bottom_panel.log_panel_open);
             assert!(!app_ref.is_active_log_panel_open());
         });
         assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_none());

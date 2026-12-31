@@ -195,7 +195,7 @@ impl KeymapStore {
         }
         spec.platform_defaults()
             .iter()
-            .map(|s| (*s).to_owned())
+            .map(|s| normalize_binding_string(s).unwrap_or_else(|| (*s).to_owned()))
             .collect()
     }
 
@@ -223,7 +223,7 @@ impl KeymapStore {
         let defaults: Vec<String> = spec
             .platform_defaults()
             .iter()
-            .map(|s| (*s).to_owned())
+            .map(|s| normalize_binding_string(s).unwrap_or_else(|| (*s).to_owned()))
             .collect();
         if defaults.len() == 1 && defaults[0] == normalized {
             self.bindings.remove(action_id);
@@ -473,13 +473,117 @@ fn is_bare_modifier_key(key: &str) -> bool {
     )
 }
 
+/// Maps a US-layout unshifted ASCII punctuation key to its shifted character.
+fn macos_shifted_punctuation(key: &str) -> Option<&'static str> {
+    match key {
+        "[" => Some("{"),
+        "]" => Some("}"),
+        ";" => Some(":"),
+        "'" => Some("\""),
+        "," => Some("<"),
+        "." => Some(">"),
+        "/" => Some("?"),
+        "\\" => Some("|"),
+        "`" => Some("~"),
+        "-" => Some("_"),
+        "=" => Some("+"),
+        _ => None,
+    }
+}
+
+/// Reverse-maps a shifted ASCII punctuation key emitted by macOS GPUI back to
+/// its canonical unshifted key so recorded shortcuts keep `shift-<key>` form.
+fn macos_unshifted_punctuation(key: &str) -> Option<&'static str> {
+    match key {
+        "{" => Some("["),
+        "}" => Some("]"),
+        ":" => Some(";"),
+        "\"" => Some("'"),
+        "<" => Some(","),
+        ">" => Some("."),
+        "?" => Some("/"),
+        "|" => Some("\\"),
+        "~" => Some("`"),
+        "_" => Some("-"),
+        "+" => Some("="),
+        _ => None,
+    }
+}
+
+/// Translates a canonical binding string into the keystroke string GPUI's
+/// platform event parser actually emits when matching bindings.
+///
+/// On macOS, `gpui`'s `parse_keystroke` clears `shift` and sets `key` to the
+/// shifted character whenever `shift` is combined with a non-letter ASCII key
+/// (e.g. `Cmd+Shift+[` arrives as `cmd-{` with `shift = false`). Keeping
+/// canonical `cmd-shift-[` in `KeymapStore` preserves clean UI display (`⇧⌘[`)
+/// while loading `cmd-{` into GPUI makes the binding actually fire.
+pub(crate) fn gpui_binding_string_for_platform(raw: &str, mac: bool) -> String {
+    if !mac {
+        return raw.to_owned();
+    }
+    let Some(normalized) = normalize_binding_string(raw) else {
+        return raw.to_owned();
+    };
+    let (prefix_part, is_dash_key) = if let Some(stripped) = normalized.strip_suffix("--") {
+        (stripped, true)
+    } else if normalized == "-" {
+        ("", true)
+    } else {
+        (normalized.as_str(), false)
+    };
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut cmd = false;
+    let mut key = if is_dash_key { "-" } else { "" };
+    for part in prefix_part.split('-').filter(|p| !p.is_empty()) {
+        match part {
+            "ctrl" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "cmd" => cmd = true,
+            other => key = other,
+        }
+    }
+    if shift && let Some(shifted_key) = macos_shifted_punctuation(key) {
+        let mut parts: Vec<&str> = Vec::with_capacity(4);
+        if ctrl {
+            parts.push("ctrl");
+        }
+        if alt {
+            parts.push("alt");
+        }
+        if cmd {
+            parts.push("cmd");
+        }
+        parts.push(shifted_key);
+        return parts.join("-");
+    }
+    raw.to_owned()
+}
+
+fn gpui_binding_string(raw: &str) -> String {
+    gpui_binding_string_for_platform(raw, is_macos_platform())
+}
+
 /// Converts a live GPUI `Keystroke` captured in the Settings Key Recorder into
 /// a canonical binding string. Returns `None` for bare modifier presses.
 pub fn keystroke_to_binding_string(ks: &Keystroke) -> Option<String> {
-    let key = ks.key.to_ascii_lowercase();
-    if key.is_empty() || is_bare_modifier_key(&key) {
+    let raw_key = ks.key.to_ascii_lowercase();
+    if raw_key.is_empty() || is_bare_modifier_key(&raw_key) {
         return None;
     }
+    let has_non_shift_mod = ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform;
+    let (shift, key) = if is_macos_platform()
+        && !ks.modifiers.shift
+        && has_non_shift_mod
+        && let Some(unshifted) = macos_unshifted_punctuation(&raw_key)
+    {
+        (true, unshifted)
+    } else {
+        (ks.modifiers.shift, raw_key.as_str())
+    };
     let mut parts: Vec<&str> = Vec::with_capacity(5);
     if ks.modifiers.control {
         parts.push("ctrl");
@@ -487,13 +591,13 @@ pub fn keystroke_to_binding_string(ks: &Keystroke) -> Option<String> {
     if ks.modifiers.alt {
         parts.push("alt");
     }
-    if ks.modifiers.shift {
+    if shift {
         parts.push("shift");
     }
     if ks.modifiers.platform {
         parts.push("cmd");
     }
-    parts.push(&key);
+    parts.push(key);
     Some(parts.join("-"))
 }
 
@@ -604,6 +708,8 @@ fn format_key_name(key: &str, mac: bool) -> String {
             }
         }
         "delete" => "Del".to_owned(),
+        "pageup" => "PgUp".to_owned(),
+        "pagedown" => "PgDn".to_owned(),
         "up" => "↑".to_owned(),
         "down" => "↓".to_owned(),
         "left" => "←".to_owned(),
@@ -658,8 +764,9 @@ pub fn apply_keybindings(store: &KeymapStore, cx: &mut App) {
     for spec in ACTION_REGISTRY {
         let predicate = parse_context_predicate(spec.context);
         for ks in store.effective_keystrokes(spec.id) {
+            let gpui_ks = gpui_binding_string(&ks);
             if let Ok(binding) = KeyBinding::load(
-                &ks,
+                &gpui_ks,
                 (spec.build_action)(),
                 predicate.clone(),
                 false,
@@ -667,7 +774,7 @@ pub fn apply_keybindings(store: &KeymapStore, cx: &mut App) {
                 cx,
             ) {
                 bindings.push(binding);
-                next_applied.push((ks, spec.context));
+                next_applied.push((gpui_ks, spec.context));
             }
         }
     }
@@ -783,8 +890,9 @@ pub fn apply_plugin_keybindings(
         let ctx_str = plugin_keybinding_context_str(spec.context);
         let predicate = parse_context_predicate(ctx_str);
         for keystroke in store.effective_plugin_shortcut_keystrokes(spec) {
+            let gpui_ks = gpui_binding_string(&keystroke);
             if let Ok(binding) = KeyBinding::load(
-                &keystroke,
+                &gpui_ks,
                 Box::new(crate::actions::DispatchCommand::new(
                     spec.command_id.clone(),
                 )),
@@ -794,7 +902,7 @@ pub fn apply_plugin_keybindings(
                 cx,
             ) {
                 bindings.push(binding);
-                next_applied.push((keystroke, ctx_str));
+                next_applied.push((gpui_ks, ctx_str));
             }
         }
     }
@@ -806,8 +914,9 @@ pub fn apply_plugin_keybindings(
         let ctx_str = plugin_keybinding_context_str(spec.context);
         let predicate = parse_context_predicate(ctx_str);
         for keystroke in effective_plugin_keystrokes(command_id, spec, store) {
+            let gpui_ks = gpui_binding_string(&keystroke);
             if let Ok(binding) = KeyBinding::load(
-                &keystroke,
+                &gpui_ks,
                 Box::new(crate::actions::DispatchCommand::new(command_id.clone())),
                 predicate.clone(),
                 false,
@@ -815,7 +924,7 @@ pub fn apply_plugin_keybindings(
                 cx,
             ) {
                 bindings.push(binding);
-                next_applied.push((keystroke, ctx_str));
+                next_applied.push((gpui_ks, ctx_str));
             }
         }
     }
@@ -907,6 +1016,72 @@ pub fn display_shortcut(action_id: &str, cx: &App) -> Option<SharedString> {
         None => KeymapStore::default().primary_keystroke(action_id),
     }?;
     Some(SharedString::from(format_keystroke_for_display(&primary)))
+}
+
+/// Returns the formatted primary shortcut for a plugin command from the live
+/// `KeymapStore`, honoring user overrides and unbinds.
+pub fn display_plugin_shortcut(
+    command_id: &str,
+    default_keybinding: Option<&githunk_plugin_api::KeybindingSpec>,
+    plugin_shortcuts: &[githunk_plugin_api::PluginShortcutSpec],
+    cx: &App,
+) -> Option<SharedString> {
+    let default_store = KeymapStore::default();
+    let store = cx
+        .try_global::<ActiveKeymapGlobal>()
+        .map(|global| &global.store)
+        .unwrap_or(&default_store);
+    let primary = if let Some(spec) = plugin_shortcuts
+        .iter()
+        .find(|spec| spec.command_id == command_id)
+    {
+        store.primary_plugin_shortcut_keystroke(spec)
+    } else if let Some(override_entry) = store.bindings.get(command_id) {
+        if override_entry.unbound {
+            None
+        } else {
+            override_entry.keystrokes.first().cloned()
+        }
+    } else {
+        default_keybinding
+            .and_then(|kb| normalize_binding_string(kb.effective_keystroke(is_macos_platform())))
+    }?;
+    Some(SharedString::from(format_keystroke_for_display(&primary)))
+}
+
+/// Appends a formatted shortcut suffix (`" (⇧⌘P)"`) to `label` when present.
+pub fn append_shortcut_to_tooltip(label: impl Into<String>, shortcut: Option<&str>) -> String {
+    let label = label.into();
+    match shortcut {
+        Some(ks) if !ks.is_empty() => format!("{label} ({ks})"),
+        _ => label,
+    }
+}
+
+/// Formats a tooltip by appending the live shortcut for built-in `action_id`.
+pub fn format_tooltip_with_shortcut(
+    label: impl Into<String>,
+    action_id: &str,
+    cx: &App,
+) -> String {
+    let shortcut = display_shortcut(action_id, cx);
+    append_shortcut_to_tooltip(label, shortcut.as_deref())
+}
+
+/// Formats the Command Palette tooltip using live shortcuts for
+/// `view.command_palette` and `view.file_palette`.
+pub fn format_command_palette_tooltip(cx: &App) -> String {
+    let cmd_part = format_tooltip_with_shortcut(
+        crate::t!("command_palette.title").to_string(),
+        "view.command_palette",
+        cx,
+    );
+    let file_part = format_tooltip_with_shortcut(
+        crate::t!("settings.keymap.action.file_palette").to_string(),
+        "view.file_palette",
+        cx,
+    );
+    format!("{cmd_part} · {file_part}")
 }
 
 /// Registers standard scoped navigation/search/editor keybindings shared by
