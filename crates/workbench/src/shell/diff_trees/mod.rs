@@ -323,6 +323,8 @@ impl AppShell {
                         cx.notify();
                     });
                 }
+                let tab_id = current.read(cx).id;
+                self.sync_detached_repo_diff_if_open(tab_id, preserve_scroll, cx);
             }
             Err(error) => {
                 if let Some((diff_kind, started)) = timing {
@@ -352,8 +354,13 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        let tab_id = tab.read(cx).id;
+        let route_detached = self.should_route_diff_to_detached_window(tab_id, cx);
         tab.update(cx, |tab, cx| {
             tab.select_comparison_path(path);
+            if route_detached {
+                tab.show_graph();
+            }
             tab.error = None;
             cx.notify();
         });
@@ -371,6 +378,9 @@ impl AppShell {
             } else {
                 self.load_comparison_diff(tab, cx);
             }
+        }
+        if route_detached {
+            self.sync_detached_repo_diff_if_open(tab_id, false, cx);
         }
         cx.notify();
     }
@@ -583,6 +593,7 @@ impl AppShell {
                 cx.notify();
             });
             self.apply_diff_state_preferences(&state, None, &overview_patch, cx);
+            self.sync_detached_repo_diff_if_open(id, preserve_scroll, cx);
             cx.notify();
             return;
         }
@@ -733,6 +744,7 @@ impl AppShell {
                                 cx.notify();
                             });
                         }
+                        app.sync_detached_repo_diff_if_open(id, preserve_scroll, cx);
                     }
                     Err(error) => {
                         current.update(cx, |tab, cx| {
@@ -756,8 +768,13 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        let tab_id = tab.read(cx).id;
+        let route_detached = self.should_route_diff_to_detached_window(tab_id, cx);
         tab.update(cx, |tab, cx| {
             tab.select_commit_path(path);
+            if route_detached {
+                tab.show_graph();
+            }
             tab.error = None;
             cx.notify();
         });
@@ -772,6 +789,9 @@ impl AppShell {
             } else {
                 self.load_commit_diff(tab, cx);
             }
+        }
+        if route_detached {
+            self.sync_detached_repo_diff_if_open(tab_id, false, cx);
         }
         cx.notify();
     }

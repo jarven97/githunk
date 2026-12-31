@@ -150,6 +150,10 @@ impl AppShell {
                     let (name, icon) = match tab.id {
                         AppTabId::Hub => (t!("hub.tab").to_string(), None),
                         AppTabId::Settings => (t!("settings.title").to_string(), None),
+                        AppTabId::Plugin(id) if id == detached_diff::COMPARE_TAB_PLUGIN_ID => (
+                            t!("compare.window_title").to_string(),
+                            Some(AssetIconName::Columns2),
+                        ),
                         AppTabId::Plugin(id) => {
                             let name = self
                                 .plugins
@@ -277,6 +281,13 @@ impl AppShell {
                         .ok();
                 })
             },
+            on_open_compare: Some({
+                let app = app.clone();
+                Rc::new(move |window, cx| {
+                    app.update(cx, |app, cx| app.open_scratch_compare(window, cx))
+                        .ok();
+                })
+            }),
             on_open_settings: {
                 let app = app.clone();
                 Rc::new(move |_, cx| {
@@ -532,7 +543,21 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let app_search = cx.weak_entity();
+        let app_compare = cx.weak_entity();
+        let compare_label = t!("compare.titlebar_tooltip").to_string();
         let mut actions = vec![
+            Button::new("titlebar-open-compare")
+                .icon(Icon::new(AssetIconName::Columns2))
+                .ghost()
+                .p_0()
+                .tooltip(compare_label.clone())
+                .accessibility_label(compare_label)
+                .on_click(move |_, window, cx| {
+                    app_compare
+                        .update(cx, |app, cx| app.open_scratch_compare(window, cx))
+                        .ok();
+                })
+                .into_any_element(),
             Button::new("titlebar-command-palette")
                 .icon(Icon::new(AssetIconName::Search))
                 .ghost()

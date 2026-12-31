@@ -627,6 +627,7 @@ impl AppShell {
             git_lfs_checked_repos: std::collections::HashSet::new(),
             git_slots: GitTaskSlots::default(),
             sync_registry: sync_registry::RepoSyncRegistry::default(),
+            detached_diff: detached_diff::DetachedDiffState::new(),
         };
         app.restart_auto_refresh_timer(cx);
         app.start_idle_repo_park_timer(cx);

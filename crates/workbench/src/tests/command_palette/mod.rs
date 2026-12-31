@@ -106,6 +106,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         sidebar_placement: githunk_ui::SidebarPlacement::NavLeft,
         nav_sidebar_hover_open: false,
         diff_mode: DiffMode::Split,
+        detached_diff_open: false,
         recent_repositories: vec![CommandPaletteRecentRepository {
             origin: githunk_core::RepoOrigin::Local,
             path: PathBuf::from("/tmp/repo"),

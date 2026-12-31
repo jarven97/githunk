@@ -11,6 +11,7 @@ use plugins_and_nav::parse_hex_oid;
 
 pub mod code_context_menu;
 pub mod command_palette;
+pub mod detached_diff;
 pub mod diff_trees;
 pub use diff_trees::normalize_diff_line_range;
 pub mod git_ops;
@@ -691,6 +692,7 @@ pub struct AppShell {
     pub git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub git_slots: GitTaskSlots,
     pub sync_registry: sync_registry::RepoSyncRegistry,
+    pub detached_diff: detached_diff::DetachedDiffState,
 }
 
 pub struct NavPopoverState {

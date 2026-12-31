@@ -773,6 +773,12 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         self.app.update(cx, |app, cx| app.show_graph(cx)).ok();
     }
 
+    fn pop_out_diff(&self, _event: &ClickEvent, window: &mut Window, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| app.pop_out_active_diff(window, cx))
+            .ok();
+    }
+
     // --- Working Tree File Tree ---
 
     fn refresh_changed_files(&self, cx: &mut App) {

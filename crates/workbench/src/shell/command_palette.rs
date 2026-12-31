@@ -400,6 +400,7 @@ impl AppShell {
             sidebar_placement: self.settings_form.settings.dock.sidebar_placement,
             nav_sidebar_hover_open: self.settings_form.settings.dock.nav_sidebar_hover_open,
             diff_mode: self.file_tree_diff.diff_mode,
+            detached_diff_open: self.detached_diff.is_open(cx),
             recent_repositories,
             recent_workspace_groups,
             current_theme: self.settings_form.settings.theme.clone(),
@@ -668,6 +669,9 @@ impl AppShell {
                 }
             }
             CommandPaletteAction::ShowCommitGraph => self.show_graph(cx),
+            CommandPaletteAction::OpenCompareWindow => self.open_scratch_compare(window, cx),
+            CommandPaletteAction::PopOutDiff => self.pop_out_active_diff(window, cx),
+            CommandPaletteAction::DockBackDiff => self.dock_back_detached_diff(cx),
             CommandPaletteAction::OpenWorkspaceFile(path) => self.open_repo_file(path, cx),
             CommandPaletteAction::OpenRecentRepository { origin, path } => {
                 let effective_origin = if origin.is_local() {

@@ -649,6 +649,16 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        self.apply_partial_patch_on_tab(tab, patch, kind, cx);
+    }
+
+    pub fn apply_partial_patch_on_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        patch: String,
+        kind: PartialPatchKind,
+        cx: &mut Context<Self>,
+    ) {
         let Some((id, origin, context, worktree)) = tab.update(cx, |tab, _| {
             if tab.busy.is_some() {
                 return None;

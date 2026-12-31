@@ -619,6 +619,7 @@ impl AppShell {
                     }
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
+                    app.sync_detached_repo_diff_if_open(id, true, cx);
                     let (first_conflict, has_in_progress_op_now) = {
                         let tab_ref = current.read(cx);
                         let first = tab_ref

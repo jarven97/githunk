@@ -327,7 +327,14 @@ impl Render for AppShell {
             },
             _ => None,
         };
-        let (non_repo_icon, non_repo_title) = if let Some(view_id) = active_plugin_nav_view_id {
+        let (non_repo_icon, non_repo_title) = if active_plugin_nav_view_id
+            == Some(detached_diff::COMPARE_TAB_PLUGIN_ID)
+        {
+            (
+                Some(AssetIconName::Columns2),
+                t!("compare.window_title").to_string(),
+            )
+        } else if let Some(view_id) = active_plugin_nav_view_id {
             let locale = rust_i18n::locale();
             let views =
                 self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
@@ -392,6 +399,11 @@ impl Render for AppShell {
             .then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
+                Some(AppTabId::Plugin(view_id))
+                    if view_id == detached_diff::COMPARE_TAB_PLUGIN_ID =>
+                {
+                    self.render_compare_fallback_tab(window, cx)
+                }
                 Some(AppTabId::Plugin(view_id)) => {
                     self.render_plugin_navigation_page(view_id, window, cx)
                 }

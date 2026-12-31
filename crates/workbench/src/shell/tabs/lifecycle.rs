@@ -307,6 +307,9 @@ impl AppShell {
         let was_active = self.tab_state.active_tab == Some(index);
         let closed = self.tab_state.tabs.remove(index);
         if let AppTabId::Plugin(plugin_id) = closed.id {
+            if plugin_id == detached_diff::COMPARE_TAB_PLUGIN_ID {
+                self.handle_detached_window_closed(cx);
+            }
             self.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::PluginTabClosed {
                     plugin_id: plugin_id.to_owned(),
@@ -397,6 +400,7 @@ impl AppShell {
                     .commit_detail_decorations_cache
                     .borrow_mut() = None;
             }
+            self.handle_repo_tab_closed_for_detached_diff(tab_id, cx);
             self.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::RepositoryTabClosed {
                     tab_id,
