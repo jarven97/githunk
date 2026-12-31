@@ -9,10 +9,8 @@ license.workspace = true
 githunk-util.workspace = true
 gix-imara-diff.workspace = true
 serde.workspace = true
-smallvec.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+smallvec.workspace = true
 
 [lints]
 workspace = true

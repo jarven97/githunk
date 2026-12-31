@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod commit;
 pub mod compact;
+pub mod compare_transform;
 pub mod context;
 pub mod diff;
 pub mod diff_engine;
@@ -31,6 +32,11 @@ pub use commit::{
     next_history_window,
 };
 pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
+pub use compare_transform::{
+    CompareTransformOptions, JsonErrorLocation, ScratchCompareResult, compute_scratch_diff,
+    extract_before_after_from_full_patch, format_json_text, looks_like_json, normalize_whitespace,
+    transform_full_patch,
+};
 pub use context::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
 pub use diff::{
     BinaryBlobLocator, BinaryDiffRef, BinarySideRef, ConflictStages, DiffImageFormat, FileDiff,
