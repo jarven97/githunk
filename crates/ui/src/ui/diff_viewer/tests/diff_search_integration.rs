@@ -144,6 +144,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         on_unstage_patch: Rc::new(|_, _, _| {}),
                         on_discard_patch: Rc::new(|_, _, _| {}),
                         on_save_resolved: Rc::new(|_, _, _, _| {}),
+                        on_pop_out: None,
                         on_close: Rc::new(|_, _, _| {}),
                         on_request_redraw: None,
                     },

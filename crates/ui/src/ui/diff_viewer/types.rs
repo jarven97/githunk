@@ -215,6 +215,7 @@ pub struct DiffViewerCallbacks {
     pub on_unstage_patch: DiffPatchCallback,
     pub on_discard_patch: DiffPatchCallback,
     pub on_save_resolved: DiffSaveResolvedCallback,
+    pub on_pop_out: Option<DiffClickCallback>,
     pub on_close: DiffClickCallback,
     pub on_request_redraw: Option<super::super::RedrawCallback>,
 }

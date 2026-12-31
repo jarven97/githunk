@@ -1205,3 +1205,44 @@ settings.theme_editor.field.list_active: List Selected Row
 settings.theme_editor.field.list_active_desc: "Active list row background"
 settings.theme_editor.field.list_hover: List Hover Row
 settings.theme_editor.field.list_hover_desc: "Hovered list row background"
+diff.pop_out: Open in separate window
+diff.dock_back: Dock back to main window
+diff.follow: Follow
+diff.pin: Pinned
+diff.follow_tooltip: "Follow main window file & commit selection"
+diff.pin_tooltip: "Pinned snapshot — main window changes will not replace this diff"
+diff.files_drawer: Changed files
+diff.prev_file: Previous file
+diff.next_file: Next file
+diff.json_format: Format JSON
+diff.json_sort_keys: Sort Keys
+diff.ignore_whitespace: Ignore Whitespace
+diff.copy_patch: Copy patch
+diff.full_context: Full context
+diff.split: Split
+diff.unified: Unified
+diff.prev_match: Previous match
+diff.next_match: Next match
+compare.window_title: GitHunk Compare
+compare.window_title_diff: GitHunk Diff
+compare.open_tooltip: Open Compare & Diff Window
+compare.titlebar_tooltip: Open Compare & Diff Window
+compare.new_session: New comparison
+compare.session_title: "Compare %{n}"
+compare.edit_mode: Edit
+compare.diff_mode: Diff
+compare.toggle_mode_tooltip: "Toggle Edit / Diff view (⌘↵)"
+compare.left_pane: Original (Left)
+compare.right_pane: Modified (Right)
+compare.open_file: Open file
+compare.paste: Paste
+compare.clear: Clear
+compare.swap: Swap sides
+compare.language: Language
+compare.empty_hint: "Enter or load content on both sides, then switch to Diff"
+compare.identical: "Contents are identical"
+compare.mode_repo: Repository Diff
+compare.mode_scratch: Scratch Compare
+command_palette.action.open_compare: "Compare: Open Compare & Diff Window"
+command_palette.action.diff_pop_out: "Diff: Open in Separate Window"
+command_palette.action.diff_dock_back: "Diff: Dock Back to Main Window"

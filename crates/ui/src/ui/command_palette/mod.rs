@@ -103,6 +103,9 @@ pub enum CommandPaletteAction {
     SetInspectorCollapsed(bool),
     ToggleDiffMode,
     ShowCommitGraph,
+    OpenCompareWindow,
+    PopOutDiff,
+    DockBackDiff,
     OpenWorkspaceFile(PathBuf),
     OpenRecentRepository {
         origin: githunk_core::RepoOrigin,
@@ -191,6 +194,9 @@ impl CommandPaletteAction {
             Self::SetInspectorCollapsed(_) => "view.inspector".into(),
             Self::ToggleDiffMode => "view.toggle_diff_mode".into(),
             Self::ShowCommitGraph => "view.show_graph".into(),
+            Self::OpenCompareWindow => "compare.open".into(),
+            Self::PopOutDiff => "diff.pop_out".into(),
+            Self::DockBackDiff => "diff.dock_back".into(),
             Self::OpenWorkspaceFile(path) => format!("file:{}", path.display()),
             Self::OpenRecentRepository { origin, path } => {
                 if origin.is_local() {
@@ -290,6 +296,7 @@ pub struct CommandPaletteSnapshot {
     pub sidebar_placement: crate::settings::SidebarPlacement,
     pub nav_sidebar_hover_open: bool,
     pub diff_mode: DiffMode,
+    pub detached_diff_open: bool,
     pub recent_repositories: Vec<CommandPaletteRecentRepository>,
     pub recent_workspace_groups: Vec<(String, Vec<CommandPaletteRecentRepository>)>,
     pub current_theme: ThemePreference,

@@ -35,6 +35,7 @@ pub use self::blame::{
     render_idea_blame_container, render_idea_blame_view,
 };
 pub use self::file_history::render_file_history_panel;
+pub use self::hunk_bar::render_hunk_action_bar;
 pub use self::inline_blame::{
     InlineBlameCallbacks, InlineBlameData, InlineBlameDetail, InlineBlameDiffKind,
     InlineBlameDiffLine, extract_mini_diff_snippet, format_blame_datetime, format_relative_time,

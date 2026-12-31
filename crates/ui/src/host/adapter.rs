@@ -470,6 +470,10 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |path, content, window, cx| h.save_resolved_conflict(path, content, window, cx)
             }),
+            on_pop_out: Some(Rc::new({
+                let h = Rc::clone(h);
+                move |event, window, cx| h.pop_out_diff(event, window, cx)
+            })),
             on_close: Rc::new({
                 let h = Rc::clone(h);
                 move |event, window, cx| h.close_diff(event, window, cx)

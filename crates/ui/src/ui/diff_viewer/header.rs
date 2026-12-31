@@ -290,6 +290,24 @@ pub(super) fn render_diff_header(
         );
     }
 
+    if has_diff
+        && let Some(on_pop_out) = callbacks.on_pop_out.clone()
+    {
+        let pop_out_label = crate::t!("diff.pop_out").to_string();
+        trailing.push(
+            Button::new("diff-pop-out")
+                .icon(gpui_kit::component::Icon::new(
+                    gpui_kit::assets::IconName::ExternalLink,
+                ))
+                .ghost()
+                .tooltip(pop_out_label.clone())
+                .accessibility_label(pop_out_label)
+                .debug_selector(|| "diff-pop-out".into())
+                .on_click(move |event, window, cx| on_pop_out(event, window, cx))
+                .into_any_element(),
+        );
+    }
+
     let show_text_controls = has_diff && showing_text_diff && !showing_blame_view;
     let patch_for_copy = (has_diff && (!is_visual_only || is_multi_file))
         .then(|| patch.clone())

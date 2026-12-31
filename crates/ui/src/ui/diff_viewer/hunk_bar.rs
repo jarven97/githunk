@@ -72,7 +72,7 @@ pub(super) fn clear_parsed_patch_cache() {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn render_hunk_action_bar(
+pub fn render_hunk_action_bar(
     patch: Option<&str>,
     selected_path: Option<&Path>,
     active_hunk_index: usize,

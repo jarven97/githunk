@@ -423,6 +423,8 @@ pub trait WorkspaceHost: 'static {
     ) {
     }
 
+    fn pop_out_diff(&self, _event: &ClickEvent, _window: &mut Window, _cx: &mut App) {}
+
     fn close_diff(&self, event: &ClickEvent, window: &mut Window, cx: &mut App);
 
     // --- Working Tree File Tree ---
