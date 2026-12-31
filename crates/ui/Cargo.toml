@@ -28,7 +28,9 @@ serde_json.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+fontdb.workspace = true
 sys-locale = "0.3"
+ttf-parser.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-sys = { version = "0.3", features = ["Navigator", "Window"] }
