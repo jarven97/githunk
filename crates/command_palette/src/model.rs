@@ -280,6 +280,11 @@ impl<A: Clone + 'static> PaletteCatalog<A> {
     pub fn mru_ranks(&self) -> &HashMap<String, usize> {
         &self.mru_ranks
     }
+
+    pub fn has_large_or_lazy_sources(&self) -> bool {
+        !self.lazy_sources.is_empty()
+            || self.groups.iter().map(|g| g.items.len()).sum::<usize>() > 500
+    }
 }
 
 #[derive(Clone, Debug)]

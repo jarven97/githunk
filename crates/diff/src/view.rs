@@ -15,9 +15,8 @@ use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, Empty, Entity, Font,
-    HitboxBehavior, MouseButton, Pixels, ScrollEvent, SharedString, TextRun, Window, canvas, div,
-    list, px, relative,
+    App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, Empty, Entity, HitboxBehavior,
+    MouseButton, Pixels, ScrollEvent, Window, canvas, div, list, px, relative,
 };
 
 use super::auto_scroll::selection_auto_scroll;
@@ -174,25 +173,12 @@ impl RenderOnce for NativeDiff {
             .unwrap_or_else(|| window.rem_size() * (f32::from(theme.mono_font_size) / 16.0));
         let row_height = (font_size * 1.6).max(window.rem_size() * 1.125);
         let hl_theme_arc = theme.highlight_theme.clone();
-        let space_width = window
-            .text_system()
-            .shape_line(
-                SharedString::from(" "),
-                font_size,
-                &[TextRun {
-                    len: 1,
-                    font: Font {
-                        family: font_family.clone(),
-                        ..Default::default()
-                    },
-                    color: colors.foreground,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width;
+        let space_width = self.state.read(cx).cached_space_width(
+            &font_family,
+            font_size,
+            colors.foreground,
+            window,
+        );
 
         let anchors = self
             .overlay
@@ -224,6 +210,7 @@ impl RenderOnce for NativeDiff {
             cursor,
             focus_handle,
             highlighters,
+            shaped_line_cache,
             ongoing_scroll,
             sticky_info,
             files_rc,
@@ -267,6 +254,7 @@ impl RenderOnce for NativeDiff {
                 s.cursor().cloned(),
                 s.focus_handle().clone(),
                 s.prepared_highlighters(&hl_theme_arc),
+                s.shaped_line_cache(),
                 s.ongoing_scroll(),
                 sticky_info,
                 files_arc,
@@ -395,6 +383,7 @@ impl RenderOnce for NativeDiff {
             decorations: Rc::new(decorations),
             search_by_line: Rc::new(search_by_line),
             highlighters,
+            shaped_line_cache,
             projected: projected.clone(),
             active_guide_block,
         });

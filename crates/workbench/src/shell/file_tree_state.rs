@@ -411,6 +411,7 @@ pub struct SearchInputState {
     pub editor_search_case_sensitive: bool,
     pub editor_search_whole_word: bool,
     pub editor_search_target: EditorSearchTarget,
+    pub editor_search_debounce_gen: u64,
     pub pointer_in_left_sidebar: bool,
     pub commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
@@ -616,6 +617,7 @@ impl SearchInputState {
             editor_search_case_sensitive: false,
             editor_search_whole_word: false,
             editor_search_target: EditorSearchTarget::None,
+            editor_search_debounce_gen: 0,
             pointer_in_left_sidebar: false,
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),

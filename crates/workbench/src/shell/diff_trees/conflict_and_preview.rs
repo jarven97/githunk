@@ -451,11 +451,11 @@ impl AppShell {
             };
             if self.settings_form.settings.diff_split_ratio != stored {
                 self.settings_form.settings.diff_split_ratio = stored;
-                self.save_settings();
+                self.schedule_save_settings_debounced(cx);
             }
-        }
-        if changed {
-            cx.notify();
+            if changed {
+                cx.notify();
+            }
         }
     }
 

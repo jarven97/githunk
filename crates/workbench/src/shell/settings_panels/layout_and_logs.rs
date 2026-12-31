@@ -195,7 +195,7 @@ impl AppShell {
                 changed = true;
             }
         }
-        if self.bottom_panel.log_panel_open {
+        if self.active_tab().is_some() && self.bottom_panel.log_panel_open {
             let minimized = !snapshot.bottom_open;
             if self.bottom_panel.log_panel_minimized != minimized {
                 self.bottom_panel.log_panel_minimized = minimized;
@@ -203,7 +203,7 @@ impl AppShell {
             }
         }
         if changed {
-            self.save_settings();
+            self.schedule_save_settings_debounced(cx);
             cx.notify();
         }
     }
@@ -317,8 +317,6 @@ impl AppShell {
         self.commit_box_collapsed = false;
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
-        self.bottom_panel.non_repo_log_panel_open = false;
-        self.bottom_panel.non_repo_log_panel_minimized = false;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab.clone();
         self.workspace_dock
             .set_sidebar_placement(defaults.dock.sidebar_placement, window, cx);
@@ -474,7 +472,7 @@ impl AppShell {
                 .is_none_or(|prev| (prev - width_f32).abs() >= 0.5)
             {
                 self.settings_form.settings.dock.left_width = Some(width_f32);
-                self.save_settings();
+                self.schedule_save_settings_debounced(cx);
             }
             cx.notify();
             return;
@@ -490,19 +488,11 @@ impl AppShell {
     }
 
     pub fn is_active_log_panel_open(&self) -> bool {
-        if self.active_tab().is_some() {
-            self.bottom_panel.log_panel_open
-        } else {
-            self.bottom_panel.non_repo_log_panel_open
-        }
+        self.bottom_panel.log_panel_open
     }
 
     pub fn is_active_log_panel_minimized(&self) -> bool {
-        if self.active_tab().is_some() {
-            self.bottom_panel.log_panel_minimized
-        } else {
-            self.bottom_panel.non_repo_log_panel_minimized
-        }
+        self.bottom_panel.log_panel_minimized
     }
 
     pub fn force_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -511,15 +501,10 @@ impl AppShell {
             crate::plugin::WorkbenchEvent::BottomPanelClosed { has_active_repo },
             cx,
         );
-        if has_active_repo {
-            self.bottom_panel.log_panel_open = false;
-            self.bottom_panel.log_panel_minimized = false;
-            self.workspace_dock
-                .set_bottom_state(false, false, window, cx);
-        } else {
-            self.bottom_panel.non_repo_log_panel_open = false;
-            self.bottom_panel.non_repo_log_panel_minimized = false;
-        }
+        self.bottom_panel.log_panel_open = false;
+        self.bottom_panel.log_panel_minimized = false;
+        self.workspace_dock
+            .set_bottom_state(false, false, window, cx);
         self.sync_bottom_panel_visibility(cx);
         cx.notify();
     }
@@ -608,16 +593,10 @@ impl AppShell {
         {
             self.bottom_panel.bottom_panel_tab = BottomPanelTab::new(first.id);
         }
-        let has_repo = self.active_tab().is_some();
-        if has_repo {
-            self.bottom_panel.log_panel_open = true;
-            self.bottom_panel.log_panel_minimized = false;
-            self.workspace_dock
-                .set_bottom_state(true, false, window, cx);
-        } else {
-            self.bottom_panel.non_repo_log_panel_open = true;
-            self.bottom_panel.non_repo_log_panel_minimized = false;
-        }
+        self.bottom_panel.log_panel_open = true;
+        self.bottom_panel.log_panel_minimized = false;
+        self.workspace_dock
+            .set_bottom_state(true, false, window, cx);
         if self.settings_form.settings.dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
             self.settings_form.settings.dock.bottom_tab =
                 self.bottom_panel.bottom_panel_tab.clone();
@@ -638,13 +617,9 @@ impl AppShell {
         if !self.is_active_log_panel_open() {
             return;
         }
-        if self.active_tab().is_some() {
-            self.bottom_panel.log_panel_minimized = minimized;
-            self.workspace_dock
-                .set_bottom_state(true, minimized, window, cx);
-        } else {
-            self.bottom_panel.non_repo_log_panel_minimized = minimized;
-        }
+        self.bottom_panel.log_panel_minimized = minimized;
+        self.workspace_dock
+            .set_bottom_state(true, minimized, window, cx);
         self.sync_bottom_panel_visibility(cx);
         if !minimized {
             let active_tab_id = self.bottom_panel.bottom_panel_tab.id().to_owned();

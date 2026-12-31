@@ -36,6 +36,47 @@ impl NativeDiffState {
         Rc::clone(&self.ongoing_scroll)
     }
 
+    pub(crate) fn shaped_line_cache(&self) -> Rc<RefCell<crate::code_cell::ShapedLineCache>> {
+        Rc::clone(&self.shaped_line_cache)
+    }
+
+    pub(crate) fn cached_space_width(
+        &self,
+        font_family: &gpui_kit::SharedString,
+        font_size: Pixels,
+        color: gpui_kit::Hsla,
+        window: &gpui_kit::Window,
+    ) -> Pixels {
+        let size_bits = f32::from(font_size).to_bits();
+        if let Some((fam, bits, width)) = self.space_width_cache.borrow().as_ref()
+            && fam == font_family
+            && *bits == size_bits
+        {
+            return *width;
+        }
+        let width = window
+            .text_system()
+            .shape_line(
+                gpui_kit::SharedString::from(" "),
+                font_size,
+                &[gpui_kit::TextRun {
+                    len: 1,
+                    font: gpui_kit::Font {
+                        family: font_family.clone(),
+                        ..Default::default()
+                    },
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+            .width;
+        *self.space_width_cache.borrow_mut() = Some((font_family.clone(), size_bits, width));
+        width
+    }
+
     pub(crate) fn prepared_highlighters(
         &self,
         hl_theme_arc: &Arc<HighlightTheme>,
@@ -207,11 +248,28 @@ impl NativeDiffState {
         }
     }
 
+    pub fn with_selected_text<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        let Some(sel) = self.selection.as_ref() else {
+            return f("");
+        };
+        let rev = self.doc_revision;
+        {
+            let cache = self.selected_text_cache.borrow();
+            if let Some((cached_rev, cached_sel, text)) = cache.as_ref()
+                && *cached_rev == rev
+                && cached_sel == sel
+            {
+                return f(text.as_str());
+            }
+        }
+        let extracted = extract_selected_text(&self.document, sel);
+        let result = f(extracted.as_str());
+        *self.selected_text_cache.borrow_mut() = Some((rev, sel.clone(), extracted));
+        result
+    }
+
     pub fn selected_text(&self) -> String {
-        self.selection
-            .as_ref()
-            .map(|sel| extract_selected_text(&self.document, sel))
-            .unwrap_or_default()
+        self.with_selected_text(str::to_owned)
     }
 
     pub fn cursor(&self) -> Option<&DiffLinePosition> {

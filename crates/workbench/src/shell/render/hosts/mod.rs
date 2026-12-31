@@ -130,14 +130,17 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
                     f32::from(app.graph_ui.commit_graph_scroll.bounds().size.width),
                     visible.len(),
                 );
-                app.graph_ui.commit_graph_column_widths = ui::resize_column_widths_for(
+                let next = ui::resize_column_widths_for(
                     start_widths,
                     &visible,
                     column,
                     f32::from(position_x - px(start_x)),
                     available_width,
                 );
-                cx.notify();
+                if app.graph_ui.commit_graph_column_widths != next {
+                    app.graph_ui.commit_graph_column_widths = next;
+                    cx.notify();
+                }
             })
             .ok();
     }
@@ -148,7 +151,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
                 if app.graph_ui.commit_graph_resize_origin.take().is_some() {
                     app.settings_form.settings.commit_graph_column_widths =
                         Some(app.graph_ui.commit_graph_column_widths);
-                    app.save_settings();
+                    app.schedule_save_settings_debounced(cx);
                     cx.notify();
                 }
             })

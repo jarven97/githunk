@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::document::{DiffTextAnchor, word_range};
@@ -12,6 +13,48 @@ use gpui_kit::{
 };
 
 use super::row_chrome::NativeDiffRowContext;
+
+const SHAPED_LINE_CACHE_CAPACITY: usize = 512;
+
+/// Bounded per-view cache of shaped code lines keyed by font `(family, size_bits)`
+/// and line text, persisted on [`crate::state::NativeDiffState`] across renders
+/// so pointer hover, click hit-testing, and caret positioning avoid re-shaping
+/// every line on every frame.
+#[derive(Default)]
+pub(crate) struct ShapedLineCache {
+    font_key: Option<(SharedString, u32)>,
+    entries: HashMap<SharedString, ShapedLine>,
+}
+
+impl ShapedLineCache {
+    pub(crate) fn with_shaped_line<R>(
+        &mut self,
+        text: &SharedString,
+        font_family: &SharedString,
+        font_size: Pixels,
+        color: Hsla,
+        window: &Window,
+        f: impl FnOnce(&ShapedLine) -> R,
+    ) -> R {
+        let size_bits = f32::from(font_size).to_bits();
+        if self
+            .font_key
+            .as_ref()
+            .is_none_or(|(fam, bits)| fam != font_family || *bits != size_bits)
+        {
+            self.entries.clear();
+            self.font_key = Some((font_family.clone(), size_bits));
+        }
+        if !self.entries.contains_key(text) {
+            if self.entries.len() >= SHAPED_LINE_CACHE_CAPACITY {
+                self.entries.clear();
+            }
+            let shaped = shape_code_line(text, font_family, font_size, color, window);
+            self.entries.insert(text.clone(), shaped);
+        }
+        f(&self.entries[text])
+    }
+}
 
 fn shape_code_line(
     text: &SharedString,
@@ -39,7 +82,7 @@ fn shape_code_line(
 }
 
 fn with_shaped_line<R>(
-    cache: &Rc<std::cell::RefCell<Option<ShapedLine>>>,
+    cache: &Rc<RefCell<ShapedLineCache>>,
     text: &SharedString,
     font_family: &SharedString,
     font_size: Pixels,
@@ -47,14 +90,13 @@ fn with_shaped_line<R>(
     window: &Window,
     f: impl FnOnce(&ShapedLine) -> R,
 ) -> R {
-    let mut slot = cache.borrow_mut();
-    let shaped =
-        slot.get_or_insert_with(|| shape_code_line(text, font_family, font_size, color, window));
-    f(shaped)
+    cache
+        .borrow_mut()
+        .with_shaped_line(text, font_family, font_size, color, window, f)
 }
 
 fn compute_hover_byte_offset_cached(
-    cache: &Rc<std::cell::RefCell<Option<ShapedLine>>>,
+    cache: &Rc<RefCell<ShapedLineCache>>,
     text: &SharedString,
     local_x: Pixels,
     font_family: &SharedString,
@@ -86,7 +128,9 @@ fn compute_hover_byte_offset_cached(
 }
 
 fn compute_caret_x(
+    cache: &Rc<RefCell<ShapedLineCache>>,
     text: &str,
+    shared_text: &SharedString,
     mut byte_offset: usize,
     font_family: &SharedString,
     font_size: Pixels,
@@ -100,8 +144,15 @@ fn compute_caret_x(
     if byte_offset == 0 {
         return px(0.0);
     }
-    let shared = SharedString::from(text.to_owned());
-    shape_code_line(&shared, font_family, font_size, color, window).x_for_index(byte_offset)
+    with_shaped_line(
+        cache,
+        shared_text,
+        font_family,
+        font_size,
+        color,
+        window,
+        |shaped| shaped.x_for_index(byte_offset),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,12 +174,12 @@ pub(crate) fn render_code_viewport(
     let origin_for_down = Rc::clone(&cell_origin_x);
     let origin_for_move = Rc::clone(&cell_origin_x);
     let shared_text = SharedString::from(text.to_owned());
-    let shaped_cache: Rc<std::cell::RefCell<Option<ShapedLine>>> =
-        Rc::new(std::cell::RefCell::new(None));
-    let shaped_for_down = Rc::clone(&shaped_cache);
-    let shaped_for_move = Rc::clone(&shaped_cache);
+    let shaped_for_down = Rc::clone(&ctx.shaped_line_cache);
+    let shaped_for_move = Rc::clone(&ctx.shaped_line_cache);
     let text_for_down = shared_text.clone();
-    let text_for_move = shared_text;
+    let text_for_move = shared_text.clone();
+    let last_hover_x: Cell<Option<Pixels>> = Cell::new(None);
+    let last_hover_offset: Cell<Option<Option<usize>>> = Cell::new(None);
     let font_down = ctx.font_family.clone();
     let font_move = ctx.font_family.clone();
     let font_size = ctx.font_size;
@@ -150,7 +201,9 @@ pub(crate) fn render_code_viewport(
         && caret.line == pos.line()
     {
         let caret_x = compute_caret_x(
+            &ctx.shaped_line_cache,
             text,
+            &shared_text,
             caret.byte_offset,
             &ctx.font_family,
             font_size,
@@ -349,7 +402,19 @@ pub(crate) fn render_code_viewport(
                 });
                 return;
             }
-            if let Some(cb) = on_line_hover.as_ref() {
+            let same_hovered_line = state_move
+                .read(cx)
+                .hovered_line()
+                .is_some_and(|h| h == &pos_move);
+            if same_hovered_line
+                && last_hover_x
+                    .get()
+                    .is_some_and(|prev| (local_x - prev).abs() < px(1.0))
+            {
+                return;
+            }
+            last_hover_x.set(Some(local_x));
+            if !same_hovered_line && let Some(cb) = on_line_hover.as_ref() {
                 cb(Some(&pos_move), window, cx);
             }
             if let Some(cb) = on_text_hover_move.as_ref() {
@@ -362,6 +427,10 @@ pub(crate) fn render_code_viewport(
                     fg,
                     window,
                 );
+                if same_hovered_line && last_hover_offset.get() == Some(hover_offset) {
+                    return;
+                }
+                last_hover_offset.set(Some(hover_offset));
                 if let Some(off) = hover_offset {
                     let text_pos = DiffTextPosition::new(pos_move.clone(), off);
                     cb(Some(&text_pos), window, cx);

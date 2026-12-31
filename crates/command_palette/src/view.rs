@@ -31,6 +31,8 @@ pub struct CommandPaletteView<A: Clone + 'static> {
     scroll_handle: UniformListScrollHandle,
     catalog: PaletteCatalog<A>,
     last_query: SharedString,
+    query_debounce_gen: u64,
+    query_pending: bool,
     filtered: Arc<FilteredCommandPalette<A>>,
     selected_row: Option<usize>,
     executed: bool,
@@ -82,6 +84,8 @@ impl<A: Clone + 'static> CommandPaletteView<A> {
             scroll_handle: UniformListScrollHandle::new(),
             catalog,
             last_query: initial_query.to_owned().into(),
+            query_debounce_gen: 0,
+            query_pending: false,
             filtered,
             selected_row,
             executed: false,
@@ -107,6 +111,8 @@ impl<A: Clone + 'static> CommandPaletteView<A> {
         cx: &mut Context<Self>,
     ) {
         f(&mut self.catalog);
+        self.query_debounce_gen = self.query_debounce_gen.wrapping_add(1);
+        self.query_pending = false;
         let dynamic = self.query_dynamic_entries(self.last_query.as_ref(), cx);
         self.filtered = Arc::new(
             self.catalog
@@ -136,28 +142,70 @@ impl<A: Clone + 'static> CommandPaletteView<A> {
             input.set_value(query.to_owned(), window, cx);
         });
         self.input.focus_handle(cx).focus(window, cx);
-        self.sync_query(query, cx);
+        if self.last_query.as_ref() != query || self.query_pending {
+            self.last_query = query.to_string().into();
+            self.query_debounce_gen = self.query_debounce_gen.wrapping_add(1);
+            self.apply_query_filter(query, cx);
+        }
+    }
+
+    fn apply_query_filter(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.query_pending = false;
+        self.error_message = None;
+        let dynamic = self.query_dynamic_entries(query, cx);
+        self.filtered = Arc::new(self.catalog.filter_with_dynamic(query, &dynamic));
+        self.selected_row = self.filtered.first_enabled_row();
+        if let Some(row) = self.selected_row {
+            self.scroll_handle
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    fn flush_pending_query(&mut self, cx: &mut Context<Self>) {
+        if self.query_pending {
+            self.query_debounce_gen = self.query_debounce_gen.wrapping_add(1);
+            let query = self.last_query.clone();
+            self.apply_query_filter(query.as_ref(), cx);
+        }
     }
 
     fn sync_query(&mut self, query: &str, cx: &mut Context<Self>) {
-        if self.last_query.as_ref() != query {
-            self.last_query = query.to_string().into();
-            self.error_message = None;
-            let dynamic = self.query_dynamic_entries(query, cx);
-            self.filtered = Arc::new(self.catalog.filter_with_dynamic(query, &dynamic));
-            self.selected_row = self.filtered.first_enabled_row();
-            if let Some(row) = self.selected_row {
-                self.scroll_handle
-                    .scroll_to_item(row, ScrollStrategy::Nearest);
-            }
-            cx.notify();
+        if self.last_query.as_ref() == query {
+            return;
         }
+        self.last_query = query.to_string().into();
+        self.error_message = None;
+        self.query_debounce_gen = self.query_debounce_gen.wrapping_add(1);
+        let should_debounce = !cfg!(test)
+            && !query.is_empty()
+            && query != ">"
+            && (self.catalog.has_large_or_lazy_sources() || self.dynamic_provider.is_some());
+        if !should_debounce {
+            self.apply_query_filter(query, cx);
+            return;
+        }
+        self.query_pending = true;
+        let generation = self.query_debounce_gen;
+        let pending_query = self.last_query.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(80))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.query_debounce_gen == generation && view.query_pending {
+                    view.apply_query_filter(pending_query.as_ref(), cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.pending_row.is_some() {
             return;
         }
+        self.flush_pending_query(cx);
         if let Some(next) = self.filtered.next_enabled_row(self.selected_row, delta) {
             self.selected_row = Some(next);
             self.scroll_handle
@@ -167,6 +215,7 @@ impl<A: Clone + 'static> CommandPaletteView<A> {
     }
 
     fn execute_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_query(cx);
         let row = self
             .selected_row
             .or_else(|| self.filtered.first_enabled_row());

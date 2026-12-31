@@ -443,6 +443,57 @@ struct TestHost {
     overlay: DiffOverlayLayer,
 }
 
+#[gpui_kit::test]
+fn native_diff_state_caches_and_invalidates_selected_text(cx: &mut gpui_kit::TestAppContext) {
+    let state = cx.new(|cx| NativeDiffState::from_patch(SAMPLE_MULTI_PATCH, cx));
+    assert_eq!(
+        cx.update(|cx| state.read(cx).with_selected_text(str::to_owned)),
+        ""
+    );
+
+    state.update(cx, |s, cx| {
+        s.set_selection(
+            Some(DiffSelection::Lines(DiffLineRange::new(
+                "src/a.rs",
+                DiffSide::Modified,
+                2,
+                2,
+            ))),
+            cx,
+        );
+    });
+    assert_eq!(
+        cx.update(|cx| state.read(cx).with_selected_text(str::to_owned)),
+        "    let a = 2;"
+    );
+    assert_eq!(
+        cx.update(|cx| state.read(cx).selected_text()),
+        "    let a = 2;"
+    );
+
+    state.update(cx, |s, cx| {
+        s.set_selection(
+            Some(DiffSelection::Lines(DiffLineRange::new(
+                "src/a.rs",
+                DiffSide::Original,
+                2,
+                2,
+            ))),
+            cx,
+        );
+    });
+    assert_eq!(
+        cx.update(|cx| state.read(cx).with_selected_text(str::to_owned)),
+        "    let a = 1;"
+    );
+
+    state.update(cx, |s, cx| s.set_selection(None, cx));
+    assert_eq!(
+        cx.update(|cx| state.read(cx).with_selected_text(str::to_owned)),
+        ""
+    );
+}
+
 impl gpui_kit::Render for TestHost {
     fn render(
         &mut self,

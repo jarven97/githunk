@@ -20,7 +20,7 @@ impl AppShell {
         {
             return;
         }
-        self.save_settings();
+        self.schedule_save_settings_debounced(cx);
         cx.notify();
     }
 
@@ -869,9 +869,13 @@ impl AppShell {
         }
     }
 
-    /// Debounces high-frequency settings updates (such as window bounds changes
-    /// during live drag/resize) and writes them off the UI thread.
+    /// Debounces high-frequency settings updates (such as window bounds changes,
+    /// dock/sidebar resize drags, or text inputs) and writes them off the UI thread.
     pub fn schedule_save_settings_debounced(&mut self, cx: &mut Context<Self>) {
+        if cfg!(any(test, feature = "test-support")) {
+            self.save_settings();
+            return;
+        }
         self.window_bounds_save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(400))

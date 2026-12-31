@@ -91,16 +91,20 @@ impl AppShell {
         let target = self.search_inputs.editor_search_target;
         self.search_inputs.editor_search_open = false;
         self.search_inputs.editor_search_target = EditorSearchTarget::None;
+        self.search_inputs.editor_search_debounce_gen =
+            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
         if let Some(editor) = self.active_editor_for_target(target, cx) {
             editor.update(cx, |state, cx| state.close_search(cx));
             editor.read(cx).focus_handle(cx).focus(window, cx);
         } else {
             self.focus_handle.focus(window, cx);
         }
-        cx.notify();
+        self.file_tree_diff
+            .diff_center_view
+            .update(cx, |_, cx| cx.notify());
     }
 
-    pub fn set_editor_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+    fn apply_editor_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         if !self.search_inputs.editor_search_open {
             return;
         }
@@ -110,20 +114,50 @@ impl AppShell {
             editor.update(cx, |state, cx| {
                 state.set_search_query(query, case_insensitive, cx);
             });
-            cx.notify();
+            self.file_tree_diff
+                .diff_center_view
+                .update(cx, |_, cx| cx.notify());
         }
+    }
+
+    pub fn set_editor_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        const EDITOR_SEARCH_DEBOUNCE_MS: u64 = 150;
+        if !self.search_inputs.editor_search_open {
+            return;
+        }
+        self.search_inputs.editor_search_debounce_gen =
+            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
+        let debounce_gen = self.search_inputs.editor_search_debounce_gen;
+        if cfg!(any(test, feature = "test-support")) || query.is_empty() {
+            self.apply_editor_search_query(query, cx);
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(EDITOR_SEARCH_DEBOUNCE_MS))
+                .await;
+            app.update(cx, |app, cx| {
+                if app.search_inputs.editor_search_debounce_gen == debounce_gen {
+                    app.apply_editor_search_query(query, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn toggle_editor_search_case(&mut self, cx: &mut Context<Self>) {
         self.search_inputs.editor_search_case_sensitive =
             !self.search_inputs.editor_search_case_sensitive;
+        self.search_inputs.editor_search_debounce_gen =
+            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
         let query = self
             .search_inputs
             .editor_search_input
             .read(cx)
             .value()
             .to_string();
-        self.set_editor_search_query(query, cx);
+        self.apply_editor_search_query(query, cx);
     }
 
     pub fn toggle_editor_search_word(&mut self, cx: &mut Context<Self>) {
@@ -134,7 +168,9 @@ impl AppShell {
             editor.update(cx, |state, cx| {
                 state.set_search_whole_word(whole_word, cx);
             });
-            cx.notify();
+            self.file_tree_diff
+                .diff_center_view
+                .update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -148,7 +184,9 @@ impl AppShell {
                     state.previous_search_match(cx);
                 }
             });
-            cx.notify();
+            self.file_tree_diff
+                .diff_center_view
+                .update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -309,21 +347,26 @@ impl AppShell {
             } else {
                 state.read(cx).mode()
             };
-            let fp = ui::files_fingerprint_fast(
-                state.read(cx).files(),
-                patch.as_deref().map(String::as_str),
-            );
-            let files = state.read(cx).files().to_vec();
-            self.search_inputs.diff_search.sync_for_files(
-                fp,
-                mode,
-                patch.as_deref().map(String::as_str),
-                &files,
-            );
+            let (selected_side_hint, seed_term) = {
+                let diff_ref = state.read(cx);
+                let files = diff_ref.files();
+                let fp = ui::files_fingerprint_fast(files, patch.as_deref().map(String::as_str));
+                self.search_inputs.diff_search.sync_for_files(
+                    fp,
+                    mode,
+                    patch.as_deref().map(String::as_str),
+                    files,
+                );
+                let side_hint = diff_ref.selected_lines().map(|r| r.side());
+                let seed = diff_ref.with_selected_text(|selected| {
+                    ui::normalize_selection_term(selected).map(str::to_owned)
+                });
+                (side_hint, seed)
+            };
 
             let preferred_side = self
                 .focused_diff_search_side(window, cx)
-                .or_else(|| state.read(cx).selected_lines().map(|r| r.side()))
+                .or(selected_side_hint)
                 .or_else(|| {
                     self.search_inputs
                         .diff_search
@@ -343,10 +386,8 @@ impl AppShell {
                 .side_state_mut(target_side)
                 .open = true;
 
-            let selected = state.read(cx).selected_text();
             let mut reset_active = !was_open;
-            if let Some(term) = ui::normalize_selection_term(&selected) {
-                let term = term.to_owned();
+            if let Some(term) = seed_term {
                 let side_state = self.search_inputs.diff_search.side_state_mut(target_side);
                 if side_state.query != term {
                     reset_active = true;
@@ -369,9 +410,10 @@ impl AppShell {
 
             {
                 let diff_ref = state.read(cx);
+                let files = diff_ref.files();
                 self.search_inputs
                     .diff_search
-                    .recompute_search_side_anchored(target_side, mode, &files, |pos| {
+                    .recompute_search_side_anchored(target_side, mode, files, |pos| {
                         diff_ref.is_position_at_or_after_viewport_top(pos)
                     });
             }
@@ -541,33 +583,32 @@ impl AppShell {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 self.scroll_conflict_side_to_line(pos.side(), pos.line());
             }
-            cx.notify();
+            self.file_tree_diff
+                .diff_center_view
+                .update(cx, |_, cx| cx.notify());
             return;
         }
         let patch = self.active_diff_patch(cx);
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(state) = self.active_diff_state(cx) {
-            let mode = if blame_enabled {
-                DiffMode::Unified
-            } else {
-                state.read(cx).mode()
-            };
-            let fp = ui::files_fingerprint_fast(
-                state.read(cx).files(),
-                patch.as_deref().map(String::as_str),
-            );
-            let files = state.read(cx).files().to_vec();
-            self.search_inputs.diff_search.sync_for_files(
-                fp,
-                mode,
-                patch.as_deref().map(String::as_str),
-                &files,
-            );
             {
                 let diff_ref = state.read(cx);
+                let mode = if blame_enabled {
+                    DiffMode::Unified
+                } else {
+                    diff_ref.mode()
+                };
+                let files = diff_ref.files();
+                let fp = ui::files_fingerprint_fast(files, patch.as_deref().map(String::as_str));
+                self.search_inputs.diff_search.sync_for_files(
+                    fp,
+                    mode,
+                    patch.as_deref().map(String::as_str),
+                    files,
+                );
                 self.search_inputs
                     .diff_search
-                    .recompute_search_side_anchored(side, mode, &files, |pos| {
+                    .recompute_search_side_anchored(side, mode, files, |pos| {
                         diff_ref.is_position_at_or_after_viewport_top(pos)
                     });
             }
@@ -587,7 +628,9 @@ impl AppShell {
                 }
             }
         }
-        cx.notify();
+        self.file_tree_diff
+            .diff_center_view
+            .update(cx, |_, cx| cx.notify());
     }
 
     pub fn step_diff_search_side(&mut self, side: DiffSide, forward: bool, cx: &mut Context<Self>) {
@@ -668,31 +711,34 @@ impl AppShell {
         let Some(state) = self.active_diff_state(cx) else {
             return;
         };
-        let mode = state.read(cx).mode();
-        let selected = state.read(cx).selected_text();
-        let selected_side_hint = state.read(cx).selected_lines().map(|r| r.side());
-        let fp = ui::files_fingerprint_fast(
-            state.read(cx).files(),
-            patch.as_deref().map(String::as_str),
-        );
-        let files = state.read(cx).files().to_vec();
-        self.search_inputs.diff_search.sync_for_files(
-            fp,
-            mode,
-            patch.as_deref().map(String::as_str),
-            &files,
-        );
-        let (changed, scroll_pos) = self.search_inputs.diff_search.select_next_occurrence(
-            &selected,
-            selected_side_hint,
-            mode,
-            &files,
-        );
+        let (changed, scroll_pos) = {
+            let diff_ref = state.read(cx);
+            let mode = diff_ref.mode();
+            let selected_side_hint = diff_ref.selected_lines().map(|r| r.side());
+            let files = diff_ref.files();
+            let fp = ui::files_fingerprint_fast(files, patch.as_deref().map(String::as_str));
+            self.search_inputs.diff_search.sync_for_files(
+                fp,
+                mode,
+                patch.as_deref().map(String::as_str),
+                files,
+            );
+            diff_ref.with_selected_text(|selected| {
+                self.search_inputs.diff_search.select_next_occurrence(
+                    selected,
+                    selected_side_hint,
+                    mode,
+                    files,
+                )
+            })
+        };
         if changed {
             if let Some(pos) = scroll_pos {
                 state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
             }
-            cx.notify();
+            self.file_tree_diff
+                .diff_center_view
+                .update(cx, |_, cx| cx.notify());
         }
     }
 

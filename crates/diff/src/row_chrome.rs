@@ -85,6 +85,7 @@ pub(crate) struct NativeDiffRowContext {
     pub decorations: Rc<Vec<DiffDecoration>>,
     pub search_by_line: Rc<SearchByLineMap>,
     pub highlighters: PreparedDiffHighlighters,
+    pub shaped_line_cache: Rc<std::cell::RefCell<crate::code_cell::ShapedLineCache>>,
     pub projected: Arc<ProjectedDiff>,
     pub active_guide_block: Option<(usize, DiffSide, usize, Range<usize>)>,
 }

@@ -203,3 +203,31 @@ async fn palette_handles_keyboard_escape_clear_then_close(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(closed.get(), 1, "second Escape should close palette");
 }
+
+#[test]
+fn catalog_detects_large_or_lazy_sources_for_debounce() {
+    let small = build_catalog();
+    assert!(!small.has_large_or_lazy_sources());
+
+    let large_items: Vec<_> = (0..501)
+        .map(|ix| {
+            PaletteEntry::new(
+                format!("cmd.{ix}"),
+                PaletteEntryScope::Command,
+                "Git",
+                format!("Action {ix}"),
+                gpui_kit::assets::IconName::Check,
+                TestAction::Refresh,
+            )
+        })
+        .collect();
+    let large = PaletteCatalog::new(
+        vec![PaletteGroup {
+            id: "many".into(),
+            label: "Many".into(),
+            items: large_items,
+        }],
+        Vec::new(),
+    );
+    assert!(large.has_large_or_lazy_sources());
+}

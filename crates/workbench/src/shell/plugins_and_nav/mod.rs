@@ -120,7 +120,7 @@ impl AppShell {
             .settings_store()
             .set(plugin_id, key, value.clone());
         self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
-        self.save_settings();
+        self.schedule_save_settings_debounced(cx);
         self.emit_plugin_event(
             crate::plugin::WorkbenchEvent::PluginSettingChanged {
                 plugin_id: plugin_id.to_owned(),
@@ -175,7 +175,7 @@ impl AppShell {
             if self.bottom_panel.bottom_panel_tab.is_plugin(plugin_id) {
                 self.bottom_panel.bottom_panel_tab = BottomPanelTab::default();
                 self.bottom_panel.log_panel_open = false;
-                self.bottom_panel.non_repo_log_panel_open = false;
+                self.bottom_panel.log_panel_minimized = false;
             }
             if deactivated {
                 let ctx = self.build_plugin_context(cx);
@@ -505,7 +505,12 @@ impl AppShell {
             .collect_query_commands(query, &self.plugin_read_context(cx))
             .into_iter()
             .map(|spec| {
-                let shortcut = githunk_ui::keymap::display_shortcut(&spec.id, cx);
+                let shortcut = githunk_ui::keymap::display_plugin_shortcut(
+                    &spec.id,
+                    spec.default_keybinding.as_ref(),
+                    self.plugins.shortcuts(),
+                    cx,
+                );
                 crate::plugin::command_spec_to_palette_item(spec, shortcut)
             })
             .collect()
@@ -702,7 +707,7 @@ impl AppShell {
         }
         self.settings_form.settings.code_diff_font_size = next;
         apply_code_diff_font_size_to_window(next, window, cx);
-        self.save_settings();
+        self.schedule_save_settings_debounced(cx);
         cx.notify();
     }
 }

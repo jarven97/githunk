@@ -18,24 +18,32 @@ impl AppShell {
         bool,
         String,
     ) {
-        let (diff_mode, selected_text, selected_side_hint, fp) = {
+        let (diff_mode, needs_sync, selected_side_hint, fp, selected_text) = {
             let state = diff_state.read(cx);
             let diff_mode = if self.file_tree_diff.diff_blame_enabled {
                 DiffMode::Unified
             } else {
                 state.mode()
             };
-            let selected_text = state.selected_text();
             let selected_side_hint = state.selected_lines().map(|r| r.side());
             let fp = ui::files_fingerprint_fast(state.files(), active_patch);
-            (diff_mode, selected_text, selected_side_hint, fp)
+            let (needs_sync, selected_text) = state.with_selected_text(|text| {
+                let needs_sync = self.search_inputs.diff_search.needs_sync(
+                    fp,
+                    diff_mode,
+                    text,
+                    selected_side_hint,
+                );
+                let owned = if needs_sync || (selected_side_hint.is_none() && !text.is_empty()) {
+                    text.to_owned()
+                } else {
+                    String::new()
+                };
+                (needs_sync, owned)
+            });
+            (diff_mode, needs_sync, selected_side_hint, fp, selected_text)
         };
-        if self.search_inputs.diff_search.needs_sync(
-            fp,
-            diff_mode,
-            &selected_text,
-            selected_side_hint,
-        ) {
+        if needs_sync {
             let diff_files = diff_state.read(cx).files();
             self.search_inputs
                 .diff_search
