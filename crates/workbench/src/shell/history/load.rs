@@ -120,25 +120,23 @@ impl AppShell {
                 }
                 let page = match history_res {
                     Ok(history) => {
-                        let res = cx
-                            .background_executor()
-                            .spawn(async move {
-                                let layout_started = Instant::now();
-                                let layout = layout_history_graph_with_colors(
-                                    &history,
-                                    history.is_complete(),
-                                    has_wip,
-                                    merge_head,
-                                    page_pinned_colors.as_deref(),
-                                );
-                                let layout_ms = layout_started.elapsed().as_millis();
-                                let authors =
-                                    Arc::new(state::repo_tab::compute_commit_authors(&history));
-                                let commit_index =
-                                    state::repo_tab::CompactOidIndex::build(&history.commits);
-                                (history, layout, authors, commit_index, layout_ms)
-                            })
-                            .await;
+                        let res = run_on_compute_pool(cx.background_executor(), move || {
+                            let layout_started = Instant::now();
+                            let layout = layout_history_graph_with_colors(
+                                &history,
+                                history.is_complete(),
+                                has_wip,
+                                merge_head,
+                                page_pinned_colors.as_deref(),
+                            );
+                            let layout_ms = layout_started.elapsed().as_millis();
+                            let authors =
+                                Arc::new(state::repo_tab::compute_commit_authors(&history));
+                            let commit_index =
+                                state::repo_tab::CompactOidIndex::build(&history.commits);
+                            (history, layout, authors, commit_index, layout_ms)
+                        })
+                        .await;
                         if page_cancel.is_cancelled() {
                             return;
                         }
@@ -311,25 +309,23 @@ impl AppShell {
             }
             let result = match history_res {
                 Ok(history) => {
-                    let res = cx
-                        .background_executor()
-                        .spawn(async move {
-                            let layout_started = Instant::now();
-                            let layout = layout_history_graph_with_colors(
-                                &history,
-                                history.is_complete(),
-                                has_wip,
-                                merge_head,
-                                pinned_colors.as_deref(),
-                            );
-                            let layout_ms = layout_started.elapsed().as_millis();
-                            let authors =
-                                Arc::new(state::repo_tab::compute_commit_authors(&history));
-                            let commit_index =
-                                state::repo_tab::CompactOidIndex::build(&history.commits);
-                            (history, layout, authors, commit_index, layout_ms)
-                        })
-                        .await;
+                    let res = run_on_compute_pool(cx.background_executor(), move || {
+                        let layout_started = Instant::now();
+                        let layout = layout_history_graph_with_colors(
+                            &history,
+                            history.is_complete(),
+                            has_wip,
+                            merge_head,
+                            pinned_colors.as_deref(),
+                        );
+                        let layout_ms = layout_started.elapsed().as_millis();
+                        let authors =
+                            Arc::new(state::repo_tab::compute_commit_authors(&history));
+                        let commit_index =
+                            state::repo_tab::CompactOidIndex::build(&history.commits);
+                        (history, layout, authors, commit_index, layout_ms)
+                    })
+                    .await;
                     if cancel.is_cancelled() {
                         return;
                     }
@@ -451,18 +447,16 @@ impl AppShell {
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let history_for_task = Arc::clone(&history);
-            let layout = cx
-                .background_executor()
-                .spawn(async move {
-                    layout_history_graph_with_colors(
-                        &history_for_task,
-                        history_for_task.is_complete(),
-                        reserve_wip_lane,
-                        merge_head,
-                        pinned_colors.as_deref(),
-                    )
-                })
-                .await;
+            let layout = run_on_compute_pool(cx.background_executor(), move || {
+                layout_history_graph_with_colors(
+                    &history_for_task,
+                    history_for_task.is_complete(),
+                    reserve_wip_lane,
+                    merge_head,
+                    pinned_colors.as_deref(),
+                )
+            })
+            .await;
             let _ = app.update(cx, |app, cx| {
                 if let Some(current) = app.repository_tab(id, cx) {
                     current.update(cx, |tab, cx| {

@@ -414,30 +414,7 @@ impl AppShell {
                     .active_index = None;
             }
 
-            {
-                let diff_ref = state.read(cx);
-                let files = diff_ref.files();
-                self.search_inputs
-                    .diff_search
-                    .recompute_search_side_anchored(target_side, mode, files, |pos| {
-                        diff_ref.is_position_at_or_after_viewport_top(pos)
-                    });
-            }
-            if let Some(pos) = self
-                .search_inputs
-                .diff_search
-                .side_state(target_side)
-                .active_match_position()
-            {
-                self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
-                if blame_enabled {
-                    self.file_tree_diff
-                        .blame_scroll
-                        .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
-                } else {
-                    state.update(cx, |state, cx| state.scroll_to_line_if_needed(pos, cx));
-                }
-            }
+            self.recompute_and_scroll_diff_search(target_side, cx);
             target_side
         } else {
             DiffSide::Modified
@@ -597,7 +574,8 @@ impl AppShell {
         let patch = self.active_diff_patch(cx);
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(state) = self.active_diff_state(cx) {
-            {
+            const ASYNC_DIFF_SEARCH_LINES: usize = 5_000;
+            let async_search_job = {
                 let diff_ref = state.read(cx);
                 let mode = if blame_enabled {
                     DiffMode::Unified
@@ -612,11 +590,95 @@ impl AppShell {
                     patch.as_deref().map(String::as_str),
                     files,
                 );
-                self.search_inputs
+                let query = self
+                    .search_inputs
                     .diff_search
-                    .recompute_search_side_anchored(side, mode, files, |pos| {
-                        diff_ref.is_position_at_or_after_viewport_top(pos)
+                    .side_state(side)
+                    .query
+                    .clone();
+                let options = self.search_inputs.diff_search.side_state(side).options;
+                let total_lines = self
+                    .search_inputs
+                    .diff_search
+                    .prepare_side_lines_count(files);
+                if !cfg!(any(test, feature = "test-support"))
+                    && !query.is_empty()
+                    && total_lines > ASYNC_DIFF_SEARCH_LINES
+                {
+                    let side_filter = (mode == DiffMode::Split).then_some(side);
+                    Some((
+                        fp,
+                        query,
+                        options,
+                        side_filter,
+                        self.search_inputs.diff_search.side_lines.clone(),
+                    ))
+                } else {
+                    self.search_inputs
+                        .diff_search
+                        .recompute_search_side_anchored(side, mode, files, |pos| {
+                            diff_ref.is_position_at_or_after_viewport_top(pos)
+                        });
+                    None
+                }
+            };
+            if let Some((fp, query, options, side_filter, side_lines)) = async_search_job {
+                self.search_inputs.diff_search_debounce_gen[side_ix] =
+                    self.search_inputs.diff_search_debounce_gen[side_ix].wrapping_add(1);
+                let req_gen = self.search_inputs.diff_search_debounce_gen[side_ix];
+                let app = cx.weak_entity();
+                cx.spawn(async move |_, cx| {
+                    let (matches, regex_error) =
+                        run_on_compute_pool(cx.background_executor(), move || {
+                            githunk_diff::search::find_matches(
+                                &[],
+                                &side_lines,
+                                &query,
+                                options,
+                                side_filter,
+                            )
+                        })
+                        .await;
+                    let _ = app.update(cx, |app, cx| {
+                        if app.search_inputs.diff_search_debounce_gen[side_ix] != req_gen
+                            || app.search_inputs.diff_search.file_fingerprint != fp
+                        {
+                            return;
+                        }
+                        {
+                            let diff_ref = state.read(cx);
+                            app.search_inputs.diff_search.apply_search_results_anchored(
+                                side,
+                                matches,
+                                regex_error,
+                                |pos| diff_ref.is_position_at_or_after_viewport_top(pos),
+                            );
+                        }
+                        if let Some(pos) = app
+                            .search_inputs
+                            .diff_search
+                            .side_state(side)
+                            .active_match_position()
+                        {
+                            app.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
+                            if blame_enabled {
+                                app.file_tree_diff.blame_scroll.scroll_to_item(
+                                    pos.line().saturating_sub(1),
+                                    ScrollStrategy::Center,
+                                );
+                            } else {
+                                state.update(cx, |state, cx| {
+                                    state.scroll_to_line_if_needed(pos, cx)
+                                });
+                            }
+                        }
+                        app.file_tree_diff
+                            .diff_center_view
+                            .update(cx, |_, cx| cx.notify());
                     });
+                })
+                .detach();
+                return;
             }
             if let Some(pos) = self
                 .search_inputs

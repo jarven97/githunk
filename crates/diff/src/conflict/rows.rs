@@ -95,9 +95,13 @@ pub(super) struct InlineRowsCacheKey {
     incoming_folded_hash: u64,
 }
 
+const CONFLICT_SYNC_HIGHLIGHT_MAX_BYTES: usize = 16 * 1024;
+
 thread_local! {
     static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_BASE_HL_CACHE: RefCell<Vec<CachedBaseHighlighter>> = const { RefCell::new(Vec::new()) };
+    static CONFLICT_HL_IN_FLIGHT: RefCell<HashSet<(u64, u8, String)>> = RefCell::new(HashSet::new());
+    static CONFLICT_BASE_HL_IN_FLIGHT: RefCell<HashSet<(u64, String)>> = RefCell::new(HashSet::new());
     static CONFLICT_INDENT_CACHE: RefCell<Vec<CachedSideIndent>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_ROWS_CACHE: RefCell<Vec<CachedSideRows>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_INLINE_ROWS_CACHE: RefCell<lru::LruCache<InlineRowsCacheKey, CachedInlineRows>> =
@@ -107,6 +111,8 @@ thread_local! {
 pub fn clear_conflict_editor_caches() {
     CONFLICT_HL_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_BASE_HL_CACHE.with(|cache| cache.borrow_mut().clear());
+    CONFLICT_HL_IN_FLIGHT.with(|set| set.borrow_mut().clear());
+    CONFLICT_BASE_HL_IN_FLIGHT.with(|set| set.borrow_mut().clear());
     CONFLICT_INDENT_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_INLINE_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
@@ -194,6 +200,7 @@ pub(super) type SideHighlighterResult = (
     usize,
 );
 
+#[cfg(test)]
 pub(super) fn side_highlighter_for(
     path: Option<&Path>,
     side: ConflictSide,
@@ -307,6 +314,7 @@ pub(super) type BaseHighlighterResult = (
     Arc<HashMap<(usize, usize), Range<usize>>>,
 );
 
+#[cfg(test)]
 pub(super) fn base_highlighter_for(
     path: Option<&Path>,
     model: &ThreeWayConflictModel,
@@ -366,6 +374,263 @@ pub(super) fn base_highlighter_for(
         });
     }
     (hl, line_ranges)
+}
+
+/// Non-blocking variant of [`side_highlighter_for`] for UI rendering: small
+/// files (`<= 16 KB`) parse synchronously in `< 1ms`; larger files dispatch
+/// `SyntaxHighlighter::new` to `GithunkExecutorPool::Compute` and invoke
+/// `on_ready` when cached so the UI thread never blocks on 3-way conflict opens.
+pub(super) fn side_highlighter_for_async(
+    path: Option<&Path>,
+    side: ConflictSide,
+    model: &ThreeWayConflictModel,
+    on_ready: Option<crate::viewport::RedrawCallback>,
+    cx: &gpui_kit::App,
+) -> SideHighlighterResult {
+    let side_id: u8 = match side {
+        ConflictSide::Current => 0,
+        ConflictSide::Incoming => 1,
+    };
+    let lang = path.and_then(crate::language::detect_language);
+    if model.id != 0
+        && let Some(lang_str) = lang.as_deref()
+    {
+        let hit = CONFLICT_HL_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let pos = cache.iter().position(|e| {
+                e.model_id == model.id && e.side_id == side_id && e.lang == lang_str
+            })?;
+            let entry = cache.remove(pos);
+            let result = (
+                entry.highlighter.clone(),
+                Arc::clone(&entry.line_ranges),
+                entry.max_line_no,
+            );
+            cache.push(entry);
+            Some(result)
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
+    let mut full_text = String::new();
+    let mut line_ranges = HashMap::new();
+    let mut max_line_no = 1usize;
+    for seg in &model.segments {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                incoming_start_line,
+            } => {
+                let start_no = match side {
+                    ConflictSide::Current => *current_start_line,
+                    ConflictSide::Incoming => *incoming_start_line,
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
+                    max_line_no = max_line_no.max(line_no);
+                    if lang.is_some() {
+                        let start = full_text.len();
+                        full_text.push_str(line);
+                        let end = full_text.len();
+                        full_text.push('\n');
+                        line_ranges.insert(line_no, start..end);
+                    }
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                let (lines, start_no) = match side {
+                    ConflictSide::Current => (&hunk.current_lines, hunk.current_start_line),
+                    ConflictSide::Incoming => (&hunk.incoming_lines, hunk.incoming_start_line),
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
+                    max_line_no = max_line_no.max(line_no);
+                    if lang.is_some() {
+                        let start = full_text.len();
+                        full_text.push_str(line);
+                        let end = full_text.len();
+                        full_text.push('\n');
+                        line_ranges.insert(line_no, start..end);
+                    }
+                }
+            }
+        }
+    }
+    let line_ranges = Arc::new(line_ranges);
+    let Some(lang_str) = lang else {
+        return (None, line_ranges, max_line_no);
+    };
+    if full_text.len() > 1024 * 1024 {
+        return (None, line_ranges, max_line_no);
+    }
+    if model.id == 0 || full_text.len() <= CONFLICT_SYNC_HIGHLIGHT_MAX_BYTES {
+        let hl = Some(Arc::new(crate::SyntaxHighlighter::new(
+            &lang_str, &full_text,
+        )));
+        if model.id != 0 {
+            CONFLICT_HL_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 8 {
+                    cache.remove(0);
+                }
+                cache.push(CachedSideHighlighter {
+                    model_id: model.id,
+                    side_id,
+                    lang: lang_str,
+                    highlighter: hl.clone(),
+                    line_ranges: Arc::clone(&line_ranges),
+                    max_line_no,
+                });
+            });
+        }
+        return (hl, line_ranges, max_line_no);
+    }
+
+    let model_id = model.id;
+    let flight_key = (model_id, side_id, lang_str.clone());
+    let should_spawn =
+        CONFLICT_HL_IN_FLIGHT.with(|set| set.borrow_mut().insert(flight_key.clone()));
+    if should_spawn {
+        let bg = cx.background_executor().clone();
+        let ranges_for_cache = Arc::clone(&line_ranges);
+        cx.spawn(async move |cx| {
+            let lang_for_parse = lang_str.clone();
+            let hl = crate::highlight::run_on_compute_pool(bg, move || {
+                Arc::new(crate::SyntaxHighlighter::new(&lang_for_parse, &full_text))
+            })
+            .await;
+            cx.update(|cx| {
+                CONFLICT_HL_IN_FLIGHT.with(|set| {
+                    set.borrow_mut().remove(&flight_key);
+                });
+                CONFLICT_HL_CACHE.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    if cache.len() >= 8 {
+                        cache.remove(0);
+                    }
+                    cache.push(CachedSideHighlighter {
+                        model_id,
+                        side_id,
+                        lang: lang_str,
+                        highlighter: Some(hl),
+                        line_ranges: ranges_for_cache,
+                        max_line_no,
+                    });
+                });
+                if let Some(cb) = on_ready {
+                    cb(cx);
+                }
+            });
+        })
+        .detach();
+    }
+    (None, line_ranges, max_line_no)
+}
+
+/// Non-blocking variant of [`base_highlighter_for`] for UI rendering.
+pub(super) fn base_highlighter_for_async(
+    path: Option<&Path>,
+    model: &ThreeWayConflictModel,
+    on_ready: Option<crate::viewport::RedrawCallback>,
+    cx: &gpui_kit::App,
+) -> BaseHighlighterResult {
+    let Some(lang) = path.and_then(crate::language::detect_language) else {
+        return (None, Arc::new(HashMap::new()));
+    };
+    if model.id != 0 {
+        let hit = CONFLICT_BASE_HL_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let pos = cache
+                .iter()
+                .position(|e| e.model_id == model.id && e.lang == lang)?;
+            let entry = cache.remove(pos);
+            let result = (entry.highlighter.clone(), Arc::clone(&entry.line_ranges));
+            cache.push(entry);
+            Some(result)
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
+    let mut full_text = String::new();
+    let mut line_ranges = HashMap::new();
+    for seg in &model.segments {
+        if let ConflictSegment::Conflict(hunk) = seg
+            && let Some(base_lines) = hunk.base_lines.as_deref()
+        {
+            for (b_ix, line) in base_lines.iter().enumerate() {
+                let start = full_text.len();
+                full_text.push_str(line);
+                let end = full_text.len();
+                full_text.push('\n');
+                line_ranges.insert((hunk.index, b_ix), start..end);
+            }
+        }
+    }
+    let line_ranges = Arc::new(line_ranges);
+    if full_text.is_empty() || full_text.len() > 1024 * 1024 {
+        return (None, line_ranges);
+    }
+    if model.id == 0 || full_text.len() <= CONFLICT_SYNC_HIGHLIGHT_MAX_BYTES {
+        let hl = Some(Arc::new(crate::SyntaxHighlighter::new(&lang, &full_text)));
+        if model.id != 0 {
+            CONFLICT_BASE_HL_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 4 {
+                    cache.remove(0);
+                }
+                cache.push(CachedBaseHighlighter {
+                    model_id: model.id,
+                    lang,
+                    highlighter: hl.clone(),
+                    line_ranges: Arc::clone(&line_ranges),
+                });
+            });
+        }
+        return (hl, line_ranges);
+    }
+
+    let model_id = model.id;
+    let flight_key = (model_id, lang.clone());
+    let should_spawn =
+        CONFLICT_BASE_HL_IN_FLIGHT.with(|set| set.borrow_mut().insert(flight_key.clone()));
+    if should_spawn {
+        let bg = cx.background_executor().clone();
+        let ranges_for_cache = Arc::clone(&line_ranges);
+        cx.spawn(async move |cx| {
+            let lang_for_parse = lang.clone();
+            let hl = crate::highlight::run_on_compute_pool(bg, move || {
+                Arc::new(crate::SyntaxHighlighter::new(&lang_for_parse, &full_text))
+            })
+            .await;
+            cx.update(|cx| {
+                CONFLICT_BASE_HL_IN_FLIGHT.with(|set| {
+                    set.borrow_mut().remove(&flight_key);
+                });
+                CONFLICT_BASE_HL_CACHE.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    if cache.len() >= 4 {
+                        cache.remove(0);
+                    }
+                    cache.push(CachedBaseHighlighter {
+                        model_id,
+                        lang,
+                        highlighter: Some(hl),
+                        line_ranges: ranges_for_cache,
+                    });
+                });
+                if let Some(cb) = on_ready {
+                    cb(cx);
+                }
+            });
+        })
+        .detach();
+    }
+    (None, line_ranges)
 }
 
 pub(super) type SideDisplayRowsResult = (

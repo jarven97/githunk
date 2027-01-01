@@ -184,6 +184,26 @@ pub fn render_file_preview(
                     );
                     let surface_origin_cell = surface_origin_state.read(cx).clone();
                     let surface_origin_for_canvas = Rc::clone(&surface_origin_cell);
+                    #[derive(Clone, Default)]
+                    struct FilePreviewActiveRowMeasureCache {
+                        value_ptr: usize,
+                        value_len: usize,
+                        row_idx: usize,
+                        font_size_bits: u32,
+                        font_family: SharedString,
+                        code_width: Pixels,
+                        valid: bool,
+                    }
+                    let measure_cache_state = window.use_keyed_state(
+                        ("file-preview-active-row-measure", editor_state.entity_id()),
+                        cx,
+                        |_, _| {
+                            Rc::new(std::cell::RefCell::new(
+                                FilePreviewActiveRowMeasureCache::default(),
+                            ))
+                        },
+                    );
+                    let measure_cache = measure_cache_state.read(cx).clone();
                     let active_row_overlay = {
                         let active_row_data = {
                             let state = editor_state.read(cx);
@@ -204,22 +224,16 @@ pub fn render_file_preview(
                                 })
                             });
                             geometry.map(|geom| {
-                                let line_text =
+                                let value =
                                     if !props.is_editing && props.inline_blame_trailing.is_some() {
-                                        state
-                                            .value()
-                                            .split('\n')
-                                            .nth(row_idx)
-                                            .unwrap_or("")
-                                            .trim_end_matches('\r')
-                                            .to_owned()
+                                        Some(state.value())
                                     } else {
-                                        String::new()
+                                        None
                                     };
-                                (geom, row_idx, scroll_offset, line_text)
+                                (geom, row_idx, scroll_offset, value)
                             })
                         };
-                        active_row_data.map(|(geom, row_idx, scroll_offset, line_text)| {
+                        active_row_data.map(|(geom, row_idx, scroll_offset, value)| {
                             let border_el = div()
                                 .absolute()
                                 .left_0()
@@ -231,31 +245,64 @@ pub fn render_file_preview(
                                 .border_color(colors.foreground.opacity(0.11));
                             let trailing_el = if !props.is_editing
                                 && let Some(renderer) = props.inline_blame_trailing.as_ref()
+                                && let Some(value) = value.as_ref()
                             {
-                                let code_w = if line_text.is_empty() {
-                                    px(0.0)
-                                } else {
-                                    let shared =
-                                        SharedString::from(expand_tabs_for_measure(&line_text, 4));
-                                    window
-                                        .text_system()
-                                        .shape_line(
-                                            shared.clone(),
-                                            font_size,
-                                            &[gpui_kit::TextRun {
-                                                len: shared.len(),
-                                                font: gpui_kit::Font {
-                                                    family: theme.mono_font_family.clone(),
-                                                    ..Default::default()
-                                                },
-                                                color: colors.foreground,
-                                                background_color: None,
-                                                underline: None,
-                                                strikethrough: None,
-                                            }],
-                                            None,
-                                        )
-                                        .width
+                                let value_ptr = value.as_ptr() as usize;
+                                let value_len = value.len();
+                                let font_size_bits = f32::from(font_size).to_bits();
+                                let code_w = {
+                                    let mut cache = measure_cache.borrow_mut();
+                                    if cache.valid
+                                        && cache.value_ptr == value_ptr
+                                        && cache.value_len == value_len
+                                        && cache.row_idx == row_idx
+                                        && cache.font_size_bits == font_size_bits
+                                        && cache.font_family == theme.mono_font_family
+                                    {
+                                        cache.code_width
+                                    } else {
+                                        let line_text = value
+                                            .split('\n')
+                                            .nth(row_idx)
+                                            .unwrap_or("")
+                                            .trim_end_matches('\r');
+                                        let width = if line_text.is_empty() {
+                                            px(0.0)
+                                        } else {
+                                            let shared = SharedString::from(
+                                                expand_tabs_for_measure(line_text, 4),
+                                            );
+                                            window
+                                                .text_system()
+                                                .shape_line(
+                                                    shared.clone(),
+                                                    font_size,
+                                                    &[gpui_kit::TextRun {
+                                                        len: shared.len(),
+                                                        font: gpui_kit::Font {
+                                                            family: theme.mono_font_family.clone(),
+                                                            ..Default::default()
+                                                        },
+                                                        color: colors.foreground,
+                                                        background_color: None,
+                                                        underline: None,
+                                                        strikethrough: None,
+                                                    }],
+                                                    None,
+                                                )
+                                                .width
+                                        };
+                                        *cache = FilePreviewActiveRowMeasureCache {
+                                            value_ptr,
+                                            value_len,
+                                            row_idx,
+                                            font_size_bits,
+                                            font_family: theme.mono_font_family.clone(),
+                                            code_width: width,
+                                            valid: true,
+                                        };
+                                        width
+                                    }
                                 };
                                 let offset_x = scroll_offset.x + code_w + px(32.0);
                                 renderer(row_idx + 1, geom.row_height, window, cx).map(|el| {

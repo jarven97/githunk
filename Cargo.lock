@@ -2618,6 +2618,7 @@ dependencies = [
 name = "githunk-diff"
 version = "0.0.1-beta.1"
 dependencies = [
+ "githunk-executor",
  "githunk-util",
  "gpui-kit",
  "lru",
@@ -3127,6 +3128,7 @@ dependencies = [
  "githunk-commit-graph",
  "githunk-core",
  "githunk-diff",
+ "githunk-executor",
  "githunk-file-tree",
  "githunk-motion",
  "githunk-platform",

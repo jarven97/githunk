@@ -595,6 +595,45 @@ impl NativeDiffState {
         true
     }
 
+    fn centered_offset_for_row(
+        &self,
+        target_row: usize,
+        min_row: usize,
+        unmeasured_lead_rows: usize,
+    ) -> ListOffset {
+        let vp_h = f32::from(self.list_state.viewport_bounds().size.height);
+        let fallback_h = f32::from(self.last_list_height);
+        let viewport_h = if vp_h > 0.0 { vp_h } else { fallback_h };
+        let rh = f32::from(self.estimated_row_height).max(1.0);
+        if viewport_h > rh {
+            let half_above_px = ((viewport_h - rh) * 0.5).max(0.0);
+            let rows_above = (half_above_px / rh).floor() as usize;
+            let rem_px = half_above_px - rows_above as f32 * rh;
+            let scroll_row = target_row.saturating_sub(rows_above);
+            let (item_ix, offset_in_item) = if target_row > rows_above && rem_px > 0.5 {
+                (scroll_row - 1, px((rh - rem_px).max(0.0)))
+            } else {
+                (scroll_row, px(0.0))
+            };
+            if item_ix < min_row {
+                ListOffset {
+                    item_ix: min_row,
+                    offset_in_item: px(0.0),
+                }
+            } else {
+                ListOffset {
+                    item_ix,
+                    offset_in_item,
+                }
+            }
+        } else {
+            ListOffset {
+                item_ix: target_row.saturating_sub(unmeasured_lead_rows).max(min_row),
+                offset_in_item: px(0.0),
+            }
+        }
+    }
+
     /// Scrolls so `row_ix` lands at the vertical center of the viewport,
     /// matching VS Code's overview-ruler navigation semantics.
     pub fn scroll_to_row_centered(
@@ -611,28 +650,8 @@ impl NativeDiffState {
         if let Some(pos) = cursor_pos {
             self.cursor = Some(pos);
         }
-        let viewport_h = f32::from(self.list_state.viewport_bounds().size.height);
-        let rh = f32::from(self.estimated_row_height).max(1.0);
-        if viewport_h > rh {
-            let half_above_px = ((viewport_h - rh) * 0.5).max(0.0);
-            let rows_above = (half_above_px / rh).floor() as usize;
-            let rem_px = half_above_px - rows_above as f32 * rh;
-            let scroll_row = target_row.saturating_sub(rows_above);
-            let (item_ix, offset_in_item) = if target_row > rows_above && rem_px > 0.5 {
-                (scroll_row - 1, px((rh - rem_px).max(0.0)))
-            } else {
-                (scroll_row, px(0.0))
-            };
-            self.list_state.scroll_to(ListOffset {
-                item_ix,
-                offset_in_item,
-            });
-        } else {
-            self.list_state.scroll_to(ListOffset {
-                item_ix: target_row,
-                offset_in_item: px(0.0),
-            });
-        }
+        let offset = self.centered_offset_for_row(target_row, 0, 0);
+        self.list_state.scroll_to(offset);
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
         cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
@@ -654,6 +673,44 @@ impl NativeDiffState {
             offset_in_item: px(0.0),
         });
         self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.notify();
+        true
+    }
+
+    /// Scrolls to the first added/removed line of `path` centered in the
+    /// viewport, clamped so the viewport never scrolls above the file's own
+    /// header row (preserving sticky-header and active-file sync). Falls back
+    /// to [`Self::scroll_to_file`] when the file is collapsed or has no
+    /// projected change lines.
+    pub fn scroll_to_file_first_change(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let normalized = path.contains('\\').then(|| path.replace('\\', "/"));
+        let matches_path =
+            |candidate: &str| candidate == path || normalized.as_deref() == Some(candidate);
+        let Some((header_row_ix, _)) = self
+            .projected
+            .file_header_rows
+            .iter()
+            .find(|(_, p)| matches_path(p))
+            .cloned()
+        else {
+            return false;
+        };
+        let target_change = self
+            .document
+            .files()
+            .iter()
+            .find(|f| matches_path(f.path.as_str()))
+            .filter(|f| !f.collapsed)
+            .and_then(|f| crate::overview::first_change_position(std::slice::from_ref(f)))
+            .and_then(|pos| self.projected.row_for_line(&pos).map(|row| (row, pos)));
+        let Some((change_row, pos)) = target_change else {
+            return self.scroll_to_file(path, cx);
+        };
+        self.cursor = Some(pos);
+        let offset = self.centered_offset_for_row(change_row, header_row_ix, 3);
+        self.list_state.scroll_to(offset);
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.emit(NativeDiffEvent::Scrolled);
         cx.notify();
         true
     }

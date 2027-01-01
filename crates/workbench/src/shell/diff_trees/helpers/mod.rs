@@ -31,8 +31,30 @@ pub(crate) fn scroll_diff_to_first_change(
     }
 }
 
+async fn combine_change_diffs_in_background(
+    #[allow(unused_variables)] bg: &gpui::BackgroundExecutor,
+    target: ActiveDiff,
+    diffs: Vec<FileDiff>,
+) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+    {
+        githunk_executor::GithunkExecutor::global()
+            .spawn_oneshot(githunk_executor::GithunkExecutorPool::Compute, move || {
+                combine_change_diffs(&target, diffs)
+            })
+            .await
+            .map_err(|_| "diff compute worker cancelled".to_string())?
+    }
+    #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+    {
+        bg.spawn(async move { combine_change_diffs(&target, diffs) })
+            .await
+    }
+}
+
 pub async fn load_worktree_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
+    bg: &gpui::BackgroundExecutor,
     context: &githunk_core::RepoContext,
     target: &ActiveDiff,
     changes: &[FileChange],
@@ -45,7 +67,8 @@ pub async fn load_worktree_changes_diff(
             .await
             .map_err(|error| error.to_string())?
         {
-            return combine_change_diffs(target, vec![submodule_diff]);
+            return combine_change_diffs_in_background(bg, target.clone(), vec![submodule_diff])
+                .await;
         }
         let preview = read
             .load_repo_file_content(context.clone(), change.path.clone())
@@ -101,11 +124,12 @@ pub async fn load_worktree_changes_diff(
         .load_worktree_file_diffs(context.clone(), changes.to_vec(), staged)
         .await
         .map_err(|error| error.to_string())?;
-    combine_change_diffs(target, diffs)
+    combine_change_diffs_in_background(bg, target.clone(), diffs).await
 }
 
 pub async fn load_commit_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
+    bg: &gpui::BackgroundExecutor,
     context: &githunk_core::RepoContext,
     oid: &[u8; 20],
     target: &ActiveDiff,
@@ -115,11 +139,12 @@ pub async fn load_commit_changes_diff(
         .load_commit_file_diffs(context.clone(), *oid, changes.to_vec())
         .await
         .map_err(|error| error.to_string())?;
-    combine_change_diffs(target, diffs)
+    combine_change_diffs_in_background(bg, target.clone(), diffs).await
 }
 
 pub async fn load_comparison_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
+    bg: &gpui::BackgroundExecutor,
     context: &githunk_core::RepoContext,
     target: Comparison,
     path: &Path,
@@ -136,13 +161,15 @@ pub async fn load_comparison_changes_diff(
         }
     }
     .map_err(|error| error.to_string())?;
-    combine_change_diffs(
-        &ActiveDiff::Comparison {
+    combine_change_diffs_in_background(
+        bg,
+        ActiveDiff::Comparison {
             comparison: target,
             path: path.to_path_buf(),
         },
         diffs,
     )
+    .await
 }
 
 pub fn combine_change_diffs(

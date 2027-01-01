@@ -18,6 +18,13 @@ use crate::highlight::{MAX_SYNTAX_HIGHLIGHT_LINE_BYTES, exceeds_syntax_highlight
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
+/// Eagerly deserializes the bundled `two-face` syntax set. Intended to be
+/// called on a background thread at app startup so the first diff render never
+/// stalls on `LazyLock` initialization.
+pub fn warm_up_syntax_set() {
+    let _ = &*SYNTAXES;
+}
+
 type ScopeNames = HashMap<Scope, Option<&'static str>>;
 
 /// Pre-parsed syntax highlight spans for a document, independent of theme so

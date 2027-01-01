@@ -439,3 +439,106 @@ fn native_diff_view_scales_row_height_with_window_rem_size(cx: &mut TestAppConte
         "expected diff row height to scale with rem_size: {base_h:?} -> {zoomed_h:?}"
     );
 }
+
+#[gpui_kit::test]
+fn viewport_anchor_preserves_line_and_offset_across_single_and_multi_file_views(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let mut patch_a =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ a/a.rs\n@@ -1,40 +1,40 @@\n");
+    for i in 1..=40 {
+        patch_a.push_str(&format!(" let a_{i} = {i};\n"));
+    }
+    let mut patch_b =
+        String::from("diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ a/b.rs\n@@ -1,60 +1,60 @@\n");
+    for i in 1..=60 {
+        patch_b.push_str(&format!(" let b_{i} = {i};\n"));
+    }
+
+    // 1. Single-file view on b.rs scrolled to line 25 with a sub-row pixel offset.
+    let single = cx.new(|cx| {
+        NativeDiffState::from_patch(&patch_b, cx)
+            .with_context_lines(None)
+            .with_show_file_headers(false)
+    });
+    let (_, cx_single) = cx.add_window_view({
+        let state = single.clone();
+        move |_, _| FixedHost { state }
+    });
+    for _ in 0..2 {
+        draw(cx_single);
+    }
+    single.update(cx_single, |s, cx| {
+        s.list_state().scroll_to(gpui_kit::ListOffset {
+            item_ix: 24,
+            offset_in_item: px(6.0),
+        });
+        cx.notify();
+    });
+    draw(cx_single);
+    let anchor_to_multi = single.read_with(cx_single, |s, _| s.capture_viewport_anchor());
+    assert_eq!(anchor_to_multi.file_path(), Some("b.rs"));
+
+    // 2. Multi-file view containing a.rs + b.rs restores exact line & sub-row offset in b.rs.
+    let combined = format!("{patch_a}{patch_b}");
+    let multi = cx.new(|cx| {
+        NativeDiffState::from_patch(&combined, cx)
+            .with_context_lines(None)
+            .with_show_file_headers(true)
+    });
+    let (_, cx_multi) = cx.add_window_view({
+        let state = multi.clone();
+        move |_, _| FixedHost { state }
+    });
+    for _ in 0..2 {
+        draw(cx_multi);
+    }
+    let restored_multi = multi.update(cx_multi, |s, cx| {
+        s.restore_viewport_anchor(&anchor_to_multi, cx)
+    });
+    assert!(
+        restored_multi,
+        "multi-file view must restore single-file anchor"
+    );
+    draw(cx_multi);
+    let multi_top = multi.read_with(cx_multi, |s, _| s.list_state().logical_scroll_top());
+    let multi_anchor = multi.read_with(cx_multi, |s, _| s.capture_viewport_anchor());
+    assert_eq!(multi_anchor.file_path(), Some("b.rs"));
+    assert!(
+        multi_top.item_ix > 40,
+        "b.rs row in multi-file view must be positioned after a.rs: {multi_top:?}"
+    );
+    assert!(
+        (multi_top.offset_in_item - px(6.0)).abs() <= px(1.0),
+        "sub-row pixel offset must be preserved: {multi_top:?}"
+    );
+
+    // 3. Restoring multi-file anchor back to single-file view lands on the exact original row.
+    let single_back = cx.new(|cx| {
+        NativeDiffState::from_patch(&patch_b, cx)
+            .with_context_lines(None)
+            .with_show_file_headers(false)
+    });
+    let (_, cx_back) = cx.add_window_view({
+        let state = single_back.clone();
+        move |_, _| FixedHost { state }
+    });
+    for _ in 0..2 {
+        draw(cx_back);
+    }
+    let restored_single = single_back.update(cx_back, |s, cx| {
+        s.restore_viewport_anchor(&multi_anchor, cx)
+    });
+    assert!(
+        restored_single,
+        "single-file view must restore multi-file anchor"
+    );
+    draw(cx_back);
+    let back_top = single_back.read_with(cx_back, |s, _| s.list_state().logical_scroll_top());
+    assert_eq!(back_top.item_ix, 24);
+    assert!((back_top.offset_in_item - px(6.0)).abs() <= px(1.0));
+}

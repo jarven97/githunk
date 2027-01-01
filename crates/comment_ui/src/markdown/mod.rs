@@ -2,8 +2,12 @@ mod parser;
 
 pub use parser::{CommentAlertKind, CommentBlock, format_suggestion_fence, parse_comment_markdown};
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -325,13 +329,7 @@ fn render_suggestion_card(
         );
     }
 
-    let suggested_norm = suggested.replace("\r\n", "\n");
-    let suggested_lines: Vec<String> = parser::split_replacement_lines(&suggested_norm)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-
-    let diff_rows = build_suggestion_diff_rows(original_lines, &suggested_lines);
+    let diff_rows = cached_suggestion_diff_rows(original_lines, suggested);
     let mut card = div()
         .w_full()
         .rounded_sm()
@@ -364,7 +362,7 @@ fn render_suggestion_card(
                 .child(header_actions),
         );
 
-    for row in diff_rows {
+    for row in diff_rows.iter() {
         let (prefix, bg, text_color, word_bg) = match row.tag {
             ChangeTag::Delete => (
                 "- ",
@@ -392,7 +390,7 @@ fn render_suggestion_card(
             let prefix_len = prefix.len();
             let highlights: Vec<(Range<usize>, HighlightStyle)> = row
                 .word_highlights
-                .into_iter()
+                .iter()
                 .map(|r| {
                     (
                         (r.start + prefix_len)..(r.end + prefix_len),
@@ -426,6 +424,44 @@ struct SuggestionDiffRow {
     tag: ChangeTag,
     text: String,
     word_highlights: Vec<Range<usize>>,
+}
+
+const SUGGESTION_DIFF_CACHE_CAP: usize = 128;
+
+thread_local! {
+    static SUGGESTION_DIFF_CACHE: RefCell<HashMap<u64, Arc<Vec<SuggestionDiffRow>>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn cached_suggestion_diff_rows(
+    original_lines: &[String],
+    suggested: &str,
+) -> Arc<Vec<SuggestionDiffRow>> {
+    let mut hasher = DefaultHasher::new();
+    original_lines.len().hash(&mut hasher);
+    for line in original_lines {
+        line.hash(&mut hasher);
+    }
+    suggested.hash(&mut hasher);
+    let key = hasher.finish();
+
+    SUGGESTION_DIFF_CACHE.with(|cache| {
+        if let Some(hit) = cache.borrow().get(&key) {
+            return Arc::clone(hit);
+        }
+        let suggested_norm = suggested.replace("\r\n", "\n");
+        let suggested_lines: Vec<String> = parser::split_replacement_lines(&suggested_norm)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let rows = Arc::new(build_suggestion_diff_rows(original_lines, &suggested_lines));
+        let mut map = cache.borrow_mut();
+        if map.len() >= SUGGESTION_DIFF_CACHE_CAP {
+            map.clear();
+        }
+        map.insert(key, Arc::clone(&rows));
+        rows
+    })
 }
 
 fn word_diff_highlights(old_line: &str, new_line: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {

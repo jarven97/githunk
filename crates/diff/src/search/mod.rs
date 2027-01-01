@@ -581,6 +581,27 @@ impl DiffSearchState {
         let side_filter = (mode == DiffMode::Split).then_some(side);
         let (matches, regex_error) =
             find_matches(files, &self.side_lines, &query, options, side_filter);
+        self.apply_search_results_anchored(side, matches, regex_error, is_at_or_after_anchor);
+    }
+
+    /// Ensures `side_lines` is populated and returns total cached line count so
+    /// callers can decide whether to offload search matching to a background
+    /// compute pool.
+    pub fn prepare_side_lines_count(&mut self, files: &[DiffFile]) -> usize {
+        if !files.is_empty() {
+            self.ensure_side_lines(None, files);
+        }
+        self.side_lines.original.len() + self.side_lines.modified.len()
+    }
+
+    /// Applies precomputed `(matches, regex_error)` produced off the UI thread.
+    pub fn apply_search_results_anchored(
+        &mut self,
+        side: DiffSide,
+        matches: Vec<DiffSearchMatch>,
+        regex_error: Option<String>,
+        is_at_or_after_anchor: impl Fn(&DiffLinePosition) -> bool,
+    ) {
         let state = self.side_state_mut(side);
         state.matches = matches;
         state.regex_error = regex_error;

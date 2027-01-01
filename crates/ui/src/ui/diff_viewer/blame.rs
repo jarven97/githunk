@@ -14,8 +14,8 @@ use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, div, px};
 
-use super::blame_cache::cached_blame_render;
 pub use super::blame_cache::clear_blame_render_cache;
+use super::blame_cache::{blame_row_highlights, cached_blame_render};
 use super::types::{BlameViewLayer, DiffOverlayLayer};
 use githunk_diff::{bottom_spacer_rows_for, render_viewport_height_observer};
 
@@ -312,8 +312,8 @@ pub fn render_idea_blame_view(
                 .into_any_element()
         });
 
-    let (prepared_rows, cached_row_highlights) =
-        cached_blame_render(path, file_blame, &cx.theme().highlight_theme);
+    let (prepared_rows, blame_highlighter) =
+        cached_blame_render(path, file_blame, on_request_redraw.clone(), cx);
     let lines_arc = Arc::clone(file_blame);
     let on_toggle_line = blame.on_toggle_line.clone();
     let on_click_code_line = blame
@@ -473,11 +473,14 @@ pub fn render_idea_blame_view(
                                     let on_click_code = on_click_code_line.clone();
                                     let tooltip = row.tooltip.clone();
 
-                                    // Reuse cached per-row Tree-sitter highlights; only append
-                                    // dynamic search span highlights for matched visible rows.
+                                    // Compute Tree-sitter highlights on demand for visible rows
+                                    // only, then append dynamic search span highlights.
                                     let content_len = row.content.len();
-                                    let mut highlights =
-                                        cached_row_highlights.get(ix).cloned().unwrap_or_default();
+                                    let mut highlights = blame_row_highlights(
+                                        row,
+                                        blame_highlighter.as_deref(),
+                                        &theme.highlight_theme,
+                                    );
                                     if let Some(spans) = line_search_spans {
                                         for (span, bg) in spans {
                                             let start = span.start.min(content_len);

@@ -33,17 +33,27 @@ pub(super) fn render_inline_pane(
     render_line_trailing: Option<ConflictLineTrailingRenderFn>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
-    _cx: &App,
+    cx: &App,
 ) -> AnyElement {
     let row_height = (font_size * 1.6).max(px(18.0));
     let labels = labels.clone();
 
-    let (current_hl, current_ranges, max_curr_line) =
-        side_highlighter_for(path, ConflictSide::Current, model);
-    let (incoming_hl, incoming_ranges, max_inc_line) =
-        side_highlighter_for(path, ConflictSide::Incoming, model);
+    let (current_hl, current_ranges, max_curr_line) = side_highlighter_for_async(
+        path,
+        ConflictSide::Current,
+        model,
+        callbacks.on_request_redraw.clone(),
+        cx,
+    );
+    let (incoming_hl, incoming_ranges, max_inc_line) = side_highlighter_for_async(
+        path,
+        ConflictSide::Incoming,
+        model,
+        callbacks.on_request_redraw.clone(),
+        cx,
+    );
     let (base_hl, base_ranges) = if show_base {
-        base_highlighter_for(path, model)
+        base_highlighter_for_async(path, model, callbacks.on_request_redraw.clone(), cx)
     } else {
         (None, Arc::new(HashMap::new()))
     };

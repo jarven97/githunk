@@ -345,6 +345,15 @@ impl AppShell {
     ) -> Self {
         let is_detached = detached_diff_host.is_some();
         if !is_detached {
+            #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+            githunk_executor::GithunkExecutor::global().spawn(
+                githunk_executor::GithunkExecutorPool::Compute,
+                githunk_diff::warm_up_syntax_set,
+            );
+            #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+            cx.background_executor()
+                .spawn(async { githunk_diff::warm_up_syntax_set() })
+                .detach();
             githunk_ui::themes::register_builtin_themes(cx);
             // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
             cx.bind_keys([

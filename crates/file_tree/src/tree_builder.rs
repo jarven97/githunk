@@ -99,7 +99,7 @@ pub struct PreparedTreeNode {
 }
 
 impl PreparedTreeNode {
-    fn into_tree_item(self) -> TreeItem {
+    pub fn into_tree_item(self) -> TreeItem {
         if self.children.is_empty() {
             TreeItem::new(self.id, self.label)
         } else {
@@ -115,6 +115,13 @@ impl PreparedTreeNode {
     }
 }
 
+pub fn prepared_nodes_to_tree_items(nodes: Vec<PreparedTreeNode>) -> Vec<TreeItem> {
+    nodes
+        .into_iter()
+        .map(PreparedTreeNode::into_tree_item)
+        .collect()
+}
+
 pub struct PreparedRepoTree {
     pub nodes: Vec<PreparedTreeNode>,
     pub all_expanded: bool,
@@ -122,10 +129,7 @@ pub struct PreparedRepoTree {
 
 impl PreparedRepoTree {
     pub fn into_tree_items(self) -> Vec<TreeItem> {
-        self.nodes
-            .into_iter()
-            .map(PreparedTreeNode::into_tree_item)
-            .collect()
+        prepared_nodes_to_tree_items(self.nodes)
     }
 }
 
@@ -262,11 +266,11 @@ fn sorted_children(children: BTreeMap<String, TreeNode<'_>>) -> Vec<(String, Tre
     children
 }
 
-pub fn build_tree_items_for_paths<'a>(
+pub fn prepare_tree_nodes_for_paths<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     expanded: &HashSet<SharedString>,
     namespace: &str,
-) -> Vec<TreeItem> {
+) -> Vec<PreparedTreeNode> {
     let root = insert_paths_into_tree(paths);
     let mut rel_buf = String::with_capacity(64);
     let mut id_buf = String::with_capacity(80);
@@ -280,25 +284,31 @@ pub fn build_tree_items_for_paths<'a>(
                 &mut id_buf,
                 expanded,
                 namespace,
-                TreeItem::new,
-                |id, label, is_expanded, children| {
-                    TreeItem::new(id, label)
-                        .children(children)
-                        .expanded(is_expanded)
+                |id, label| PreparedTreeNode {
+                    id,
+                    label,
+                    expanded: false,
+                    children: Vec::new(),
+                },
+                |id, label, expanded, children| PreparedTreeNode {
+                    id,
+                    label,
+                    expanded,
+                    children,
                 },
             )
         })
         .collect()
 }
 
-pub fn build_file_entry_items(
+pub fn prepare_file_entry_nodes(
     entries: &[FileEntry],
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
     namespace: &str,
-) -> Vec<TreeItem> {
+) -> Vec<PreparedTreeNode> {
     match view {
-        FileTreeView::Tree => build_tree_items_for_paths(
+        FileTreeView::Tree => prepare_tree_nodes_for_paths(
             entries.iter().map(|e| e.path.as_path()),
             expanded,
             namespace,
@@ -314,11 +324,33 @@ pub fn build_file_entry_items(
                         .display_label
                         .clone()
                         .unwrap_or_else(|| normalized.clone());
-                    TreeItem::new(format!("file:{namespace}{normalized}"), label)
+                    PreparedTreeNode {
+                        id: SharedString::from(format!("file:{namespace}{normalized}")),
+                        label,
+                        expanded: false,
+                        children: Vec::new(),
+                    }
                 })
                 .collect()
         }
     }
+}
+
+pub fn build_tree_items_for_paths<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+    expanded: &HashSet<SharedString>,
+    namespace: &str,
+) -> Vec<TreeItem> {
+    prepared_nodes_to_tree_items(prepare_tree_nodes_for_paths(paths, expanded, namespace))
+}
+
+pub fn build_file_entry_items(
+    entries: &[FileEntry],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    namespace: &str,
+) -> Vec<TreeItem> {
+    prepared_nodes_to_tree_items(prepare_file_entry_nodes(entries, expanded, view, namespace))
 }
 
 /// Returns the display-order index permutation for `paths` matching either

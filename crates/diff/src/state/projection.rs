@@ -17,20 +17,154 @@ impl NativeDiffState {
         }
     }
 
+    /// Captures the top visible code line (accounting for any sticky multi-file
+    /// header covering the top row) and scroll offsets so another `NativeDiffState`
+    /// can smoothly restore the exact same viewport position.
+    pub fn capture_viewport_anchor(&self) -> DiffViewportAnchor {
+        let mut anchor = self.capture_scroll_anchor();
+        if self.sticky_file().is_some()
+            && !self.projected.rows.is_empty()
+            && let Some(top) = Some(self.list_state.logical_scroll_top())
+        {
+            let next_ix = (top.item_ix + 1).min(self.projected.rows.len().saturating_sub(1));
+            if let Some(row) = self.projected.rows.get(next_ix) {
+                let file_path = self
+                    .files_snapshot
+                    .get(row.file_ix)
+                    .map(|f| f.path.clone())
+                    .or_else(|| {
+                        self.document
+                            .files()
+                            .get(row.file_ix)
+                            .map(|f| f.path.clone())
+                    });
+                for candidate in self.projected.rows.iter().skip(next_ix) {
+                    if candidate.file_ix != row.file_ix {
+                        break;
+                    }
+                    if let Some((p, a)) = row_line_anchors(candidate, file_path.as_deref()) {
+                        anchor.at_top = false;
+                        anchor.primary_line = p;
+                        anchor.alt_line = a;
+                        anchor.file_path = file_path;
+                        anchor.row_key = candidate.key.clone();
+                        break;
+                    }
+                }
+            }
+        }
+        anchor
+    }
+
+    /// Restores a previously captured [`DiffViewportAnchor`], compensating for
+    /// multi-file sticky headers when switching from single-file to multi-file
+    /// view so the anchored code line stays at the same visual position.
+    pub fn restore_viewport_anchor(
+        &mut self,
+        anchor: &DiffViewportAnchor,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.projected.rows.is_empty() {
+            return false;
+        }
+        let target_row = anchor
+            .primary_line
+            .as_ref()
+            .and_then(|p| self.projected.row_for_line(p))
+            .or_else(|| {
+                anchor
+                    .alt_line
+                    .as_ref()
+                    .and_then(|p| self.projected.row_for_line(p))
+            })
+            .or_else(|| {
+                self.projected
+                    .rows
+                    .iter()
+                    .position(|r| r.key == anchor.row_key)
+            });
+
+        let target_offset = if let Some(row_ix) = target_row {
+            let has_sticky_overlay =
+                self.sticky_header && self.show_file_headers && self.document.files().len() > 1;
+            if has_sticky_overlay
+                && let Some((hdr_ix, _)) = self.projected.sticky_file_for_row(row_ix)
+                && row_ix > hdr_ix
+            {
+                if anchor.at_top {
+                    ListOffset {
+                        item_ix: hdr_ix,
+                        offset_in_item: px(0.0),
+                    }
+                } else {
+                    ListOffset {
+                        item_ix: row_ix.saturating_sub(1).max(hdr_ix),
+                        offset_in_item: anchor.offset_in_item,
+                    }
+                }
+            } else {
+                ListOffset {
+                    item_ix: row_ix,
+                    offset_in_item: anchor.offset_in_item,
+                }
+            }
+        } else if let Some(path) = anchor.file_path.as_deref()
+            && let Some((hdr_ix, _)) = self
+                .projected
+                .file_header_rows
+                .iter()
+                .find(|(_, p)| p == path)
+        {
+            ListOffset {
+                item_ix: *hdr_ix,
+                offset_in_item: px(0.0),
+            }
+        } else if anchor.at_top {
+            ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.0),
+            }
+        } else {
+            return false;
+        };
+
+        self.list_state.scroll_to(target_offset);
+        if anchor.horizontal_scroll_x > px(0.0) {
+            self.h_scroll
+                .set_scroll_x(anchor.horizontal_scroll_x, anchor.horizontal_scroll_x);
+        }
+        self.last_sticky_path = self.sticky_file().map(|(_, p)| p);
+        cx.emit(NativeDiffEvent::Scrolled);
+        cx.notify();
+        true
+    }
+
     pub(super) fn capture_scroll_anchor(&self) -> ScrollAnchor {
         let top = self.list_state.logical_scroll_top();
+        let horizontal_scroll_x = self.h_scroll.scroll_x();
         if top.item_ix == 0
             && top.offset_in_item <= px(0.5)
             && !self.show_file_headers
             && self.document.files().len() <= 1
         {
+            let file_path = self.document.files().first().map(|f| f.path.clone());
+            let mut primary_line = None;
+            let mut alt_line = None;
+            for row in &self.projected.rows {
+                if let Some((p, a)) = row_line_anchors(row, file_path.as_deref()) {
+                    primary_line = p;
+                    alt_line = a;
+                    break;
+                }
+            }
             return ScrollAnchor {
                 at_top: true,
-                primary_line: None,
-                alt_line: None,
-                file_path: None,
+                primary_line,
+                alt_line,
+                file_path,
                 row_key: String::new(),
                 offset_in_item: px(0.0),
+                horizontal_scroll_x,
             };
         }
         let rows = &self.projected.rows;
@@ -43,6 +177,7 @@ impl NativeDiffState {
                 file_path: None,
                 row_key: String::new(),
                 offset_in_item: px(0.0),
+                horizontal_scroll_x,
             };
         };
         let file_path = self
@@ -79,6 +214,7 @@ impl NativeDiffState {
             file_path,
             row_key: top_row.key.clone(),
             offset_in_item: top.offset_in_item,
+            horizontal_scroll_x,
         }
     }
 

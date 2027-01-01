@@ -1,3 +1,4 @@
+#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use super::scratch_window::ScratchCompareWindowView;
 /// Decodes raw bytes from an external file loaded or dropped into Scratch
 /// Compare using automatic text encoding detection (UTF-8, UTF-16, GB18030,
 /// Big5, Shift_JIS, Windows-1252, etc.). Returns `None` for binary files.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn decode_scratch_file_bytes(bytes: &[u8]) -> Option<String> {
     githunk_core::decode_bytes(bytes, githunk_core::TextEncoding::Auto).map(|d| d.text)
 }
@@ -109,6 +111,7 @@ impl ScratchCompareWindowView {
     }
 
     pub(super) fn refresh_active_session_summary(&mut self, cx: &mut Context<Self>) {
+        const ASYNC_SCRATCH_PATCH_BYTES: usize = 64 * 1024;
         let (added, removed) = self
             .diff_state
             .read(cx)
@@ -116,20 +119,52 @@ impl ScratchCompareWindowView {
             .first()
             .map(|f| (f.added, f.removed))
             .unwrap_or((0, 0));
-        let (filename, left, right) = {
+        let (session_id, filename, left, right) = {
             let s = self.active_session();
             (
+                s.id,
                 s.effective_filename(),
                 s.left_text.clone(),
                 s.right_text.clone(),
             )
         };
+        {
+            let session = self.active_session_mut();
+            session.added = added;
+            session.removed = removed;
+            session.identical = added == 0 && removed == 0;
+        }
+        if !cfg!(any(test, feature = "test-support"))
+            && left.len() + right.len() > ASYNC_SCRATCH_PATCH_BYTES
+        {
+            let view = cx.weak_entity();
+            let left_len = left.len();
+            let right_len = right.len();
+            cx.spawn(async move |_, cx| {
+                let patch =
+                    crate::shell::run_on_compute_pool(cx.background_executor(), move || {
+                        build_unified_patch_from_texts(&filename, &left, &right)
+                    })
+                    .await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(session) = view.sessions.iter_mut().find(|s| s.id == session_id)
+                        && session.left_text.len() == left_len
+                        && session.right_text.len() == right_len
+                    {
+                        session.diff_patch = Arc::new(patch);
+                        if view.search.open && view.active_session().id == session_id {
+                            let patch_arc = view.active_session().diff_patch.clone();
+                            view.search.recompute(&view.diff_state, &patch_arc, cx);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         let patch = build_unified_patch_from_texts(&filename, &left, &right);
-        let session = self.active_session_mut();
-        session.added = added;
-        session.removed = removed;
-        session.identical = added == 0 && removed == 0;
-        session.diff_patch = Arc::new(patch);
+        self.active_session_mut().diff_patch = Arc::new(patch);
 
         if self.search.open {
             let patch_arc = self.active_session().diff_patch.clone();
@@ -157,36 +192,74 @@ impl ScratchCompareWindowView {
     /// object keys). Records an undo snapshot on modified sides so `Cmd+Z`
     /// reverts the formatting cleanly.
     pub fn format_scratch_json(&mut self, sort_keys: bool, cx: &mut Context<Self>) {
+        const ASYNC_JSON_FORMAT_BYTES: usize = 64 * 1024;
+        let (session_id, left, right) = {
+            let s = self.active_session();
+            (s.id, s.left_text.clone(), s.right_text.clone())
+        };
+        if !cfg!(any(test, feature = "test-support"))
+            && left.len() + right.len() > ASYNC_JSON_FORMAT_BYTES
+        {
+            let view = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                let (left_res, right_res) =
+                    crate::shell::run_on_compute_pool(cx.background_executor(), move || {
+                        let l =
+                            (!left.trim().is_empty()).then(|| format_json_text(&left, sort_keys));
+                        let r =
+                            (!right.trim().is_empty()).then(|| format_json_text(&right, sort_keys));
+                        (l, r)
+                    })
+                    .await;
+                let _ = view.update(cx, |view, cx| {
+                    if view.active_session().id != session_id {
+                        return;
+                    }
+                    view.apply_formatted_json_results(left_res, right_res, cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        let left_res = (!left.trim().is_empty()).then(|| format_json_text(&left, sort_keys));
+        let right_res = (!right.trim().is_empty()).then(|| format_json_text(&right, sort_keys));
+        self.apply_formatted_json_results(left_res, right_res, cx);
+    }
+
+    fn apply_formatted_json_results(
+        &mut self,
+        left_res: Option<Result<String, githunk_core::JsonErrorLocation>>,
+        right_res: Option<Result<String, githunk_core::JsonErrorLocation>>,
+        cx: &mut Context<Self>,
+    ) {
         let mut formatted_any = false;
         {
             let session = self.active_session_mut();
-            if !session.left_text.trim().is_empty() {
-                match format_json_text(&session.left_text, sort_keys) {
-                    Ok(formatted) => {
-                        session.left_text = formatted;
-                        session.left_json_error = None;
-                        formatted_any = true;
-                    }
-                    Err(err) => {
-                        session.left_json_error = Some(err);
-                    }
+            match left_res {
+                Some(Ok(formatted)) => {
+                    session.left_text = formatted;
+                    session.left_json_error = None;
+                    formatted_any = true;
                 }
-            } else {
-                session.left_json_error = None;
+                Some(Err(err)) => {
+                    session.left_json_error = Some(err);
+                }
+                None => {
+                    session.left_json_error = None;
+                }
             }
-            if !session.right_text.trim().is_empty() {
-                match format_json_text(&session.right_text, sort_keys) {
-                    Ok(formatted) => {
-                        session.right_text = formatted;
-                        session.right_json_error = None;
-                        formatted_any = true;
-                    }
-                    Err(err) => {
-                        session.right_json_error = Some(err);
-                    }
+            match right_res {
+                Some(Ok(formatted)) => {
+                    session.right_text = formatted;
+                    session.right_json_error = None;
+                    formatted_any = true;
                 }
-            } else {
-                session.right_json_error = None;
+                Some(Err(err)) => {
+                    session.right_json_error = Some(err);
+                }
+                None => {
+                    session.right_json_error = None;
+                }
             }
             if formatted_any && session.language == CompareLanguage::Auto {
                 session.language = CompareLanguage::Json;

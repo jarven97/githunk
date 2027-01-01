@@ -519,6 +519,12 @@ pub(super) fn handle_conflict_workspace_key_down(
             window.refresh();
         }
         cx.stop_propagation();
+        return;
+    }
+    if focus_handle.is_some_and(|fh| fh.is_focused(window))
+        && crate::should_swallow_read_only_text_key(&event.keystroke)
+    {
+        cx.stop_propagation();
     }
 }
 

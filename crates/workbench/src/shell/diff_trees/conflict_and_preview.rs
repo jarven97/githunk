@@ -67,15 +67,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        const ASYNC_CONFLICT_PARSE_BYTES: usize = 128 * 1024;
         let key = (
             tab_id,
             worktree.to_path_buf(),
             diff.path.clone(),
             diff.fingerprint,
         );
-        if self.file_tree_diff.conflict_model_key.as_ref() == Some(&key)
-            && self.file_tree_diff.conflict_model.is_some()
-        {
+        if self.file_tree_diff.conflict_model_key.as_ref() == Some(&key) {
             return;
         }
         let working = diff
@@ -83,16 +82,80 @@ impl AppShell {
             .as_ref()
             .map(|s| s.working.as_str())
             .unwrap_or("");
-        let model = ui::ThreeWayConflictModel::parse_with_base(
-            working,
-            diff.conflict_stages
-                .as_ref()
-                .and_then(|stages| stages.base.as_deref().map(String::as_str)),
-        );
+        let base = diff
+            .conflict_stages
+            .as_ref()
+            .and_then(|stages| stages.base.as_deref().map(String::as_str));
+        if !cfg!(any(test, feature = "test-support")) && working.len() > ASYNC_CONFLICT_PARSE_BYTES
+        {
+            self.file_tree_diff.conflict_model_key = Some(key.clone());
+            self.file_tree_diff.conflict_model = None;
+            let working_owned = working.to_owned();
+            let base_owned = base.map(str::to_owned);
+            let diff_path = diff.path.clone();
+            let app = cx.weak_entity();
+            let window_handle = window.window_handle();
+            cx.spawn(async move |_, cx| {
+                let (model, has_conflicts, initial_result, first_conflict_offset) =
+                    run_on_compute_pool(cx.background_executor(), move || {
+                        let model = ui::ThreeWayConflictModel::parse_with_base(
+                            &working_owned,
+                            base_owned.as_deref(),
+                        );
+                        let has_conflicts = model.total_conflicts() > 0;
+                        let initial_result = model.live_result();
+                        let first_conflict_offset = first_conflict_marker_offset(&initial_result);
+                        (model, has_conflicts, initial_result, first_conflict_offset)
+                    })
+                    .await;
+                let _ = window_handle.update(cx, |_, win, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.file_tree_diff.conflict_model_key.as_ref() != Some(&key) {
+                            return;
+                        }
+                        app.apply_parsed_conflict_model(
+                            model,
+                            has_conflicts,
+                            initial_result,
+                            first_conflict_offset,
+                            &diff_path,
+                            win,
+                            cx,
+                        );
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
+            return;
+        }
+        let model = ui::ThreeWayConflictModel::parse_with_base(working, base);
         let has_conflicts = model.total_conflicts() > 0;
         let initial_result = model.live_result();
         let first_conflict_offset = first_conflict_marker_offset(&initial_result);
         self.file_tree_diff.conflict_model_key = Some(key);
+        self.apply_parsed_conflict_model(
+            model,
+            has_conflicts,
+            initial_result,
+            first_conflict_offset,
+            &diff.path,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_parsed_conflict_model(
+        &mut self,
+        model: ui::ThreeWayConflictModel,
+        has_conflicts: bool,
+        initial_result: String,
+        first_conflict_offset: Option<usize>,
+        diff_path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.file_tree_diff.conflict_model = Some(model);
         self.file_tree_diff.conflict_inline_editing = false;
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
@@ -101,7 +164,7 @@ impl AppShell {
         if has_conflicts {
             self.scroll_conflict_to_hunk(0);
         }
-        let lang = ui::detect_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
+        let lang = ui::detect_language(diff_path).unwrap_or_else(|| "plain".to_owned());
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
             input.set_highlighter(lang, cx);
@@ -470,19 +533,17 @@ impl AppShell {
     pub fn toggle_diff_full_context(&mut self, state: &Entity<DiffState>, cx: &mut Context<Self>) {
         let next = !self.file_tree_diff.diff_full_context;
         self.file_tree_diff.diff_full_context = next;
-        let apply = |state: &Entity<DiffState>, cx: &mut Context<Self>| {
-            state.update(cx, |state, cx| {
-                if next || is_unchanged_two_sided_diff(state.files()) {
-                    state.set_context_lines(None, cx);
-                    state.expand_unchanged(cx);
-                } else {
-                    state.set_context_lines(Some(3), cx);
-                    state.collapse_unchanged(cx);
-                }
-            });
-        };
-        apply(state, cx);
-        self.for_each_cached_diff_state(|s| apply(s, cx));
+        // Only re-project the active DiffState now; cached DiffStates lazily
+        // sync full_context when next displayed via `apply_diff_state_preferences`.
+        state.update(cx, |state, cx| {
+            if next || is_unchanged_two_sided_diff(state.files()) {
+                state.set_context_lines(None, cx);
+                state.expand_unchanged(cx);
+            } else {
+                state.set_context_lines(Some(3), cx);
+                state.collapse_unchanged(cx);
+            }
+        });
         self.settings_form.settings.diff_full_context = next;
         self.save_settings();
         cx.notify();
@@ -541,34 +602,75 @@ impl AppShell {
                     _ => self.diff_state(&tab, cx),
                 };
                 let parsed_from_full = !diff.full_patch.trim().is_empty();
-                let source = if parsed_from_full {
-                    diff.full_patch.as_str()
+                let source_arc = if parsed_from_full {
+                    Arc::clone(&diff.full_patch)
                 } else {
-                    diff.patch.as_str()
+                    Arc::clone(&diff.patch)
                 };
                 let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
-                let parsed: Vec<DiffFile> = if source.trim().is_empty() {
-                    Vec::new()
-                } else {
-                    let display_patch = prepare_display_patch(source);
-                    DiffFile::parse(display_patch.as_ref())
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|mut file| {
-                            if parsed_from_full {
-                                file.populate_full_lines_from_hunks();
+                const ASYNC_ENCODING_REPARSE_BYTES: usize = 64 * 1024;
+                if !cfg!(any(test, feature = "test-support"))
+                    && source_arc.len() > ASYNC_ENCODING_REPARSE_BYTES
+                {
+                    let app = cx.weak_entity();
+                    cx.spawn(async move |_, cx| {
+                        let source_for_parse = Arc::clone(&source_arc);
+                        let parsed = run_on_compute_pool(cx.background_executor(), move || {
+                            let source = source_for_parse.as_str();
+                            if source.trim().is_empty() {
+                                Vec::new()
+                            } else {
+                                let display_patch = prepare_display_patch(source);
+                                DiffFile::parse(display_patch.as_ref())
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|mut file| {
+                                        if parsed_from_full {
+                                            file.populate_full_lines_from_hunks();
+                                        }
+                                        file.recompute_inline_highlights(inline_unit);
+                                        apply_extra_language_override(file)
+                                    })
+                                    .collect()
                             }
-                            file.recompute_inline_highlights(inline_unit);
-                            apply_extra_language_override(file)
                         })
-                        .collect()
-                };
-                self.apply_diff_state_preferences_preserving_scroll(
-                    &state,
-                    Some(parsed),
-                    source,
-                    cx,
-                );
+                        .await;
+                        let _ = app.update(cx, |app, cx| {
+                            app.apply_diff_state_preferences_preserving_scroll(
+                                &state,
+                                Some(parsed),
+                                source_arc.as_str(),
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else {
+                    let source = source_arc.as_str();
+                    let parsed: Vec<DiffFile> = if source.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        let display_patch = prepare_display_patch(source);
+                        DiffFile::parse(display_patch.as_ref())
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|mut file| {
+                                if parsed_from_full {
+                                    file.populate_full_lines_from_hunks();
+                                }
+                                file.recompute_inline_highlights(inline_unit);
+                                apply_extra_language_override(file)
+                            })
+                            .collect()
+                    };
+                    self.apply_diff_state_preferences_preserving_scroll(
+                        &state,
+                        Some(parsed),
+                        source,
+                        cx,
+                    );
+                }
             }
         }
         cx.notify();
@@ -585,10 +687,10 @@ impl AppShell {
         }
         self.file_tree_diff.diff_inline_mode = mode;
         let unit = mode.to_inline_unit();
+        // Update only the active DiffState immediately; inactive cached states
+        // lazily sync their inline unit when next displayed via
+        // `apply_diff_state_preferences`, avoiding synchronous N-file stalls.
         state.update(cx, |state, cx| state.set_inline_unit(unit, cx));
-        self.for_each_cached_diff_state(|s| {
-            s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
-        });
         self.settings_form.settings.diff_inline_mode = mode;
         self.save_settings();
         self.file_tree_diff
@@ -602,6 +704,23 @@ impl AppShell {
             self.file_tree_diff.active_hunk_index = index;
             cx.notify();
         }
+    }
+
+    pub(crate) fn parsed_single_file_patch(
+        &mut self,
+        fingerprint: u64,
+        patch: &str,
+    ) -> Option<Arc<githunk_core::ParsedPatch>> {
+        if let Some((cached_fp, cached)) =
+            self.file_tree_diff.parsed_single_file_patch_cache.as_ref()
+            && *cached_fp == fingerprint
+        {
+            return Some(Arc::clone(cached));
+        }
+        let parsed = Arc::new(githunk_core::parse_single_file_patch(patch)?);
+        self.file_tree_diff.parsed_single_file_patch_cache =
+            Some((fingerprint, Arc::clone(&parsed)));
+        Some(parsed)
     }
 
     pub fn diff_step_hunk(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
@@ -633,7 +752,7 @@ impl AppShell {
         let Some(diff) = active_diff.as_ref() else {
             return false;
         };
-        let Some(parsed) = githunk_core::parse_single_file_patch(&diff.patch) else {
+        let Some(parsed) = self.parsed_single_file_patch(diff.fingerprint, &diff.patch) else {
             return false;
         };
         let Some(next_ix) = step_hunk_index(
@@ -676,7 +795,7 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return false;
         };
-        let (patch_str, change_is_staged) = {
+        let (patch_fp, patch_str, change_is_staged) = {
             let tab_ref = tab.read(cx);
             if tab_ref.center_view() != CenterView::Diff || tab_ref.busy.is_some() {
                 return false;
@@ -693,7 +812,11 @@ impl AppShell {
             let Some(diff) = tab_ref.diff() else {
                 return false;
             };
-            (Arc::clone(&diff.patch), change.is_staged())
+            (
+                diff.fingerprint,
+                Arc::clone(&diff.patch),
+                change.is_staged(),
+            )
         };
         let valid_for_stage_state = match kind {
             PartialPatchKind::Stage | PartialPatchKind::Discard => !change_is_staged,
@@ -702,7 +825,7 @@ impl AppShell {
         if !valid_for_stage_state {
             return false;
         }
-        let Some(parsed) = githunk_core::parse_single_file_patch(&patch_str) else {
+        let Some(parsed) = self.parsed_single_file_patch(patch_fp, &patch_str) else {
             return false;
         };
         if parsed.hunks.is_empty() {

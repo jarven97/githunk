@@ -26,8 +26,9 @@ pub use tree_builder::{
     build_path_tree_items, build_repo_file_items, build_tree_items_for_paths, file_expansion_ids,
     file_path_from_tree_id, folder_path_from_tree_id, normalize_tree_path_id,
     order_indices_for_file_tree_view, path_from_file_tree_id, paths_all_expanded,
-    prepare_path_tree, prepare_repo_file_tree, repo_file_expansion_ids, repo_items_all_expanded,
-    selected_tree_item_id,
+    prepare_file_entry_nodes, prepare_path_tree, prepare_repo_file_tree,
+    prepare_tree_nodes_for_paths, prepared_nodes_to_tree_items, repo_file_expansion_ids,
+    repo_items_all_expanded, selected_tree_item_id,
 };
 
 #[cfg(test)]

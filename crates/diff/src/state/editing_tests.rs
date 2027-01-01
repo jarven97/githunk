@@ -113,3 +113,45 @@ fn two_texts_unified_patch_and_hunk_copy() {
     assert_eq!(next_l, "a\nB\nc");
     assert_eq!(next_r, "a\nB\nc");
 }
+
+#[gpui_kit::test]
+fn cached_search_by_line_reuses_rc_and_invalidates_on_change(cx: &mut TestAppContext) {
+    use std::rc::Rc;
+
+    use crate::overlay::DiffSpanHighlight;
+    use crate::types::DiffLinePosition;
+
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ a/a.rs
+@@ -1,1 +1,1 @@
+-let a = 1;
++let a = 2;
+";
+    let state = cx.new(|cx| NativeDiffState::from_patch(patch, cx));
+    let h1 = vec![
+        DiffSpanHighlight::new(DiffLinePosition::new("a.rs", DiffSide::Modified, 1), 0..3)
+            .active(true),
+    ];
+    let h2 = vec![
+        DiffSpanHighlight::new(DiffLinePosition::new("a.rs", DiffSide::Modified, 1), 4..5)
+            .active(false),
+    ];
+
+    state.read_with(cx, |s, _| {
+        let m1 = s.cached_search_by_line(&h1);
+        let m2 = s.cached_search_by_line(&h1);
+        assert!(Rc::ptr_eq(&m1, &m2));
+        assert_eq!(m1.get(&(0, DiffSide::Modified, 1)).map(Vec::len), Some(1));
+
+        let m3 = s.cached_search_by_line(&h2);
+        assert!(!Rc::ptr_eq(&m1, &m3));
+        assert_eq!(m3.get(&(0, DiffSide::Modified, 1)).map(Vec::len), Some(1));
+
+        let empty1 = s.cached_search_by_line(&[]);
+        let empty2 = s.cached_search_by_line(&[]);
+        assert!(Rc::ptr_eq(&empty1, &empty2));
+        assert!(empty1.is_empty());
+    });
+}

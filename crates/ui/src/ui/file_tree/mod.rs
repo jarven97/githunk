@@ -15,8 +15,9 @@ pub use self::git_builder::{
     build_commit_items, build_repo_file_items_with_options, build_section_change_items,
     build_section_change_items_in_mode, change_expansion_ids, commit_expansion_ids,
     commit_items_all_expanded, file_action_id, file_selection_from_item_id, path_from_item_id,
-    prepare_repo_file_tree_with_options, selected_file_id_for_section,
-    selected_item_id_for_section, selection_from_item_id,
+    prepare_commit_nodes, prepare_repo_file_tree_with_options,
+    prepare_section_change_nodes_in_mode, prepared_nodes_to_tree_items,
+    selected_file_id_for_section, selected_item_id_for_section, selection_from_item_id,
 };
 pub use self::icon_plugin::{
     BUILTIN_FILE_ICON_THEME_ID, FileIconRegistryGlobal, builtin_file_icon_theme,

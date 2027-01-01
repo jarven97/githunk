@@ -950,7 +950,7 @@ fn switch_tab_follows_workspace_group_visual_order_and_skips_hidden_tabs(
             app.tab_state
                 .active_tab
                 .and_then(|idx| app.tab_state.tabs.get(idx))
-                .map(|t| t.id.clone()),
+                .map(|t| t.id),
             Some(crate::shell::AppTabId::Settings)
         );
         app.switch_tab(1, cx);

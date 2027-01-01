@@ -231,21 +231,66 @@ impl AppShell {
         // If the persisted flag is already `true` but no multi-file diff is
         // currently active (e.g. after cache eviction or scope change), treat
         // the first click as an activation so the user never has to click twice.
-        let currently_active = self.peek_active_multi_file_diff(cx).is_some();
+        let active_multi = self.peek_active_multi_file_diff(cx);
+        let currently_active = active_multi.is_some();
         let next = if self.file_tree_diff.diff_multi_file && !currently_active {
             true
         } else {
             !self.file_tree_diff.diff_multi_file
         };
+
+        // Capture the current top visible code line & pixel offset BEFORE
+        // toggling so the code block stays anchored seamlessly across modes.
+        let viewport_anchor = if next {
+            self.active_tab().and_then(|tab| {
+                let target = tab.read(cx).active_diff_target()?;
+                let single_state = match target {
+                    ActiveDiff::Comparison {
+                        comparison,
+                        ref path,
+                    } => self.comparison_diff_state(&tab, comparison, path, cx),
+                    _ => self.diff_state(&tab, cx),
+                };
+                (!single_state.read(cx).files().is_empty())
+                    .then(|| single_state.read(cx).capture_viewport_anchor())
+            })
+        } else {
+            let anchor = active_multi.map(|(state, _)| state.read(cx).capture_viewport_anchor());
+            if let Some(path_str) = anchor.as_ref().and_then(|a| a.file_path()) {
+                self.sync_inspector_selection_from_multi_file(path_str, cx);
+            }
+            anchor
+        };
+
         self.file_tree_diff.diff_multi_file = next;
         self.settings_form.settings.diff_multi_file = next;
         self.save_settings();
         if next {
-            self.load_active_multi_file_diff(cx);
+            self.file_tree_diff.pending_single_file_viewport_anchor = None;
+            self.load_active_multi_file_diff_with_anchor(viewport_anchor, cx);
         } else {
             self.file_tree_diff.multi_file_loading = None;
             self.file_tree_diff.multi_file_pending_scroll = None;
+            self.file_tree_diff.pending_single_file_viewport_anchor = viewport_anchor.clone();
             if let Some(tab) = self.active_tab() {
+                // If the target single-file state is already populated, restore
+                // the anchor immediately so frame 1 has zero jump.
+                if let Some(anchor) = viewport_anchor.as_ref()
+                    && let Some(target) = tab.read(cx).active_diff_target()
+                {
+                    let single_state = match target {
+                        ActiveDiff::Comparison {
+                            comparison,
+                            ref path,
+                        } => self.comparison_diff_state(&tab, comparison, path, cx),
+                        _ => self.diff_state(&tab, cx),
+                    };
+                    if !single_state.read(cx).files().is_empty()
+                        && single_state.update(cx, |s, cx| s.restore_viewport_anchor(anchor, cx))
+                    {
+                        self.file_tree_diff.pending_single_file_viewport_anchor = None;
+                    }
+                }
                 self.load_active_diff(tab, cx);
             }
         }
@@ -297,7 +342,7 @@ impl AppShell {
             return false;
         };
         let path_str = normalize_multi_file_path(path);
-        if state.update(cx, |s, cx| s.scroll_to_file(&path_str, cx)) {
+        if state.update(cx, |s, cx| s.scroll_to_file_first_change(&path_str, cx)) {
             if self
                 .file_tree_diff
                 .multi_file_pending_scroll

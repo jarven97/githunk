@@ -100,7 +100,83 @@ impl AppShell {
             self.file_tree_diff.file_tree_view,
             in_conflict,
         );
+        const ASYNC_FILE_TREE_THRESHOLD: usize = 500;
         let changed = self.file_tree_diff.file_tree_revision.as_ref() != Some(&revision);
+        if changed
+            && !cfg!(any(test, feature = "test-support"))
+            && changes.len() > ASYNC_FILE_TREE_THRESHOLD
+        {
+            self.file_tree_diff.file_tree_revision = Some(revision.clone());
+            self.file_tree_diff.file_tree_last_revealed = Some(selection_key.clone());
+            let changes_owned = changes.to_vec();
+            let expanded = self.file_tree_diff.expanded_tree_items.clone();
+            let view = self.file_tree_diff.file_tree_view;
+            let app = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                let (index, unstaged_nodes, staged_nodes) =
+                    run_on_compute_pool(cx.background_executor(), move || {
+                        let index = Arc::new(ui::ChangedFilesIndex::build_in_mode(
+                            &changes_owned,
+                            &expanded,
+                            view,
+                            in_conflict,
+                        ));
+                        let unstaged = ui::prepare_section_change_nodes_in_mode(
+                            &changes_owned,
+                            &expanded,
+                            view,
+                            ui::ChangeSection::Unstaged,
+                            in_conflict,
+                        );
+                        let staged = ui::prepare_section_change_nodes_in_mode(
+                            &changes_owned,
+                            &expanded,
+                            view,
+                            ui::ChangeSection::Staged,
+                            in_conflict,
+                        );
+                        (index, unstaged, staged)
+                    })
+                    .await;
+                let _ = app.update(cx, |app, cx| {
+                    if app.file_tree_diff.file_tree_revision.as_ref() != Some(&revision) {
+                        return;
+                    }
+                    let unstaged = ui::prepared_nodes_to_tree_items(unstaged_nodes);
+                    let staged = ui::prepared_nodes_to_tree_items(staged_nodes);
+                    app.file_tree_diff.changed_files_index = index;
+                    app.file_tree_diff
+                        .unstaged_file_tree
+                        .update(cx, |tree, cx| {
+                            set_tree_items_preserving_scroll(tree, unstaged, cx);
+                            if !selected_staged && let Some(id) = selected.as_ref() {
+                                if selection_changed {
+                                    tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                                }
+                                let idx = tree.index_of(id);
+                                tree.set_selected_index(idx, cx);
+                            } else {
+                                tree.set_selected_index(None, cx);
+                            }
+                        });
+                    app.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
+                        set_tree_items_preserving_scroll(tree, staged, cx);
+                        if selected_staged && let Some(id) = selected.as_ref() {
+                            if selection_changed {
+                                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                            }
+                            let idx = tree.index_of(id);
+                            tree.set_selected_index(idx, cx);
+                        } else {
+                            tree.set_selected_index(None, cx);
+                        }
+                    });
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         let (unstaged_items, staged_items, new_index) = if changed {
             let index = Arc::new(ui::ChangedFilesIndex::build_in_mode(
                 changes,
@@ -338,7 +414,81 @@ impl AppShell {
             self.file_tree_diff.tree_expansion_generation,
             self.file_tree_diff.commit_file_tree_view,
         );
+        const ASYNC_COMMIT_TREE_THRESHOLD: usize = 500;
         let changed = self.file_tree_diff.commit_file_tree_revision.as_ref() != Some(&revision);
+        if changed
+            && !cfg!(any(test, feature = "test-support"))
+            && files_len > ASYNC_COMMIT_TREE_THRESHOLD
+            && let Some(tab) = self.active_tab()
+        {
+            let files_owned = {
+                let tab = tab.read(cx);
+                match target {
+                    Some(target) => tab.comparison_files(target).unwrap_or_default().to_vec(),
+                    None => oid
+                        .and_then(|oid| tab.commit_files(oid))
+                        .unwrap_or_default()
+                        .to_vec(),
+                }
+            };
+            self.file_tree_diff.commit_file_tree_revision = Some(revision);
+            self.file_tree_diff.commit_file_tree_last_revealed = Some(selection_key);
+            let expanded = self.file_tree_diff.expanded_tree_items.clone();
+            let view = self.file_tree_diff.commit_file_tree_view;
+            let app = cx.weak_entity();
+            cx.spawn(async move |_, cx| {
+                let (statuses, all_expanded, built_nodes) =
+                    run_on_compute_pool(cx.background_executor(), move || {
+                        let statuses: HashMap<PathBuf, githunk_core::ChangeKind> = files_owned
+                            .iter()
+                            .map(|file| {
+                                (
+                                    file.path.clone(),
+                                    file.staged
+                                        .or(file.unstaged)
+                                        .unwrap_or(githunk_core::ChangeKind::Modified),
+                                )
+                            })
+                            .collect();
+                        let all_expanded = ui::commit_items_all_expanded(&files_owned, &expanded);
+                        let built = ui::prepare_commit_nodes(&files_owned, &expanded, view);
+                        (Arc::new(statuses), all_expanded, built)
+                    })
+                    .await;
+                let _ = app.update(cx, |app, cx| {
+                    if app.file_tree_diff.commit_file_tree_revision.as_ref() != Some(&revision) {
+                        return;
+                    }
+                    let built = ui::prepared_nodes_to_tree_items(built_nodes);
+                    app.file_tree_diff.commit_files_statuses = statuses;
+                    app.file_tree_diff.commit_files_statuses_revision = app
+                        .file_tree_diff
+                        .commit_files_statuses_revision
+                        .wrapping_add(1);
+                    app.file_tree_diff.commit_files_all_expanded = all_expanded;
+                    let tree_entity = if target.is_some() {
+                        app.file_tree_diff.comparison_file_tree.clone()
+                    } else {
+                        app.file_tree_diff.commit_file_tree.clone()
+                    };
+                    tree_entity.update(cx, |tree, cx| {
+                        set_tree_items_preserving_scroll(tree, built, cx);
+                        if let Some(id) = selected.as_ref() {
+                            if selection_changed {
+                                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                            }
+                            let idx = tree.index_of(id);
+                            tree.set_selected_index(idx, cx);
+                        } else {
+                            tree.set_selected_index(None, cx);
+                        }
+                    });
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         let (items, new_statuses, new_all_expanded) = if changed {
             self.active_tab().map_or_else(
                 || (Some(Vec::new()), Some(Arc::default()), Some(false)),
@@ -572,28 +722,8 @@ impl AppShell {
         let mode = self.file_tree_diff.diff_mode;
         let full_context = self.file_tree_diff.diff_full_context;
         let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
-        let highlight_theme = cx.theme().highlight_theme.clone();
         state.update(cx, |state, cx| {
-            if let Some(mut files) = files {
-                if !overview_patch.is_empty()
-                    && files.iter().any(|file| file.full_new_lines.is_none())
-                {
-                    let parsed = githunk_diff::parse_unified_patch(overview_patch);
-                    let by_path: HashMap<&str, &DiffFile> =
-                        parsed.iter().map(|f| (f.path.as_str(), f)).collect();
-                    let single_unmatched = (parsed.len() == 1).then_some(&parsed[0]);
-                    for file in &mut files {
-                        if file.full_new_lines.is_none()
-                            && let Some(matched) =
-                                by_path.get(file.path.as_str()).copied().or_else(|| {
-                                    single_unmatched
-                                        .filter(|f| f.path.is_empty() || file.path.is_empty())
-                                })
-                        {
-                            file.populate_full_lines_from_parsed(matched);
-                        }
-                    }
-                }
+            if let Some(files) = files {
                 let unchanged_two_sided = is_unchanged_two_sided_diff(&files);
                 let expand_all = full_context || unchanged_two_sided;
                 let ctx_lines = if expand_all { None } else { Some(3) };
@@ -619,30 +749,22 @@ impl AppShell {
                         scroll_diff_to_first_change(state, overview_patch, cx);
                     }
                 }
+                state.clear_syntax_highlighter(cx);
             } else {
                 if state.mode() != mode {
                     state.set_mode(mode, cx);
                 }
                 state.set_inline_unit(inline_unit, cx);
+                let expand_all = full_context || is_unchanged_two_sided_diff(state.files());
+                if expand_all {
+                    state.set_context_lines(None, cx);
+                    state.expand_unchanged(cx);
+                } else {
+                    state.set_context_lines(Some(3), cx);
+                    state.collapse_unchanged(cx);
+                }
             }
-            // Per-file size/line-length guards run inside `build_side_highlighter`
-            // so one oversized/minified file never disables highlighting for its
-            // siblings in a multi-file diff.
-            let _ = highlight_theme;
-            state.clear_syntax_highlighter(cx);
         });
-    }
-
-    pub(crate) fn for_each_cached_diff_state(&self, mut f: impl FnMut(&Entity<DiffState>)) {
-        for (_, state) in self.file_tree_diff.diff_states.iter() {
-            f(state);
-        }
-        for (_, state) in self.file_tree_diff.comparison_diff_states.iter() {
-            f(state);
-        }
-        for (_, state) in self.file_tree_diff.multi_file_diff_states.iter() {
-            f(state);
-        }
     }
 
     pub fn set_diff_mode(
@@ -655,13 +777,10 @@ impl AppShell {
             return;
         }
         self.file_tree_diff.diff_mode = mode;
+        // Only re-project the active DiffState now; cached DiffStates lazily
+        // sync mode/context/inline_unit when next displayed via
+        // `apply_diff_state_preferences`.
         state.update(cx, |state, cx| state.set_mode(mode, cx));
-        // Files that were read before the toggle keep their own state, so the
-        // cached ones are switched too; otherwise going back to an earlier file
-        // would show the layout the reader just turned off.
-        self.for_each_cached_diff_state(|s| {
-            s.update(cx, |s, cx| s.set_mode(mode, cx));
-        });
         self.settings_form.settings.diff_mode = mode;
         self.save_settings();
         cx.notify();

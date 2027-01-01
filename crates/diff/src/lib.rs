@@ -113,9 +113,10 @@ pub use search::{
 };
 pub use state::{
     CustomSyntaxHighlighterFn, DEFAULT_DIFF_SPLIT_RATIO, DIFF_SPLIT_RATIO_MAX,
-    DIFF_SPLIT_RATIO_MIN, EditableCaretMotion, NativeDiffEvent, NativeDiffState,
+    DIFF_SPLIT_RATIO_MIN, DiffViewportAnchor, EditableCaretMotion, NativeDiffEvent,
+    NativeDiffState,
 };
-pub use syntax_highlighter::{SyntaxHighlighter, highlight_source};
+pub use syntax_highlighter::{SyntaxHighlighter, highlight_source, warm_up_syntax_set};
 pub use toolbar::{DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, render_diff_toolbar};
 pub use types::{
     DiffHunkHeaderMode, DiffInlineSlotAnchor, DiffInlineSlotTarget, DiffInlineUnit,
@@ -130,6 +131,25 @@ pub use viewport::{
     compute_bottom_spacer_height, compute_bottom_spacer_rows, diff_row_height, editor_gutter_style,
     line_number_column_width, render_viewport_height_observer, unified_line_number_column_width,
 };
+
+/// Returns `true` when an unbound keystroke would otherwise fall through on
+/// macOS into `NSTextInputContext::handleEvent:` and open the IME candidate
+/// popup on a focused read-only view that has no `ElementInputHandler`.
+///
+/// Modifier chords (`Cmd`/`Ctrl`/`Alt`/`Fn`) and control/navigation keys
+/// (`Esc`, `Enter`, `Tab`, arrows, `Backspace`, etc.) are excluded so ancestor
+/// shortcuts and system key equivalents continue to propagate normally.
+pub(crate) fn should_swallow_read_only_text_key(keystroke: &gpui_kit::Keystroke) -> bool {
+    let mods = keystroke.modifiers;
+    !mods.platform
+        && !mods.control
+        && !mods.alt
+        && !mods.function
+        && keystroke
+            .key_char
+            .as_deref()
+            .is_some_and(|text| !text.is_empty() && text.chars().all(|c| !c.is_control()))
+}
 
 #[cfg(test)]
 mod i18n_tests {
@@ -159,5 +179,83 @@ mod i18n_tests {
             "Accept Current"
         );
         assert_eq!(diff_search_placeholder(), "Find…");
+    }
+
+    #[test]
+    fn read_only_text_key_swallow_blocks_ime_without_breaking_shortcuts_or_navigation() {
+        let keystroke = |key: &str, key_char: Option<&str>, modifiers: gpui_kit::Modifiers| {
+            gpui_kit::Keystroke {
+                key: key.to_string(),
+                key_char: key_char.map(str::to_string),
+                modifiers,
+            }
+        };
+
+        // Plain and shifted printable characters must be swallowed so macOS
+        // does not fall through to NSTextInputContext and pop up the IME box.
+        assert!(should_swallow_read_only_text_key(&keystroke(
+            "a",
+            Some("a"),
+            gpui_kit::Modifiers::none()
+        )));
+        assert!(should_swallow_read_only_text_key(&keystroke(
+            "a",
+            Some("A"),
+            gpui_kit::Modifiers::shift()
+        )));
+        assert!(should_swallow_read_only_text_key(&keystroke(
+            "space",
+            Some(" "),
+            gpui_kit::Modifiers::none()
+        )));
+
+        // Modifier shortcuts must continue propagating.
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "w",
+            Some("w"),
+            gpui_kit::Modifiers::command()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "c",
+            Some("c"),
+            gpui_kit::Modifiers::control()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "a",
+            Some("a"),
+            gpui_kit::Modifiers::alt()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "f",
+            Some("f"),
+            gpui_kit::Modifiers::function()
+        )));
+
+        // Control and navigation keys must continue propagating.
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "enter",
+            Some("\n"),
+            gpui_kit::Modifiers::none()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "tab",
+            Some("\t"),
+            gpui_kit::Modifiers::none()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "escape",
+            None,
+            gpui_kit::Modifiers::none()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "up",
+            None,
+            gpui_kit::Modifiers::none()
+        )));
+        assert!(!should_swallow_read_only_text_key(&keystroke(
+            "backspace",
+            None,
+            gpui_kit::Modifiers::none()
+        )));
     }
 }

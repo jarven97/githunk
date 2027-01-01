@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::document::DisplayRowKind;
@@ -28,8 +28,8 @@ use super::line_render::{
 };
 use super::overview::render_overview_strip;
 use super::row_chrome::{
-    ListRowAutoscrollGuard, NativeDiffRowContext, SearchByLineMap, render_collapsed_context,
-    render_file_header, render_hunk_header, render_inline_widget_row, render_notice_row,
+    ListRowAutoscrollGuard, NativeDiffRowContext, render_collapsed_context, render_file_header,
+    render_hunk_header, render_inline_widget_row, render_notice_row,
 };
 use super::state::{EditableCaretMotion, NativeDiffState};
 
@@ -291,23 +291,10 @@ impl RenderOnce for NativeDiff {
         let show_add_comment_gutter =
             self.show_add_comment_gutter || effective_gutter_add.is_some();
 
-        let mut search_by_line: SearchByLineMap = HashMap::new();
-        if !self.span_highlights.is_empty() {
-            let file_ix_by_path: HashMap<&str, usize> = files_rc
-                .iter()
-                .enumerate()
-                .map(|(ix, f)| (f.path.as_str(), ix))
-                .collect();
-            for h in &self.span_highlights {
-                let pos = h.position();
-                if let Some(&file_ix) = file_ix_by_path.get(pos.path()) {
-                    search_by_line
-                        .entry((file_ix, pos.side(), pos.line()))
-                        .or_default()
-                        .push((h.span().clone(), h.background(), h.is_active()));
-                }
-            }
-        }
+        let search_by_line = self
+            .state
+            .read(cx)
+            .cached_search_by_line(&self.span_highlights);
 
         let active_guide_block = cursor.as_ref().and_then(|c| {
             if projected.side_indents.is_empty() {
@@ -382,7 +369,7 @@ impl RenderOnce for NativeDiff {
             on_line_hover: self.on_line_hover.clone(),
             on_text_hover: self.on_text_hover,
             decorations: Rc::new(decorations),
-            search_by_line: Rc::new(search_by_line),
+            search_by_line,
             highlighters,
             shaped_line_cache,
             projected: projected.clone(),
@@ -671,7 +658,7 @@ impl RenderOnce for NativeDiff {
                 let fh = state_root_down.read(cx).focus_handle().clone();
                 fh.focus(window, cx);
             })
-            .on_key_down(move |event, _, cx| {
+            .on_key_down(move |event, window, cx| {
                 let mods = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
                 let primary_mod = mods.platform || mods.control;
@@ -693,6 +680,11 @@ impl RenderOnce for NativeDiff {
                     return;
                 }
                 if !is_editable {
+                    if state_key.read(cx).focus_handle().is_focused(window)
+                        && crate::should_swallow_read_only_text_key(&event.keystroke)
+                    {
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 if primary_mod && !mods.alt {

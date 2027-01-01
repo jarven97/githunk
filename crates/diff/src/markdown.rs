@@ -1,11 +1,13 @@
 use std::cell::RefCell;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, SharedString, div, px};
+use gpui_kit::{AnyElement, ListAlignment, ListState, SharedString, div, list, px};
+use lru::LruCache;
 
 use crate::viewport::{RedrawCallback, bottom_spacer_height_for, render_viewport_height_observer};
 
@@ -257,6 +259,9 @@ pub fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<M
     coalesce_unchanged_rows(rows)
 }
 
+const MARKDOWN_DIFF_CACHE_CAPACITY: usize = 16;
+const ASYNC_MARKDOWN_ALIGN_BYTES: usize = 64 * 1024;
+
 struct CachedMarkdownDiff {
     before_src: Option<std::sync::Weak<String>>,
     after_src: Option<std::sync::Weak<String>>,
@@ -264,7 +269,16 @@ struct CachedMarkdownDiff {
 }
 
 thread_local! {
-    static MARKDOWN_DIFF_CACHE: RefCell<Option<CachedMarkdownDiff>> = const { RefCell::new(None) };
+    static MARKDOWN_DIFF_CACHE: RefCell<LruCache<(usize, usize), CachedMarkdownDiff>> = RefCell::new(
+        LruCache::new(NonZeroUsize::new(MARKDOWN_DIFF_CACHE_CAPACITY).expect("non-zero"))
+    );
+}
+
+fn markdown_cache_key(before: Option<&Arc<String>>, after: Option<&Arc<String>>) -> (usize, usize) {
+    (
+        before.map_or(0, |a| Arc::as_ptr(a) as usize),
+        after.map_or(0, |a| Arc::as_ptr(a) as usize),
+    )
 }
 
 fn weak_arc_eq(cached: Option<&std::sync::Weak<String>>, live: Option<&Arc<String>>) -> bool {
@@ -275,39 +289,58 @@ fn weak_arc_eq(cached: Option<&std::sync::Weak<String>>, live: Option<&Arc<Strin
     }
 }
 
+fn peek_cached_markdown_diff_rows(
+    before: Option<&Arc<String>>,
+    after: Option<&Arc<String>>,
+) -> Option<Arc<Vec<MarkdownDiffRow>>> {
+    let key = markdown_cache_key(before, after);
+    MARKDOWN_DIFF_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let entry = cache.get(&key)?;
+        if weak_arc_eq(entry.before_src.as_ref(), before)
+            && weak_arc_eq(entry.after_src.as_ref(), after)
+        {
+            Some(Arc::clone(&entry.rows))
+        } else {
+            None
+        }
+    })
+}
+
+fn store_cached_markdown_diff_rows(
+    before: Option<&Arc<String>>,
+    after: Option<&Arc<String>>,
+    rows: &Arc<Vec<MarkdownDiffRow>>,
+) {
+    let key = markdown_cache_key(before, after);
+    MARKDOWN_DIFF_CACHE.with(|cache| {
+        cache.borrow_mut().put(
+            key,
+            CachedMarkdownDiff {
+                before_src: before.map(Arc::downgrade),
+                after_src: after.map(Arc::downgrade),
+                rows: Arc::clone(rows),
+            },
+        );
+    });
+}
+
 fn cached_markdown_diff_rows(
     before: Option<&Arc<String>>,
     after: Option<&Arc<String>>,
 ) -> Arc<Vec<MarkdownDiffRow>> {
-    MARKDOWN_DIFF_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.as_ref()
-            && weak_arc_eq(entry.before_src.as_ref(), before)
-            && weak_arc_eq(entry.after_src.as_ref(), after)
-        {
-            return Arc::clone(&entry.rows);
-        }
-        let rows = Arc::new(align_markdown_blocks(
-            before.map(|s| s.as_str()),
-            after.map(|s| s.as_str()),
-        ));
-        *cache = Some(CachedMarkdownDiff {
-            before_src: before.map(Arc::downgrade),
-            after_src: after.map(Arc::downgrade),
-            rows: Arc::clone(&rows),
-        });
-        rows
-    })
+    if let Some(rows) = peek_cached_markdown_diff_rows(before, after) {
+        return rows;
+    }
+    let rows = Arc::new(align_markdown_blocks(
+        before.map(|s| s.as_str()),
+        after.map(|s| s.as_str()),
+    ));
+    store_cached_markdown_diff_rows(before, after, &rows);
+    rows
 }
 
-pub fn render_markdown_diff(
-    before: Option<&Arc<String>>,
-    after: Option<&Arc<String>>,
-    labels: &MarkdownDiffLabels,
-    on_request_redraw: Option<RedrawCallback>,
-    colors: ThemeColor,
-) -> AnyElement {
-    let rows = cached_markdown_diff_rows(before, after);
+fn render_markdown_diff_row(ix: usize, row: &MarkdownDiffRow, colors: ThemeColor) -> AnyElement {
     let removed_bg = colors.danger.opacity(0.10);
     let added_bg = colors.success.opacity(0.10);
     let empty_bg = colors.background;
@@ -341,6 +374,80 @@ pub fn render_markdown_diff(
         }
     };
 
+    let (left, right) = match row {
+        MarkdownDiffRow::Unchanged(text) => (
+            render_cell(("diff-md-l", ix), Some(text.clone()), None, None),
+            render_cell(("diff-md-r", ix), Some(text.clone()), None, None),
+        ),
+        MarkdownDiffRow::Removed(text) => (
+            render_cell(
+                ("diff-md-l", ix),
+                Some(text.clone()),
+                Some(removed_bg),
+                Some(colors.danger),
+            ),
+            render_cell(("diff-md-r", ix), None, None, None),
+        ),
+        MarkdownDiffRow::Added(text) => (
+            render_cell(("diff-md-l", ix), None, None, None),
+            render_cell(
+                ("diff-md-r", ix),
+                Some(text.clone()),
+                Some(added_bg),
+                Some(colors.success),
+            ),
+        ),
+        MarkdownDiffRow::Modified { before, after } => (
+            render_cell(
+                ("diff-md-l", ix),
+                Some(before.clone()),
+                Some(removed_bg),
+                Some(colors.danger),
+            ),
+            render_cell(
+                ("diff-md-r", ix),
+                Some(after.clone()),
+                Some(added_bg),
+                Some(colors.success),
+            ),
+        ),
+    };
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .when(ix == 0, |d| {
+                    d.debug_selector(|| "diff-markdown-before".into())
+                })
+                .child(left),
+        )
+        .child(div().w_px().flex_shrink_0().bg(colors.border))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .when(ix == 0, |d| {
+                    d.debug_selector(|| "diff-markdown-after".into())
+                })
+                .child(right),
+        )
+        .into_any_element()
+}
+
+pub fn render_markdown_diff(
+    before: Option<&Arc<String>>,
+    after: Option<&Arc<String>>,
+    labels: &MarkdownDiffLabels,
+    on_request_redraw: Option<RedrawCallback>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let rows = cached_markdown_diff_rows(before, after);
     div()
         .debug_selector(|| "diff-markdown-preview".into())
         .relative()
@@ -373,71 +480,11 @@ pub fn render_markdown_diff(
                 .flex()
                 .flex_col()
                 .overflow_y_scrollbar()
-                .children(rows.iter().enumerate().map(|(ix, row)| {
-                    let (left, right) = match row {
-                        MarkdownDiffRow::Unchanged(text) => (
-                            render_cell(("diff-md-l", ix), Some(text.clone()), None, None),
-                            render_cell(("diff-md-r", ix), Some(text.clone()), None, None),
-                        ),
-                        MarkdownDiffRow::Removed(text) => (
-                            render_cell(
-                                ("diff-md-l", ix),
-                                Some(text.clone()),
-                                Some(removed_bg),
-                                Some(colors.danger),
-                            ),
-                            render_cell(("diff-md-r", ix), None, None, None),
-                        ),
-                        MarkdownDiffRow::Added(text) => (
-                            render_cell(("diff-md-l", ix), None, None, None),
-                            render_cell(
-                                ("diff-md-r", ix),
-                                Some(text.clone()),
-                                Some(added_bg),
-                                Some(colors.success),
-                            ),
-                        ),
-                        MarkdownDiffRow::Modified { before, after } => (
-                            render_cell(
-                                ("diff-md-l", ix),
-                                Some(before.clone()),
-                                Some(removed_bg),
-                                Some(colors.danger),
-                            ),
-                            render_cell(
-                                ("diff-md-r", ix),
-                                Some(after.clone()),
-                                Some(added_bg),
-                                Some(colors.success),
-                            ),
-                        ),
-                    };
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .when(ix == 0, |d| {
-                                    d.debug_selector(|| "diff-markdown-before".into())
-                                })
-                                .child(left),
-                        )
-                        .child(div().w_px().flex_shrink_0().bg(colors.border))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .when(ix == 0, |d| {
-                                    d.debug_selector(|| "diff-markdown-after".into())
-                                })
-                                .child(right),
-                        )
-                }))
+                .children(
+                    rows.iter()
+                        .enumerate()
+                        .map(|(ix, row)| render_markdown_diff_row(ix, row, colors)),
+                )
                 .child(
                     div()
                         .h(bottom_spacer_height_for("diff-markdown"))
@@ -453,7 +500,7 @@ pub fn clear_markdown_caches() {
         cache.borrow_mut().clear();
     });
     MARKDOWN_DIFF_CACHE.with(|cache| {
-        *cache.borrow_mut() = None;
+        cache.borrow_mut().clear();
     });
 }
 
@@ -475,6 +522,10 @@ pub struct MarkdownDiffView {
     before: Option<Arc<String>>,
     after: Option<Arc<String>>,
     single_preview: bool,
+    rows: Arc<Vec<MarkdownDiffRow>>,
+    rows_synced: bool,
+    align_gen: u64,
+    list_state: ListState,
 }
 
 impl MarkdownDiffView {
@@ -483,6 +534,10 @@ impl MarkdownDiffView {
             before,
             after,
             single_preview: false,
+            rows: Arc::new(Vec::new()),
+            rows_synced: false,
+            align_gen: 0,
+            list_state: ListState::new(0, ListAlignment::Top, px(320.0)),
         }
     }
 
@@ -491,7 +546,62 @@ impl MarkdownDiffView {
             before: None,
             after: Some(text),
             single_preview: true,
+            rows: Arc::new(Vec::new()),
+            rows_synced: true,
+            align_gen: 0,
+            list_state: ListState::new(0, ListAlignment::Top, px(320.0)),
         }
+    }
+
+    fn ensure_diff_rows_synced(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        if self.single_preview || self.rows_synced {
+            return;
+        }
+        self.rows_synced = true;
+        if let Some(cached) =
+            peek_cached_markdown_diff_rows(self.before.as_ref(), self.after.as_ref())
+        {
+            self.apply_diff_rows(cached);
+            return;
+        }
+        let total_bytes = self.before.as_ref().map_or(0, |s| s.len())
+            + self.after.as_ref().map_or(0, |s| s.len());
+        if !cfg!(test) && total_bytes > ASYNC_MARKDOWN_ALIGN_BYTES {
+            self.align_gen = self.align_gen.wrapping_add(1);
+            let req_gen = self.align_gen;
+            let before = self.before.clone();
+            let after = self.after.clone();
+            let bg = cx.background_executor().clone();
+            cx.spawn(async move |view, cx| {
+                let before_bg = before.clone();
+                let after_bg = after.clone();
+                let rows = crate::highlight::run_on_compute_pool(bg, move || {
+                    Arc::new(align_markdown_blocks(
+                        before_bg.as_deref().map(String::as_str),
+                        after_bg.as_deref().map(String::as_str),
+                    ))
+                })
+                .await;
+                let _ = view.update(cx, |this, cx| {
+                    store_cached_markdown_diff_rows(before.as_ref(), after.as_ref(), &rows);
+                    if this.align_gen != req_gen {
+                        return;
+                    }
+                    this.apply_diff_rows(rows);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let rows = cached_markdown_diff_rows(self.before.as_ref(), self.after.as_ref());
+        self.apply_diff_rows(rows);
+    }
+
+    fn apply_diff_rows(&mut self, rows: Arc<Vec<MarkdownDiffRow>>) {
+        let item_count = if rows.is_empty() { 0 } else { rows.len() + 1 };
+        self.rows = rows;
+        self.list_state.reset(item_count);
     }
 
     pub fn set_diff(
@@ -503,6 +613,9 @@ impl MarkdownDiffView {
         self.before = before;
         self.after = after;
         self.single_preview = false;
+        self.rows_synced = false;
+        self.align_gen = self.align_gen.wrapping_add(1);
+        self.ensure_diff_rows_synced(cx);
         cx.notify();
     }
 
@@ -510,6 +623,8 @@ impl MarkdownDiffView {
         self.before = None;
         self.after = Some(text);
         self.single_preview = true;
+        self.rows_synced = true;
+        self.align_gen = self.align_gen.wrapping_add(1);
         cx.notify();
     }
 }
@@ -568,14 +683,56 @@ impl gpui_kit::Render for MarkdownDiffView {
                 )
                 .into_any_element()
         } else {
+            self.ensure_diff_rows_synced(cx);
             let labels = MarkdownDiffLabels::default();
-            render_markdown_diff(
-                self.before.as_ref(),
-                self.after.as_ref(),
-                &labels,
-                None,
-                colors,
-            )
+            let rows = Arc::clone(&self.rows);
+            let list_state = self.list_state.clone();
+            div()
+                .debug_selector(|| "diff-markdown-preview".into())
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(colors.background)
+                .child(render_viewport_height_observer("diff-markdown", None))
+                .child(if rows.is_empty() {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .text_color(colors.muted_foreground)
+                        .child(labels.not_present.clone())
+                        .into_any_element()
+                } else {
+                    let rows_for_list = Arc::clone(&rows);
+                    div()
+                        .debug_selector(|| "diff-markdown-synced-scroll".into())
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(
+                            list(list_state.clone(), move |ix, _window, _cx| {
+                                if let Some(row) = rows_for_list.get(ix) {
+                                    render_markdown_diff_row(ix, row, colors)
+                                } else {
+                                    div()
+                                        .h(bottom_spacer_height_for("diff-markdown"))
+                                        .flex_shrink_0()
+                                        .into_any_element()
+                                }
+                            })
+                            .size_full(),
+                        )
+                        .child(Scrollbar::vertical(&list_state))
+                        .into_any_element()
+                })
+                .into_any_element()
         }
     }
 }
@@ -707,5 +864,22 @@ mod tests {
             align_markdown_blocks(None, Some("only new")),
             vec![MarkdownDiffRow::Added(SharedString::from("only new"))]
         );
+    }
+
+    #[test]
+    fn markdown_diff_lru_cache_retains_multiple_documents() {
+        clear_markdown_caches();
+        let before_a = Arc::new("# Doc A\n\nOld A".to_owned());
+        let after_a = Arc::new("# Doc A\n\nNew A".to_owned());
+        let before_b = Arc::new("# Doc B\n\nOld B".to_owned());
+        let after_b = Arc::new("# Doc B\n\nNew B".to_owned());
+
+        let rows_a1 = cached_markdown_diff_rows(Some(&before_a), Some(&after_a));
+        let rows_b1 = cached_markdown_diff_rows(Some(&before_b), Some(&after_b));
+        let rows_a2 = cached_markdown_diff_rows(Some(&before_a), Some(&after_a));
+        let rows_b2 = cached_markdown_diff_rows(Some(&before_b), Some(&after_b));
+
+        assert!(Arc::ptr_eq(&rows_a1, &rows_a2));
+        assert!(Arc::ptr_eq(&rows_b1, &rows_b2));
     }
 }

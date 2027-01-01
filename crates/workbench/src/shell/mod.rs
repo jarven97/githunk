@@ -384,6 +384,7 @@ pub struct FileTreeDiffState {
     pub multi_file_diffs: LruCache<(u64, PathBuf, MultiFileDiffScope), Arc<FileDiff>>,
     pub multi_file_loading: Option<((u64, PathBuf, MultiFileDiffScope), usize, usize)>,
     pub multi_file_pending_scroll: Option<((u64, PathBuf, MultiFileDiffScope), String)>,
+    pub pending_single_file_viewport_anchor: Option<githunk_diff::DiffViewportAnchor>,
     pub multi_file_diff_generation: u64,
     pub multi_file_scroll_sync_last: Option<Instant>,
     pub multi_file_scroll_sync_gen: u64,
@@ -391,6 +392,7 @@ pub struct FileTreeDiffState {
     pub active_plugin_center_view: Option<ActivePluginCenterView>,
     pub diff_inline_mode: settings::DiffInlineMode,
     pub active_hunk_index: usize,
+    pub parsed_single_file_patch_cache: Option<(u64, Arc<githunk_core::ParsedPatch>)>,
     pub diff_blame_enabled: bool,
     pub blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
     pub inline_blame_detail_cache: LruCache<InlineBlameDetailCacheKey, InlineBlameDetailCacheEntry>,
@@ -757,6 +759,48 @@ pub struct GitTaskSlots {
     pub commit_search: githunk_executor::LatestGenerationSlot,
     pub repo_file_tree: githunk_executor::LatestGenerationSlot,
     pub refresh_snapshot: HashMap<u64, githunk_executor::LatestGenerationSlot>,
+}
+
+/// Runs a CPU-intensive closure on `GithunkExecutorPool::Compute` (non-WASM)
+/// so heavy diff/parse/layout work never competes with UI frames or Git I/O.
+pub(crate) async fn run_on_compute_pool<F, R>(bg: &BackgroundExecutor, f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+    {
+        let _ = bg;
+        githunk_executor::GithunkExecutor::global()
+            .spawn_oneshot(githunk_executor::GithunkExecutorPool::Compute, f)
+            .await
+            .expect("githunk compute pool task dropped before producing a result")
+    }
+    #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+    {
+        bg.spawn(async move { f() }).await
+    }
+}
+
+/// Runs a blocking I/O closure on `GithunkExecutorPool::DiffAndMetadata` (non-WASM)
+/// so filesystem operations never stall the UI thread.
+pub(crate) async fn run_on_io_pool<F, R>(bg: &BackgroundExecutor, f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+    {
+        let _ = bg;
+        githunk_executor::GithunkExecutor::global()
+            .spawn_oneshot(githunk_executor::GithunkExecutorPool::DiffAndMetadata, f)
+            .await
+            .expect("githunk io pool task dropped before producing a result")
+    }
+    #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+    {
+        bg.spawn(async move { f() }).await
+    }
 }
 
 pub fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {

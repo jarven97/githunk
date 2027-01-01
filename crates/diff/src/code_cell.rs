@@ -157,7 +157,7 @@ fn compute_caret_x(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_code_viewport(
-    text: &str,
+    shared_text: SharedString,
     styled: StyledText,
     pos: DiffLinePosition,
     scroll_x: Pixels,
@@ -173,7 +173,6 @@ pub(crate) fn render_code_viewport(
     let origin_for_canvas = Rc::clone(&cell_origin_x);
     let origin_for_down = Rc::clone(&cell_origin_x);
     let origin_for_move = Rc::clone(&cell_origin_x);
-    let shared_text = SharedString::from(text.to_owned());
     let shaped_for_down = Rc::clone(&ctx.shaped_line_cache);
     let shaped_for_move = Rc::clone(&ctx.shaped_line_cache);
     let text_for_down = shared_text.clone();

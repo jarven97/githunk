@@ -166,6 +166,7 @@ impl AppShell {
             } else {
                 let result = load_worktree_changes_diff(
                     Rc::clone(&bundle.read),
+                    cx.background_executor(),
                     &context,
                     &target,
                     &changes,
@@ -177,15 +178,13 @@ impl AppShell {
                 } else {
                     let result = match result {
                         Ok((diff, mut files)) if !files.is_empty() => {
-                            let files = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    for file in &mut files {
-                                        file.recompute_inline_highlights(inline_unit);
-                                    }
-                                    files
-                                })
-                                .await;
+                            let files = run_on_compute_pool(cx.background_executor(), move || {
+                                for file in &mut files {
+                                    file.recompute_inline_highlights(inline_unit);
+                                }
+                                files
+                            })
+                            .await;
                             Ok((diff, files))
                         }
                         other => other,
@@ -334,6 +333,15 @@ impl AppShell {
                     current.update(cx, |tab, cx| {
                         tab.apply_diff(target, diff);
                         cx.notify();
+                    });
+                }
+                if let Some(anchor) = self
+                    .file_tree_diff
+                    .pending_single_file_viewport_anchor
+                    .take()
+                {
+                    state.update(cx, |s, cx| {
+                        let _ = s.restore_viewport_anchor(&anchor, cx);
                     });
                 }
             }
@@ -604,6 +612,15 @@ impl AppShell {
             });
             let _ = preserve_scroll;
             self.apply_diff_state_preferences(&state, None, &overview_patch, cx);
+            if let Some(anchor) = self
+                .file_tree_diff
+                .pending_single_file_viewport_anchor
+                .take()
+            {
+                state.update(cx, |s, cx| {
+                    let _ = s.restore_viewport_anchor(&anchor, cx);
+                });
+            }
             cx.notify();
             return;
         }
@@ -628,6 +645,7 @@ impl AppShell {
             } else {
                 let result = load_comparison_changes_diff(
                     Rc::clone(&bundle.read),
+                    cx.background_executor(),
                     &context,
                     target,
                     &path,
@@ -639,15 +657,13 @@ impl AppShell {
                 } else {
                     let result = match result {
                         Ok((diff, mut files)) if !files.is_empty() => {
-                            let files = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    for file in &mut files {
-                                        file.recompute_inline_highlights(inline_unit);
-                                    }
-                                    files
-                                })
-                                .await;
+                            let files = run_on_compute_pool(cx.background_executor(), move || {
+                                for file in &mut files {
+                                    file.recompute_inline_highlights(inline_unit);
+                                }
+                                files
+                            })
+                            .await;
                             Ok((diff, files))
                         }
                         other => other,
@@ -775,6 +791,15 @@ impl AppShell {
                                 cx.notify();
                             });
                         }
+                        if let Some(anchor) = app
+                            .file_tree_diff
+                            .pending_single_file_viewport_anchor
+                            .take()
+                        {
+                            state.update(cx, |s, cx| {
+                                let _ = s.restore_viewport_anchor(&anchor, cx);
+                            });
+                        }
                     }
                     Err(error) => {
                         current.update(cx, |tab, cx| {
@@ -874,6 +899,7 @@ impl AppShell {
             } else {
                 let result = load_commit_changes_diff(
                     Rc::clone(&bundle.read),
+                    cx.background_executor(),
                     &context,
                     &oid,
                     &target,
@@ -885,15 +911,13 @@ impl AppShell {
                 } else {
                     let result = match result {
                         Ok((diff, mut files)) if !files.is_empty() => {
-                            let files = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    for file in &mut files {
-                                        file.recompute_inline_highlights(inline_unit);
-                                    }
-                                    files
-                                })
-                                .await;
+                            let files = run_on_compute_pool(cx.background_executor(), move || {
+                                for file in &mut files {
+                                    file.recompute_inline_highlights(inline_unit);
+                                }
+                                files
+                            })
+                            .await;
                             Ok((diff, files))
                         }
                         other => other,

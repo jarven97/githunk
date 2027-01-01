@@ -7,6 +7,7 @@ license.workspace = true
 description = "Variable-height virtualized Diff component and headless diff document engine for GPUI Kit"
 
 [dependencies]
+githunk-executor.workspace = true
 githunk-util.workspace = true
 gpui-kit.workspace = true
 lru.workspace = true

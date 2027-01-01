@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use githunk_core::{FileChange, SearchOptions};
+pub use githunk_file_tree::prepared_nodes_to_tree_items;
 use githunk_file_tree::{
-    FileEntry, FileTreeView, PreparedRepoTree, build_file_entry_items, build_path_tree_items,
-    build_tree_items_for_paths, file_expansion_ids, normalize_tree_path_id, paths_all_expanded,
-    prepare_path_tree,
+    FileEntry, FileTreeView, PreparedRepoTree, PreparedTreeNode, build_file_entry_items,
+    build_path_tree_items, file_expansion_ids, normalize_tree_path_id, paths_all_expanded,
+    prepare_file_entry_nodes, prepare_path_tree, prepare_tree_nodes_for_paths,
 };
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
@@ -169,6 +170,15 @@ fn change_entry(change: &FileChange, include_rename: bool) -> FileEntry {
         entry = entry.with_display_label(label);
     }
     entry
+}
+
+pub fn prepare_commit_nodes(
+    files: &[FileChange],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+) -> Vec<PreparedTreeNode> {
+    let entries: Vec<FileEntry> = files.iter().map(|file| change_entry(file, true)).collect();
+    prepare_file_entry_nodes(&entries, expanded, view, "")
 }
 
 pub fn build_commit_items(
@@ -345,19 +355,19 @@ pub fn build_section_change_items(
     build_section_change_items_in_mode(changes, expanded, view, section, false)
 }
 
-pub fn build_section_change_items_in_mode(
+pub fn prepare_section_change_nodes_in_mode(
     changes: &[FileChange],
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
     section: ChangeSection,
     in_conflict: bool,
-) -> Vec<TreeItem> {
+) -> Vec<PreparedTreeNode> {
     let namespace = match section {
         ChangeSection::Unstaged => "unstaged:",
         ChangeSection::Staged => "staged:",
     };
     match view {
-        FileTreeView::Tree => build_tree_items_for_paths(
+        FileTreeView::Tree => prepare_tree_nodes_for_paths(
             changes
                 .iter()
                 .filter(|change| section.contains_in_mode(change, in_conflict))
@@ -372,9 +382,25 @@ pub fn build_section_change_items_in_mode(
                 .filter(|change| section.contains_in_mode(change, in_conflict))
                 .map(|change| change_entry(change, include_rename))
                 .collect();
-            build_file_entry_items(&entries, expanded, FileTreeView::List, namespace)
+            prepare_file_entry_nodes(&entries, expanded, FileTreeView::List, namespace)
         }
     }
+}
+
+pub fn build_section_change_items_in_mode(
+    changes: &[FileChange],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    section: ChangeSection,
+    in_conflict: bool,
+) -> Vec<TreeItem> {
+    prepared_nodes_to_tree_items(prepare_section_change_nodes_in_mode(
+        changes,
+        expanded,
+        view,
+        section,
+        in_conflict,
+    ))
 }
 
 pub(crate) fn section_from_group_id(id: &str) -> Option<ChangeSection> {

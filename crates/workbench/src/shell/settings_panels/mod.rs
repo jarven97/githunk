@@ -832,10 +832,8 @@ impl AppShell {
                 return;
             }
         };
-        if let Some(path) = &self.settings_form.keymap_path {
-            if let Err(error) = self.host.write_exported_file(path, json.as_bytes()) {
-                log::warn!("Could not save {}: {error}", path.display());
-            }
+        if let Some(path) = self.settings_form.keymap_path.clone() {
+            Self::write_config_file_async_or_sync(Arc::clone(&self.host), path, json);
         } else if let Some(callback) = &self.platform_callbacks.on_save_keymap_json {
             callback(json);
         }
@@ -856,6 +854,40 @@ impl AppShell {
         }
     }
 
+    fn write_config_file_sync(host: &dyn githunk_platform::AppHost, path: &Path, json: &str) {
+        static CONFIG_WRITE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+            std::sync::OnceLock::new();
+        let _guard = CONFIG_WRITE_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Err(error) = host.write_exported_file(path, json.as_bytes()) {
+            log::warn!("Could not save {}: {error}", path.display());
+        }
+    }
+
+    fn write_config_file_async_or_sync(
+        host: Arc<dyn githunk_platform::AppHost>,
+        path: PathBuf,
+        json: String,
+    ) {
+        #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+        {
+            let host_clone = Arc::clone(&host);
+            let path_clone = path.clone();
+            let json_clone = json.clone();
+            if githunk_executor::GithunkExecutor::global().spawn(
+                githunk_executor::GithunkExecutorPool::DiffAndMetadata,
+                move || {
+                    Self::write_config_file_sync(host_clone.as_ref(), &path_clone, &json_clone);
+                },
+            ) {
+                return;
+            }
+        }
+        Self::write_config_file_sync(host.as_ref(), &path, &json);
+    }
+
     pub fn save_settings(&self) {
         if self.detached_diff_host.is_some() {
             return;
@@ -863,10 +895,22 @@ impl AppShell {
         let Some(json) = self.serialize_settings_json() else {
             return;
         };
+        if let Some(path) = self.settings_form.settings_path.clone() {
+            Self::write_config_file_async_or_sync(Arc::clone(&self.host), path, json);
+        } else if let Some(callback) = &self.platform_callbacks.on_save_settings_json {
+            callback(json);
+        }
+    }
+
+    fn save_settings_sync(&self) {
+        if self.detached_diff_host.is_some() {
+            return;
+        }
+        let Some(json) = self.serialize_settings_json() else {
+            return;
+        };
         if let Some(path) = &self.settings_form.settings_path {
-            if let Err(error) = self.host.write_exported_file(path, json.as_bytes()) {
-                log::warn!("Could not save {}: {error}", path.display());
-            }
+            Self::write_config_file_sync(self.host.as_ref(), path, &json);
         } else if let Some(callback) = &self.platform_callbacks.on_save_settings_json {
             callback(json);
         }
@@ -879,7 +923,7 @@ impl AppShell {
             return;
         }
         if cfg!(any(test, feature = "test-support")) {
-            self.save_settings();
+            self.save_settings_sync();
             return;
         }
         self.window_bounds_save_task = Some(cx.spawn(async move |this, cx| {
@@ -903,13 +947,7 @@ impl AppShell {
                 return;
             };
             if let Some(path) = path {
-                cx.background_executor()
-                    .spawn(async move {
-                        if let Err(error) = host.write_exported_file(&path, json.as_bytes()) {
-                            log::warn!("Could not save {}: {error}", path.display());
-                        }
-                    })
-                    .await;
+                Self::write_config_file_async_or_sync(host, path, json);
             } else if let Some(callback) = callback {
                 cx.update(|_| callback(json));
             }
@@ -918,7 +956,7 @@ impl AppShell {
 
     pub fn flush_pending_settings_save(&mut self) {
         if self.window_bounds_save_task.take().is_some() {
-            self.save_settings();
+            self.save_settings_sync();
         }
     }
 }

@@ -36,7 +36,7 @@ pub(super) fn render_side_pane(
     render_line_trailing: Option<ConflictLineTrailingRenderFn>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
-    _cx: &App,
+    cx: &App,
 ) -> AnyElement {
     let (pane_id, title, accent, diff_side) = match side {
         ConflictSide::Current => (
@@ -54,9 +54,10 @@ pub(super) fn render_side_pane(
     };
     let labels = labels.clone();
     let row_height = font_size * 1.6;
-    let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
+    let (highlighter, line_ranges, max_line_no) =
+        side_highlighter_for_async(path, side, model, callbacks.on_request_redraw.clone(), cx);
     let (base_hl, base_ranges) = if show_base {
-        base_highlighter_for(path, model)
+        base_highlighter_for_async(path, model, callbacks.on_request_redraw.clone(), cx)
     } else {
         (None, Arc::new(HashMap::new()))
     };

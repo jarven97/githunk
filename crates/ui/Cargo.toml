@@ -29,6 +29,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 fontdb.workspace = true
+githunk-executor.workspace = true
 sys-locale = "0.3"
 ttf-parser.workspace = true
 

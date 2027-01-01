@@ -35,6 +35,7 @@ impl AppShell {
                 MultiFileDiffScope::Worktree { staged } => {
                     load_worktree_changes_diff(
                         Rc::clone(&bundle.read),
+                        cx.background_executor(),
                         &context,
                         &synthetic_target,
                         &single,
@@ -45,6 +46,7 @@ impl AppShell {
                 MultiFileDiffScope::Commit(oid) => {
                     load_commit_changes_diff(
                         Rc::clone(&bundle.read),
+                        cx.background_executor(),
                         &context,
                         oid,
                         &synthetic_target,
@@ -55,6 +57,7 @@ impl AppShell {
                 MultiFileDiffScope::Comparison(comparison) => {
                     load_comparison_changes_diff(
                         Rc::clone(&bundle.read),
+                        cx.background_executor(),
                         &context,
                         *comparison,
                         Path::new("__all__"),
@@ -68,15 +71,13 @@ impl AppShell {
             }
             let result = match result {
                 Ok((diff, mut files)) if !files.is_empty() => {
-                    let files = cx
-                        .background_executor()
-                        .spawn(async move {
-                            for file in &mut files {
-                                file.recompute_inline_highlights(inline_unit);
-                            }
-                            files
-                        })
-                        .await;
+                    let files = run_on_compute_pool(cx.background_executor(), move || {
+                        for file in &mut files {
+                            file.recompute_inline_highlights(inline_unit);
+                        }
+                        files
+                    })
+                    .await;
                     Ok((diff, files))
                 }
                 other => other,
@@ -125,7 +126,9 @@ impl AppShell {
                             .multi_file_pending_scroll
                             .as_ref()
                             .is_some_and(|(k, p)| *k == key && p == &target_path_str)
-                            && state.update(cx, |s, cx| s.scroll_to_file(&target_path_str, cx))
+                            && state.update(cx, |s, cx| {
+                                s.scroll_to_file_first_change(&target_path_str, cx)
+                            })
                         {
                             app.file_tree_diff.multi_file_pending_scroll = None;
                         }
@@ -152,16 +155,25 @@ impl AppShell {
     }
 
     pub fn load_active_multi_file_diff(&mut self, cx: &mut Context<Self>) {
-        self.load_active_multi_file_diff_inner(true, cx);
+        self.load_active_multi_file_diff_inner(true, None, cx);
+    }
+
+    pub(super) fn load_active_multi_file_diff_with_anchor(
+        &mut self,
+        viewport_anchor: Option<githunk_diff::DiffViewportAnchor>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_active_multi_file_diff_inner(true, viewport_anchor, cx);
     }
 
     pub(crate) fn load_active_multi_file_diff_without_scroll(&mut self, cx: &mut Context<Self>) {
-        self.load_active_multi_file_diff_inner(false, cx);
+        self.load_active_multi_file_diff_inner(false, None, cx);
     }
 
     fn load_active_multi_file_diff_inner(
         &mut self,
         scroll_if_cached: bool,
+        viewport_anchor: Option<githunk_diff::DiffViewportAnchor>,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.active_tab() else {
@@ -186,7 +198,14 @@ impl AppShell {
             .cloned()
         {
             if !state.read(cx).files().is_empty() {
-                if scroll_if_cached && let Some(sel_buf) = selected_path_buf.as_deref() {
+                self.apply_diff_state_preferences(&state, None, "", cx);
+                let restored = viewport_anchor.as_ref().is_some_and(|anchor| {
+                    state.update(cx, |s, cx| s.restore_viewport_anchor(anchor, cx))
+                });
+                if !restored
+                    && scroll_if_cached
+                    && let Some(sel_buf) = selected_path_buf.as_deref()
+                {
                     let _ = self.try_scroll_multi_file_to_path(sel_buf, cx);
                 }
                 cx.notify();
@@ -290,6 +309,14 @@ impl AppShell {
                     seed_diff.patch.as_str()
                 };
                 self.apply_diff_state_preferences(&state, Some(seed_files), ov, cx);
+                // Keep file headers enabled on frame 1 so arriving batches do not
+                // shift the seeded code block down by a header row.
+                state.update(cx, |s, cx| s.set_show_file_headers(true, cx));
+                if let Some(anchor) = viewport_anchor.as_ref()
+                    && state.update(cx, |s, cx| s.restore_viewport_anchor(anchor, cx))
+                {
+                    self.file_tree_diff.multi_file_pending_scroll = None;
+                }
                 accumulated_added = seed_diff.added;
                 accumulated_removed = seed_diff.removed;
                 accumulated_patch.push_str(seed_diff.patch.as_str());
@@ -354,6 +381,7 @@ impl AppShell {
                     MultiFileDiffScope::Worktree { staged } => {
                         load_worktree_changes_diff(
                             Rc::clone(&bundle.read),
+                            cx.background_executor(),
                             &context,
                             &synthetic_target,
                             batch,
@@ -364,6 +392,7 @@ impl AppShell {
                     MultiFileDiffScope::Commit(oid) => {
                         load_commit_changes_diff(
                             Rc::clone(&bundle.read),
+                            cx.background_executor(),
                             &context,
                             oid,
                             &synthetic_target,
@@ -374,6 +403,7 @@ impl AppShell {
                     MultiFileDiffScope::Comparison(comparison) => {
                         load_comparison_changes_diff(
                             Rc::clone(&bundle.read),
+                            cx.background_executor(),
                             &context,
                             *comparison,
                             Path::new("__all__"),
@@ -404,15 +434,13 @@ impl AppShell {
                 }
                 let result = match result {
                     Ok((diff, mut files)) if !files.is_empty() => {
-                        let files = cx
-                            .background_executor()
-                            .spawn(async move {
-                                for file in &mut files {
-                                    file.recompute_inline_highlights(inline_unit);
-                                }
-                                files
-                            })
-                            .await;
+                        let files = run_on_compute_pool(cx.background_executor(), move || {
+                            for file in &mut files {
+                                file.recompute_inline_highlights(inline_unit);
+                            }
+                            files
+                        })
+                        .await;
                         Ok((diff, files))
                     }
                     other => other,
@@ -469,22 +497,31 @@ impl AppShell {
                                 if !has_rendered_first {
                                     sort_diff_files_by_order(&mut files, &canonical_order);
                                     app.apply_diff_state_preferences(&state, Some(files), ov, cx);
-                                    let pending = app
-                                        .file_tree_diff
-                                        .multi_file_pending_scroll
-                                        .as_ref()
-                                        .filter(|(k, _)| *k == key)
-                                        .map(|(_, p)| p.clone());
-                                    if let Some(pending_path) = pending {
-                                        if state
-                                            .update(cx, |s, cx| s.scroll_to_file(&pending_path, cx))
-                                        {
-                                            app.file_tree_diff.multi_file_pending_scroll = None;
-                                        }
-                                    } else if let Some(path_str) = selected_path.as_deref() {
+                                    let restored = viewport_anchor.as_ref().is_some_and(|anchor| {
                                         state.update(cx, |s, cx| {
-                                            s.scroll_to_file(path_str, cx);
-                                        });
+                                            s.restore_viewport_anchor(anchor, cx)
+                                        })
+                                    });
+                                    if restored {
+                                        app.file_tree_diff.multi_file_pending_scroll = None;
+                                    } else {
+                                        let pending = app
+                                            .file_tree_diff
+                                            .multi_file_pending_scroll
+                                            .as_ref()
+                                            .filter(|(k, _)| *k == key)
+                                            .map(|(_, p)| p.clone());
+                                        if let Some(pending_path) = pending {
+                                            if state.update(cx, |s, cx| {
+                                                s.scroll_to_file_first_change(&pending_path, cx)
+                                            }) {
+                                                app.file_tree_diff.multi_file_pending_scroll = None;
+                                            }
+                                        } else if let Some(path_str) = selected_path.as_deref() {
+                                            state.update(cx, |s, cx| {
+                                                s.scroll_to_file_first_change(path_str, cx);
+                                            });
+                                        }
                                     }
                                     has_rendered_first = true;
                                 } else {
@@ -497,8 +534,9 @@ impl AppShell {
                                         .as_ref()
                                         .filter(|(k, _)| *k == key)
                                         .map(|(_, p)| p.clone())
-                                        && state
-                                            .update(cx, |s, cx| s.scroll_to_file(&pending_path, cx))
+                                        && state.update(cx, |s, cx| {
+                                            s.scroll_to_file_first_change(&pending_path, cx)
+                                        })
                                     {
                                         app.file_tree_diff.multi_file_pending_scroll = None;
                                     }
@@ -678,6 +716,7 @@ impl AppShell {
                     MultiFileDiffScope::Worktree { staged } => {
                         load_worktree_changes_diff(
                             Rc::clone(&bundle.read),
+                            cx.background_executor(),
                             &context,
                             &synthetic_target,
                             batch,
@@ -688,6 +727,7 @@ impl AppShell {
                     MultiFileDiffScope::Comparison(comparison) => {
                         load_comparison_changes_diff(
                             Rc::clone(&bundle.read),
+                            cx.background_executor(),
                             &context,
                             *comparison,
                             Path::new("__all__"),
@@ -731,6 +771,7 @@ impl AppShell {
                 return;
             }
             sort_diff_files_by_order(&mut all_files, &canonical_order);
+            let mut should_recompute = false;
             let _ = app.update(cx, |app, cx| {
                 if app.file_tree_diff.multi_file_diff_generation != req_gen {
                     return;
@@ -759,11 +800,40 @@ impl AppShell {
                             .zip(&all_files)
                             .all(|(a, b)| a.has_same_diff_content(b))
                 };
-                if unchanged {
-                    return;
-                }
+                should_recompute = !unchanged;
+            });
+            if !should_recompute || cancel.is_cancelled() {
+                return;
+            }
+            let all_files = run_on_compute_pool(cx.background_executor(), move || {
                 for file in &mut all_files {
                     file.recompute_inline_highlights(inline_unit);
+                }
+                all_files
+            })
+            .await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                if app.file_tree_diff.multi_file_diff_generation != req_gen {
+                    return;
+                }
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                if current.read(cx).generation != generation
+                    || current.read(cx).active_worktree != worktree
+                {
+                    return;
+                }
+                if !app
+                    .file_tree_diff
+                    .multi_file_diff_states
+                    .peek(&key)
+                    .is_some_and(|cached| *cached == state)
+                {
+                    return;
                 }
                 let combined_diff = FileDiff {
                     path: synthetic_target.path().to_path_buf(),

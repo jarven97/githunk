@@ -254,7 +254,7 @@ pub(super) fn render_code_line(
         })
         .unwrap_or_default();
     let code_el: AnyElement = crate::highlight::build_line_styled_text(
-        text.as_str(),
+        text.clone(),
         &syntax_spans,
         &[],
         &search_tuples,

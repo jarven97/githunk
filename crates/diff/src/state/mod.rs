@@ -61,15 +61,27 @@ enum TextDragMode {
     },
 }
 
+/// Snapshot of the diff viewer's top visible code line and scroll offsets so
+/// callers can preserve the exact viewport position across view transitions
+/// (such as switching between single-file and multi-file diff views).
 #[derive(Clone, Debug)]
-struct ScrollAnchor {
-    at_top: bool,
-    primary_line: Option<DiffLinePosition>,
-    alt_line: Option<DiffLinePosition>,
-    file_path: Option<String>,
-    row_key: String,
-    offset_in_item: Pixels,
+pub struct DiffViewportAnchor {
+    pub(crate) at_top: bool,
+    pub(crate) primary_line: Option<DiffLinePosition>,
+    pub(crate) alt_line: Option<DiffLinePosition>,
+    pub(crate) file_path: Option<String>,
+    pub(crate) row_key: String,
+    pub(crate) offset_in_item: Pixels,
+    pub(crate) horizontal_scroll_x: Pixels,
 }
+
+impl DiffViewportAnchor {
+    pub fn file_path(&self) -> Option<&str> {
+        self.file_path.as_deref()
+    }
+}
+
+type ScrollAnchor = DiffViewportAnchor;
 
 #[derive(Clone, Debug)]
 pub enum NativeDiffEvent {
@@ -139,6 +151,7 @@ pub struct NativeDiffState {
     space_width_cache: RefCell<Option<(gpui_kit::SharedString, u32, Pixels)>>,
     shaped_line_cache: Rc<RefCell<crate::code_cell::ShapedLineCache>>,
     selected_text_cache: RefCell<Option<(u64, DiffSelection, String)>>,
+    search_by_line_cache: RefCell<Option<(u64, u64, Rc<crate::row_chrome::SearchByLineMap>)>>,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     inline_anchors_key: Vec<DiffInlineSlotAnchor>,
     focus_handle: FocusHandle,
@@ -242,6 +255,7 @@ impl NativeDiffState {
             space_width_cache: RefCell::new(None),
             shaped_line_cache: Rc::new(RefCell::new(crate::code_cell::ShapedLineCache::default())),
             selected_text_cache: RefCell::new(None),
+            search_by_line_cache: RefCell::new(None),
             ongoing_scroll: Rc::new(RefCell::new(OngoingScroll::default())),
             inline_anchors_key: Vec::new(),
             focus_handle: cx.focus_handle(),
@@ -252,6 +266,67 @@ impl NativeDiffState {
             editable: None,
             _blink_policy_sub: blink_policy_sub,
         }
+    }
+
+    pub(crate) fn cached_search_by_line(
+        &self,
+        span_highlights: &[crate::overlay::DiffSpanHighlight],
+    ) -> Rc<crate::row_chrome::SearchByLineMap> {
+        use std::hash::{Hash as _, Hasher as _};
+        if span_highlights.is_empty() {
+            let mut cache = self.search_by_line_cache.borrow_mut();
+            if let Some((rev, fp, map)) = cache.as_ref()
+                && *rev == self.doc_revision
+                && *fp == 0
+            {
+                return Rc::clone(map);
+            }
+            let empty = Rc::new(HashMap::new());
+            *cache = Some((self.doc_revision, 0, Rc::clone(&empty)));
+            return empty;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        span_highlights.len().hash(&mut hasher);
+        for h in span_highlights {
+            let pos = h.position();
+            pos.path().hash(&mut hasher);
+            pos.side().hash(&mut hasher);
+            pos.line().hash(&mut hasher);
+            h.span().start.hash(&mut hasher);
+            h.span().end.hash(&mut hasher);
+            h.is_active().hash(&mut hasher);
+            if let Some(bg) = h.background() {
+                bg.h.to_bits().hash(&mut hasher);
+                bg.s.to_bits().hash(&mut hasher);
+                bg.l.to_bits().hash(&mut hasher);
+                bg.a.to_bits().hash(&mut hasher);
+            }
+        }
+        let fp = hasher.finish().max(1);
+        if let Some((rev, cached_fp, map)) = self.search_by_line_cache.borrow().as_ref()
+            && *rev == self.doc_revision
+            && *cached_fp == fp
+        {
+            return Rc::clone(map);
+        }
+        let file_ix_by_path: HashMap<&str, usize> = self
+            .files_snapshot
+            .iter()
+            .enumerate()
+            .map(|(ix, f)| (f.path.as_str(), ix))
+            .collect();
+        let mut map: crate::row_chrome::SearchByLineMap = HashMap::new();
+        for h in span_highlights {
+            let pos = h.position();
+            if let Some(&file_ix) = file_ix_by_path.get(pos.path()) {
+                map.entry((file_ix, pos.side(), pos.line()))
+                    .or_default()
+                    .push((h.span().clone(), h.background(), h.is_active()));
+            }
+        }
+        let rc = Rc::new(map);
+        *self.search_by_line_cache.borrow_mut() = Some((self.doc_revision, fp, Rc::clone(&rc)));
+        rc
     }
 
     pub(crate) fn on_scroll_activity(&mut self, cx: &mut Context<Self>) {
@@ -306,6 +381,15 @@ impl NativeDiffState {
         self.show_file_headers = show;
         self.reproject_preserving_scroll(true);
         self
+    }
+
+    pub fn set_show_file_headers(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_file_headers == show {
+            return;
+        }
+        self.show_file_headers = show;
+        self.reproject_preserving_scroll(false);
+        cx.notify();
     }
 
     pub fn with_hunk_header_mode(mut self, mode: DiffHunkHeaderMode) -> Self {

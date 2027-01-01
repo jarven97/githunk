@@ -97,6 +97,15 @@ impl NativeDiffState {
         prepared
     }
 
+    pub(crate) fn clear_prepared_highlighters_quiet(&mut self) {
+        *self.hl_cache.borrow_mut() = None;
+    }
+
+    pub(crate) fn invalidate_prepared_highlighters(&mut self, cx: &mut Context<Self>) {
+        *self.hl_cache.borrow_mut() = None;
+        cx.notify();
+    }
+
     /// Returns cached syntax highlight spans for a single source line using the
     /// diff view's active `HighlightTheme`, avoiding redundant Tree-sitter parses.
     pub fn syntax_styles_for_line(

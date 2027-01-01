@@ -301,10 +301,9 @@ impl AppShell {
         self.file_tree_diff.diff_full_context = defaults.diff_full_context;
         self.file_tree_diff.diff_multi_file = defaults.diff_multi_file;
         self.file_tree_diff.diff_inline_mode = defaults.diff_inline_mode;
-        let inline_unit = defaults.diff_inline_mode.to_inline_unit();
-        self.for_each_cached_diff_state(|s| {
-            s.update(cx, |s, cx| s.set_inline_unit(inline_unit, cx));
-        });
+        if let Some(active_state) = self.active_diff_state(cx) {
+            self.apply_diff_state_preferences(&active_state, None, "", cx);
+        }
         self.file_tree_diff.diff_markdown_preview = defaults.diff_markdown_preview;
         self.file_tree_diff.expanded_tree_items = ui::change_expansion_ids(&[]);
         self.file_tree_diff.tree_expansion_generation += 1;
@@ -430,12 +429,31 @@ impl AppShell {
     }
 
     pub fn clear_disk_logs(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = githunk_logger::oplog::clear_disk_logs() {
-            log::warn!("Failed to clear disk logs: {error}");
+        if cfg!(any(test, feature = "test-support", target_family = "wasm")) {
+            if let Err(error) = githunk_logger::oplog::clear_disk_logs() {
+                log::warn!("Failed to clear disk logs: {error}");
+            }
+            self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiskLogsCleared, cx);
+            self.refresh_settings_storage_summaries(cx);
+            cx.notify();
+            return;
         }
-        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiskLogsCleared, cx);
-        self.refresh_settings_storage_summaries(cx);
-        cx.notify();
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let result = run_on_io_pool(cx.background_executor(), || {
+                githunk_logger::oplog::clear_disk_logs()
+            })
+            .await;
+            if let Err(error) = result {
+                log::warn!("Failed to clear disk logs: {error}");
+            }
+            let _ = app.update(cx, |app, cx| {
+                app.emit_plugin_event(crate::plugin::WorkbenchEvent::DiskLogsCleared, cx);
+                app.refresh_settings_storage_summaries(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn open_log_directory(&self) {
@@ -536,20 +554,19 @@ impl AppShell {
         {
             return;
         }
-        let has_conflict_ui = {
+        let (has_conflict_ui, git_dir) = {
             let tab = tab.read(cx);
-            let in_memory_conflict = tab.merge_head().is_some()
+            let has_ui = tab.merge_head().is_some()
+                || tab.cherry_pick_head().is_some()
+                || tab.revert_head().is_some()
                 || tab.changes().iter().any(|c| c.is_conflict())
                 || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress);
-            in_memory_conflict
-                || tab.snapshot.as_ref().is_some_and(|s| {
-                    let git_dir = &s.context.git_dir;
-                    git_dir.join("MERGE_HEAD").exists()
-                        || git_dir.join("CHERRY_PICK_HEAD").exists()
-                        || git_dir.join("REVERT_HEAD").exists()
-                        || git_dir.join("rebase-merge").exists()
-                        || git_dir.join("rebase-apply").exists()
-                })
+            let git_dir = tab
+                .snapshot
+                .as_ref()
+                .map(|s| s.context.git_dir.clone())
+                .filter(|p| !p.as_os_str().is_empty());
+            (has_ui, git_dir)
         };
         let has_active_dialog = window
             .root::<gpui_kit::component::Root>()
@@ -563,12 +580,45 @@ impl AppShell {
             || self.pending_bound_remote_auth_prompt.is_some()
             || self.pending_force_remove_worktree.is_some();
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
-        self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
+        self.bottom_panel.last_handled_repo_error = Some((tab_id, error.clone()));
         if is_expected_conflict_error {
             self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
             return;
         }
         if has_dialog_handling_error {
+            return;
+        }
+        if let Some(git_dir) = git_dir
+            && !cfg!(target_family = "wasm")
+        {
+            cx.spawn_in(window, async move |app, cx| {
+                let has_disk_conflict_state = run_on_io_pool(cx.background_executor(), move || {
+                    git_dir.join("MERGE_HEAD").exists()
+                        || git_dir.join("CHERRY_PICK_HEAD").exists()
+                        || git_dir.join("REVERT_HEAD").exists()
+                        || git_dir.join("rebase-merge").exists()
+                        || git_dir.join("rebase-apply").exists()
+                })
+                .await;
+                let _ = app.update_in(cx, |app, window, cx| {
+                    if app.bottom_panel.last_handled_repo_error.as_ref() != Some(&(tab_id, error)) {
+                        return;
+                    }
+                    if has_disk_conflict_state {
+                        app.emit_git_operation_event(
+                            githunk_plugin_api::GitOperationKind::MergeConflict,
+                            cx,
+                        );
+                        return;
+                    }
+                    app.emit_git_operation_event(
+                        githunk_plugin_api::GitOperationKind::OperationFailed,
+                        cx,
+                    );
+                    app.set_log_panel_open(true, window, cx);
+                });
+            })
+            .detach();
             return;
         }
         self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);

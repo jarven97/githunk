@@ -698,6 +698,143 @@ fn scroll_to_file_brings_target_file_to_viewport_top(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn scroll_to_file_first_change_centers_deep_hunk_and_clamps_near_top_to_header(
+    cx: &mut TestAppContext,
+) {
+    struct TallHost {
+        state: Entity<NativeDiffState>,
+    }
+
+    impl Render for TallHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(640.0))
+                .h(px(260.0))
+                .child(NativeDiff::new(&self.state))
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    // a.rs: context-only (no change) -> falls back to file header.
+    let mut patch_a =
+        String::from("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,15 +1,15 @@\n");
+    for i in 1..=15 {
+        patch_a.push_str(&format!(" let a_{i} = {i};\n"));
+    }
+
+    // b.rs: 60 lines with first change deep inside at line 35 -> centered in viewport.
+    let mut patch_b =
+        String::from("diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,60 +1,60 @@\n");
+    for i in 1..=60 {
+        if i == 35 {
+            patch_b.push_str("-let b_35 = old;\n+let b_35 = new;\n");
+        } else {
+            patch_b.push_str(&format!(" let b_{i} = {i};\n"));
+        }
+    }
+
+    // c.rs: first change right at line 2 -> clamped to c.rs header row (never shows b.rs).
+    let mut patch_c =
+        String::from("diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,20 +1,20 @@\n");
+    for i in 1..=20 {
+        if i == 2 {
+            patch_c.push_str("-let c_2 = old;\n+let c_2 = new;\n");
+        } else {
+            patch_c.push_str(&format!(" let c_{i} = {i};\n"));
+        }
+    }
+
+    let patch = format!("{patch_a}{patch_b}{patch_c}");
+    let state = cx.new(|cx| NativeDiffState::from_patch(&patch, cx).with_context_lines(None));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| TallHost { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    let header_of = |cx: &mut gpui_kit::VisualTestContext, name: &str| {
+        cx.update(|_, cx| {
+            state
+                .read(cx)
+                .projected()
+                .file_header_rows
+                .iter()
+                .find(|(_, p)| p == name)
+                .map(|(ix, _)| *ix)
+                .expect("file header row")
+        })
+    };
+    let a_hdr = header_of(cx, "a.rs");
+    let b_hdr = header_of(cx, "b.rs");
+    let c_hdr = header_of(cx, "c.rs");
+
+    // 1. Deep change in b.rs lands near viewport vertical center and keeps sticky header on b.rs.
+    let b_change_row = cx.update(|_, cx| {
+        let s = state.read(cx);
+        let b_file = s.files().iter().find(|f| f.path == "b.rs").unwrap();
+        let pos = crate::first_change_position(std::slice::from_ref(b_file)).unwrap();
+        s.projected().row_for_line(&pos).unwrap()
+    });
+    assert!(state.update(cx, |s, cx| s.scroll_to_file_first_change("b.rs", cx)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let (b_top, b_bounds, vp_bounds, sticky_b) = cx.update(|_, cx| {
+        let s = state.read(cx);
+        (
+            s.list_state().logical_scroll_top(),
+            s.list_state().bounds_for_item(b_change_row),
+            s.list_state().viewport_bounds(),
+            s.sticky_file(),
+        )
+    });
+    assert!(
+        b_top.item_ix > b_hdr,
+        "deep first change must scroll past b.rs header"
+    );
+    assert_eq!(
+        sticky_b.as_ref().map(|(_, p)| p.as_str()),
+        Some("b.rs"),
+        "sticky header must stay on b.rs"
+    );
+    let b_bounds = b_bounds.expect("b.rs first change row should be visible");
+    let row_mid = f32::from(b_bounds.top()) + f32::from(b_bounds.size.height) * 0.5;
+    let vp_mid = f32::from(vp_bounds.top()) + f32::from(vp_bounds.size.height) * 0.5;
+    assert!(
+        (row_mid - vp_mid).abs() <= f32::from(b_bounds.size.height) * 1.5,
+        "deep first change should land near viewport center (row_mid={row_mid}, vp_mid={vp_mid})"
+    );
+
+    // 2. Near-top change in c.rs clamps to c.rs header so b.rs does not leak above it.
+    assert!(state.update(cx, |s, cx| s.scroll_to_file_first_change("c.rs", cx)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let c_top = cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top());
+    assert_eq!(
+        c_top.item_ix, c_hdr,
+        "near-top first change must clamp to target file header"
+    );
+
+    // 3. Unchanged file a.rs falls back to its file header row.
+    assert!(state.update(cx, |s, cx| s.scroll_to_file_first_change("a.rs", cx)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let a_top = cx.update(|_, cx| state.read(cx).list_state().logical_scroll_top());
+    assert_eq!(
+        a_top.item_ix, a_hdr,
+        "unchanged file must fall back to its file header"
+    );
+}
+
+#[gpui_kit::test]
 fn diff_bottom_spacer_matches_code_view_padding_y(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

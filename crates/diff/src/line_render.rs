@@ -4,7 +4,9 @@ use crate::document::{DiffDocumentFile, DiffSelection, SplitCell};
 use crate::types::{DiffLinePosition, DiffSide, LineKind};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, MouseButton, Pixels, Window, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, ElementId, MouseButton, Pixels, SharedString, Window, div, px, relative,
+};
 
 use super::code_cell::render_code_viewport;
 use super::highlight::build_line_styled_text;
@@ -50,9 +52,15 @@ pub(crate) fn render_unified_line(
     let (base_bg, sign, sign_color) = line_bg_and_sign(kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, primary_side, primary_line);
-    let syntax_spans =
-        ctx.highlighters
-            .styles_for_line(file_ix, file, primary_side, primary_line, text);
+    let syntax_spans = ctx.highlighters.styles_for_line_async(
+        file_ix,
+        file,
+        primary_side,
+        primary_line,
+        text,
+        &ctx.state,
+        cx,
+    );
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -63,8 +71,13 @@ pub(crate) fn render_unified_line(
         .as_ref()
         .and_then(|sel| sel.selected_byte_range_for_line(&pos, text.len()));
     let has_sel = sel_range.is_some();
+    let shared_text = if text.is_empty() {
+        SharedString::from("")
+    } else {
+        SharedString::from(text.to_owned())
+    };
     let styled = build_line_styled_text(
-        text,
+        shared_text.clone(),
         syntax_spans.as_deref().unwrap_or(&[]),
         word_highlights,
         search_spans,
@@ -213,7 +226,7 @@ pub(crate) fn render_unified_line(
                 .child(sign),
         )
         .child(render_code_viewport(
-            text,
+            shared_text,
             styled,
             pos,
             ctx.horizontal_scroll_x,
@@ -304,9 +317,15 @@ fn render_split_cell(
     let (base_bg, sign, sign_color) = line_bg_and_sign(cell.kind, &ctx.colors);
     let bg = line_decoration_bg(&pos, &ctx.decorations).or(base_bg);
     let lookup_key = (file_ix, side, cell.line_no);
-    let syntax_spans =
-        ctx.highlighters
-            .styles_for_line(file_ix, file, side, cell.line_no, cell.text.as_ref());
+    let syntax_spans = ctx.highlighters.styles_for_line_async(
+        file_ix,
+        file,
+        side,
+        cell.line_no,
+        cell.text.as_ref(),
+        &ctx.state,
+        cx,
+    );
     let search_spans = ctx
         .search_by_line
         .get(&lookup_key)
@@ -317,8 +336,13 @@ fn render_split_cell(
         .as_ref()
         .and_then(|sel| sel.selected_byte_range_for_line(&pos, cell.text.len()));
     let has_sel = sel_range.is_some();
+    let shared_text = if cell.text.is_empty() {
+        SharedString::from("")
+    } else {
+        SharedString::from(cell.text.as_ref().to_owned())
+    };
     let styled = build_line_styled_text(
-        cell.text.as_ref(),
+        shared_text.clone(),
         syntax_spans.as_deref().unwrap_or(&[]),
         &cell.word_highlights,
         search_spans,
@@ -453,7 +477,7 @@ fn render_split_cell(
                 .child(sign),
         )
         .child(render_code_viewport(
-            cell.text.as_ref(),
+            shared_text,
             styled,
             pos,
             scroll_x,
