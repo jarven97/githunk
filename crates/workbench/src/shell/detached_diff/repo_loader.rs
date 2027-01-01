@@ -506,6 +506,84 @@ impl AppShell {
         }
     }
 
+    pub fn set_active_detached_diff_host_window(&self, window_id: Option<u64>) {
+        self.diff_host.set_active_detached_window(window_id);
+    }
+
+    pub fn clear_active_detached_diff_host_window_if(&self, window_id: u64) {
+        self.diff_host.clear_active_detached_window_if(window_id);
+    }
+
+    /// Collects the Code Review / plugin diff annotation overlay for a specific
+    /// detached Repository Diff window using a window-scoped diff-host lease.
+    pub fn detached_repo_annotation_layer(
+        &self,
+        window_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<githunk_ui::ui::DiffOverlayLayer> {
+        let _diff_host_lease = self.diff_host.enter_detached_lease(self, window_id, cx);
+        self.plugins.collect_diff_overlay(window, cx)
+    }
+
+    /// Collects plugin code-surface context menu items (e.g. "Add Comment")
+    /// for a detached Repository Diff window.
+    pub fn detached_repo_code_menu_items(
+        &self,
+        window_id: u64,
+        range: Option<&githunk_diff::DiffLineRange>,
+        cx: &App,
+    ) -> Vec<crate::plugin::UiItemContribution> {
+        let _diff_host_lease = self.diff_host.enter_detached_lease(self, window_id, cx);
+        let active_diff_target = self
+            .plugins
+            .services()
+            .get::<crate::plugin::WorkbenchDiffHostKey>()
+            .and_then(|host| host.active_diff_context(cx))
+            .map(|ctx| ctx.target);
+        let range_label = range.map(|r| {
+            crate::shell::diff_trees::format_line_range_label(r.start(), r.end())
+        });
+        let menu_context = crate::plugin::CodeMenuContext {
+            diff_selection_range_label: range_label,
+            diff_selection_available: range.is_some(),
+            diff_is_conflict: false,
+            active_diff_target,
+        };
+        self.code_context_menu_items(&menu_context, cx)
+    }
+
+    /// Dispatches a plugin code-surface action (e.g. "Add Comment") triggered
+    /// from a detached Repository Diff window's context menu.
+    pub fn detached_repo_dispatch_diff_action(
+        &mut self,
+        window_id: u64,
+        action_id: &str,
+        anchor: Option<&crate::plugin::DiffAnchor>,
+        code_excerpt: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.diff_host.set_active_detached_window(Some(window_id));
+        let _diff_host_lease = self.diff_host.enter_detached_lease(self, window_id, cx);
+        let ctx = self.build_plugin_context(cx);
+        if let Some(anchor) = anchor
+            && self.plugins.dispatch_diff_selection_action(
+                action_id,
+                anchor,
+                code_excerpt,
+                ctx,
+                window,
+                cx,
+            )
+        {
+            return true;
+        }
+        let ctx = self.build_plugin_context(cx);
+        self.plugins.dispatch_command(action_id, ctx, window, cx);
+        true
+    }
+
     pub fn build_detached_repo_snapshot(
         &self,
         tab: &Entity<RepoTab>,

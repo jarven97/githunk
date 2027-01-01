@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_diff::DiffMode;
+use githunk_diff::{DiffLineRange, DiffMode};
 use githunk_ui::ui::{
     CodePointerCallbacks, DiffViewerCallbacks, DiffViewerProps, render_diff,
 };
@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::shell::PartialPatchKind;
+use crate::shell::diff_trees::normalize_diff_line_range;
 
 use super::repo_window::DetachedRepoDiffWindowView;
 use super::scratch_render::render_json_error_pill;
@@ -19,7 +20,7 @@ use super::scratch_render::render_json_error_pill;
 impl DetachedRepoDiffWindowView {
     pub(super) fn render_diff_pane(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
@@ -114,6 +115,16 @@ impl DetachedRepoDiffWindowView {
             (self.snapshot.added, self.snapshot.removed)
         };
 
+        let annotations = if !self.snapshot.is_working_tree {
+            app_weak.upgrade().and_then(|app| {
+                app.update(cx, |app, cx| {
+                    app.detached_repo_annotation_layer(window_id, window, cx)
+                })
+            })
+        } else {
+            None
+        };
+
         let props = DiffViewerProps {
             selected_path: self.snapshot.path.clone(),
             old_path: if multi_file_active {
@@ -153,9 +164,9 @@ impl DetachedRepoDiffWindowView {
             search_open: self.search.open,
             span_highlights,
             decorations,
-            selected_range: None,
+            selected_range: self.diff_state.read(cx).selected_lines(),
             search_overlays,
-            annotations: None,
+            annotations,
             blame: None,
             file_history: None,
             conflict: None,
@@ -180,7 +191,15 @@ impl DetachedRepoDiffWindowView {
                     .ok();
                 }
             }),
-            on_mouse_down: Rc::new(|_, _, _| {}),
+            on_mouse_down: Rc::new({
+                let app = app_weak.clone();
+                move |_, _, cx| {
+                    app.update(cx, |app, _| {
+                        app.set_active_detached_diff_host_window(Some(window_id));
+                    })
+                    .ok();
+                }
+            }),
             on_mouse_up: Rc::new(|_, _, _| {}),
             on_context_menu: Some(Rc::new({
                 let view = view_weak.clone();
@@ -309,13 +328,21 @@ impl DetachedRepoDiffWindowView {
             // Already in a detached window: hide the Pop-Out button.
             on_pop_out: None,
             on_close: Rc::new({
-                let view = view_weak;
+                let view = view_weak.clone();
                 move |_, window, cx| {
                     view.update(cx, |v, cx| v.close_self_window(window, cx))
                         .ok();
                 }
             }),
-            on_request_redraw: None,
+            on_request_redraw: Some(Rc::new({
+                let view = view_weak;
+                move |cx: &mut App| {
+                    let view = view.clone();
+                    cx.defer(move |cx| {
+                        view.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            })),
         };
 
         render_diff(props, callbacks, cx).into_any_element()
@@ -332,15 +359,75 @@ fn build_detached_diff_context_menu(
     let Some(view_entity) = view.upgrade() else {
         return menu;
     };
-    let (patch, path, mode, full_context) = {
+    let (patch, path, mode, full_context, normalized_range, selected_text) = {
         let v = view_entity.read(cx);
         let patch = if v.multi_file_active() {
             v.multi_file_patch.as_ref().clone()
         } else {
             v.rendered_patch.as_ref().clone()
         };
-        (patch, v.snapshot.path.clone(), v.diff_mode, v.full_context)
+        let diff_state = v.diff_state.read(cx);
+        let raw_range = diff_state.selected_lines().or_else(|| {
+            v.hovered_line
+                .as_ref()
+                .map(|pos| DiffLineRange::new(pos.path(), pos.side(), pos.line(), pos.line()))
+        });
+        let normalized_range = raw_range.map(|range| {
+            let (side, lo, hi) = normalize_diff_line_range(&range, diff_state.files());
+            DiffLineRange::new(range.path(), side, lo, hi)
+        });
+        let selected_text = diff_state.selected_text();
+        (
+            patch,
+            v.snapshot.path.clone(),
+            v.diff_mode,
+            v.full_context,
+            normalized_range,
+            (!selected_text.is_empty()).then_some(selected_text),
+        )
     };
+
+    if let Some(app_entity) = app.upgrade() {
+        let plugin_items = app_entity.read(cx).detached_repo_code_menu_items(
+            window_id,
+            normalized_range.as_ref(),
+            cx,
+        );
+        if !plugin_items.is_empty() {
+            let anchor = normalized_range.as_ref().map(|range| crate::plugin::DiffAnchor {
+                file_path: range.path().to_string(),
+                side: range.side(),
+                start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
+                end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
+            });
+            for item in plugin_items {
+                let app_click = app.clone();
+                let command_id = item.id.clone();
+                let anchor = anchor.clone();
+                let excerpt = selected_text.clone();
+                menu = menu.item(PopupMenuItem::new(item.label).on_click(
+                    move |_, window, cx| {
+                        let cmd = command_id.clone();
+                        let anchor = anchor.clone();
+                        let excerpt = excerpt.clone();
+                        app_click
+                            .update(cx, |app, cx| {
+                                app.detached_repo_dispatch_diff_action(
+                                    window_id,
+                                    &cmd,
+                                    anchor.as_ref(),
+                                    excerpt.as_deref(),
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .ok();
+                    },
+                ));
+            }
+            menu = menu.separator();
+        }
+    }
 
     if !patch.is_empty() {
         menu = menu.item(

@@ -390,6 +390,64 @@ fn detached_repo_window_multi_file_scope_toggle_and_batch_apply(
             assert!(!v.multi_file_active());
             assert_eq!(v.diff_state.read(cx).files().len(), 1);
             assert_eq!(v.diff_state.read(cx).files()[0].path, "src/a.rs");
+
+            // diff_state_entity exposes the same underlying DiffState for plugin annotation leases
+            assert_eq!(v.diff_state_entity(), v.diff_state);
         });
     });
+}
+
+#[test]
+fn detached_repo_snapshot_commit_and_comparison_support_annotations() {
+    let oid = [0xab; 20];
+    let base_oid = [0x11; 20];
+    let commit_snap = DetachedRepoSnapshot {
+        tab_id: 1,
+        repo_name: "demo".into(),
+        worktree: PathBuf::from("/tmp/demo"),
+        context: DetachedRepoContext::Commit {
+            oid,
+            short_sha: "abababab".into(),
+        },
+        target: None,
+        path: Some(PathBuf::from("src/lib.rs")),
+        old_path: None,
+        is_working_tree: false,
+        has_change: false,
+        change_is_staged: false,
+        added: 1,
+        removed: 0,
+        patch: Arc::new(String::new()),
+        full_patch: Arc::new(String::new()),
+        raw_changes: Vec::new(),
+        submodules: Vec::new(),
+        in_conflict: false,
+        files: Vec::new(),
+        active_file_index: None,
+        busy: false,
+        error: None,
+        loading: false,
+    };
+    assert!(!commit_snap.is_working_tree);
+    assert!(matches!(
+        commit_snap.context,
+        DetachedRepoContext::Commit { oid: got, .. } if got == oid
+    ));
+
+    let pair = githunk_core::CommitPair::new(base_oid, oid);
+    let compare_snap = DetachedRepoSnapshot {
+        context: DetachedRepoContext::Comparison {
+            comparison: githunk_ui::state::repo_tab::Comparison::Commits(pair),
+            label: "Compare".into(),
+        },
+        ..commit_snap
+    };
+    assert!(!compare_snap.is_working_tree);
+    assert!(matches!(
+        compare_snap.context,
+        DetachedRepoContext::Comparison {
+            comparison: githunk_ui::state::repo_tab::Comparison::Commits(p),
+            ..
+        } if p.base == base_oid && p.target == oid
+    ));
 }

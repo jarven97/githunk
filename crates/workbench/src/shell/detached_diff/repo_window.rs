@@ -115,6 +115,27 @@ impl DetachedRepoDiffWindowView {
         }));
         subscriptions.push(cx.observe(&diff_state, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&tree_state, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe_window_activation(window, {
+            let app_for_activation = app.clone();
+            move |_view, window, cx| {
+                let active = window.is_window_active();
+                app_for_activation
+                    .update(cx, |app, _| {
+                        if active {
+                            app.set_active_detached_diff_host_window(Some(window_id));
+                        } else {
+                            app.clear_active_detached_diff_host_window_if(window_id);
+                        }
+                    })
+                    .ok();
+            }
+        }));
+        if window.is_window_active() {
+            app.update(cx, |app, _| {
+                app.set_active_detached_diff_host_window(Some(window_id));
+            })
+            .ok();
+        }
 
         let mut view = Self {
             window_id,
@@ -172,6 +193,10 @@ impl DetachedRepoDiffWindowView {
 
     pub fn snapshot(&self) -> &DetachedRepoSnapshot {
         &self.snapshot
+    }
+
+    pub fn diff_state_entity(&self) -> Entity<DiffState> {
+        self.diff_state.clone()
     }
 
 

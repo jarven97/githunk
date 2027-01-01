@@ -13,6 +13,7 @@ use githunk_plugin_api::{
 };
 use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
 
+use crate::shell::detached_diff::{DetachedRepoContext, DetachedRepoSnapshot, DetachedRepoWindowSlot};
 use crate::shell::diff_trees::normalize_diff_line_range;
 use crate::shell::tabs::{
     format_repo_breadcrumb, join_safe_submodule_dir, submodule_relative_path,
@@ -59,6 +60,12 @@ pub(crate) struct WorkbenchDiffHostImpl {
     host: Arc<dyn AppHost>,
     router: Rc<dyn BackendRouter>,
     leased: Rc<RefCell<Option<LeasedShellSnapshot>>>,
+    /// Window ID of the currently active detached Repository Diff window, if any.
+    /// Used outside render leases (e.g. async ReviewController callbacks triggered
+    /// by inline comment buttons inside a detached window) so diff context, file
+    /// path, and code excerpts resolve against the detached window instead of the
+    /// main window's active tab.
+    active_detached_window: Rc<RefCell<Option<u64>>>,
 }
 
 impl WorkbenchDiffHostImpl {
@@ -72,49 +79,116 @@ impl WorkbenchDiffHostImpl {
             host,
             router,
             leased: Rc::new(RefCell::new(None)),
+            active_detached_window: Rc::new(RefCell::new(None)),
         }
+    }
+
+    pub(crate) fn set_active_detached_window(&self, window_id: Option<u64>) {
+        *self.active_detached_window.borrow_mut() = window_id;
+    }
+
+    pub(crate) fn clear_active_detached_window_if(&self, window_id: u64) {
+        let mut slot = self.active_detached_window.borrow_mut();
+        if *slot == Some(window_id) {
+            *slot = None;
+        }
+    }
+
+    fn active_detached_slot<'a>(&self, shell: &'a AppShell) -> Option<&'a DetachedRepoWindowSlot> {
+        let id = *self.active_detached_window.borrow();
+        id.and_then(|id| shell.detached_diff.repo_window(id))
+    }
+
+    fn lease_with(&self, snapshot: LeasedShellSnapshot) -> DiffHostLeaseGuard {
+        *self.leased.borrow_mut() = Some(snapshot);
+        DiffHostLeaseGuard {
+            slot: Rc::clone(&self.leased),
+            active: true,
+        }
+    }
+
+    fn inactive_lease(&self) -> DiffHostLeaseGuard {
+        DiffHostLeaseGuard {
+            slot: Rc::clone(&self.leased),
+            active: false,
+        }
+    }
+
+    fn workspace_info_for_tab(
+        shell: &AppShell,
+        tab: &Entity<RepoTab>,
+        cx: &App,
+    ) -> Option<(String, String)> {
+        let repo_id = tab.read(cx).session_id.clone();
+        let ws = shell.tab_state.workspaces.workspace_for_repo_id(&repo_id)?;
+        Some((ws.id.clone(), ws.name.clone()))
     }
 
     pub(crate) fn enter_lease(&self, shell: &AppShell, cx: &App) -> DiffHostLeaseGuard {
         if self.leased.borrow().is_some() {
-            return DiffHostLeaseGuard {
-                slot: Rc::clone(&self.leased),
-                active: false,
-            };
+            return self.inactive_lease();
         }
         let active_tab = shell.active_tab();
         let active_diff_context = active_tab
             .as_ref()
             .and_then(|tab| Self::diff_context_for_tab(shell, tab, cx));
-        let active_workspace_info = active_tab.as_ref().and_then(|tab| {
-            let repo_id = tab.read(cx).session_id.clone();
-            let ws = shell.tab_state.workspaces.workspace_for_repo_id(&repo_id)?;
-            Some((ws.id.clone(), ws.name.clone()))
-        });
-        let active_code_file_path = shell.active_code_file_path(cx);
-        let active_diff_state = shell.peek_active_diff_state(cx);
-        let active_blame_file = if shell.file_tree_diff.diff_blame_enabled {
-            shell.active_blame_key(cx).and_then(|key| {
-                match shell.file_tree_diff.blame_cache.peek(&key) {
-                    Some(BlameCacheEntry::Loaded(file_blame)) => Some(Arc::clone(file_blame)),
-                    _ => None,
+        let active_workspace_info = active_tab
+            .as_ref()
+            .and_then(|tab| Self::workspace_info_for_tab(shell, tab, cx));
+        let active_blame_file = shell
+            .file_tree_diff
+            .diff_blame_enabled
+            .then(|| shell.active_blame_key(cx))
+            .flatten()
+            .and_then(|key| match shell.file_tree_diff.blame_cache.peek(&key) {
+                Some(BlameCacheEntry::Loaded(file_blame)) => Some(Arc::clone(file_blame)),
+                _ => None,
+            });
+        self.lease_with(LeasedShellSnapshot {
+            active_diff_context,
+            active_workspace_info,
+            active_code_file_path: shell.active_code_file_path(cx),
+            active_diff_state: shell.peek_active_diff_state(cx),
+            active_blame_file,
+            active_tab,
+        })
+    }
+
+    pub(crate) fn enter_detached_lease(
+        &self,
+        shell: &AppShell,
+        window_id: u64,
+        cx: &App,
+    ) -> DiffHostLeaseGuard {
+        if self.leased.borrow().is_some() {
+            return self.inactive_lease();
+        }
+        let slot = shell.detached_diff.repo_window(window_id);
+        let active_tab = slot.and_then(|s| shell.repository_tab(s.tab_id, cx));
+        let (active_diff_context, active_code_file_path, active_diff_state) =
+            match (slot, &active_tab) {
+                (Some(s), Some(tab)) => {
+                    let v = s.view.read(cx);
+                    let snap = v.snapshot();
+                    (
+                        Self::diff_context_for_detached(shell, tab, snap, cx),
+                        snap.path.as_ref().map(|p| p.display().to_string()),
+                        Some(v.diff_state_entity()),
+                    )
                 }
-            })
-        } else {
-            None
-        };
-        *self.leased.borrow_mut() = Some(LeasedShellSnapshot {
+                _ => (None, None, None),
+            };
+        let active_workspace_info = active_tab
+            .as_ref()
+            .and_then(|tab| Self::workspace_info_for_tab(shell, tab, cx));
+        self.lease_with(LeasedShellSnapshot {
             active_diff_context,
             active_workspace_info,
             active_code_file_path,
             active_diff_state,
-            active_blame_file,
+            active_blame_file: None,
             active_tab,
-        });
-        DiffHostLeaseGuard {
-            slot: Rc::clone(&self.leased),
-            active: true,
-        }
+        })
     }
 
     fn is_leased(&self) -> bool {
@@ -155,36 +229,32 @@ impl WorkbenchDiffHostImpl {
         })
     }
 
-    fn diff_context_for_tab(
+    fn build_diff_context(
         shell: &AppShell,
-        tab: &Entity<RepoTab>,
-        cx: &App,
+        tab_ref: &RepoTab,
+        target: ActiveDiffTarget,
+        total_files: u32,
+        target_author: Option<(String, String)>,
     ) -> Option<ActiveDiffContext> {
-        let tab_ref = tab.read(cx);
         let snap = tab_ref.snapshot.as_ref()?;
         let root_path = AppShell::persisted_tab_path(tab_ref);
+        let normalize = |p: &Path| {
+            if tab_ref.origin.is_local() {
+                shell.host.normalize_path(p)
+            } else {
+                githunk_platform::normalize_lexical_path(p)
+            }
+        };
         let repo_id = shell
             .tab_state
             .workspaces
-            .repo_id_for_origin_and_path_with(&tab_ref.origin, &root_path, |p| {
-                if tab_ref.origin.is_local() {
-                    shell.host.normalize_path(p)
-                } else {
-                    githunk_platform::normalize_lexical_path(p)
-                }
-            })
+            .repo_id_for_origin_and_path_with(&tab_ref.origin, &root_path, normalize)
             .map(str::to_owned)
             .unwrap_or_else(|| tab_ref.session_id.clone());
         let root_name = shell
             .tab_state
             .workspaces
-            .display_name_for_path_with(&root_path, |p| {
-                if tab_ref.origin.is_local() {
-                    shell.host.normalize_path(p)
-                } else {
-                    githunk_platform::normalize_lexical_path(p)
-                }
-            })
+            .display_name_for_path_with(&root_path, normalize)
             .map(str::to_owned)
             .unwrap_or_else(|| {
                 root_path
@@ -198,57 +268,6 @@ impl WorkbenchDiffHostImpl {
             !tab_ref.parent_stack.is_empty(),
         );
         let repo_name = format_repo_breadcrumb(&root_name, submodule_path.as_deref());
-
-        if matches!(
-            tab_ref.active_diff_target(),
-            Some(ActiveDiff::WorkingTree { .. })
-        ) {
-            return None;
-        }
-
-        let (target, total_files, target_author) =
-            if let Some(comparison) = tab_ref.comparison_target() {
-                match comparison {
-                    Comparison::WorkingTree { .. } => return None,
-                    Comparison::Commits(pair) => {
-                        let base = oid_hex(&pair.base);
-                        let tgt = oid_hex(&pair.target);
-                        let total_files = tab_ref
-                            .comparison_files(comparison)
-                            .map_or(0, |f| f.len() as u32);
-                        let author = tab_ref.history().and_then(|h| {
-                            h.commits
-                                .iter()
-                                .find(|c| c.oid == pair.target)
-                                .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
-                        });
-                        (
-                            ActiveDiffTarget::CommitRange {
-                                base_oid: base,
-                                target_oid: tgt,
-                                branch_name: None,
-                            },
-                            total_files,
-                            author,
-                        )
-                    }
-                }
-            } else {
-                let oid = tab_ref.selected_commit()?;
-                let total_files = tab_ref.commit_files(oid).map_or(0, |f| f.len() as u32);
-                let author = tab_ref.history().and_then(|h| {
-                    h.commits
-                        .iter()
-                        .find(|c| c.oid == oid)
-                        .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
-                });
-                (
-                    ActiveDiffTarget::Commit { oid: oid_hex(&oid) },
-                    total_files,
-                    author,
-                )
-            };
-
         Some(ActiveDiffContext {
             repo_id,
             repo_name,
@@ -267,6 +286,88 @@ impl WorkbenchDiffHostImpl {
                 .is_none_or(|svc| svc.use_mailmap()),
         })
     }
+
+    fn commit_author_for_oid(tab_ref: &RepoTab, oid: [u8; 20]) -> Option<(String, String)> {
+        tab_ref.history().and_then(|h| {
+            h.commits
+                .iter()
+                .find(|c| c.oid == oid)
+                .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
+        })
+    }
+
+    fn diff_context_for_tab(
+        shell: &AppShell,
+        tab: &Entity<RepoTab>,
+        cx: &App,
+    ) -> Option<ActiveDiffContext> {
+        let tab_ref = tab.read(cx);
+        if matches!(
+            tab_ref.active_diff_target(),
+            Some(ActiveDiff::WorkingTree { .. })
+        ) {
+            return None;
+        }
+        let (target, total_files, author) = if let Some(comparison) = tab_ref.comparison_target() {
+            match comparison {
+                Comparison::WorkingTree { .. } => return None,
+                Comparison::Commits(pair) => (
+                    ActiveDiffTarget::CommitRange {
+                        base_oid: oid_hex(&pair.base),
+                        target_oid: oid_hex(&pair.target),
+                        branch_name: None,
+                    },
+                    tab_ref.comparison_files(comparison).map_or(0, |f| f.len() as u32),
+                    Self::commit_author_for_oid(tab_ref, pair.target),
+                ),
+            }
+        } else {
+            let oid = tab_ref.selected_commit()?;
+            (
+                ActiveDiffTarget::Commit { oid: oid_hex(&oid) },
+                tab_ref.commit_files(oid).map_or(0, |f| f.len() as u32),
+                Self::commit_author_for_oid(tab_ref, oid),
+            )
+        };
+        Self::build_diff_context(shell, tab_ref, target, total_files, author)
+    }
+
+    pub(crate) fn diff_context_for_detached(
+        shell: &AppShell,
+        tab: &Entity<RepoTab>,
+        detached: &DetachedRepoSnapshot,
+        cx: &App,
+    ) -> Option<ActiveDiffContext> {
+        if detached.is_working_tree {
+            return None;
+        }
+        let tab_ref = tab.read(cx);
+        let (target, total_files, author) = match &detached.context {
+            DetachedRepoContext::WorkingTree => return None,
+            DetachedRepoContext::Commit { oid, .. } => (
+                ActiveDiffTarget::Commit { oid: oid_hex(oid) },
+                tab_ref
+                    .commit_files(*oid)
+                    .map_or(detached.files.len() as u32, |f| f.len() as u32),
+                Self::commit_author_for_oid(tab_ref, *oid),
+            ),
+            DetachedRepoContext::Comparison { comparison, .. } => match comparison {
+                Comparison::WorkingTree { .. } => return None,
+                Comparison::Commits(pair) => (
+                    ActiveDiffTarget::CommitRange {
+                        base_oid: oid_hex(&pair.base),
+                        target_oid: oid_hex(&pair.target),
+                        branch_name: None,
+                    },
+                    tab_ref
+                        .comparison_files(*comparison)
+                        .map_or(detached.files.len() as u32, |f| f.len() as u32),
+                    Self::commit_author_for_oid(tab_ref, pair.target),
+                ),
+            },
+        };
+        Self::build_diff_context(shell, tab_ref, target, total_files, author)
+    }
 }
 
 impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
@@ -276,6 +377,11 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         }
         let entity = self.app.upgrade()?;
         let shell = entity.read(cx);
+        if let Some(slot) = self.active_detached_slot(shell)
+            && let Some(tab) = shell.repository_tab(slot.tab_id, cx)
+        {
+            return Self::diff_context_for_detached(shell, &tab, slot.view.read(cx).snapshot(), cx);
+        }
         let tab = shell.active_tab()?;
         Self::diff_context_for_tab(shell, &tab, cx)
     }
@@ -386,7 +492,10 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         }
         let entity = self.app.upgrade()?;
         let shell = entity.read(cx);
-        let tab = shell.active_tab()?;
+        let tab = self
+            .active_detached_slot(shell)
+            .and_then(|slot| shell.repository_tab(slot.tab_id, cx))
+            .or_else(|| shell.active_tab())?;
         let repo_id = tab.read(cx).session_id.clone();
         let ws = shell.tab_state.workspaces.workspace_for_repo_id(&repo_id)?;
         Some((ws.id.clone(), ws.name.clone()))
@@ -416,7 +525,17 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             return snap.active_code_file_path.clone();
         }
         let entity = self.app.upgrade()?;
-        entity.read(cx).active_code_file_path(cx)
+        let shell = entity.read(cx);
+        if let Some(slot) = self.active_detached_slot(shell) {
+            return slot
+                .view
+                .read(cx)
+                .snapshot()
+                .path
+                .as_ref()
+                .map(|p| p.display().to_string());
+        }
+        shell.active_code_file_path(cx)
     }
 
     fn normalize_diff_range(
@@ -430,9 +549,13 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         let diff_state = if let Some(snap) = self.leased.borrow().as_ref() {
             snap.active_diff_state.clone()
         } else {
-            self.app
-                .upgrade()
-                .and_then(|entity| entity.read(cx).peek_active_diff_state(cx))
+            self.app.upgrade().and_then(|entity| {
+                let shell = entity.read(cx);
+                if let Some(slot) = self.active_detached_slot(shell) {
+                    return Some(slot.view.read(cx).diff_state_entity());
+                }
+                shell.peek_active_diff_state(cx)
+            })
         };
         let files = diff_state
             .map(|state| state.read(cx).files().to_vec())
@@ -457,17 +580,21 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
         } else {
             let entity = self.app.upgrade()?;
             let shell = entity.read(cx);
-            let blame = if shell.file_tree_diff.diff_blame_enabled {
-                shell.active_blame_key(cx).and_then(|key| {
-                    match shell.file_tree_diff.blame_cache.peek(&key) {
-                        Some(BlameCacheEntry::Loaded(b)) => Some(Arc::clone(b)),
-                        _ => None,
-                    }
-                })
+            if let Some(slot) = self.active_detached_slot(shell) {
+                (None, Some(slot.view.read(cx).diff_state_entity()))
             } else {
-                None
-            };
-            (blame, shell.peek_active_diff_state(cx))
+                let blame = if shell.file_tree_diff.diff_blame_enabled {
+                    shell.active_blame_key(cx).and_then(|key| {
+                        match shell.file_tree_diff.blame_cache.peek(&key) {
+                            Some(BlameCacheEntry::Loaded(b)) => Some(Arc::clone(b)),
+                            _ => None,
+                        }
+                    })
+                } else {
+                    None
+                };
+                (blame, shell.peek_active_diff_state(cx))
+            }
         };
         if let Some(file_blame) = blame_file {
             let start = start_line? as usize;
@@ -626,6 +753,15 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
             state.update(cx, |state, cx| state.set_selected_lines(None, cx));
             return;
         }
+        let detached_state = self.app.upgrade().and_then(|entity| {
+            let shell = entity.read(cx);
+            self.active_detached_slot(shell)
+                .map(|slot| slot.view.read(cx).diff_state_entity())
+        });
+        if let Some(state) = detached_state {
+            state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+            return;
+        }
         let _ = self.app.update(cx, |app, cx| {
             if let Some(state) = app.active_diff_state(cx) {
                 state.update(cx, |state, cx| state.set_selected_lines(None, cx));
@@ -714,14 +850,28 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     }
 
     fn notify_shell(&self, cx: &mut App) {
+        let notify_all = |app: &WeakEntity<AppShell>, cx: &mut App| {
+            let detached_views: Vec<Entity<crate::shell::detached_diff::DetachedRepoDiffWindowView>> =
+                app.update(cx, |shell, cx| {
+                    cx.notify();
+                    shell
+                        .detached_diff
+                        .repo_windows
+                        .iter()
+                        .map(|slot| slot.view.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for view in detached_views {
+                view.update(cx, |_, cx| cx.notify());
+            }
+        };
         if self.is_leased() {
             let app = self.app.clone();
-            cx.defer(move |cx| {
-                let _ = app.update(cx, |_, cx| cx.notify());
-            });
+            cx.defer(move |cx| notify_all(&app, cx));
             return;
         }
-        let _ = self.app.update(cx, |_, cx| cx.notify());
+        notify_all(&self.app, cx);
     }
 
     fn can_edit_working_tree_file(&self, _rel_path: &str, cx: &App) -> bool {

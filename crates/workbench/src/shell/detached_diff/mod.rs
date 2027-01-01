@@ -286,6 +286,7 @@ impl AppShell {
     /// Docks a specific detached Repository Diff window back into the main
     /// window's center pane and closes that detached window.
     pub fn dock_back_detached_repo_window(&mut self, window_id: u64, cx: &mut Context<Self>) {
+        self.diff_host.clear_active_detached_window_if(window_id);
         let Some(slot) = self.detached_diff.remove_repo_window(window_id) else {
             return;
         };
@@ -349,6 +350,7 @@ impl AppShell {
     }
 
     pub fn handle_repo_window_closed(&mut self, window_id: u64, cx: &mut Context<Self>) {
+        self.diff_host.clear_active_detached_window_if(window_id);
         self.detached_diff.remove_repo_window(window_id);
         cx.notify();
     }
@@ -366,8 +368,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let mut to_close = Vec::new();
+        let diff_host = Rc::clone(&self.diff_host);
         self.detached_diff.repo_windows.retain(|slot| {
             if slot.tab_id == tab_id {
+                diff_host.clear_active_detached_window_if(slot.id);
                 to_close.push(slot.handle);
                 false
             } else {
