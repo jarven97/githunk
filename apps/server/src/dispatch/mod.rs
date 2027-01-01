@@ -2,6 +2,7 @@ mod activity;
 mod core;
 mod full_parity;
 mod host;
+mod pty_sessions;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -158,6 +159,7 @@ pub struct ServerState {
     settings_write_lock: Arc<Mutex<()>>,
     bg_fetch_state: Arc<Mutex<HashMap<PathBuf, BgFetchSlot>>>,
     repo_write_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    pty_sessions: Arc<pty_sessions::PtySessionManager>,
 }
 
 impl ServerState {
@@ -183,6 +185,7 @@ impl ServerState {
             settings_write_lock: Arc::new(Mutex::new(())),
             bg_fetch_state: Arc::new(Mutex::new(HashMap::new())),
             repo_write_locks: Arc::new(Mutex::new(HashMap::new())),
+            pty_sessions: Arc::new(pty_sessions::PtySessionManager::default()),
         }
     }
 

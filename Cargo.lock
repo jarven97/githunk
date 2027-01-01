@@ -3077,6 +3077,7 @@ dependencies = [
  "githunk-local-backend",
  "githunk-platform",
  "githunk-plugin-review-remote",
+ "githunk-plugin-terminal-pty",
  "githunk-remote-proto",
  "githunk-util",
  "http-body-util",

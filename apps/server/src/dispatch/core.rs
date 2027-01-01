@@ -672,6 +672,41 @@ impl ServerState {
                 )?;
                 Ok(RpcResponse::TerminalOutput(output))
             }
+            RpcRequest::PtyOpen { cwd, cols, rows } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                let canonical_cwd = self.validate_and_canonicalize_dir(&cwd)?;
+                let info = self.pty_sessions.open(canonical_cwd, cols, rows)?;
+                Ok(RpcResponse::PtyOpened(info))
+            }
+            RpcRequest::PtyInput { session_id, data } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                self.pty_sessions.write_input(session_id, data)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::PtyResize {
+                session_id,
+                cols,
+                rows,
+            } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                self.pty_sessions.resize(session_id, cols, rows)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::PtyPoll { session_id } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                let polled = self.pty_sessions.poll(session_id)?;
+                Ok(RpcResponse::PtyPolled(polled))
+            }
+            RpcRequest::PtyClose { session_id } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                self.pty_sessions.close(session_id)?;
+                Ok(RpcResponse::Unit)
+            }
             RpcRequest::ListReflog { repo_path, limit } => {
                 let ctx = self.resolve_allowed_repo(&repo_path)?;
                 let clamped = (limit as usize).clamp(1, 500);

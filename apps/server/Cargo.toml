@@ -26,6 +26,7 @@ githunk-core.workspace = true
 githunk-platform.workspace = true
 githunk-util.workspace = true
 githunk-remote-proto.workspace = true
+githunk-plugin-terminal-pty.workspace = true
 githunk-plugin-review-remote = { workspace = true, optional = true }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

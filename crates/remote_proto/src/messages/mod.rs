@@ -240,6 +240,21 @@ pub struct WireTerminalOutput {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePtySessionInfo {
+    pub session_id: u64,
+    pub shell: String,
+    pub cwd: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WirePtyPollOutput {
+    pub screen_text: String,
+    pub title: Option<String>,
+    pub exited: Option<Option<i32>>,
+    pub has_bell: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireReflogEntry {
     pub oid: [u8; 20],
     pub short_oid: String,

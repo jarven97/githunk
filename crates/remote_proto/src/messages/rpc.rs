@@ -257,6 +257,26 @@ pub enum RpcRequest {
         cwd: String,
         command: String,
     },
+    PtyOpen {
+        cwd: String,
+        cols: u16,
+        rows: u16,
+    },
+    PtyInput {
+        session_id: u64,
+        data: Vec<u8>,
+    },
+    PtyResize {
+        session_id: u64,
+        cols: u16,
+        rows: u16,
+    },
+    PtyPoll {
+        session_id: u64,
+    },
+    PtyClose {
+        session_id: u64,
+    },
     BatchFileDiffs {
         repo_path: String,
         targets: Vec<WireBatchFileDiffTarget>,
@@ -718,6 +738,8 @@ pub enum RpcResponse {
     JsonDocument(Option<String>),
     ConflictStages(WireConflictStages),
     TerminalOutput(WireTerminalOutput),
+    PtyOpened(WirePtySessionInfo),
+    PtyPolled(WirePtyPollOutput),
     Reflog(Vec<WireReflogEntry>),
     CommitHistory(WireCommitHistory),
     Bytes(Vec<u8>),

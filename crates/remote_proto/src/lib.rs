@@ -16,8 +16,9 @@ pub use messages::{
     WireActivityCommitRecord, WireActivityHeaderScan, WireActivityRepoEntry,
     WireActivityRepoStatus, WireBatchFileDiffTarget, WireChangeKind, WireCommitHistory,
     WireCommitInfo, WireCommitLineStats, WireConflictStages, WireFileChange, WireHeaderScanOutcome,
-    WireHistoryVisibility, WirePullMode, WireRawActivityAuthor, WireRepoContext, WireResetMode,
-    WireTerminalOutput, WireVisibilityTarget,
+    WireHistoryVisibility, WirePtyPollOutput, WirePtySessionInfo, WirePullMode,
+    WireRawActivityAuthor, WireRepoContext, WireResetMode, WireTerminalOutput,
+    WireVisibilityTarget,
 };
 pub use path_safety::{PathSafetyError, validate_repo_relative_path, validate_root_path};
 pub use plugin_rpc::{PluginRpcContext, PluginRpcHandler};
