@@ -1,21 +1,21 @@
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use githunk_diff::{DiffMode, NativeDiffState as DiffState};
+use githunk_diff::{DiffMode, NativeDiffEvent, NativeDiffState as DiffState};
 
 use crate::shell::AppShell;
 
 use super::local_search::LocalDiffSearch;
-use super::model::{COMPARE_TAB_PLUGIN_ID, ScratchSession, ScratchViewState};
-
-pub(super) const SCRATCH_RECOMPUTE_DEBOUNCE_MS: u64 = 120;
+use super::model::{COMPARE_TAB_PLUGIN_ID, ScratchSession};
 
 /// Dedicated single-instance Scratch Compare window (decoupled from repository
 /// Diff windows and launched independently from the Status Bar or Command Palette).
+///
+/// Uses [`DiffState`]'s live dual-buffer editable mode so both panes can be
+/// edited, pasted, dragged, and diffed directly in place without switching modes.
 pub struct ScratchCompareWindowView {
     pub(super) app: WeakEntity<AppShell>,
     pub(super) focus_handle: FocusHandle,
@@ -26,12 +26,6 @@ pub struct ScratchCompareWindowView {
     pub(super) next_session_id: u64,
     pub(super) diff_state: Entity<DiffState>,
     pub(super) diff_mode: DiffMode,
-    pub(super) full_context: bool,
-
-    pub(super) left_editor: Entity<EditorState>,
-    pub(super) right_editor: Entity<EditorState>,
-    pub(super) syncing_editors: bool,
-    pub(super) compute_task_gen: u64,
 
     pub(super) search: LocalDiffSearch,
     last_window_title: Option<String>,
@@ -43,58 +37,49 @@ impl ScratchCompareWindowView {
     pub fn new(
         app: WeakEntity<AppShell>,
         initial_diff_mode: DiffMode,
-        initial_full_context: bool,
+        _initial_full_context: bool,
         is_native_window: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let diff_state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(initial_diff_mode));
-        let left_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .line_number(true)
-                .soft_wrap(false)
-                .searchable(false)
-                .context_menu(true)
-        });
-        let right_editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .line_number(true)
-                .soft_wrap(false)
-                .searchable(false)
-                .context_menu(true)
+        let first_session = ScratchSession::new(
+            1,
+            t!("compare.session_title", n = 1).to_string(),
+            t!("compare.left_pane").to_string(),
+            t!("compare.right_pane").to_string(),
+        );
+        let initial_filename = first_session.effective_filename();
+        let initial_lang = Some(first_session.effective_syntax_lang());
+        let diff_state = cx.new(|cx| {
+            let mut state = DiffState::new(Vec::new(), cx).with_mode(initial_diff_mode);
+            state.enable_editable(
+                initial_filename,
+                String::new(),
+                String::new(),
+                initial_lang,
+                false,
+                cx,
+            );
+            state
         });
         let search = LocalDiffSearch::new(window, cx);
 
         let mut subscriptions = Vec::new();
-        subscriptions.push(cx.subscribe(&left_editor, |view, input, event, cx| {
-            if matches!(event, InputEvent::Change) && !view.syncing_editors {
-                let text = input.read(cx).value().to_string();
-                if let Some(session) = view.sessions.get_mut(view.active_session)
-                    && session.left_text != text
-                {
-                    session.left_text = text;
-                    session.mark_dirty();
-                    if session.view_state == ScratchViewState::Diff {
-                        view.schedule_scratch_recompute(false, cx);
-                    }
-                    cx.notify();
-                }
-            }
-        }));
-        subscriptions.push(cx.subscribe(&right_editor, |view, input, event, cx| {
-            if matches!(event, InputEvent::Change) && !view.syncing_editors {
-                let text = input.read(cx).value().to_string();
-                if let Some(session) = view.sessions.get_mut(view.active_session)
-                    && session.right_text != text
-                {
-                    session.right_text = text;
-                    session.mark_dirty();
-                    if session.view_state == ScratchViewState::Diff {
-                        view.schedule_scratch_recompute(false, cx);
-                    }
-                    cx.notify();
-                }
+        subscriptions.push(cx.subscribe(&diff_state, |view, _, event, cx| {
+            if let NativeDiffEvent::BuffersChanged {
+                left_text,
+                right_text,
+                ..
+            } = event
+            {
+                let session = view.active_session_mut();
+                session.left_text = left_text.clone();
+                session.right_text = right_text.clone();
+                session.left_json_error = None;
+                session.right_json_error = None;
+                view.refresh_active_session_summary(cx);
+                cx.notify();
             }
         }));
         subscriptions.push(search.subscribe(
@@ -111,12 +96,9 @@ impl ScratchCompareWindowView {
         ));
         subscriptions.push(cx.observe(&diff_state, |_, _, cx| cx.notify()));
 
-        let first_session = ScratchSession::new(
-            1,
-            t!("compare.session_title", n = 1).to_string(),
-            t!("compare.left_pane").to_string(),
-            t!("compare.right_pane").to_string(),
-        );
+        // Focus the editable diff right away so Cmd+V or typing works immediately.
+        let diff_focus = diff_state.read(cx).focus_handle().clone();
+        diff_focus.focus(window, cx);
 
         Self {
             app,
@@ -127,11 +109,6 @@ impl ScratchCompareWindowView {
             next_session_id: 2,
             diff_state,
             diff_mode: initial_diff_mode,
-            full_context: initial_full_context,
-            left_editor,
-            right_editor,
-            syncing_editors: false,
-            compute_task_gen: 0,
             search,
             last_window_title: None,
             _subscriptions: subscriptions,
@@ -160,26 +137,17 @@ impl ScratchCompareWindowView {
         cx.notify();
     }
 
-    pub fn toggle_full_context(&mut self, cx: &mut Context<Self>) {
-        self.full_context = !self.full_context;
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
-        cx.notify();
-    }
-
     pub fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_session().view_state != ScratchViewState::Diff {
-            return;
-        }
         let patch = self.active_session().diff_patch.clone();
+        let diff_focus = self.diff_state.read(cx).focus_handle().clone();
         self.search
-            .toggle(&self.diff_state, &patch, &self.focus_handle, window, cx);
+            .toggle(&self.diff_state, &patch, &diff_focus, window, cx);
         cx.notify();
     }
 
     pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.close(&self.focus_handle, window, cx);
+        let diff_focus = self.diff_state.read(cx).focus_handle().clone();
+        self.search.close(&diff_focus, window, cx);
         cx.notify();
     }
 
@@ -211,8 +179,21 @@ impl ScratchCompareWindowView {
         let can_close = self.sessions.len() > 1;
         let new_label = t!("compare.new_session").to_string();
         let session = self.active_session();
-        let is_edit = session.view_state == ScratchViewState::Edit;
-        let is_diff = session.view_state == ScratchViewState::Diff;
+        let added = session.added;
+        let removed = session.removed;
+        let is_split = self.diff_mode == DiffMode::Split;
+        let has_patch = !session.diff_patch.is_empty();
+        let patch_for_copy = session.diff_patch.clone();
+        let (hunk_count, active_hunk_idx) = {
+            let state = self.diff_state.read(cx);
+            (state.hunk_count(), state.active_hunk_index())
+        };
+
+        let prev_change_label = t!("compare.prev_change").to_string();
+        let next_change_label = t!("compare.next_change").to_string();
+        let split_label = t!("diff.split").to_string();
+        let unified_label = t!("diff.unified").to_string();
+        let copy_patch_label = t!("diff.copy_patch").to_string();
 
         let leading_inset = if self.is_native_window {
             githunk_ui::ui::titlebar::effective_titlebar_leading_inset(
@@ -266,15 +247,21 @@ impl ScratchCompareWindowView {
                     .child(s.title.clone())
                     .when(can_close, |el| {
                         el.child(
-                            Button::new(("scratch-tab-close", s.id))
-                                .icon(Icon::new(AssetIconName::X).size_3p5())
-                                .ghost()
-                                .small()
-                                .tooltip(close_label.clone())
-                                .accessibility_label(close_label)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.close_scratch_session(ix, window, cx);
-                                })),
+                            div()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    Button::new(("scratch-tab-close", s.id))
+                                        .icon(Icon::new(AssetIconName::X).size_3p5())
+                                        .ghost()
+                                        .small()
+                                        .tooltip(close_label.clone())
+                                        .accessibility_label(close_label)
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.close_scratch_session(ix, window, cx);
+                                        })),
+                                ),
                         )
                     })
             }))
@@ -290,33 +277,100 @@ impl ScratchCompareWindowView {
                     })),
             );
 
-        let right_mode_toggle = div()
+        let right_controls = div()
             .flex()
             .items_center()
             .gap_1p5()
             .flex_shrink_0()
+            .when(added > 0 || removed > 0, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .pr_1()
+                        .text_sm()
+                        .child(div().text_color(colors.success).child(format!("+{added}")))
+                        .child(div().text_color(colors.danger).child(format!("−{removed}"))),
+                )
+            })
+            .when(hunk_count > 0, |el| {
+                let current_display = active_hunk_idx.map(|i| i + 1).unwrap_or(0);
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(
+                            Button::new("scratch-prev-hunk")
+                                .icon(Icon::new(AssetIconName::ArrowUp))
+                                .ghost()
+                                .small()
+                                .tooltip(prev_change_label.clone())
+                                .accessibility_label(prev_change_label)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.step_scratch_hunk(false, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .px_1()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(format!("{current_display}/{hunk_count}")),
+                        )
+                        .child(
+                            Button::new("scratch-next-hunk")
+                                .icon(Icon::new(AssetIconName::ArrowDown))
+                                .ghost()
+                                .small()
+                                .tooltip(next_change_label.clone())
+                                .accessibility_label(next_change_label)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.step_scratch_hunk(true, cx);
+                                })),
+                        ),
+                )
+            })
             .child(
-                Button::new("scratch-mode-edit")
-                    .label(t!("compare.edit_mode").to_string())
+                Button::new("scratch-mode-split")
+                    .icon(Icon::new(AssetIconName::Columns2))
                     .small()
-                    .when(is_edit, |b| b.secondary().toggled(true))
-                    .when(!is_edit, |b| b.ghost())
-                    .tooltip(t!("compare.toggle_mode_tooltip").to_string())
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.set_scratch_view_state(ScratchViewState::Edit, window, cx);
+                    .when(is_split, |b| b.secondary().toggled(true))
+                    .when(!is_split, |b| b.ghost())
+                    .tooltip(split_label.clone())
+                    .accessibility_label(split_label)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.set_diff_mode(DiffMode::Split, cx);
                     })),
             )
             .child(
-                Button::new("scratch-mode-diff")
-                    .label(t!("compare.diff_mode").to_string())
+                Button::new("scratch-mode-unified")
+                    .icon(Icon::new(AssetIconName::Rows3))
                     .small()
-                    .when(is_diff, |b| b.primary())
-                    .when(!is_diff, |b| b.ghost())
-                    .tooltip(t!("compare.toggle_mode_tooltip").to_string())
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.set_scratch_view_state(ScratchViewState::Diff, window, cx);
+                    .when(!is_split, |b| b.secondary().toggled(true))
+                    .when(is_split, |b| b.ghost())
+                    .tooltip(unified_label.clone())
+                    .accessibility_label(unified_label)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.set_diff_mode(DiffMode::Unified, cx);
                     })),
-            );
+            )
+            .when(has_patch, |el| {
+                el.child(
+                    Button::new("scratch-copy-patch")
+                        .icon(Icon::new(AssetIconName::Copy))
+                        .ghost()
+                        .small()
+                        .tooltip(copy_patch_label.clone())
+                        .accessibility_label(copy_patch_label)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                patch_for_copy.as_ref().clone(),
+                            ));
+                        }),
+                )
+            });
 
         div()
             .w_full()
@@ -335,7 +389,7 @@ impl ScratchCompareWindowView {
                             .justify_between()
                             .gap_2()
                             .child(left_tabs)
-                            .child(right_mode_toggle),
+                            .child(right_controls),
                     ),
             )
             .into_any_element()
@@ -375,31 +429,30 @@ impl Render for ScratchCompareWindowView {
                 let no_alt = !event.keystroke.modifiers.alt;
                 if cmd && no_alt && !event.keystroke.modifiers.shift {
                     match key.as_str() {
+                        "t" => {
+                            view.new_scratch_session(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
                         "w" => {
-                            view.close_self_window(window, cx);
+                            if view.sessions.len() > 1 {
+                                let idx = view.active_session;
+                                view.close_scratch_session(idx, window, cx);
+                            } else {
+                                view.close_self_window(window, cx);
+                            }
                             cx.stop_propagation();
                             return;
                         }
                         "f" => {
-                            if view.active_session().view_state == ScratchViewState::Diff {
-                                view.toggle_search(window, cx);
-                                cx.stop_propagation();
-                                return;
-                            }
-                        }
-                        "enter" | "e" => {
-                            view.toggle_scratch_view_state(window, cx);
+                            view.toggle_search(window, cx);
                             cx.stop_propagation();
                             return;
                         }
                         _ => {}
                     }
                 }
-                if key == "f7"
-                    && !cmd
-                    && no_alt
-                    && view.active_session().view_state == ScratchViewState::Diff
-                {
+                if key == "f7" && !cmd && no_alt {
                     let next = !event.keystroke.modifiers.shift;
                     view.step_scratch_hunk(next, cx);
                     cx.stop_propagation();

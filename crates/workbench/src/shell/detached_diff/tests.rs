@@ -15,7 +15,7 @@ use gpui_kit::{Bounds, WeakEntity, point, px, size};
 
 use super::commit_picker::DetachedContextMode;
 use super::compare_select::{CompareSelectRow, CompareSelectSide, build_compare_select_rows};
-use super::model::{CompareLanguage, DetachedDiffState, ScratchSession, ScratchViewState};
+use super::model::{CompareLanguage, DetachedDiffState, ScratchSession};
 use super::{
     DetachedDiffInit, ScratchCompareWindowView, SharedParentServices,
     resolve_detached_window_bounds,
@@ -103,13 +103,13 @@ fn scratch_compare_window_sessions_json_format_and_error_pills(cx: &mut gpui_kit
         ScratchCompareWindowView::new(weak_app, DiffMode::Split, false, false, window, cx)
     });
 
-    // 1. Add JSON texts with reversed keys, enable Format + Sort Keys, switch to Diff -> identical!
+    // 1. Add JSON texts with reversed keys, run one-click Format + Sort Keys -> identical!
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.set_scratch_side_text(true, None, r#"{"b":1,"a":2}"#.into(), window, cx);
             v.set_scratch_side_text(false, None, r#"{"a":2,"b":1}"#.into(), window, cx);
-            v.toggle_scratch_sort_keys(cx);
-            v.set_scratch_view_state(ScratchViewState::Diff, window, cx);
+            assert!(!v.active_session().identical);
+            v.format_scratch_json(true, cx);
             assert!(v.active_session().identical);
             assert!(v.active_session().left_json_error.is_none());
             assert!(v.active_session().right_json_error.is_none());
@@ -120,6 +120,7 @@ fn scratch_compare_window_sessions_json_format_and_error_pills(cx: &mut gpui_kit
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.set_scratch_side_text(false, None, "{\"a\": 2, broken}".into(), window, cx);
+            v.format_scratch_json(false, cx);
             assert!(v.active_session().right_json_error.is_some());
             assert!(!v.active_session().identical);
             assert!(!v.active_session().diff_patch.is_empty());
@@ -997,7 +998,9 @@ fn scratch_file_bytes_auto_decodes_non_utf8_and_rejects_binary() {
 }
 
 #[gpui_kit::test]
-fn scratch_compare_ux_hunk_nav_auto_diff_and_patch_guard(cx: &mut gpui_kit::TestAppContext) {
+fn scratch_compare_live_editable_diff_hunk_nav_and_inline_typing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -1007,44 +1010,40 @@ fn scratch_compare_ux_hunk_nav_auto_diff_and_patch_guard(cx: &mut gpui_kit::Test
         ScratchCompareWindowView::new(weak_app, DiffMode::Split, false, false, window, cx)
     });
 
-    // Build two multi-hunk texts separated by 12 unchanged lines so diff produces 2 hunks.
+    // Build two multi-hunk texts separated by unchanged lines so diff produces 2 change blocks.
     let mut left_lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
     let mut right_lines = left_lines.clone();
     left_lines[1] = "line 2 old".into();
     right_lines[1] = "line 2 new".into();
     left_lines[18] = "line 19 old".into();
     right_lines[18] = "line 19 new".into();
-    let left_text = left_lines.join("\n") + "\n";
-    let right_text = right_lines.join("\n") + "\n";
+    let left_text = left_lines.join("\n");
+    let right_text = right_lines.join("\n");
 
     vcx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            // Starts in Edit mode; populating only one side stays in Edit mode.
-            assert_eq!(v.active_session().view_state, ScratchViewState::Edit);
+            assert!(v.diff_state.read(cx).is_editable());
             v.set_scratch_side_text(true, None, left_text.clone(), window, cx);
-            v.auto_enter_diff_if_both_populated(window, cx);
-            assert_eq!(v.active_session().view_state, ScratchViewState::Edit);
-
-            // Populating the second side auto-transitions to Diff mode.
             v.set_scratch_side_text(false, None, right_text.clone(), window, cx);
-            v.auto_enter_diff_if_both_populated(window, cx);
-            assert_eq!(v.active_session().view_state, ScratchViewState::Diff);
-
-            // Copy patch is allowed for raw diff, disabled when JSON normalization is active.
             assert!(v.can_copy_scratch_patch());
-            v.toggle_scratch_format_json(cx);
-            assert!(!v.can_copy_scratch_patch());
-            v.toggle_scratch_format_json(cx);
-            assert!(v.can_copy_scratch_patch());
+            assert!(!v.active_session().identical);
 
-            // Hunk navigation steps across both hunks and updates active_hunk_index.
+            // Live typing directly in diff_state updates ScratchSession & diff stats.
+            v.diff_state.update(cx, |state, cx| {
+                state.focus_editable_side(githunk_diff::DiffSide::Modified, Some(1), Some(6), cx);
+                state.editable_insert_text("!", cx);
+            });
+        });
+    });
+
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |v, cx| {
+            assert!(v.active_session().right_text.starts_with("line 1!"));
+            // Hunk navigation steps across change blocks (line 1..2 is hunk 0, line 19 is hunk 1).
             assert_eq!(v.diff_state.read(cx).hunk_count(), 2);
             assert!(v.step_scratch_hunk(true, cx));
-            let first_hunk = v.diff_state.read(cx).active_hunk_index();
-            assert_eq!(first_hunk, Some(0));
-            assert!(v.step_scratch_hunk(true, cx));
-            let second_hunk = v.diff_state.read(cx).active_hunk_index();
-            assert_eq!(second_hunk, Some(1));
+            assert_eq!(v.diff_state.read(cx).active_hunk_index(), Some(1));
             assert!(v.step_scratch_hunk(false, cx));
             assert_eq!(v.diff_state.read(cx).active_hunk_index(), Some(0));
         });

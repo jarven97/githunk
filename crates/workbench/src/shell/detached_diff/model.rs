@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use githunk_core::{CompareTransformOptions, JsonErrorLocation, looks_like_json};
+use githunk_core::{JsonErrorLocation, looks_like_json};
 use gpui_kit::{App, Entity, WindowHandle};
 
 use super::ScratchCompareWindowView;
@@ -79,13 +79,6 @@ impl CompareLanguage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ScratchViewState {
-    #[default]
-    Edit,
-    Diff,
-}
-
 #[derive(Clone, Debug)]
 pub struct ScratchSession {
     pub id: u64,
@@ -95,16 +88,13 @@ pub struct ScratchSession {
     pub left_text: String,
     pub right_text: String,
     pub language: CompareLanguage,
-    pub options: CompareTransformOptions,
-    pub view_state: ScratchViewState,
+    pub ignore_whitespace: bool,
     pub diff_patch: Arc<String>,
     pub added: u32,
     pub removed: u32,
     pub left_json_error: Option<JsonErrorLocation>,
     pub right_json_error: Option<JsonErrorLocation>,
     pub identical: bool,
-    pub dirty_generation: u64,
-    pub computed_generation: u64,
 }
 
 impl ScratchSession {
@@ -117,22 +107,18 @@ impl ScratchSession {
             left_text: String::new(),
             right_text: String::new(),
             language: CompareLanguage::Auto,
-            options: CompareTransformOptions::default(),
-            view_state: ScratchViewState::Edit,
+            ignore_whitespace: false,
             diff_patch: Arc::new(String::new()),
             added: 0,
             removed: 0,
             left_json_error: None,
             right_json_error: None,
             identical: true,
-            dirty_generation: 0,
-            computed_generation: 0,
         }
     }
 
     pub fn effective_is_json(&self) -> bool {
         self.language == CompareLanguage::Json
-            || self.options.format_json
             || (self.language == CompareLanguage::Auto
                 && (looks_like_json(None, &self.left_text)
                     || looks_like_json(None, &self.right_text)))
@@ -163,10 +149,6 @@ impl ScratchSession {
         }
         let filename = self.effective_filename();
         githunk_ui::ui::detect_language(Path::new(&filename)).unwrap_or_else(|| "plain".to_owned())
-    }
-
-    pub fn mark_dirty(&mut self) {
-        self.dirty_generation = self.dirty_generation.wrapping_add(1);
     }
 }
 

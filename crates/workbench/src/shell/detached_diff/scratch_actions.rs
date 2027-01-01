@@ -1,12 +1,12 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
 
-use githunk_core::compute_scratch_diff;
-use githunk_diff::parse_unified_patch;
+use githunk_core::format_json_text;
+use githunk_diff::{DiffSide, build_unified_patch_from_texts};
 use gpui_kit::*;
 
-use super::model::{CompareLanguage, ScratchSession, ScratchViewState};
-use super::scratch_window::{SCRATCH_RECOMPUTE_DEBOUNCE_MS, ScratchCompareWindowView};
+use super::model::{CompareLanguage, ScratchSession};
+use super::scratch_window::ScratchCompareWindowView;
 
 /// Decodes raw bytes from an external file loaded or dropped into Scratch
 /// Compare using automatic text encoding detection (UTF-8, UTF-16, GB18030,
@@ -27,11 +27,8 @@ impl ScratchCompareWindowView {
         );
         self.sessions.push(session);
         self.active_session = self.sessions.len() - 1;
-        self.sync_editors_from_active_session(window, cx);
-        let mode = self.diff_mode;
-        self.diff_state.update(cx, |s, cx| {
-            s.replace_files_with_options(Vec::new(), mode, None, Some(3), false, cx);
-        });
+        self.sync_diff_state_from_active_session(false, true, cx);
+        self.focus_pane(DiffSide::Original, window, cx);
         cx.notify();
     }
 
@@ -45,10 +42,9 @@ impl ScratchCompareWindowView {
             return;
         }
         self.active_session = index;
-        self.sync_editors_from_active_session(window, cx);
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        self.sync_diff_state_from_active_session(false, true, cx);
+        let diff_focus = self.diff_state.read(cx).focus_handle().clone();
+        diff_focus.focus(window, cx);
         cx.notify();
     }
 
@@ -65,66 +61,80 @@ impl ScratchCompareWindowView {
         if self.active_session >= self.sessions.len() {
             self.active_session = self.sessions.len() - 1;
         }
-        self.sync_editors_from_active_session(window, cx);
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        self.sync_diff_state_from_active_session(false, true, cx);
+        let diff_focus = self.diff_state.read(cx).focus_handle().clone();
+        diff_focus.focus(window, cx);
         cx.notify();
     }
 
-    pub fn sync_editors_from_active_session(
+    pub fn focus_pane(&mut self, side: DiffSide, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff_state.update(cx, |state, cx| {
+            state.focus_editable_side(side, Some(1), Some(0), cx);
+        });
+        let diff_focus = self.diff_state.read(cx).focus_handle().clone();
+        diff_focus.focus(window, cx);
+    }
+
+    pub(super) fn sync_diff_state_from_active_session(
         &mut self,
-        window: &mut Window,
+        record_undo: bool,
+        reset_history: bool,
         cx: &mut Context<Self>,
     ) {
-        let (left, right, lang) = {
+        let (filename, left, right, syntax_lang, ignore_ws) = {
             let s = self.active_session();
+            let lang = s.effective_syntax_lang();
+            let opt_lang = if lang == "plain" { None } else { Some(lang) };
             (
+                s.effective_filename(),
                 s.left_text.clone(),
                 s.right_text.clone(),
-                s.effective_syntax_lang(),
+                opt_lang,
+                s.ignore_whitespace,
             )
         };
-        self.syncing_editors = true;
-        self.left_editor.update(cx, |ed, cx| {
-            ed.set_highlighter(lang.clone(), cx);
-            ed.set_value(left, window, cx);
+        self.diff_state.update(cx, |state, cx| {
+            state.set_editable_texts(
+                filename,
+                left,
+                right,
+                syntax_lang,
+                ignore_ws,
+                record_undo,
+                reset_history,
+                cx,
+            );
         });
-        self.right_editor.update(cx, |ed, cx| {
-            ed.set_highlighter(lang, cx);
-            ed.set_value(right, window, cx);
-        });
-        self.syncing_editors = false;
+        self.refresh_active_session_summary(cx);
     }
 
-    pub fn set_scratch_view_state(
-        &mut self,
-        next: ScratchViewState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active_session().view_state == next {
-            return;
-        }
-        self.active_session_mut().view_state = next;
-        match next {
-            ScratchViewState::Edit => {
-                self.close_search(window, cx);
-                self.sync_editors_from_active_session(window, cx);
-            }
-            ScratchViewState::Diff => {
-                self.schedule_scratch_recompute(true, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn toggle_scratch_view_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match self.active_session().view_state {
-            ScratchViewState::Edit => ScratchViewState::Diff,
-            ScratchViewState::Diff => ScratchViewState::Edit,
+    pub(super) fn refresh_active_session_summary(&mut self, cx: &mut Context<Self>) {
+        let (added, removed) = self
+            .diff_state
+            .read(cx)
+            .files()
+            .first()
+            .map(|f| (f.added, f.removed))
+            .unwrap_or((0, 0));
+        let (filename, left, right) = {
+            let s = self.active_session();
+            (
+                s.effective_filename(),
+                s.left_text.clone(),
+                s.right_text.clone(),
+            )
         };
-        self.set_scratch_view_state(next, window, cx);
+        let patch = build_unified_patch_from_texts(&filename, &left, &right);
+        let session = self.active_session_mut();
+        session.added = added;
+        session.removed = removed;
+        session.identical = added == 0 && removed == 0;
+        session.diff_patch = Arc::new(patch);
+
+        if self.search.open {
+            let patch_arc = self.active_session().diff_patch.clone();
+            self.search.recompute(&self.diff_state, &patch_arc, cx);
+        }
     }
 
     pub fn cycle_scratch_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,69 +145,77 @@ impl ScratchCompareWindowView {
     pub fn set_scratch_language(
         &mut self,
         lang: CompareLanguage,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.active_session_mut().language = lang;
-        self.active_session_mut().mark_dirty();
-        let syntax = self.active_session().effective_syntax_lang();
-        self.left_editor
-            .update(cx, |ed, cx| ed.set_highlighter(syntax.clone(), cx));
-        self.right_editor
-            .update(cx, |ed, cx| ed.set_highlighter(syntax, cx));
-        let _ = window;
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        self.sync_diff_state_from_active_session(false, false, cx);
         cx.notify();
     }
 
-    pub fn toggle_scratch_format_json(&mut self, cx: &mut Context<Self>) {
-        let session = self.active_session_mut();
-        session.options.format_json = !session.options.format_json;
-        if !session.options.format_json {
-            session.options.sort_json_keys = false;
+    /// Formats both non-empty panes as pretty-printed JSON (optionally sorting
+    /// object keys). Records an undo snapshot on modified sides so `Cmd+Z`
+    /// reverts the formatting cleanly.
+    pub fn format_scratch_json(&mut self, sort_keys: bool, cx: &mut Context<Self>) {
+        let mut formatted_any = false;
+        {
+            let session = self.active_session_mut();
+            if !session.left_text.trim().is_empty() {
+                match format_json_text(&session.left_text, sort_keys) {
+                    Ok(formatted) => {
+                        session.left_text = formatted;
+                        session.left_json_error = None;
+                        formatted_any = true;
+                    }
+                    Err(err) => {
+                        session.left_json_error = Some(err);
+                    }
+                }
+            } else {
+                session.left_json_error = None;
+            }
+            if !session.right_text.trim().is_empty() {
+                match format_json_text(&session.right_text, sort_keys) {
+                    Ok(formatted) => {
+                        session.right_text = formatted;
+                        session.right_json_error = None;
+                        formatted_any = true;
+                    }
+                    Err(err) => {
+                        session.right_json_error = Some(err);
+                    }
+                }
+            } else {
+                session.right_json_error = None;
+            }
+            if formatted_any && session.language == CompareLanguage::Auto {
+                session.language = CompareLanguage::Json;
+            }
         }
-        session.mark_dirty();
-        self.schedule_scratch_recompute(true, cx);
-        cx.notify();
-    }
-
-    pub fn toggle_scratch_sort_keys(&mut self, cx: &mut Context<Self>) {
-        let session = self.active_session_mut();
-        session.options.sort_json_keys = !session.options.sort_json_keys;
-        if session.options.sort_json_keys {
-            session.options.format_json = true;
-        }
-        session.mark_dirty();
-        self.schedule_scratch_recompute(true, cx);
+        self.sync_diff_state_from_active_session(true, false, cx);
         cx.notify();
     }
 
     pub fn toggle_scratch_ignore_whitespace(&mut self, cx: &mut Context<Self>) {
         let session = self.active_session_mut();
-        session.options.ignore_whitespace = !session.options.ignore_whitespace;
-        session.mark_dirty();
-        self.schedule_scratch_recompute(true, cx);
+        session.ignore_whitespace = !session.ignore_whitespace;
+        self.sync_diff_state_from_active_session(false, false, cx);
         cx.notify();
     }
 
-    pub fn swap_scratch_sides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn swap_scratch_sides(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let session = self.active_session_mut();
         std::mem::swap(&mut session.left_text, &mut session.right_text);
         std::mem::swap(&mut session.left_label, &mut session.right_label);
-        session.mark_dirty();
-        self.sync_editors_from_active_session(window, cx);
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        std::mem::swap(&mut session.left_json_error, &mut session.right_json_error);
+        self.sync_diff_state_from_active_session(true, false, cx);
         cx.notify();
     }
 
     pub fn clear_scratch_side(
         &mut self,
         is_left: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let session = self.active_session_mut();
@@ -210,11 +228,7 @@ impl ScratchCompareWindowView {
             session.right_label = t!("compare.right_pane").to_string();
             session.right_json_error = None;
         }
-        session.mark_dirty();
-        self.sync_editors_from_active_session(window, cx);
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        self.sync_diff_state_from_active_session(true, false, cx);
         cx.notify();
     }
 
@@ -290,8 +304,7 @@ impl ScratchCompareWindowView {
     }
 
     pub fn can_copy_scratch_patch(&self) -> bool {
-        let s = self.active_session();
-        !s.diff_patch.is_empty() && !s.options.format_json && !s.options.sort_json_keys
+        !self.active_session().diff_patch.is_empty()
     }
 
     pub fn paste_scratch_side(
@@ -304,23 +317,6 @@ impl ScratchCompareWindowView {
             return;
         };
         self.set_scratch_side_text(is_left, None, text, window, cx);
-        self.auto_enter_diff_if_both_populated(window, cx);
-    }
-
-    pub(super) fn auto_enter_diff_if_both_populated(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ready = {
-            let s = self.active_session();
-            s.view_state == ScratchViewState::Edit
-                && !s.left_text.is_empty()
-                && !s.right_text.is_empty()
-        };
-        if ready {
-            self.set_scratch_view_state(ScratchViewState::Diff, window, cx);
-        }
     }
 
     pub fn set_scratch_side_text(
@@ -334,20 +330,24 @@ impl ScratchCompareWindowView {
         let session = self.active_session_mut();
         if is_left {
             session.left_text = text;
+            session.left_json_error = None;
             if let Some(lbl) = label {
                 session.left_label = lbl;
             }
         } else {
             session.right_text = text;
+            session.right_json_error = None;
             if let Some(lbl) = label {
                 session.right_label = lbl;
             }
         }
-        session.mark_dirty();
-        self.sync_editors_from_active_session(window, cx);
-        if self.active_session().view_state == ScratchViewState::Diff {
-            self.schedule_scratch_recompute(true, cx);
-        }
+        self.sync_diff_state_from_active_session(true, false, cx);
+        let side = if is_left {
+            DiffSide::Original
+        } else {
+            DiffSide::Modified
+        };
+        self.focus_pane(side, window, cx);
         cx.notify();
     }
 
@@ -390,7 +390,6 @@ impl ScratchCompareWindowView {
                     let _ = window_handle.update(cx, |_, win, cx| {
                         let _ = view.update(cx, |view, cx| {
                             view.set_scratch_side_text(is_left, Some(label), text, win, cx);
-                            view.auto_enter_diff_if_both_populated(win, cx);
                         });
                     });
                 }
@@ -448,15 +447,16 @@ impl ScratchCompareWindowView {
                             let s = view.active_session_mut();
                             s.left_label = l_label;
                             s.left_text = l_text;
+                            s.left_json_error = None;
                             s.right_label = r_label;
                             s.right_text = r_text;
-                            s.mark_dirty();
-                            view.sync_editors_from_active_session(win, cx);
-                            view.set_scratch_view_state(ScratchViewState::Diff, win, cx);
+                            s.right_json_error = None;
+                            view.sync_diff_state_from_active_session(true, false, cx);
+                            view.focus_pane(DiffSide::Original, win, cx);
+                            cx.notify();
                         } else {
                             let (label, text) = loaded[0].clone();
                             view.set_scratch_side_text(is_left_hint, Some(label), text, win, cx);
-                            view.auto_enter_diff_if_both_populated(win, cx);
                         }
                     });
                 });
@@ -467,104 +467,5 @@ impl ScratchCompareWindowView {
         {
             let _ = (paths, is_left_hint, window, cx);
         }
-    }
-
-    pub fn schedule_scratch_recompute(&mut self, immediate: bool, cx: &mut Context<Self>) {
-        self.compute_task_gen = self.compute_task_gen.wrapping_add(1);
-        let task_gen = self.compute_task_gen;
-        let session_id = self.active_session().id;
-        let filename = self.active_session().effective_filename();
-        let left = self.active_session().left_text.clone();
-        let right = self.active_session().right_text.clone();
-        let options = self.active_session().options;
-        let dirty_gen = self.active_session().dirty_generation;
-
-        if immediate || cfg!(any(test, feature = "test-support")) {
-            if let Ok(result) = compute_scratch_diff(
-                std::path::Path::new(&filename),
-                left.as_bytes(),
-                right.as_bytes(),
-                options,
-            ) {
-                let files = parse_unified_patch(&result.file_diff.patch);
-                self.apply_scratch_compute_result(session_id, dirty_gen, result, files, cx);
-            }
-            return;
-        }
-
-        cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(SCRATCH_RECOMPUTE_DEBOUNCE_MS))
-                .await;
-            let computed = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = compute_scratch_diff(
-                        std::path::Path::new(&filename),
-                        left.as_bytes(),
-                        right.as_bytes(),
-                        options,
-                    )
-                    .ok()?;
-                    let files = parse_unified_patch(&result.file_diff.patch);
-                    Some((result, files))
-                })
-                .await;
-            if let Some((result, files)) = computed {
-                let _ = view.update(cx, |view, cx| {
-                    if view.compute_task_gen == task_gen {
-                        view.apply_scratch_compute_result(session_id, dirty_gen, result, files, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn apply_scratch_compute_result(
-        &mut self,
-        session_id: u64,
-        dirty_gen: u64,
-        result: githunk_core::ScratchCompareResult,
-        files: Vec<githunk_diff::DiffDocumentFile>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(idx) = self.sessions.iter().position(|s| s.id == session_id) else {
-            return;
-        };
-        let identical = result.file_diff.added == 0
-            && result.file_diff.removed == 0
-            && !result.file_diff.patch.contains("@@");
-        let session = &mut self.sessions[idx];
-        session.diff_patch = result.file_diff.patch;
-        session.added = result.file_diff.added;
-        session.removed = result.file_diff.removed;
-        session.left_json_error = result.left_json_error;
-        session.right_json_error = result.right_json_error;
-        session.identical = identical;
-        session.computed_generation = dirty_gen;
-
-        if idx == self.active_session {
-            let mode = self.diff_mode;
-            let expand_all = self.full_context;
-            let ctx_lines = if expand_all { None } else { Some(3) };
-            let inline_unit = Some(githunk_diff::DiffInlineUnit::Word);
-            self.diff_state.update(cx, |state, cx| {
-                state.replace_files_preserving_scroll_with_options(
-                    files,
-                    mode,
-                    inline_unit,
-                    ctx_lines,
-                    expand_all,
-                    cx,
-                );
-                state.clear_syntax_highlighter(cx);
-            });
-            if self.search.open {
-                let patch = self.active_session().diff_patch.clone();
-                self.search.recompute(&self.diff_state, &patch, cx);
-            }
-        }
-        cx.notify();
     }
 }
