@@ -1,13 +1,16 @@
 name: Release
 
 # Tags must match [workspace.package]. workflow_dispatch rebuilds an existing tag.
-# Three independent platform lanes:
-#   - macOS:   quality-macos   -> build-macos   (aarch64, x86_64)
-#   - Windows: quality-windows -> build-windows (x86_64, aarch64)
-#   - Linux:   quality-linux   -> build-linux   (x86_64, aarch64)
-# Each platform starts packaging as soon as its own tests & clippy pass (without waiting
-# for the other OS), and `release` publishes latest.json, SHA256SUMS.txt, and the GitHub
-# Release once all lanes complete.
+# Consolidated runner topology (9 total runners, 2 macOS):
+#   - prepare:        check tag matches Cargo.toml
+#   - build-web:      build Wasm bundle in parallel (artifact: web)
+#   - build-macos:    macos-aarch64 (quality + desktop + server), macos-x86_64 (desktop + server)
+#   - build-windows:  windows-x86_64 (quality + desktop + server), windows-aarch64 (desktop)
+#   - build-linux:    linux-x86_64 (quality + desktop + server), linux-aarch64 (desktop)
+#   - release:        publish latest.json, SHA256SUMS.txt, and GitHub Release
+#
+# Each primary-arch runner runs its OS tests & clippy, packages the desktop app,
+# and then builds githunk-server reusing the same `target/` cache.
 # The toolchain always comes from rust-toolchain.toml; it is never floated.
 on:
   push:
@@ -15,11 +18,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build and publish, for example v0.0.1"
+        description: "Existing tag to build and publish, for example v0.0.1-beta.1"
         required: true
+      skip_quality:
+        description: "Skip debug test/clippy checks when re-packaging an already verified tag"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -30,6 +38,7 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_MIN_STACK: "16777216"
   TAG: ${{ inputs.tag || github.ref_name }}
+  SKIP_QUALITY: ${{ inputs.skip_quality || false }}
   GITHUNK_UPDATE_REPO: ${{ github.repository }}
   MACOSX_DEPLOYMENT_TARGET: "13.0"
   GIT_CONFIG_COUNT: "1"
@@ -60,267 +69,6 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  quality-macos:
-    name: Tests, clippy and release scripts (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install pinned Rust toolchain
-        shell: bash
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup component add clippy --toolchain "$channel"
-          rustc --version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          cache-on-failure: true
-      - name: Test
-        run: cargo test --locked --workspace
-      - name: Clippy
-        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
-      - name: Validate release scripts
-        shell: bash
-        run: |
-          for script in scripts/*.sh; do bash -n "$script"; done
-          cache="$(mktemp -d)"
-          trap 'rm -rf "$cache"' EXIT
-          export PYTHONPYCACHEPREFIX="$cache"
-          python3 -m py_compile scripts/*.py
-          python3 scripts/test-release-packaging.py
-
-  build-macos:
-    name: Build ${{ matrix.key }}
-    needs: [prepare, quality-macos]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - key: macos-aarch64
-            target: aarch64-apple-darwin
-          - key: macos-x86_64
-            target: x86_64-apple-darwin
-    runs-on: macos-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install pinned Rust toolchain and target
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup target add "${{ matrix.target }}" --toolchain "$channel"
-          rustc --version
-          rustup target list --installed --toolchain "$channel"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          key: ${{ matrix.target }}
-          cache-on-failure: true
-      - name: Bundle and package macOS
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          scripts/bundle-macos.sh --target "${{ matrix.target }}" --out dist
-          scripts/package-macos.sh --app dist/GitHunk.app --out out --name "$NAME"
-          test -s "out/$NAME.zip"
-          test -s "out/$NAME.dmg"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.key }}
-          path: |
-            out/*.zip
-            out/*.dmg
-          if-no-files-found: error
-
-  quality-windows:
-    name: Tests and clippy (Windows)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install pinned Rust toolchain
-        shell: bash
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup component add clippy --toolchain "$channel"
-          rustc --version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          cache-on-failure: true
-      - name: Test
-        run: cargo test --locked --workspace
-      - name: Clippy
-        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
-
-  build-windows:
-    name: Build ${{ matrix.key }}
-    needs: [prepare, quality-windows]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - key: windows-x86_64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - key: windows-aarch64
-            os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install pinned Rust toolchain and target
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup target add "${{ matrix.target }}" --toolchain "$channel"
-          rustc --version
-          rustup target list --installed --toolchain "$channel"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          key: ${{ matrix.target }}
-          cache-on-failure: true
-      - name: Build Windows release binary
-        run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
-      - name: Install NSIS
-        run: choco install nsis -y --no-progress
-      - name: Package Windows
-        run: |
-          scripts/bundle-windows.sh \
-            --bin "target/${{ matrix.target }}/release/githunk.exe" \
-            --target "${{ matrix.target }}" \
-            --out dist/windows --setup-out out --require-installer
-          test -s "out/$NAME-setup.exe"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.key }}
-          path: |
-            out/*.exe
-          if-no-files-found: error
-
-  quality-linux:
-    name: Tests and clippy (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install Linux desktop system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libwayland-dev libvulkan-dev libasound2-dev libfontconfig1-dev \
-            libxdo-dev pkg-config xvfb
-      - name: Install pinned Rust toolchain
-        shell: bash
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup component add clippy --toolchain "$channel"
-          rustc --version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          cache-on-failure: true
-      - name: Test
-        run: xvfb-run -a cargo test --locked --workspace
-      - name: Clippy
-        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
-
-  build-linux:
-    name: Build ${{ matrix.key }}
-    needs: [prepare, quality-linux]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - key: linux-x86_64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - key: linux-aarch64
-            os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - name: Install Linux desktop system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libwayland-dev libvulkan-dev libasound2-dev libfontconfig1-dev \
-            libxdo-dev pkg-config
-      - name: Install pinned Rust toolchain and target
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          echo "rust-toolchain.toml channel=$channel"
-          rustup toolchain install "$channel" --profile minimal
-          rustup target add "${{ matrix.target }}" --toolchain "$channel"
-          rustc --version
-          rustup target list --installed --toolchain "$channel"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk
-          key: ${{ matrix.target }}
-          cache-on-failure: true
-      - name: Build Linux release binary
-        run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
-      - name: Package Linux
-        run: |
-          scripts/bundle-linux.sh \
-            --bin "target/${{ matrix.target }}/release/githunk" \
-            --target "${{ matrix.target }}" \
-            --out dist/linux --archive-out out
-          test -s "out/$NAME.tar.gz"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.key }}
-          path: |
-            out/*.tar.gz
-          if-no-files-found: error
 
   build-web:
     name: Build web bundle
@@ -386,9 +134,234 @@ jobs:
           path: out/GitHunk-*-web.tar.gz
           if-no-files-found: error
 
-  build-server:
-    name: Build server (${{ matrix.key }})
-    needs: [prepare, build-web]
+  build-macos:
+    name: Build ${{ matrix.key }}
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: macos-aarch64
+            target: aarch64-apple-darwin
+            run_quality: true
+            build_server: true
+          - key: macos-x86_64
+            target: x86_64-apple-darwin
+            run_quality: false
+            build_server: true
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      SERVER_NAME: githunk-server-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain and target
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "${{ matrix.target }}" --toolchain "$channel"
+          if [[ "${{ matrix.run_quality }}" == "true" && "${{ env.SKIP_QUALITY }}" != "true" ]]; then
+            rustup component add clippy --toolchain "$channel"
+          fi
+          rustc --version
+          rustup target list --installed --toolchain "$channel"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Test, clippy and release scripts (macOS)
+        if: matrix.run_quality && env.SKIP_QUALITY != 'true'
+        run: |
+          cargo test --locked --workspace
+          cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
+          for script in scripts/*.sh; do bash -n "$script"; done
+          cache="$(mktemp -d)"
+          trap 'rm -rf "$cache"' EXIT
+          export PYTHONPYCACHEPREFIX="$cache"
+          python3 -m py_compile scripts/*.py
+          python3 scripts/test-release-packaging.py
+      - name: Bundle and package macOS
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          scripts/bundle-macos.sh --target "${{ matrix.target }}" --out dist
+          scripts/package-macos.sh --app dist/GitHunk.app --out out --name "$NAME"
+          test -s "out/$NAME.zip"
+          test -s "out/$NAME.dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.key }}
+          path: |
+            out/*.zip
+            out/*.dmg
+          if-no-files-found: error
+      - name: Wait for web bundle and build githunk-server
+        if: matrix.build_server
+        run: |
+          for attempt in $(seq 1 120); do
+            status_json="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Build web bundle") | {status, conclusion}')"
+            if [[ -n "$status_json" ]]; then
+              job_status="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+              job_conclusion="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("conclusion") or "")')"
+              if [[ "$job_status" == "completed" ]]; then
+                if [[ "$job_conclusion" != "success" ]]; then
+                  echo "::error::Build web bundle finished with conclusion=$job_conclusion"
+                  exit 1
+                fi
+                break
+              fi
+            fi
+            if [[ "$attempt" -eq 120 ]]; then
+              echo "::error::Timed out waiting for Build web bundle artifact"
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir -p web-artifact web-dist server-stage server-out
+          gh run download "${{ github.run_id }}" --name web --dir web-artifact
+          tar -xzf "web-artifact/GitHunk-${VERSION}-web.tar.gz" -C web-dist
+          test -s web-dist/index.html
+          test -s web-dist/pkg/githunk_web.js
+          test -s web-dist/pkg/githunk_web_bg.wasm
+          GITHUNK_WEB_DIST="web-dist" cargo build --release --locked --target "${{ matrix.target }}" -p githunk-server --features embedded-web
+          cp "target/${{ matrix.target }}/release/githunk-server" server-stage/
+          cp LICENSE server-stage/
+          tar -czf "server-out/${SERVER_NAME}.tar.gz" -C server-stage .
+          test -s "server-out/${SERVER_NAME}.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: matrix.build_server
+        with:
+          name: server-${{ matrix.key }}
+          path: server-out/*.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build ${{ matrix.key }}
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            run_quality: true
+            build_server: true
+          - key: windows-aarch64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            run_quality: false
+            build_server: false
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      SERVER_NAME: githunk-server-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain and target
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "${{ matrix.target }}" --toolchain "$channel"
+          if [[ "${{ matrix.run_quality }}" == "true" && "${{ env.SKIP_QUALITY }}" != "true" ]]; then
+            rustup component add clippy --toolchain "$channel"
+          fi
+          rustc --version
+          rustup target list --installed --toolchain "$channel"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Test and clippy (Windows)
+        if: matrix.run_quality && env.SKIP_QUALITY != 'true'
+        run: |
+          cargo test --locked --workspace
+          cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
+      - name: Build Windows release binary
+        run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+      - name: Package Windows
+        run: |
+          scripts/bundle-windows.sh \
+            --bin "target/${{ matrix.target }}/release/githunk.exe" \
+            --target "${{ matrix.target }}" \
+            --out dist/windows --setup-out out --require-installer
+          test -s "out/$NAME-setup.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.key }}
+          path: |
+            out/*.exe
+          if-no-files-found: error
+      - name: Wait for web bundle and build githunk-server
+        if: matrix.build_server
+        run: |
+          for attempt in $(seq 1 120); do
+            status_json="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Build web bundle") | {status, conclusion}')"
+            if [[ -n "$status_json" ]]; then
+              job_status="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+              job_conclusion="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("conclusion") or "")')"
+              if [[ "$job_status" == "completed" ]]; then
+                if [[ "$job_conclusion" != "success" ]]; then
+                  echo "::error::Build web bundle finished with conclusion=$job_conclusion"
+                  exit 1
+                fi
+                break
+              fi
+            fi
+            if [[ "$attempt" -eq 120 ]]; then
+              echo "::error::Timed out waiting for Build web bundle artifact"
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir -p web-artifact web-dist server-stage server-out
+          gh run download "${{ github.run_id }}" --name web --dir web-artifact
+          tar -xzf "web-artifact/GitHunk-${VERSION}-web.tar.gz" -C web-dist
+          test -s web-dist/index.html
+          test -s web-dist/pkg/githunk_web.js
+          test -s web-dist/pkg/githunk_web_bg.wasm
+          GITHUNK_WEB_DIST="web-dist" cargo build --release --locked --target "${{ matrix.target }}" -p githunk-server --features embedded-web
+          cp "target/${{ matrix.target }}/release/githunk-server.exe" server-stage/
+          cp LICENSE server-stage/
+          tar -czf "server-out/${SERVER_NAME}.tar.gz" -C server-stage .
+          test -s "server-out/${SERVER_NAME}.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: matrix.build_server
+        with:
+          name: server-${{ matrix.key }}
+          path: server-out/*.tar.gz
+          if-no-files-found: error
+
+  build-linux:
+    name: Build ${{ matrix.key }}
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -396,69 +369,114 @@ jobs:
           - key: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            ext: ""
-          - key: macos-aarch64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
-          - key: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ""
-          - key: windows-x86_64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: ".exe"
+            run_quality: true
+            build_server: true
+          - key: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            run_quality: false
+            build_server: false
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      NAME: githunk-server-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      SERVER_NAME: githunk-server-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: web
-          path: web-artifact
-      - name: Extract Web bundle for embedding
-        shell: bash
+      - name: Install Linux desktop system dependencies
         run: |
-          mkdir -p web-dist
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev libasound2-dev libfontconfig1-dev \
+            libxdo-dev pkg-config xvfb
+      - name: Install pinned Rust toolchain and target
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "${{ matrix.target }}" --toolchain "$channel"
+          if [[ "${{ matrix.run_quality }}" == "true" && "${{ env.SKIP_QUALITY }}" != "true" ]]; then
+            rustup component add clippy --toolchain "$channel"
+          fi
+          rustc --version
+          rustup target list --installed --toolchain "$channel"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Test and clippy (Linux)
+        if: matrix.run_quality && env.SKIP_QUALITY != 'true'
+        run: |
+          xvfb-run -a cargo test --locked --workspace
+          cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
+      - name: Build Linux release binary
+        run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
+      - name: Package Linux
+        run: |
+          scripts/bundle-linux.sh \
+            --bin "target/${{ matrix.target }}/release/githunk" \
+            --target "${{ matrix.target }}" \
+            --out dist/linux --archive-out out
+          test -s "out/$NAME.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.key }}
+          path: |
+            out/*.tar.gz
+          if-no-files-found: error
+      - name: Wait for web bundle and build githunk-server
+        if: matrix.build_server
+        run: |
+          for attempt in $(seq 1 120); do
+            status_json="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Build web bundle") | {status, conclusion}')"
+            if [[ -n "$status_json" ]]; then
+              job_status="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')"
+              job_conclusion="$(echo "$status_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("conclusion") or "")')"
+              if [[ "$job_status" == "completed" ]]; then
+                if [[ "$job_conclusion" != "success" ]]; then
+                  echo "::error::Build web bundle finished with conclusion=$job_conclusion"
+                  exit 1
+                fi
+                break
+              fi
+            fi
+            if [[ "$attempt" -eq 120 ]]; then
+              echo "::error::Timed out waiting for Build web bundle artifact"
+              exit 1
+            fi
+            sleep 10
+          done
+          mkdir -p web-artifact web-dist server-stage server-out
+          gh run download "${{ github.run_id }}" --name web --dir web-artifact
           tar -xzf "web-artifact/GitHunk-${VERSION}-web.tar.gz" -C web-dist
           test -s web-dist/index.html
           test -s web-dist/pkg/githunk_web.js
           test -s web-dist/pkg/githunk_web_bg.wasm
-      - name: Install pinned Rust toolchain and target
-        shell: bash
-        run: |
-          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
-          rustup toolchain install "$channel" --profile minimal
-          rustup target add "${{ matrix.target }}" --toolchain "$channel"
-          rustc --version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: githunk-server
-          key: ${{ matrix.target }}
-          cache-on-failure: true
-      - name: Build and archive githunk-server
-        shell: bash
-        run: |
           GITHUNK_WEB_DIST="web-dist" cargo build --release --locked --target "${{ matrix.target }}" -p githunk-server --features embedded-web
-          mkdir -p stage out
-          cp "target/${{ matrix.target }}/release/githunk-server${{ matrix.ext }}" stage/
-          cp LICENSE stage/
-          tar -czf "out/${NAME}.tar.gz" -C stage .
-          test -s "out/${NAME}.tar.gz"
+          cp "target/${{ matrix.target }}/release/githunk-server" server-stage/
+          cp LICENSE server-stage/
+          tar -czf "server-out/${SERVER_NAME}.tar.gz" -C server-stage .
+          test -s "server-out/${SERVER_NAME}.tar.gz"
       - uses: actions/upload-artifact@v7
+        if: matrix.build_server
         with:
           name: server-${{ matrix.key }}
-          path: out/*.tar.gz
+          path: server-out/*.tar.gz
           if-no-files-found: error
 
   release:
     name: Publish release
-    needs: [prepare, build-macos, build-windows, build-linux, build-web, build-server]
+    needs: [prepare, build-web, build-macos, build-windows, build-linux]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
