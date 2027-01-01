@@ -499,6 +499,7 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
+        let is_push = matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push));
         let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
             if tab.busy.is_some() {
                 return None;
@@ -509,7 +510,9 @@ impl AppShell {
             tab.active_toolbar_op = toolbar_op;
             tab.error = None;
             tab.notice = None;
-            tab.generation += 1;
+            if !is_push {
+                tab.generation += 1;
+            }
             cx.notify();
             Some((tab.id, context, worktree, tab.begin_operation()))
         }) else {
@@ -663,13 +666,9 @@ impl AppShell {
                             cx,
                         );
                     }
-                    if matches!(
-                        toolbar_op,
-                        Some(
-                            state::ActiveToolbarOperation::Pull
-                                | state::ActiveToolbarOperation::Push
-                        )
-                    ) {
+                    if is_push {
+                        app.refresh_tab_after_push(current, cx);
+                    } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pull)) {
                         app.refresh_tab_inner(current, cx, true, false, true);
                     } else {
                         app.refresh_tab(current, cx);
@@ -728,7 +727,11 @@ impl AppShell {
                             }
                         }
                     }
-                    app.refresh_tab_after_failure(current, cx);
+                    if is_push {
+                        app.refresh_tab_after_push(current, cx);
+                    } else {
+                        app.refresh_tab_after_failure(current, cx);
+                    }
                 }
                 cx.notify();
             });

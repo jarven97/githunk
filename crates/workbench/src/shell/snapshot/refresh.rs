@@ -164,6 +164,25 @@ impl AppShell {
         );
     }
 
+    /// Lightweight post-push refresh: `git push` only updates remote-tracking
+    /// refs and never modifies working-tree files, index, or `HEAD`. Keep
+    /// `tab.generation` intact so in-flight or active diffs are never dropped
+    /// or stuck in loading, and preserve any push notice/error message.
+    pub(crate) fn refresh_tab_after_push(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            false,
+            true,
+            false,
+            Some(WatchScope::REFS_OR_HEAD),
+            false,
+            false,
+            false,
+            None,
+        );
+    }
+
     pub fn refresh_tab_manual(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);

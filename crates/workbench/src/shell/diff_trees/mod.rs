@@ -267,14 +267,27 @@ impl AppShell {
         preserve_scroll: bool,
         cx: &mut Context<Self>,
     ) {
-        let accepted = current.read(cx).snapshot.is_some()
-            && current.read(cx).generation == generation
-            && current.read(cx).active_worktree == worktree
-            && current
-                .read(cx)
-                .accepts_diff_result(target.clone(), diff_generation);
+        let (has_snapshot, generation_matches, worktree_matches, target_matches, has_loaded_diff) = {
+            let tab_ref = current.read(cx);
+            (
+                tab_ref.snapshot.is_some(),
+                tab_ref.generation == generation,
+                tab_ref.active_worktree == worktree,
+                tab_ref.accepts_diff_result(target.clone(), diff_generation),
+                tab_ref.diff_for(&target).is_some(),
+            )
+        };
+        let accepted = has_snapshot && generation_matches && worktree_matches && target_matches;
         current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
         if !accepted {
+            if has_snapshot
+                && !generation_matches
+                && worktree_matches
+                && target_matches
+                && !has_loaded_diff
+            {
+                self.load_active_diff(current, cx);
+            }
             return;
         }
         match result {
@@ -660,19 +673,40 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let (
+                    has_snapshot,
+                    generation_matches,
+                    worktree_matches,
+                    target_matches,
+                    has_loaded_diff,
+                ) = {
+                    let tab_ref = current.read(cx);
+                    (
+                        tab_ref.snapshot.is_some(),
+                        tab_ref.generation == generation,
+                        tab_ref.active_worktree == worktree,
+                        tab_ref.accepts_comparison_diff_result(target, &path, diff_generation),
+                        tab_ref.comparison_diff().is_some(),
+                    )
+                };
                 let accepted = !cancel.is_cancelled()
-                    && current.read(cx).snapshot.is_some()
-                    && current.read(cx).generation == generation
-                    && current.read(cx).active_worktree == worktree
-                    && current.read(cx).accepts_comparison_diff_result(
-                        target,
-                        &path,
-                        diff_generation,
-                    );
+                    && has_snapshot
+                    && generation_matches
+                    && worktree_matches
+                    && target_matches;
                 current.update(cx, |tab, _| {
                     tab.finish_comparison_diff_load(target, &path, diff_generation);
                 });
                 if !accepted {
+                    if !cancel.is_cancelled()
+                        && has_snapshot
+                        && !generation_matches
+                        && worktree_matches
+                        && target_matches
+                        && !has_loaded_diff
+                    {
+                        app.load_comparison_diff_with_options(current, preserve_scroll, cx);
+                    }
                     return;
                 }
                 match result {
