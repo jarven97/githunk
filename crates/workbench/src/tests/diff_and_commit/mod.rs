@@ -1,3 +1,4 @@
+mod commit_and_refresh;
 mod conflicts_and_commit_box;
 mod inline_diff_mode;
 mod staging_and_diff_navigation;

@@ -146,9 +146,18 @@ impl GitCli {
             })?;
             crate::oplog::set_command_process(log_id, child.id(), own_process_group);
             let run_outcome: Result<Output, CliError> = if timeout.is_some() || cancel.is_some() {
+                let (Some(stdout_pipe), Some(stderr_pipe)) =
+                    (child.stdout.take(), child.stderr.take())
+                else {
+                    terminate_child_tree(&mut child, own_process_group);
+                    let _ = child.wait();
+                    crate::oplog::clear_command_pid(log_id);
+                    return Err(CliError::Output {
+                        program: "git".into(),
+                        source: std::io::Error::other("child stdio pipe unavailable"),
+                    });
+                };
                 let wait_started = Instant::now();
-                let stdout_pipe = child.stdout.take().expect("stdout is piped");
-                let stderr_pipe = child.stderr.take().expect("stderr is piped");
                 let stdout_reader =
                     scope.spawn(move || read_to_end_capped(stdout_pipe, MAX_CAPTURED_PIPE_BYTES));
                 let stderr_reader =
@@ -297,7 +306,27 @@ impl GitCli {
                 return Err(err);
             }
         };
-        let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+        let (Some(mut stdout), Some(mut stderr_pipe)) = (child.stdout.take(), child.stderr.take())
+        else {
+            terminate_child_tree(&mut child, false);
+            let _ = child.wait();
+            let err = CliError::Output {
+                program: "git".into(),
+                source: std::io::Error::other("child stdio pipe unavailable"),
+            };
+            crate::oplog::finish_command(
+                log_id,
+                dir,
+                "git",
+                &rendered_args,
+                started,
+                None,
+                &[],
+                err.to_string().as_bytes(),
+                false,
+            );
+            return Err(err);
+        };
         let stderr_thread = thread::spawn(move || {
             let mut captured = Vec::new();
             let mut buf = [0u8; 8192];
@@ -317,7 +346,6 @@ impl GitCli {
         let mut captured_stdout = Vec::new();
         let mut total_stdout_bytes: usize = 0;
         let read_res = {
-            let mut stdout = child.stdout.take().expect("stdout is piped");
             let mut buffer = vec![0u8; STREAM_BUFFER_BYTES];
             loop {
                 let read = match stdout.read(&mut buffer) {
@@ -424,8 +452,12 @@ impl GitCli {
             }
         };
         let output = match thread::scope(|scope| {
-            let stdout_pipe = child.stdout.take().expect("stdout is piped");
-            let stderr_pipe = child.stderr.take().expect("stderr is piped");
+            let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take())
+            else {
+                terminate_child_tree(&mut child, false);
+                let _ = child.wait();
+                return Err(std::io::Error::other("child stdio pipe unavailable"));
+            };
             let stdout_reader =
                 scope.spawn(move || read_to_end_capped(stdout_pipe, MAX_CAPTURED_PIPE_BYTES));
             let stderr_reader =
@@ -518,7 +550,19 @@ impl GitCli {
                     let _ = std::io::copy(&mut &bytes[..], &mut pipe);
                 }))
             });
-            let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+            let (Some(mut stdout_pipe), Some(mut stderr_pipe)) =
+                (child.stdout.take(), child.stderr.take())
+            else {
+                terminate_child_tree(&mut child, false);
+                let _ = child.wait();
+                if let Some(t) = stdin_task {
+                    let _ = t.join();
+                }
+                return Err(CliError::Output {
+                    program: program_label.clone(),
+                    source: std::io::Error::other("child stdio pipe unavailable"),
+                });
+            };
             let stderr_task = scope.spawn(move || {
                 let mut captured = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -533,7 +577,6 @@ impl GitCli {
                 }
                 captured
             });
-            let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
             let mut stdout = Vec::new();
             let mut chunk = [0u8; 8192];
             let mut exceeded = false;

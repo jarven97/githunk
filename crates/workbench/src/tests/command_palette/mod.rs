@@ -1,3 +1,4 @@
+mod focus_and_callbacks;
 mod dialog_focus;
 mod filtering_and_shortcuts;
 mod plugins_and_submodules;
