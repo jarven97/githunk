@@ -30,7 +30,8 @@ GitHunk 将 **Git 操作的语义契约** 与 **执行位置及实现方式** �
 
 ## 异步调度（`githunk-executor`）
 
-- 提供隔离线程池（`Interactive`、`RepoLoad`、`BackgroundHistory`、`BackgroundFetch`、`DiffAndMetadata`），确保大历史遍历或后台 fetch 不阻塞暂存与界面渲染。
+- 提供隔离的 `GithunkExecutor` 线程池（`Interactive`、`RepoLoad`、`BackgroundHistory`、`BackgroundFetch`、`DiffAndMetadata` 与 `Compute`），确保大历史遍历、后台 fetch 以及 CPU 密集型任务（语法高亮、Diff 解析/合并、Blame 高亮、Diff 搜索、Markdown 渲染与文件树构建）不阻塞暂存与界面渲染。
+- `spawn_oneshot` 将耗时计算分发至 `GithunkExecutorPool::Compute`，完成后异步回传给 GPUI 前台调度器。
 - `LatestTaskSlot` 合并高频刷新请求，丢弃过期任务结果。
 - `MutationGate` 按 `common_dir` 串行化写操作，避免并发索引锁冲突。
 - `CancellationToken` 在切换或关闭标签时安全取消后台任务。

@@ -30,7 +30,7 @@ features:
     details: Chrome-style workspace tab groups, branch solo/filtering, A→B commit comparison, file history, blame, worktrees, and submodules.
   - icon: 🔍
     title: Deep Diff Review & Conflict Editor
-    details: Tree-sitter / syntect syntax highlighting, hunk & line staging, inline merge conflict editor, and a persistent review ledger with Markdown export.
+    details: Unified pure-Rust syntect highlighting with zero-flicker viewport-local coloring, live editable split compare, hunk/line staging, inline conflict editor, and review ledger.
   - icon: 🔐
     title: Zero-Port Remote-SSH & Web
     details: VS Code–grade SSH proxy over restricted Unix domain sockets without exposing remote TCP ports, plus a hardened WebSocket server.

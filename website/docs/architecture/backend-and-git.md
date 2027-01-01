@@ -30,7 +30,8 @@ GitHunk isolates **what Git operations mean** from **where and how they run**. T
 
 ## Async Scheduling (`githunk-executor`)
 
-- Provides dedicated thread pools (`Interactive`, `RepoLoad`, `BackgroundHistory`, `BackgroundFetch`, `DiffAndMetadata`) so heavy history walks or background fetches never block staging or UI rendering.
+- Provides dedicated `GithunkExecutor` worker pools (`Interactive`, `RepoLoad`, `BackgroundHistory`, `BackgroundFetch`, `DiffAndMetadata`, and `Compute`) so heavy history walks, background fetches, and CPU-bound work (syntax highlighting, diff parsing/merging, blame highlighting, diff search, Markdown rendering, and file-tree building) never block staging or UI frames.
+- `spawn_oneshot` dispatches CPU-heavy closures onto `GithunkExecutorPool::Compute` with async completion back to the GPUI foreground executor.
 - `LatestTaskSlot` coalesces rapid refresh requests so stale results are cancelled before hitting the UI.
 - `MutationGate` serializes write operations per `common_dir` to prevent concurrent Git index lock races.
 - `CancellationToken` allows background fetches and scans to abort cleanly when tabs close or switch.

@@ -1,6 +1,6 @@
 # 快速开始
 
-GitHunk 运行在 **macOS**、**Windows** 以及浏览器 **WebAssembly** 端，并在所有平台共享同一套 Rust `AppShell`（`crates/workbench`）。
+GitHunk 运行在 **macOS**、**Windows**、**Linux**（Wayland 与 X11）以及浏览器 **WebAssembly** 端，并在所有平台共享同一套 Rust `AppShell`（`crates/workbench`）。
 
 ## 浏览器免安装体验
 
@@ -8,7 +8,7 @@ GitHunk 运行在 **macOS**、**Windows** 以及浏览器 **WebAssembly** 端，
 
 ## 桌面端快速上手
 
-1. 前往 [下载](/zh/download) 页面获取对应平台的安装包（`macos-aarch64-dmg`、`macos-x86_64-dmg`、`windows-x86_64` 或 `windows-aarch64`）。
+1. 前往 [下载](/zh/download) 页面获取对应平台的安装包（`macos-aarch64-dmg`、`macos-x86_64-dmg`、`windows-x86_64`、`windows-aarch64`、`linux-x86_64` 或 `linux-aarch64`）。
 2. 打开单个 Git 仓库，或选择包含多个仓库的父目录，一键作为**工作区（Workspace）**打开。
 3. 按 `Cmd/Ctrl + K` 打开命令面板，快速切换仓库、分支、文件或执行命令。
 
@@ -20,9 +20,9 @@ GitHunk 以 `common_dir` 唯一标识一个仓库标签页；切换 `git worktre
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.GitHunk.GitHunk` |
 | Windows | `%APPDATA%/GitHunk` |
-| Linux | 仅支持无头服务端（`githunk-server`），桌面端暂不支持 |
+| Linux | `$XDG_CONFIG_HOME/githunk`（`~/.config/githunk`）与 `$XDG_DATA_HOME/githunk`（`~/.local/share/githunk`） |
 
-每个插件的配置均独立保存在 `settings.json` 的 `plugins["<plugin-id>"]` 字段下，与核心外壳设置隔离。旧版顶层 `activity` 配置在加载时会自动无损迁移。
+每个插件的配置均独立保存在 `settings.json` 的 `plugins["<plugin-id>"]` 字段下，与核心外壳设置隔离。
 
 ## 从源码构建
 
@@ -59,6 +59,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 ```bash
 scripts/bundle.sh macos
 scripts/bundle.sh windows
+scripts/bundle.sh linux
 scripts/bundle.sh web
 ```
 

@@ -30,7 +30,7 @@ features:
     details: Chrome 风格工作区标签组、分支 Solo/过滤、双提交 A→B 对比、单文件历史、Blame、Worktrees 与 Submodules。
   - icon: 🔍
     title: 深度 Diff 审阅与冲突解决
-    details: 桌面端 Tree-sitter / Web 端 syntect 语法高亮、Hunk 与行级暂存、内联冲突编辑器，以及支持 Markdown 导出的审阅账本。
+    details: 桌面与 Web 统一纯 Rust syntect 零闪烁局部语法高亮、可实时编辑双栏对比、Hunk 与行级暂存、内联冲突编辑器及可导出审阅账本。
   - icon: 🔐
     title: 零端口 Remote-SSH 与 Web 服务
     details: 对齐 VS Code 安全模型的 SSH + 受限 UDS 代理，远端不开放 TCP 监听端口，同时提供安全加固的 WebSocket 服务端。

@@ -17,6 +17,12 @@
 1. 下载对应架构的 NSIS 安装程序（`-setup.exe`）。
 2. 运行安装向导即可完成桌面端与 CLI 注册。
 
+### Linux
+
+1. 下载对应架构的桌面归档包（`GitHunk-<version>-linux-x86_64.tar.gz` 或 `linux-aarch64.tar.gz`）。
+2. 解压后运行 `./install.sh`（默认将可执行文件安装到 `~/.local/bin/githunk` 并注册 `.desktop` 快捷方式与应用图标；可指定 `PREFIX=/usr/local` 进行系统级安装）。
+3. 原生支持 Wayland 与 X11、StatusNotifierItem（`ksni`）系统托盘以及 Freedesktop Secret Service（`secret-tool`）凭据存储。
+
 ## 想先免安装体验？
 
 直接打开独立运行的 [WebAssembly Playground](/zh/playground/){target="_self" rel="external"}，在浏览器中免配置体验完整工作台与内存演示仓库。

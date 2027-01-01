@@ -1,6 +1,6 @@
 # Getting Started
 
-GitHunk runs on **macOS**, **Windows**, and directly in the browser via **WebAssembly**, sharing the same Rust `AppShell` (`crates/workbench`) across every target.
+GitHunk runs on **macOS**, **Windows**, **Linux** (Wayland & X11), and directly in the browser via **WebAssembly**, sharing the same Rust `AppShell` (`crates/workbench`) across every target.
 
 ## Try Instantly in Your Browser
 
@@ -8,7 +8,7 @@ Open the [GitHunk Playground](/playground/){target="_self" rel="external"} to ex
 
 ## Desktop Quick Start
 
-1. Grab the latest installer from the [Download](/download) page (`macos-aarch64-dmg`, `macos-x86_64-dmg`, `windows-x86_64`, or `windows-aarch64`).
+1. Grab the latest installer from the [Download](/download) page (`macos-aarch64-dmg`, `macos-x86_64-dmg`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, or `linux-aarch64`).
 2. Open a single Git repository — or select a parent folder containing multiple repositories to open them together as a **Workspace**.
 3. Press `Cmd/Ctrl + K` to open the Command Palette for fast repository, branch, file, and command navigation.
 
@@ -20,9 +20,9 @@ GitHunk identifies each repository tab by its `common_dir`. Switching `git workt
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.GitHunk.GitHunk` |
 | Windows | `%APPDATA%/GitHunk` |
-| Linux | Headless server only (`githunk-server`); desktop app is not yet supported |
+| Linux | `$XDG_CONFIG_HOME/githunk` (`~/.config/githunk`) and `$XDG_DATA_HOME/githunk` (`~/.local/share/githunk`) |
 
-Per-plugin settings are stored inside `plugins["<plugin-id>"]` in `settings.json`, keeping core shell configuration isolated from optional modules. Legacy top-level `activity` settings migrate automatically on load without losing data.
+Per-plugin settings are stored inside `plugins["<plugin-id>"]` in `settings.json`, keeping core shell configuration isolated from optional plugins.
 
 ## Building from Source
 
@@ -59,6 +59,7 @@ For packaging scripts:
 ```bash
 scripts/bundle.sh macos
 scripts/bundle.sh windows
+scripts/bundle.sh linux
 scripts/bundle.sh web
 ```
 
