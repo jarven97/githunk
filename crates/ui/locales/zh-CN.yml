@@ -1214,21 +1214,27 @@ diff.context_working_tree: 工作区
 diff.context_compare: 对比
 diff.switcher_title: 切换提交或工作区
 diff.switcher_tooltip: 切换提交、工作区或双点对比
-diff.switcher_search_placeholder: "按 SHA、标题、作者或分支/标签搜索…"
-diff.switcher_pick_base: 选择基准提交 (Base)
-diff.switcher_pick_target: 选择目标提交或工作区 (Target)
+diff.switcher_search_placeholder: "搜索分支、标签或提交…"
+diff.switcher_pick_base: 选择基准版本 (Base)
+diff.switcher_pick_target: 选择目标版本或工作区 (Target)
 diff.switcher_newer_commit: 较新的提交
 diff.switcher_older_commit: 较旧的提交
 diff.switcher_enter_compare: 进入双点对比模式
 diff.switcher_exit_compare: 退出对比模式
-diff.switcher_empty: 没有匹配的提交
+diff.switcher_empty: 没有匹配的分支、标签或提交
 diff.switcher_no_history: 提交历史尚未加载
-diff.history_sidebar_collapse: 收起提交历史
-diff.history_sidebar_expand: 展开提交历史
-diff.compare_side_a_tooltip: 设为基准版本 (A)
-diff.compare_side_b_tooltip: 设为目标版本 (B)
-diff.compare_swap_tooltip: 点击互换 A 与 B
-diff.history_hint: "单击查看 · 点 A/B 或 ⌘+点击对比"
+diff.compare_base_label: 基准
+diff.compare_target_label: 目标
+diff.compare_auto_parent: 父提交（自动）
+diff.compare_auto_parent_short: "父提交 (%{oid})"
+diff.compare_root_commit: 初始提交
+diff.compare_group_quick: 快捷选项
+diff.compare_group_branches: 本地分支
+diff.compare_group_remote_branches: 远程分支
+diff.compare_group_tags: 标签
+diff.compare_group_commits: 提交历史
+diff.compare_swap_tooltip: 互换基准与目标方向
+diff.compare_working_tree_desc: 当前未提交的本地改动
 diff.json_format: 格式化 JSON
 diff.json_sort_keys: 键排序
 diff.ignore_whitespace: 忽略空白

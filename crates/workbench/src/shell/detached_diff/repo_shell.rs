@@ -71,6 +71,8 @@ pub struct SharedParentServices {
         Option<Rc<<githunk_plugin_api::AuthorIdentityServiceKey as ServiceKey>::Service>>,
 }
 
+use super::compare_select::{CompareSelectCache, CompareSelectSide};
+
 /// Runtime metadata marking an [`AppShell`] instance as an isolated detached
 /// Repository Diff window.
 pub struct DetachedDiffHostContext {
@@ -78,9 +80,12 @@ pub struct DetachedDiffHostContext {
     pub source_tab_id: u64,
     pub repo_name: String,
     pub parent: WeakEntity<AppShell>,
-    pub history_open: bool,
     pub inspector_open: bool,
     pub is_native_window: bool,
+    pub open_select: Option<CompareSelectSide>,
+    pub select_highlight: usize,
+    pub select_scroll: UniformListScrollHandle,
+    pub(crate) select_cache: Option<CompareSelectCache>,
     pub picker_search_input: Entity<gpui_kit::component::input::InputState>,
     pub _picker_search_subscription: Subscription,
     pub pending_preferred_path: Option<PathBuf>,
@@ -141,9 +146,12 @@ impl AppShell {
             source_tab_id: init.source_tab_id,
             repo_name: init.repo_name,
             parent: init.parent,
-            history_open: true,
             inspector_open: true,
             is_native_window: init.is_native_window,
+            open_select: None,
+            select_highlight: 0,
+            select_scroll: UniformListScrollHandle::new(),
+            select_cache: None,
             picker_search_input,
             _picker_search_subscription: picker_search_subscription,
             pending_preferred_path: None,
@@ -276,13 +284,6 @@ impl AppShell {
             })
     }
 
-    pub fn toggle_detached_history(&mut self, cx: &mut Context<Self>) {
-        if let Some(ctx) = self.detached_diff_host.as_mut() {
-            ctx.history_open = !ctx.history_open;
-            cx.notify();
-        }
-    }
-
     pub fn toggle_detached_inspector(&mut self, cx: &mut Context<Self>) {
         if let Some(ctx) = self.detached_diff_host.as_mut() {
             ctx.inspector_open = !ctx.inspector_open;
@@ -394,21 +395,14 @@ impl AppShell {
             return div().into_any_element();
         };
         let repo_name = ctx.repo_name.clone();
-        let history_open = ctx.history_open;
         let inspector_open = ctx.inspector_open;
         let is_native = ctx.is_native_window;
-        let context_summary = self.detached_titlebar_context_summary(cx);
         let (entries, active_idx) = self.detached_file_list(cx);
         let file_count = entries.len();
         let file_pos_label = active_idx
             .map(|i| format!("{}/{}", i + 1, file_count))
             .unwrap_or_else(|| format!("0/{}", file_count));
 
-        let history_tooltip = if history_open {
-            t!("diff.history_sidebar_collapse").to_string()
-        } else {
-            t!("diff.history_sidebar_expand").to_string()
-        };
         let inspector_tooltip = if inspector_open {
             t!("inspector.collapse").to_string()
         } else {
@@ -423,37 +417,12 @@ impl AppShell {
             .min_w_0()
             .overflow_hidden()
             .child(
-                Button::new("detached-toggle-history")
-                    .icon(Icon::new(AssetIconName::PanelLeft))
-                    .tooltip(history_tooltip)
-                    .small()
-                    .ghost()
-                    .when(history_open, |b| b.primary())
-                    .on_click(cx.listener(|app, _, _, cx| app.toggle_detached_history(cx))),
-            )
-            .child(
                 div()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.foreground)
-                    .flex_shrink_0()
-                    .child(repo_name),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colors.muted_foreground)
-                    .flex_shrink_0()
-                    .child("·"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(colors.muted_foreground)
                     .truncate()
-                    .child(context_summary),
+                    .child(repo_name),
             );
 
         let right = div()
@@ -553,33 +522,14 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let (history_open, inspector_open) = self
+        let inspector_open = self
             .detached_diff_host
             .as_ref()
-            .map(|ctx| (ctx.history_open, ctx.inspector_open))
-            .unwrap_or((false, false));
+            .map(|ctx| ctx.inspector_open)
+            .unwrap_or(false);
         let titlebar = self.render_detached_titlebar(cx);
-        let history_width = self
-            .settings_form
-            .settings
-            .dock
-            .left_width
-            .map(px)
-            .unwrap_or_else(|| {
-                rems(githunk_ui::SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size())
-            });
-        let history_sidebar = history_open.then(|| {
-            div()
-                .w(history_width)
-                .h_full()
-                .flex_shrink_0()
-                .min_h_0()
-                .overflow_hidden()
-                .bg(colors.sidebar)
-                .border_r_1()
-                .border_color(colors.border)
-                .child(self.render_detached_history_sidebar(cx))
-        });
+        let compare_bar = self.render_detached_compare_bar(cx);
+        let compare_dropdown = self.render_detached_compare_dropdown(cx);
         let center = if self.active_tab().is_some_and(|t| {
             t.read(cx).center_view() == githunk_ui::state::repo_tab::CenterView::Graph
         }) {
@@ -640,6 +590,35 @@ impl AppShell {
             .key_context("GitHunk")
             .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
+                if app
+                    .detached_diff_host
+                    .as_ref()
+                    .is_some_and(|ctx| ctx.open_select.is_some())
+                {
+                    match key.as_str() {
+                        "escape" => {
+                            app.close_detached_compare_select(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "down" => {
+                            app.step_detached_compare_highlight(1, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "up" => {
+                            app.step_detached_compare_highlight(-1, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "enter" => {
+                            app.confirm_detached_compare_highlight(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if (event.keystroke.modifiers.platform || event.keystroke.modifiers.control)
                     && !event.keystroke.modifiers.shift
                     && !event.keystroke.modifiers.alt
@@ -650,6 +629,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|app, _: &CloseDiff, window, cx| {
+                if app.close_detached_compare_select(window, cx) {
+                    return;
+                }
                 if app.search_inputs.editor_search_open
                     && app.search_inputs.editor_search_target == EditorSearchTarget::FilePreview
                 {
@@ -766,6 +748,7 @@ impl AppShell {
                 app.zoom_reset(window, cx);
             }))
             .child(titlebar)
+            .child(compare_bar)
             .child(
                 div()
                     .flex_1()
@@ -775,7 +758,6 @@ impl AppShell {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when_some(history_sidebar, |row, panel| row.child(panel))
                     .child(
                         div()
                             .flex_1()
@@ -788,5 +770,6 @@ impl AppShell {
                     )
                     .when_some(inspector, |row, panel| row.child(panel)),
             )
+            .children(compare_dropdown)
     }
 }

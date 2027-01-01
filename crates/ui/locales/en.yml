@@ -1214,21 +1214,27 @@ diff.context_working_tree: Working Tree
 diff.context_compare: Compare
 diff.switcher_title: Switch commit or working tree
 diff.switcher_tooltip: Switch commit, working tree, or comparison
-diff.switcher_search_placeholder: "Filter by SHA, subject, author, or ref…"
-diff.switcher_pick_base: Select base commit
-diff.switcher_pick_target: Select target commit or working tree
+diff.switcher_search_placeholder: "Search branches, tags, or commits…"
+diff.switcher_pick_base: Select base revision (A)
+diff.switcher_pick_target: Select target revision or working tree (B)
 diff.switcher_newer_commit: Newer commit
 diff.switcher_older_commit: Older commit
 diff.switcher_enter_compare: Compare two revisions
 diff.switcher_exit_compare: Exit comparison mode
-diff.switcher_empty: No matching commits
+diff.switcher_empty: No matching branches, tags, or commits
 diff.switcher_no_history: Commit history is not loaded yet
-diff.history_sidebar_collapse: Collapse commit history
-diff.history_sidebar_expand: Expand commit history
-diff.compare_side_a_tooltip: Set as base (A)
-diff.compare_side_b_tooltip: Set as target (B)
-diff.compare_swap_tooltip: Click to swap A and B
-diff.history_hint: "Click to view · A/B or ⌘+Click to compare"
+diff.compare_base_label: Base
+diff.compare_target_label: Target
+diff.compare_auto_parent: Parent commit (auto)
+diff.compare_auto_parent_short: "Parent (%{oid})"
+diff.compare_root_commit: Initial commit
+diff.compare_group_quick: Quick
+diff.compare_group_branches: Branches
+diff.compare_group_remote_branches: Remote Branches
+diff.compare_group_tags: Tags
+diff.compare_group_commits: Commits
+diff.compare_swap_tooltip: Swap base and target
+diff.compare_working_tree_desc: Uncommitted local changes
 diff.json_format: Format JSON
 diff.json_sort_keys: Sort Keys
 diff.ignore_whitespace: Ignore Whitespace

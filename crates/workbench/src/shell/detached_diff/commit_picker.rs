@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use githunk_core::{CommitHistory, CommitPair, oid_hex};
+use githunk_core::{CommitPair, oid_hex};
 use githunk_ui::state::repo_tab::{Comparison, RepoTab};
 use gpui_kit::{App, Context, Entity};
 
@@ -17,19 +17,6 @@ pub(crate) enum DetachedContextMode {
 pub(super) fn short_oid(oid: &[u8; 20]) -> String {
     let hex = oid_hex(oid);
     hex.chars().take(7).collect()
-}
-
-pub(crate) fn filter_detached_picker_commits(
-    history: &CommitHistory,
-    query: &str,
-    max_items: usize,
-) -> Vec<usize> {
-    if query.trim().is_empty() {
-        return (0..history.commits.len().min(max_items)).collect();
-    }
-    let mut matches = githunk_core::matching_commit_indexes(history, query);
-    matches.truncate(max_items);
-    matches
 }
 
 impl AppShell {
@@ -266,8 +253,11 @@ impl AppShell {
             DetachedContextMode::WorkingTree => {
                 let head_oid = {
                     let t = tab.read(cx);
-                    t.history()
-                        .and_then(|h| h.head.or_else(|| h.commits.first().map(|c| c.oid)))
+                    t.snapshot
+                        .as_ref()
+                        .and_then(|s| s.head)
+                        .or_else(|| t.history().and_then(|h| h.head))
+                        .or_else(|| t.history().and_then(|h| h.commits.first().map(|c| c.oid)))
                 };
                 if let Some(oid) = head_oid {
                     self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
@@ -300,205 +290,132 @@ impl AppShell {
         }
     }
 
-    /// Kaleidoscope-style `A` (base) assignment:
-    /// - In `A ↔ B` commit comparison: clicking `A` on the already-marked `A` or `B` swaps sides;
-    ///   otherwise replaces `A` while keeping `B`.
-    /// - In `A ↔ WorkingTree`: replaces `A` while keeping `WorkingTree` as `B`.
-    /// - In single-commit view: compares `oid` (as `A`) against the current commit (as `B`),
-    ///   or if clicking `A` on the current commit, compares it against the next newer commit or WorkingTree.
-    /// - In WorkingTree view: compares `oid` (as `A`) against `WorkingTree` (as `B`).
-    pub fn detached_assign_side_a(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        match self.detached_context_mode(cx) {
-            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
-                if pair.base == oid || pair.target == oid {
-                    self.detached_swap_comparison(cx);
-                } else {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(oid, pair.target)),
-                        cx,
-                    );
-                }
-            }
-            DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
-                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
-            }
-            DetachedContextMode::Commit(current_oid) => {
-                if current_oid != oid {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(oid, current_oid)),
-                        cx,
-                    );
-                } else {
-                    let newer_oid = tab.read(cx).history().and_then(|h| {
-                        let idx = h.commits.iter().position(|c| c.oid == oid)?;
-                        idx.checked_sub(1).map(|i| h.commits[i].oid)
-                    });
-                    let comparison = match newer_oid {
-                        Some(target) => Comparison::Commits(CommitPair::new(oid, target)),
-                        None => Comparison::WorkingTree { oid },
-                    };
-                    self.detached_switch_to_comparison(comparison, cx);
-                }
-            }
-            DetachedContextMode::WorkingTree => {
-                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
-            }
-        }
+    fn detached_head_oid(&self, cx: &App) -> Option<[u8; 20]> {
+        self.active_tab().and_then(|tab| {
+            let t = tab.read(cx);
+            t.snapshot
+                .as_ref()
+                .and_then(|s| s.head)
+                .or_else(|| t.history().and_then(|h| h.head))
+        })
     }
 
-    /// Kaleidoscope-style `B` (target) assignment:
-    /// - In `A ↔ B` commit comparison: clicking `B` on the already-marked `A` or `B` swaps sides;
-    ///   otherwise replaces `B` while keeping `A`.
-    /// - In `A ↔ WorkingTree`: if `oid == A`, exits to single commit `oid`; otherwise compares `A → oid`.
-    /// - In single-commit view: compares the current commit (as `A`) against `oid` (as `B`),
-    ///   or if clicking `B` on the current commit, compares its parent (as `A`) against `oid` (as `B`).
-    /// - In WorkingTree view: compares `oid`'s parent (as `A`) against `oid` (as `B`).
-    pub fn detached_assign_side_b(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
+    /// Base (left) Select chose "Parent commit (auto)".
+    /// - If Target is a commit, switches to single-commit diff for that target.
+    /// - If Target is Working Tree, switches to native Working Tree diff.
+    pub fn detached_select_base_auto_parent(&mut self, cx: &mut Context<Self>) {
         match self.detached_context_mode(cx) {
+            DetachedContextMode::WorkingTree | DetachedContextMode::Commit(_) => {}
             DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
-                if pair.target == oid || pair.base == oid {
-                    self.detached_swap_comparison(cx);
-                } else {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(pair.base, oid)),
-                        cx,
-                    );
-                }
+                self.detached_switch_to_commit(pair.target, cx);
             }
-            DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base }) => {
-                if base == oid {
-                    self.detached_switch_to_commit(oid, cx);
-                } else {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(base, oid)),
-                        cx,
-                    );
-                }
-            }
-            DetachedContextMode::Commit(current_oid) => {
-                if current_oid != oid {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(current_oid, oid)),
-                        cx,
-                    );
-                } else {
-                    let parent_oid = {
-                        let t = tab.read(cx);
-                        t.commit_by_oid(oid)
-                            .and_then(|c| c.parents.first().copied())
-                            .or_else(|| {
-                                let h = t.history()?;
-                                let idx = h.commits.iter().position(|c| c.oid == oid)?;
-                                h.commits.get(idx + 1).map(|c| c.oid)
-                            })
-                    };
-                    if let Some(base) = parent_oid {
-                        self.detached_switch_to_comparison(
-                            Comparison::Commits(CommitPair::new(base, oid)),
-                            cx,
-                        );
-                    }
-                }
-            }
-            DetachedContextMode::WorkingTree => {
-                let parent_oid = {
-                    let t = tab.read(cx);
-                    t.commit_by_oid(oid)
-                        .and_then(|c| c.parents.first().copied())
-                        .or_else(|| {
-                            let h = t.history()?;
-                            let idx = h.commits.iter().position(|c| c.oid == oid)?;
-                            h.commits.get(idx + 1).map(|c| c.oid)
-                        })
-                };
-                if let Some(base) = parent_oid {
-                    self.detached_switch_to_comparison(
-                        Comparison::Commits(CommitPair::new(base, oid)),
-                        cx,
-                    );
-                } else {
-                    self.detached_switch_to_commit(oid, cx);
-                }
-            }
-        }
-    }
-
-    /// Assigns Working Tree as side `B` (target), comparing the current base
-    /// commit (or HEAD) against local changes.
-    pub fn detached_assign_working_tree_as_b(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let base_oid = match self.detached_context_mode(cx) {
-            DetachedContextMode::Comparison(Comparison::Commits(pair)) => Some(pair.base),
             DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
                 self.detached_switch_to_working_tree(cx);
-                return;
             }
-            DetachedContextMode::Commit(oid) => Some(oid),
-            DetachedContextMode::WorkingTree => {
-                let t = tab.read(cx);
-                t.history()
-                    .and_then(|h| h.head.or_else(|| h.commits.first().map(|c| c.oid)))
-            }
-        };
-        if let Some(oid) = base_oid {
-            self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
         }
     }
 
-    /// Fork-style `Cmd/Ctrl + click` on a commit row: compares the currently
-    /// selected commit (or base) with the clicked commit, automatically ordering
-    /// older → newer when both appear in loaded history.
-    pub fn detached_cmd_click_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let anchor_oid = match self.detached_context_mode(cx) {
-            DetachedContextMode::Commit(cur) if cur != oid => Some(cur),
-            DetachedContextMode::Comparison(Comparison::Commits(pair)) if pair.base != oid => {
-                Some(pair.base)
-            }
-            DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base })
-                if base != oid =>
-            {
-                Some(base)
-            }
+    /// Base (left) Select chose a concrete revision (HEAD, branch, tag, or commit).
+    pub fn detached_select_base_oid(&mut self, base_oid: [u8; 20], cx: &mut Context<Self>) {
+        let head_oid = self.detached_head_oid(cx);
+        match self.detached_context_mode(cx) {
             DetachedContextMode::WorkingTree => {
-                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
-                return;
-            }
-            _ => None,
-        };
-        let Some(anchor) = anchor_oid else {
-            self.detached_switch_to_commit(oid, cx);
-            return;
-        };
-        let pair = {
-            let tab_ref = tab.read(cx);
-            let ordered = tab_ref.history().and_then(|h| {
-                let a_idx = h.commits.iter().position(|c| c.oid == anchor)?;
-                let b_idx = h.commits.iter().position(|c| c.oid == oid)?;
-                // History is newest-first (smaller index = newer), so older has larger index.
-                if a_idx > b_idx {
-                    Some(CommitPair::new(anchor, oid))
-                } else {
-                    Some(CommitPair::new(oid, anchor))
+                if head_oid == Some(base_oid) {
+                    return;
                 }
-            });
-            ordered.unwrap_or_else(|| CommitPair::new(anchor, oid))
-        };
-        self.detached_switch_to_comparison(Comparison::Commits(pair), cx);
+                self.detached_switch_to_comparison(Comparison::WorkingTree { oid: base_oid }, cx);
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
+                if head_oid == Some(base_oid) {
+                    self.detached_switch_to_working_tree(cx);
+                } else {
+                    self.detached_switch_to_comparison(
+                        Comparison::WorkingTree { oid: base_oid },
+                        cx,
+                    );
+                }
+            }
+            DetachedContextMode::Commit(target_oid) => {
+                if base_oid == target_oid {
+                    return;
+                }
+                self.detached_switch_to_comparison(
+                    Comparison::Commits(CommitPair::new(base_oid, target_oid)),
+                    cx,
+                );
+            }
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                if base_oid == pair.base {
+                    return;
+                }
+                if base_oid == pair.target {
+                    self.detached_swap_comparison(cx);
+                } else {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(base_oid, pair.target)),
+                        cx,
+                    );
+                }
+            }
+        }
     }
 
-    /// Concise, human-readable context summary shown in the detached window's
-    /// TitleBar (includes commit subject rather than just a bare 7-char hash).
+    /// Target (right) Select chose "Working Tree".
+    pub fn detached_select_target_working_tree(&mut self, cx: &mut Context<Self>) {
+        let head_oid = self.detached_head_oid(cx);
+        match self.detached_context_mode(cx) {
+            DetachedContextMode::WorkingTree => {}
+            DetachedContextMode::Commit(_) => {
+                self.detached_switch_to_working_tree(cx);
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {}
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                if head_oid == Some(pair.base) {
+                    self.detached_switch_to_working_tree(cx);
+                } else {
+                    self.detached_switch_to_comparison(
+                        Comparison::WorkingTree { oid: pair.base },
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Target (right) Select chose a concrete revision (HEAD, branch, tag, or commit).
+    pub fn detached_select_target_oid(&mut self, target_oid: [u8; 20], cx: &mut Context<Self>) {
+        match self.detached_context_mode(cx) {
+            DetachedContextMode::WorkingTree | DetachedContextMode::Commit(_) => {
+                self.detached_switch_to_commit(target_oid, cx);
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base }) => {
+                if target_oid == base {
+                    self.detached_switch_to_commit(target_oid, cx);
+                } else {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(base, target_oid)),
+                        cx,
+                    );
+                }
+            }
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                if target_oid == pair.target {
+                    return;
+                }
+                if target_oid == pair.base {
+                    self.detached_swap_comparison(cx);
+                } else {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(pair.base, target_oid)),
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Concise, human-readable context summary for tests and accessibility.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn detached_titlebar_context_summary(&self, cx: &App) -> String {
         let Some(tab) = self.active_tab() else {
             return t!("diff.context_working_tree").to_string();
