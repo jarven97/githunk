@@ -335,8 +335,10 @@ remote_checkout.reset_local: 将本地重置到此处
 remote_checkout.switch_local: "切换到“%{local}”"
 remote_checkout.reset_complete: "已将“%{local}”重置到远程分支"
 push_rejected.title: "推送被拒绝：远程有更新"
+push_rejected.title_tag: "推送被拒绝：标签已存在"
 push_rejected.description: "远程分支有本地缺少的新提交。请先拉取合并，或强制推送覆盖。"
 push_rejected.description_branch: "远程「%{remote}/%{remote_branch}」有本地「%{local}」缺少的提交。先拉取，或强制推送覆盖？"
+push_rejected.description_tag: "远程「%{remote}」上已存在标签「%{tag}」。是否强制推送覆盖？"
 push_rejected.pull: 拉取 (Pull)
 push_rejected.force_push: 强制推送
 push_rejected.force_pushing: 正在强制推送…

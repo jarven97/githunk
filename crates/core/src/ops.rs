@@ -652,4 +652,14 @@ mod clone_options_tests {
             "error: failed to push some refs to 'origin' (non-fast-forward)"
         ));
     }
+
+    #[test]
+    fn is_push_rejected_non_fast_forward_stderr_matches_existing_remote_tag() {
+        let stderr = "\
+To https://github.com/example/repo.git
+ ! [rejected]          v0.0.1-beta.1 -> v0.0.1-beta.1 (already exists)
+error: failed to push some refs to 'https://github.com/example/repo.git'
+hint: Updates were rejected because the tag already exists in the remote.";
+        assert!(is_push_rejected_non_fast_forward_stderr(stderr));
+    }
 }

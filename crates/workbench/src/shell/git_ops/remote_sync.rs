@@ -57,11 +57,15 @@ impl AppShell {
     pub fn run_force_push_for_tab(
         &mut self,
         tab: Entity<RepoTab>,
-        branch_target: Option<(String, String, String)>,
+        target: PushRejectedTarget,
         cx: &mut Context<Self>,
     ) {
-        match branch_target {
-            Some((remote, local_branch, remote_branch)) => {
+        match target {
+            PushRejectedTarget::Branch {
+                remote,
+                local_branch,
+                remote_branch,
+            } => {
                 let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
                 let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
                     self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
@@ -90,7 +94,32 @@ impl AppShell {
                     cx,
                 );
             }
-            None => {
+            PushRejectedTarget::Tag { remote, tag } => {
+                let log_detail = format!("push --force {remote} refs/tags/{tag}");
+                let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
+                    self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
+                else {
+                    return;
+                };
+                let op_auth = resolved_auth.clone();
+                self.run_toolbar_git_operation_with_auth(
+                    tab,
+                    Some(state::ActiveToolbarOperation::Push),
+                    t!("push_rejected.force_pushing").to_string(),
+                    log_detail,
+                    resolved_auth,
+                    move |bundle, context| {
+                        let write = remote_auth::write_service_for_ephemeral_auth(
+                            &bundle,
+                            op_auth.as_ref(),
+                        );
+                        Box::pin(async move { write.push_tag_force(context, remote, tag).await })
+                    },
+                    Some(t!("push_rejected.force_push_complete").to_string()),
+                    cx,
+                );
+            }
+            PushRejectedTarget::CurrentBranch => {
                 let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
                     self.prepare_https_auth_for_tab_remote(&tab, None, cx)
                 else {
@@ -120,11 +149,15 @@ impl AppShell {
     pub fn run_pull_after_push_rejected(
         &mut self,
         tab: Entity<RepoTab>,
-        branch_target: Option<(String, String, String)>,
+        target: PushRejectedTarget,
         cx: &mut Context<Self>,
     ) {
-        match branch_target {
-            Some((remote, local_branch, remote_branch)) => {
+        match target {
+            PushRejectedTarget::Branch {
+                remote,
+                local_branch,
+                remote_branch,
+            } => {
                 let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
                 let remote_auth::PreparedRemoteAuth::Proceed(resolved_auth) =
                     self.prepare_https_auth_for_tab_remote(&tab, Some(&remote), cx)
@@ -153,7 +186,7 @@ impl AppShell {
                     cx,
                 );
             }
-            None => {
+            PushRejectedTarget::CurrentBranch => {
                 let action = match self.settings_form.settings.pull_action {
                     settings::PullAction::FetchAll => settings::PullAction::FastForwardIfPossible,
                     other => other,
@@ -182,13 +215,14 @@ impl AppShell {
                     cx,
                 );
             }
+            PushRejectedTarget::Tag { .. } => {}
         }
     }
 
     pub fn queue_push_rejected_dialog(
         &mut self,
         tab: &Entity<RepoTab>,
-        branch_target: Option<(String, String, String)>,
+        target: PushRejectedTarget,
         cx: &mut Context<Self>,
     ) {
         tab.update(cx, |tab, cx| {
@@ -197,7 +231,7 @@ impl AppShell {
         });
         self.pending_push_rejected = Some(PendingPushRejected {
             tab: tab.clone(),
-            branch_target,
+            target,
         });
     }
 
@@ -209,30 +243,42 @@ impl AppShell {
     ) {
         use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
         let app = cx.weak_entity();
-        let title = t!("push_rejected.title").to_string();
-        let description = match &pending.branch_target {
-            Some((remote, local, remote_branch)) => t!(
+        let is_tag = matches!(pending.target, PushRejectedTarget::Tag { .. });
+        let title = if is_tag {
+            t!("push_rejected.title_tag").to_string()
+        } else {
+            t!("push_rejected.title").to_string()
+        };
+        let description = match &pending.target {
+            PushRejectedTarget::Branch {
+                remote,
+                local_branch,
+                remote_branch,
+            } => t!(
                 "push_rejected.description_branch",
                 remote = remote,
-                local = local,
+                local = local_branch,
                 remote_branch = remote_branch
             )
             .to_string(),
-            None => t!("push_rejected.description").to_string(),
+            PushRejectedTarget::Tag { remote, tag } => {
+                t!("push_rejected.description_tag", remote = remote, tag = tag).to_string()
+            }
+            PushRejectedTarget::CurrentBranch => t!("push_rejected.description").to_string(),
         };
         let pull_label = t!("push_rejected.pull").to_string();
         let force_push_label = t!("push_rejected.force_push").to_string();
         let cancel_label = t!("common.cancel").to_string();
         let tab = pending.tab;
-        let branch_target = pending.branch_target;
+        let target = pending.target;
 
         window.defer(cx, move |window, cx| {
             let pull_app = app.clone();
             let pull_tab = tab.clone();
-            let pull_target = branch_target.clone();
+            let pull_target = target.clone();
             let force_app = app.clone();
             let force_tab = tab.clone();
-            let force_target = branch_target.clone();
+            let force_target = target.clone();
 
             let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
             let dialog_id_for_pull = dialog_id.clone();
@@ -251,34 +297,36 @@ impl AppShell {
                         let cancel_label = cancel_label.clone();
                         move |button| button.label(cancel_label.clone())
                     }))
-                    .child(
-                        Button::new("push-rejected-pull")
-                            .secondary()
-                            .label(pull_label.clone())
-                            .debug_selector(|| "push-rejected-pull".into())
-                            .on_click({
-                                let pull_app = pull_app.clone();
-                                let pull_tab = pull_tab.clone();
-                                let pull_target = pull_target.clone();
-                                let dialog_id_for_pull = dialog_id_for_pull.clone();
-                                move |_, window, cx| {
-                                    if let Some(id) = dialog_id_for_pull.get() {
-                                        window.close_dialog_by_id(id, cx);
-                                    } else {
-                                        window.close_dialog(cx);
+                    .when(!is_tag, |footer| {
+                        footer.child(
+                            Button::new("push-rejected-pull")
+                                .secondary()
+                                .label(pull_label.clone())
+                                .debug_selector(|| "push-rejected-pull".into())
+                                .on_click({
+                                    let pull_app = pull_app.clone();
+                                    let pull_tab = pull_tab.clone();
+                                    let pull_target = pull_target.clone();
+                                    let dialog_id_for_pull = dialog_id_for_pull.clone();
+                                    move |_, window, cx| {
+                                        if let Some(id) = dialog_id_for_pull.get() {
+                                            window.close_dialog_by_id(id, cx);
+                                        } else {
+                                            window.close_dialog(cx);
+                                        }
+                                        pull_app
+                                            .update(cx, |app, cx| {
+                                                app.run_pull_after_push_rejected(
+                                                    pull_tab.clone(),
+                                                    pull_target.clone(),
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
                                     }
-                                    pull_app
-                                        .update(cx, |app, cx| {
-                                            app.run_pull_after_push_rejected(
-                                                pull_tab.clone(),
-                                                pull_target.clone(),
-                                                cx,
-                                            );
-                                        })
-                                        .ok();
-                                }
-                            }),
-                    )
+                                }),
+                        )
+                    })
                     .child(
                         DialogAction::new().child(
                             Button::new("push-rejected-force-push")

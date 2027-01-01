@@ -762,6 +762,19 @@ impl ServerState {
                     .map_err(git_err)?;
                 Ok(RpcResponse::Unit)
             }
+            RpcRequest::PushTagForce {
+                repo_path,
+                remote,
+                tag,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&remote, "remote")?;
+                validate_ref_arg(&tag, "tag")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::push_tag_force(&self.cli, &ctx, remote.trim(), tag.trim())
+                    .map_err(git_err)?;
+                Ok(RpcResponse::Unit)
+            }
             other => self.dispatch_full_parity_extended(other),
         }
     }

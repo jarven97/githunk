@@ -430,6 +430,19 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         })
     }
 
+    fn push_tag_force(
+        &self,
+        context: RepoContext,
+        remote: String,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushTagForce {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            tag,
+        })
+    }
+
     fn stash_push(
         &self,
         context: RepoContext,

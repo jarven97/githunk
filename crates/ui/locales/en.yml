@@ -335,8 +335,10 @@ remote_checkout.reset_local: Reset Local to Here
 remote_checkout.switch_local: "Switch to '%{local}'"
 remote_checkout.reset_complete: "Reset '%{local}' to remote branch"
 push_rejected.title: "Push rejected: remote has updates"
+push_rejected.title_tag: "Push rejected: tag already exists"
 push_rejected.description: "Remote has commits not present locally. Pull first, or force push to overwrite."
 push_rejected.description_branch: "'%{remote}/%{remote_branch}' has commits missing from '%{local}'. Pull first, or force push?"
+push_rejected.description_tag: "Tag '%{tag}' already exists on '%{remote}'. Force push to overwrite it?"
 push_rejected.pull: Pull
 push_rejected.force_push: Force Push
 push_rejected.force_pushing: Force pushing…

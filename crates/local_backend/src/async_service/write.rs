@@ -554,6 +554,22 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         )
     }
 
+    fn push_tag_force(
+        &self,
+        context: RepoContext,
+        remote: String,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let cli = self.cli();
+        self.spawn_git_write(
+            GithunkExecutorPool::Interactive,
+            context.common_dir.clone(),
+            move || {
+                githunk_git_core::push_tag_force(&cli, &context, &remote, &tag).map_err(map_cli_err)
+            },
+        )
+    }
+
     fn stash_push(
         &self,
         context: RepoContext,

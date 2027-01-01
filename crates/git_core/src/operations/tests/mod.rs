@@ -747,6 +747,37 @@ fn pushes_annotates_and_rebases_onto_a_tag() {
 }
 
 #[test]
+fn push_tag_force_overwrites_existing_remote_tag() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+    let remote = add_bare_remote(&repo, "push-tag-force");
+    let first = head(&repo, &cli);
+
+    create_tag(&cli, &context, "v0.0.1-beta.1", &first, None).unwrap();
+    push_tag(&cli, &context, "origin", "v0.0.1-beta.1").unwrap();
+
+    let second = append_commit(&repo, &cli, "second.txt", "second\n");
+    cli.run(&repo.0, &["tag", "-f", "v0.0.1-beta.1", &second])
+        .unwrap();
+
+    let err = push_tag(&cli, &context, "origin", "v0.0.1-beta.1").unwrap_err();
+    assert!(is_push_rejected_non_fast_forward(&err));
+
+    push_tag_force(&cli, &context, "origin", "v0.0.1-beta.1").unwrap();
+    let remote_tag = cli
+        .output(
+            &remote,
+            &["rev-parse", "refs/tags/v0.0.1-beta.1^{commit}"],
+            None,
+        )
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&remote_tag.stdout).trim(), second);
+
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+#[test]
 fn adds_a_worktree_on_a_new_branch_and_one_detached() {
     let repo = TestRepo::new(true);
     let cli = GitCli::default();

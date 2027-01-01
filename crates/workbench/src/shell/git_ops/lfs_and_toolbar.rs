@@ -709,7 +709,11 @@ impl AppShell {
                                 error.stderr_text(),
                             )
                         {
-                            app.queue_push_rejected_dialog(&current, None, cx);
+                            app.queue_push_rejected_dialog(
+                                &current,
+                                PushRejectedTarget::CurrentBranch,
+                                cx,
+                            );
                             true
                         } else if log_detail == "push" {
                             app.maybe_queue_remote_branch_prompt(

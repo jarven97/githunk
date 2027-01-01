@@ -627,6 +627,7 @@ pub(super) fn mutating_repo_path(request: &RpcRequest) -> Option<&str> {
         | RpcRequest::AnnotateTag { repo_path, .. }
         | RpcRequest::DeleteRemoteTag { repo_path, .. }
         | RpcRequest::PushTag { repo_path, .. }
+        | RpcRequest::PushTagForce { repo_path, .. }
         | RpcRequest::StashFile { repo_path, .. }
         | RpcRequest::StashDirectory { repo_path, .. }
         | RpcRequest::FetchRemote { repo_path, .. }

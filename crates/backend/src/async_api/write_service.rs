@@ -349,6 +349,16 @@ pub trait AsyncRepoWriteService {
         unsupported_fut("push_tag")
     }
 
+    fn push_tag_force(
+        &self,
+        context: RepoContext,
+        remote: String,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let _ = (context, remote, tag);
+        unsupported_fut("push_tag_force")
+    }
+
     fn stash_push(
         &self,
         context: RepoContext,

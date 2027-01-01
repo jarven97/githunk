@@ -157,6 +157,29 @@ pub fn push_tag(
     )
 }
 
+/// Force-pushes a tag to the specified remote (`git push --force --progress -- <remote> refs/tags/<tag>`).
+pub fn push_tag_force(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    tag: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(remote)?;
+    let reference = format!("refs/tags/{tag}");
+    validate_full_ref_name(&reference)?;
+    cli.run(
+        &context.work_dir,
+        &[
+            "push",
+            "--force",
+            "--progress",
+            "--",
+            remote,
+            reference.as_str(),
+        ],
+    )
+}
+
 /// Converts a lightweight tag to an annotated tag or updates an existing
 /// annotated tag's message in place, preserving the commit it points to.
 pub fn annotate_tag(

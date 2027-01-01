@@ -104,17 +104,21 @@ impl AppShell {
             &action,
             CommitHistoryAction::Pull | CommitHistoryAction::PullBranch { .. }
         );
-        let push_branch_target = match &action {
-            CommitHistoryAction::Push => Some(None),
+        let push_rejected_target = match &action {
+            CommitHistoryAction::Push => Some(PushRejectedTarget::CurrentBranch),
             CommitHistoryAction::PushBranch {
                 remote,
                 local_branch,
                 remote_branch,
-            } => Some(Some((
-                remote.clone(),
-                local_branch.clone(),
-                remote_branch.clone(),
-            ))),
+            } => Some(PushRejectedTarget::Branch {
+                remote: remote.clone(),
+                local_branch: local_branch.clone(),
+                remote_branch: remote_branch.clone(),
+            }),
+            CommitHistoryAction::PushTag { remote, tag } => Some(PushRejectedTarget::Tag {
+                remote: remote.clone(),
+                tag: tag.clone(),
+            }),
             _ => None,
         };
         let success_message = action.success_message();
@@ -534,13 +538,15 @@ impl AppShell {
                         app.refresh_tab(current, cx);
                     }
                 } else if failed {
-                    if let (Err(error), Some(branch_target)) = (&result, &push_branch_target)
+                    if let (Err(error), Some(target)) = (&result, &push_rejected_target)
                         && githunk_core::is_push_rejected_non_fast_forward_stderr(
                             error.stderr_text(),
                         )
                     {
-                        app.queue_push_rejected_dialog(&current, branch_target.clone(), cx);
-                    } else if let (Err(error), Some(None)) = (&result, &push_branch_target) {
+                        app.queue_push_rejected_dialog(&current, target.clone(), cx);
+                    } else if let (Err(error), Some(PushRejectedTarget::CurrentBranch)) =
+                        (&result, &push_rejected_target)
+                    {
                         app.maybe_queue_remote_branch_prompt(
                             &current,
                             error,

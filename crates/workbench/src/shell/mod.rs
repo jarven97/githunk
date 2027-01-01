@@ -599,11 +599,23 @@ impl SettingsFormState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PushRejectedTarget {
+    CurrentBranch,
+    Branch {
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    },
+    Tag {
+        remote: String,
+        tag: String,
+    },
+}
+
 pub struct PendingPushRejected {
     pub tab: Entity<RepoTab>,
-    /// `Some((remote, local_branch, remote_branch))` for an explicit branch push,
-    /// or `None` for the active branch `git push`.
-    pub branch_target: Option<(String, String, String)>,
+    pub target: PushRejectedTarget,
 }
 
 #[derive(Clone, Copy, Debug)]

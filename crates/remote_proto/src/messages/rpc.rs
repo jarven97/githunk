@@ -504,6 +504,11 @@ pub enum RpcRequest {
         remote: String,
         tag: String,
     },
+    PushTagForce {
+        repo_path: String,
+        remote: String,
+        tag: String,
+    },
     StashFile {
         repo_path: String,
         relative_path: String,
