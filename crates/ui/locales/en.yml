@@ -1263,6 +1263,12 @@ compare.swap: Swap sides
 compare.language: Language
 compare.empty_hint: "Enter or load content on both sides, then switch to Diff"
 compare.identical: "Contents are identical"
+compare.copy_all: Copy all
+compare.save_file: Save to file
+compare.prev_change: "Previous change (Shift+F7)"
+compare.next_change: "Next change (F7)"
+compare.copy_patch_disabled_json: "Disable JSON formatting to copy an unmodified unified patch"
+compare.drop_or_paste_hint: "Drop files here, paste from clipboard, or open a file"
 command_palette.action.open_compare: "Compare: Open Scratch Compare Window"
 command_palette.action.diff_pop_out: "Diff: Open in Separate Window"
 command_palette.action.diff_dock_back: "Diff: Dock Back to Main Window"

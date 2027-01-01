@@ -877,3 +877,74 @@ fn detached_compare_dropdown_blocks_scroll_passthrough(cx: &mut gpui_kit::TestAp
         "scrolling on compare dropdown backdrop must not pass through to underlying diff view"
     );
 }
+
+#[test]
+fn scratch_file_bytes_auto_decodes_non_utf8_and_rejects_binary() {
+    use super::scratch_actions::decode_scratch_file_bytes;
+
+    // GB18030 encoded Chinese text (non-UTF-8; long enough for reliable chardetng detection).
+    let sample = "这是一段使用 GB18030 编码保存的中文测试文本，用于验证自由对比窗口的自动编码检测。\n";
+    let gb_bytes = githunk_core::encode_text(sample, githunk_core::TextEncoding::Gb18030);
+    let decoded = decode_scratch_file_bytes(&gb_bytes).expect("decode GB18030 text");
+    assert_eq!(decoded, sample);
+
+    // Binary bytes containing NUL should be rejected.
+    let bin_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    assert!(decode_scratch_file_bytes(bin_bytes).is_none());
+}
+
+#[gpui_kit::test]
+fn scratch_compare_ux_hunk_nav_auto_diff_and_patch_guard(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
+        ScratchCompareWindowView::new(weak_app, DiffMode::Split, false, false, window, cx)
+    });
+
+    // Build two multi-hunk texts separated by 12 unchanged lines so diff produces 2 hunks.
+    let mut left_lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+    let mut right_lines = left_lines.clone();
+    left_lines[1] = "line 2 old".into();
+    right_lines[1] = "line 2 new".into();
+    left_lines[18] = "line 19 old".into();
+    right_lines[18] = "line 19 new".into();
+    let left_text = left_lines.join("\n") + "\n";
+    let right_text = right_lines.join("\n") + "\n";
+
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            // Starts in Edit mode; populating only one side stays in Edit mode.
+            assert_eq!(v.active_session().view_state, ScratchViewState::Edit);
+            v.set_scratch_side_text(true, None, left_text.clone(), window, cx);
+            v.auto_enter_diff_if_both_populated(window, cx);
+            assert_eq!(v.active_session().view_state, ScratchViewState::Edit);
+
+            // Populating the second side auto-transitions to Diff mode.
+            v.set_scratch_side_text(false, None, right_text.clone(), window, cx);
+            v.auto_enter_diff_if_both_populated(window, cx);
+            assert_eq!(v.active_session().view_state, ScratchViewState::Diff);
+
+            // Copy patch is allowed for raw diff, disabled when JSON normalization is active.
+            assert!(v.can_copy_scratch_patch());
+            v.toggle_scratch_format_json(cx);
+            assert!(!v.can_copy_scratch_patch());
+            v.toggle_scratch_format_json(cx);
+            assert!(v.can_copy_scratch_patch());
+
+            // Hunk navigation steps across both hunks and updates active_hunk_index.
+            assert_eq!(v.diff_state.read(cx).hunk_count(), 2);
+            assert!(v.step_scratch_hunk(true, cx));
+            let first_hunk = v.diff_state.read(cx).active_hunk_index();
+            assert_eq!(first_hunk, Some(0));
+            assert!(v.step_scratch_hunk(true, cx));
+            let second_hunk = v.diff_state.read(cx).active_hunk_index();
+            assert_eq!(second_hunk, Some(1));
+            assert!(v.step_scratch_hunk(false, cx));
+            assert_eq!(v.diff_state.read(cx).active_hunk_index(), Some(0));
+        });
+    });
+}
+

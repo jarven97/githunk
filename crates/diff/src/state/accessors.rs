@@ -420,6 +420,18 @@ impl NativeDiffState {
         self.full_context
     }
 
+    pub fn hunk_count(&self) -> usize {
+        self.projected.hunk_rows.len()
+    }
+
+    pub fn active_hunk_index(&self) -> Option<usize> {
+        let active_row = self.active_hunk_nav_row?;
+        self.projected
+            .hunk_rows
+            .iter()
+            .position(|(row_ix, _, _)| *row_ix == active_row)
+    }
+
     pub fn set_scroll_handler_notify(&self) {
         // Handled natively via `ListState::set_scroll_handler`.
     }

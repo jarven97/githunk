@@ -3,12 +3,12 @@ use githunk_diff::{DiffMode, NativeDiff};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::model::ScratchViewState;
+use super::model::{CompareLanguage, ScratchViewState};
 use super::scratch_window::ScratchCompareWindowView;
 
 impl ScratchCompareWindowView {
@@ -50,16 +50,33 @@ impl ScratchCompareWindowView {
         let format_json = session.options.format_json;
         let sort_keys = session.options.sort_json_keys;
         let ignore_ws = session.options.ignore_whitespace;
-        let lang_label = session.language.label();
+        let current_lang = session.language;
+        let lang_label = current_lang.label();
         let is_split = self.diff_mode == DiffMode::Split;
         let full_context = self.full_context;
         let added = session.added;
         let removed = session.removed;
         let has_patch = !session.diff_patch.is_empty();
+        let json_transformed = format_json || sort_keys;
+        let can_copy_patch = self.can_copy_scratch_patch();
         let patch_for_copy = session.diff_patch.clone();
 
+        let (hunk_count, active_hunk_idx) = if is_diff {
+            let state = self.diff_state.read(cx);
+            (state.hunk_count(), state.active_hunk_index())
+        } else {
+            (0, None)
+        };
+
         let swap_label = t!("compare.swap").to_string();
-        let copy_label = t!("diff.copy_patch").to_string();
+        let copy_label = if json_transformed {
+            t!("compare.copy_patch_disabled_json").to_string()
+        } else {
+            t!("diff.copy_patch").to_string()
+        };
+        let prev_change_label = t!("compare.prev_change").to_string();
+        let next_change_label = t!("compare.next_change").to_string();
+        let view_weak = cx.weak_entity();
 
         div()
             .id("scratch-compare-toolbar")
@@ -79,13 +96,25 @@ impl ScratchCompareWindowView {
                     .items_center()
                     .gap_1p5()
                     .child(
-                        Button::new("scratch-lang-cycle")
+                        Button::new("scratch-lang-picker")
                             .label(format!("{}: {lang_label}", t!("compare.language")))
                             .ghost()
                             .xsmall()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.cycle_scratch_language(window, cx);
-                            })),
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for &lang in CompareLanguage::ALL {
+                                    let weak = view_weak.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(lang.label())
+                                            .checked(lang == current_lang)
+                                            .on_click(move |_, window, cx| {
+                                                let _ = weak.update(cx, |view, cx| {
+                                                    view.set_scratch_language(lang, window, cx);
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
                     )
                     .child(
                         Button::new("scratch-format-json")
@@ -145,6 +174,44 @@ impl ScratchCompareWindowView {
                                 .child(div().text_color(colors.danger).child(format!("−{removed}"))),
                         )
                     })
+                    .when(is_diff && hunk_count > 0, |el| {
+                        let current_display = active_hunk_idx.map(|i| i + 1).unwrap_or(0);
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_0p5()
+                                .child(
+                                    Button::new("scratch-prev-hunk")
+                                        .icon(Icon::new(AssetIconName::ChevronUp).size_3p5())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(prev_change_label.clone())
+                                        .accessibility_label(prev_change_label)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.step_scratch_hunk(false, cx);
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("{current_display} / {hunk_count}")),
+                                )
+                                .child(
+                                    Button::new("scratch-next-hunk")
+                                        .icon(Icon::new(AssetIconName::ChevronDown).size_3p5())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(next_change_label.clone())
+                                        .accessibility_label(next_change_label)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.step_scratch_hunk(true, cx);
+                                        })),
+                                ),
+                        )
+                    })
                     .when(is_diff, |el| {
                         el.child(
                             Button::new("scratch-split-unified")
@@ -180,16 +247,140 @@ impl ScratchCompareWindowView {
                                     .icon(Icon::new(AssetIconName::Copy))
                                     .ghost()
                                     .xsmall()
+                                    .disabled(!can_copy_patch)
                                     .tooltip(copy_label.clone())
                                     .accessibility_label(copy_label)
                                     .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            patch_for_copy.as_ref().clone(),
-                                        ));
+                                        if can_copy_patch {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                patch_for_copy.as_ref().clone(),
+                                            ));
+                                        }
                                     }),
                             )
                         })
                     }),
+            )
+            .into_any_element()
+    }
+
+    fn render_scratch_pane_header(
+        &self,
+        is_left: bool,
+        id_prefix: &'static str,
+        label: &str,
+        has_text: bool,
+        json_err: Option<JsonErrorLocation>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let side_key = if is_left { "left" } else { "right" };
+        let open_label = t!("compare.open_file").to_string();
+        let paste_label = t!("compare.paste").to_string();
+        let copy_all_label = t!("compare.copy_all").to_string();
+        let save_label = t!("compare.save_file").to_string();
+        let clear_label = t!("compare.clear").to_string();
+
+        div()
+            .id(format!("{id_prefix}-header-{side_key}"))
+            .h_8()
+            .px_2p5()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .bg(colors.muted.opacity(0.3))
+            .border_b_1()
+            .border_color(colors.border)
+            .on_drop::<ExternalPaths>(cx.listener(move |view, paths: &ExternalPaths, window, cx| {
+                view.handle_dropped_paths(paths, is_left, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label.to_owned()),
+                    )
+                    .when_some(json_err, |el, err| {
+                        el.child(render_json_error_pill(err, colors))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .when(!cfg!(target_family = "wasm"), |el| {
+                        el.child(
+                            Button::new(format!("{id_prefix}-open-{side_key}"))
+                                .icon(Icon::new(AssetIconName::FolderOpen))
+                                .ghost()
+                                .xsmall()
+                                .tooltip(open_label.clone())
+                                .accessibility_label(open_label)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.pick_file_for_side(is_left, window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new(format!("{id_prefix}-paste-{side_key}"))
+                            .icon(Icon::new(AssetIconName::Clipboard))
+                            .ghost()
+                            .xsmall()
+                            .tooltip(paste_label.clone())
+                            .accessibility_label(paste_label)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.paste_scratch_side(is_left, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(format!("{id_prefix}-copy-{side_key}"))
+                            .icon(Icon::new(AssetIconName::Copy))
+                            .ghost()
+                            .xsmall()
+                            .disabled(!has_text)
+                            .tooltip(copy_all_label.clone())
+                            .accessibility_label(copy_all_label)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.copy_scratch_side(is_left, cx);
+                            })),
+                    )
+                    .when(!cfg!(target_family = "wasm"), |el| {
+                        el.child(
+                            Button::new(format!("{id_prefix}-save-{side_key}"))
+                                .icon(Icon::new(AssetIconName::Save))
+                                .ghost()
+                                .xsmall()
+                                .disabled(!has_text)
+                                .tooltip(save_label.clone())
+                                .accessibility_label(save_label)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.save_scratch_side(is_left, window, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new(format!("{id_prefix}-clear-{side_key}"))
+                            .icon(Icon::new(AssetIconName::Trash))
+                            .ghost()
+                            .xsmall()
+                            .disabled(!has_text)
+                            .tooltip(clear_label.clone())
+                            .accessibility_label(clear_label)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.clear_scratch_side(is_left, window, cx);
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -204,6 +395,7 @@ impl ScratchCompareWindowView {
         let left_pane = self.render_scratch_editor_pane(
             true,
             &session.left_label,
+            !session.left_text.is_empty(),
             session.left_json_error.clone(),
             &self.left_editor,
             cx,
@@ -211,6 +403,7 @@ impl ScratchCompareWindowView {
         let right_pane = self.render_scratch_editor_pane(
             false,
             &session.right_label,
+            !session.right_text.is_empty(),
             session.right_json_error.clone(),
             &self.right_editor,
             cx,
@@ -231,15 +424,14 @@ impl ScratchCompareWindowView {
         &self,
         is_left: bool,
         label: &str,
+        has_text: bool,
         json_err: Option<JsonErrorLocation>,
         editor: &Entity<gpui_kit::component::input::EditorState>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors;
         let side_key = if is_left { "left" } else { "right" };
-        let open_label = t!("compare.open_file").to_string();
-        let paste_label = t!("compare.paste").to_string();
-        let clear_label = t!("compare.clear").to_string();
+        let header =
+            self.render_scratch_pane_header(is_left, "scratch-edit", label, has_text, json_err, cx);
 
         div()
             .id(format!("scratch-pane-{side_key}"))
@@ -252,78 +444,7 @@ impl ScratchCompareWindowView {
             .on_drop::<ExternalPaths>(cx.listener(move |view, paths: &ExternalPaths, window, cx| {
                 view.handle_dropped_paths(paths, is_left, window, cx);
             }))
-            .child(
-                div()
-                    .h_8()
-                    .px_2p5()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .bg(colors.muted.opacity(0.3))
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(label.to_owned()),
-                            )
-                            .when_some(json_err, |el, err| {
-                                el.child(render_json_error_pill(err, colors))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .when(!cfg!(target_family = "wasm"), |el| {
-                                el.child(
-                                    Button::new(format!("scratch-open-{side_key}"))
-                                        .icon(Icon::new(AssetIconName::FolderOpen))
-                                        .ghost()
-                                        .xsmall()
-                                        .tooltip(open_label.clone())
-                                        .accessibility_label(open_label)
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.pick_file_for_side(is_left, window, cx);
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new(format!("scratch-paste-{side_key}"))
-                                    .icon(Icon::new(AssetIconName::Clipboard))
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip(paste_label.clone())
-                                    .accessibility_label(paste_label)
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.paste_scratch_side(is_left, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(format!("scratch-clear-{side_key}"))
-                                    .icon(Icon::new(AssetIconName::Trash))
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip(clear_label.clone())
-                                    .accessibility_label(clear_label)
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.clear_scratch_side(is_left, window, cx);
-                                    })),
-                            ),
-                    ),
-            )
+            .child(header)
             .child(
                 div()
                     .flex_1()
@@ -336,10 +457,19 @@ impl ScratchCompareWindowView {
 
     fn render_scratch_diff_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let (has_any_text, identical, left_label, right_label, left_err, right_err) = {
+        let (
+            left_has_text,
+            right_has_text,
+            identical,
+            left_label,
+            right_label,
+            left_err,
+            right_err,
+        ) = {
             let session = self.active_session();
             (
-                !session.left_text.is_empty() || !session.right_text.is_empty(),
+                !session.left_text.is_empty(),
+                !session.right_text.is_empty(),
                 session.identical,
                 session.left_label.clone(),
                 session.right_label.clone(),
@@ -347,25 +477,41 @@ impl ScratchCompareWindowView {
                 session.right_json_error.clone(),
             )
         };
-        let has_errors = left_err.is_some() || right_err.is_some();
+        let has_any_text = left_has_text || right_has_text;
 
-        let error_banner = has_errors.then(|| {
-            div()
-                .px_3()
-                .py_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .bg(colors.warning.opacity(0.1))
-                .border_b_1()
-                .border_color(colors.border)
-                .when_some(left_err, |el, err| {
-                    el.child(render_json_error_pill_labeled(&left_label, err, colors))
-                })
-                .when_some(right_err, |el, err| {
-                    el.child(render_json_error_pill_labeled(&right_label, err, colors))
-                })
-        });
+        let diff_pane_headers = div()
+            .id("scratch-diff-pane-headers")
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.render_scratch_pane_header(
+                        true,
+                        "scratch-diff",
+                        &left_label,
+                        left_has_text,
+                        left_err,
+                        cx,
+                    )),
+            )
+            .child(div().w(px(1.0)).h_8().bg(colors.border))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.render_scratch_pane_header(
+                        false,
+                        "scratch-diff",
+                        &right_label,
+                        right_has_text,
+                        right_err,
+                        cx,
+                    )),
+            );
 
         let content: AnyElement = if !has_any_text {
             div()
@@ -374,10 +520,47 @@ impl ScratchCompareWindowView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_2()
+                .gap_3()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(t!("compare.empty_hint").to_string())
+                .child(t!("compare.drop_or_paste_hint").to_string())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("scratch-empty-paste-left")
+                                .icon(Icon::new(AssetIconName::Clipboard))
+                                .label(t!("compare.paste").to_string())
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.paste_scratch_side(true, window, cx);
+                                })),
+                        )
+                        .when(!cfg!(target_family = "wasm"), |el| {
+                            el.child(
+                                Button::new("scratch-empty-open-left")
+                                    .icon(Icon::new(AssetIconName::FolderOpen))
+                                    .label(t!("compare.open_file").to_string())
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.pick_file_for_side(true, window, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("scratch-empty-edit")
+                                .label(t!("compare.edit_mode").to_string())
+                                .ghost()
+                                .small()
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.set_scratch_view_state(ScratchViewState::Edit, window, cx);
+                                })),
+                        ),
+                )
                 .into_any_element()
         } else if identical {
             div()
@@ -437,10 +620,14 @@ impl ScratchCompareWindowView {
         };
 
         div()
+            .id("scratch-diff-body")
             .size_full()
             .flex()
             .flex_col()
-            .children(error_banner)
+            .on_drop::<ExternalPaths>(cx.listener(|view, paths: &ExternalPaths, window, cx| {
+                view.handle_dropped_paths(paths, true, window, cx);
+            }))
+            .child(diff_pane_headers)
             .child(content)
             .into_any_element()
     }
@@ -454,10 +641,11 @@ fn build_scratch_diff_context_menu(
     let Some(entity) = view.upgrade() else {
         return menu;
     };
-    let (patch, mode, full_context, format_json, sort_keys) = {
+    let (can_copy_patch, patch, mode, full_context, format_json, sort_keys) = {
         let v = entity.read(cx);
         let s = v.active_session();
         (
+            v.can_copy_scratch_patch(),
             s.diff_patch.as_ref().clone(),
             v.diff_mode,
             v.full_context,
@@ -466,7 +654,7 @@ fn build_scratch_diff_context_menu(
         )
     };
 
-    if !patch.is_empty() {
+    if can_copy_patch {
         menu = menu.item(
             PopupMenuItem::new(t!("diff.copy_patch").to_string()).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(patch.clone()));
@@ -545,21 +733,5 @@ pub(super) fn render_json_error_pill(
         .text_xs()
         .text_color(colors.danger)
         .child(format!("JSON L{}:{}", err.line, err.column))
-        .into_any_element()
-}
-
-pub(super) fn render_json_error_pill_labeled(
-    label: &str,
-    err: JsonErrorLocation,
-    colors: gpui_kit::component::ThemeColor,
-) -> AnyElement {
-    div()
-        .px_1p5()
-        .py_0p5()
-        .rounded_sm()
-        .bg(colors.danger.opacity(0.14))
-        .text_xs()
-        .text_color(colors.danger)
-        .child(format!("{label}: JSON L{}:{}", err.line, err.column))
         .into_any_element()
 }

@@ -1263,6 +1263,12 @@ compare.swap: 交换左右
 compare.language: 语言
 compare.empty_hint: "在左右两侧输入或载入内容，然后切换到对比视图"
 compare.identical: "两侧内容完全一致"
+compare.copy_all: 复制全部
+compare.save_file: 保存到文件
+compare.prev_change: "上一处变更 (Shift+F7)"
+compare.next_change: "下一处变更 (F7)"
+compare.copy_patch_disabled_json: "请先关闭 JSON 格式化以复制原始统一补丁"
+compare.drop_or_paste_hint: "拖入文件、从剪贴板粘贴，或打开文件开始对比"
 command_palette.action.open_compare: "对比：打开自由对比窗口"
 command_palette.action.diff_pop_out: "Diff：在独立窗口打开"
 command_palette.action.diff_dock_back: "Diff：停靠回主窗口"

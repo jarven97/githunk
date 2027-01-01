@@ -381,6 +381,16 @@ impl Render for ScratchCompareWindowView {
                         _ => {}
                     }
                 }
+                if key == "f7"
+                    && !cmd
+                    && no_alt
+                    && view.active_session().view_state == ScratchViewState::Diff
+                {
+                    let next = !event.keystroke.modifiers.shift;
+                    view.step_scratch_hunk(next, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if key == "escape" && view.search.open {
                     view.close_search(window, cx);
                     cx.stop_propagation();

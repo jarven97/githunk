@@ -8,6 +8,13 @@ use gpui_kit::*;
 use super::model::{CompareLanguage, ScratchSession, ScratchViewState};
 use super::scratch_window::{SCRATCH_RECOMPUTE_DEBOUNCE_MS, ScratchCompareWindowView};
 
+/// Decodes raw bytes from an external file loaded or dropped into Scratch
+/// Compare using automatic text encoding detection (UTF-8, UTF-16, GB18030,
+/// Big5, Shift_JIS, Windows-1252, etc.). Returns `None` for binary files.
+pub(super) fn decode_scratch_file_bytes(bytes: &[u8]) -> Option<String> {
+    githunk_core::decode_bytes(bytes, githunk_core::TextEncoding::Auto).map(|d| d.text)
+}
+
 impl ScratchCompareWindowView {
     pub fn new_scratch_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_session_id;
@@ -198,11 +205,104 @@ impl ScratchCompareWindowView {
         cx.notify();
     }
 
+    pub fn copy_scratch_side(&self, is_left: bool, cx: &mut Context<Self>) {
+        let session = self.active_session();
+        let text = if is_left {
+            &session.left_text
+        } else {
+            &session.right_text
+        };
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        }
+    }
+
+    pub fn save_scratch_side(
+        &mut self,
+        is_left: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let session = self.active_session();
+            let text = if is_left {
+                session.left_text.clone()
+            } else {
+                session.right_text.clone()
+            };
+            if text.is_empty() {
+                return;
+            }
+            let suggested_name = {
+                let raw = if is_left {
+                    &session.left_label
+                } else {
+                    &session.right_label
+                };
+                if std::path::Path::new(raw).extension().is_some() {
+                    raw.clone()
+                } else {
+                    session.effective_filename()
+                }
+            };
+            let initial_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let prompt = cx.prompt_for_new_path(&initial_dir, Some(&suggested_name));
+            let _ = window;
+            cx.spawn(async move |_, cx| {
+                let Ok(Ok(Some(dest))) = prompt.await else {
+                    return;
+                };
+                let _ = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::write(&dest, text.as_bytes()) })
+                    .await;
+            })
+            .detach();
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (is_left, window, cx);
+        }
+    }
+
+    pub fn step_scratch_hunk(&mut self, next: bool, cx: &mut Context<Self>) -> bool {
+        let moved = self
+            .diff_state
+            .update(cx, |state, cx| state.scroll_to_hunk(next, cx));
+        if moved {
+            cx.notify();
+        }
+        moved
+    }
+
+    pub fn can_copy_scratch_patch(&self) -> bool {
+        let s = self.active_session();
+        !s.diff_patch.is_empty() && !s.options.format_json && !s.options.sort_json_keys
+    }
+
     pub fn paste_scratch_side(&mut self, is_left: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         self.set_scratch_side_text(is_left, None, text, window, cx);
+        self.auto_enter_diff_if_both_populated(window, cx);
+    }
+
+    pub(super) fn auto_enter_diff_if_both_populated(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ready = {
+            let s = self.active_session();
+            s.view_state == ScratchViewState::Edit
+                && !s.left_text.is_empty()
+                && !s.right_text.is_empty()
+        };
+        if ready {
+            self.set_scratch_view_state(ScratchViewState::Diff, window, cx);
+        }
     }
 
     pub fn set_scratch_side_text(
@@ -253,7 +353,11 @@ impl ScratchCompareWindowView {
                 };
                 let content = cx
                     .background_executor()
-                    .spawn(async move { std::fs::read_to_string(&path).ok().map(|s| (path, s)) })
+                    .spawn(async move {
+                        let bytes = std::fs::read(&path).ok()?;
+                        let text = decode_scratch_file_bytes(&bytes)?;
+                        Some((path, text))
+                    })
                     .await;
                 if let Some((path, text)) = content {
                     let label = path
@@ -263,6 +367,7 @@ impl ScratchCompareWindowView {
                     let _ = window_handle.update(cx, |_, win, cx| {
                         let _ = view.update(cx, |view, cx| {
                             view.set_scratch_side_text(is_left, Some(label), text, win, cx);
+                            view.auto_enter_diff_if_both_populated(win, cx);
                         });
                     });
                 }
@@ -298,7 +403,8 @@ impl ScratchCompareWindowView {
                             .into_iter()
                             .take(2)
                             .filter_map(|p| {
-                                let text = std::fs::read_to_string(&p).ok()?;
+                                let bytes = std::fs::read(&p).ok()?;
+                                let text = decode_scratch_file_bytes(&bytes)?;
                                 let label = p
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
@@ -327,6 +433,7 @@ impl ScratchCompareWindowView {
                         } else {
                             let (label, text) = loaded[0].clone();
                             view.set_scratch_side_text(is_left_hint, Some(label), text, win, cx);
+                            view.auto_enter_diff_if_both_populated(win, cx);
                         }
                     });
                 });
