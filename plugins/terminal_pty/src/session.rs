@@ -23,19 +23,90 @@ impl Dimensions for GridDimensions {
 pub(super) type EventSender = futures::channel::mpsc::UnboundedSender<PtyEvent>;
 pub type PtyEventReceiver = futures::channel::mpsc::UnboundedReceiver<PtyEvent>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PtyThemeColors {
+    pub(super) fg: PtyRgb,
+    pub(super) bg: PtyRgb,
+    pub(super) cursor: PtyRgb,
+}
+
+impl Default for PtyThemeColors {
+    fn default() -> Self {
+        Self {
+            fg: PtyRgb {
+                r: 0xd4,
+                g: 0xd4,
+                b: 0xd4,
+            },
+            bg: PtyRgb {
+                r: 0x1e,
+                g: 0x1e,
+                b: 0x1e,
+            },
+            cursor: PtyRgb {
+                r: 0x56,
+                g: 0x9c,
+                b: 0xd6,
+            },
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct TerminalEventProxy {
     pub(super) tx: EventSender,
+    pub(super) wakeup_pending: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) theme_colors: Arc<std::sync::Mutex<PtyThemeColors>>,
+}
+
+impl TerminalEventProxy {
+    pub(super) fn resolve_color_request(&self, index: usize) -> alacritty_terminal::vte::ansi::Rgb {
+        let colors = self
+            .theme_colors
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or_default();
+        let rgb = if index == NamedColor::Foreground as usize {
+            colors.fg
+        } else if index == NamedColor::Background as usize {
+            colors.bg
+        } else if index == NamedColor::Cursor as usize {
+            colors.cursor
+        } else if let Ok(idx) = u8::try_from(index)
+            && let Some(indexed) = indexed_ansi_rgb(idx)
+        {
+            indexed
+        } else {
+            colors.fg
+        };
+        alacritty_terminal::vte::ansi::Rgb {
+            r: rgb.r,
+            g: rgb.g,
+            b: rgb.b,
+        }
+    }
 }
 
 impl EventListener for TerminalEventProxy {
     fn send_event(&self, event: AlacEvent) {
         let mapped = match event {
-            AlacEvent::Wakeup => PtyEvent::Wakeup,
+            AlacEvent::Wakeup => {
+                if self
+                    .wakeup_pending
+                    .swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    return;
+                }
+                PtyEvent::Wakeup
+            }
             AlacEvent::Title(title) => PtyEvent::Title(title),
             AlacEvent::ResetTitle => PtyEvent::ResetTitle,
             AlacEvent::PtyWrite(text) => PtyEvent::PtyWrite(text),
             AlacEvent::ClipboardStore(_, text) => PtyEvent::ClipboardStore(text),
+            AlacEvent::ColorRequest(index, formatter) => {
+                let rgb = self.resolve_color_request(index);
+                PtyEvent::PtyWrite(formatter(rgb))
+            }
             AlacEvent::Exit => PtyEvent::Exit,
             AlacEvent::ChildExit(status) => match status.code() {
                 Some(code) => PtyEvent::ChildExit(code),
@@ -44,7 +115,6 @@ impl EventListener for TerminalEventProxy {
             AlacEvent::Bell => PtyEvent::Bell,
             AlacEvent::MouseCursorDirty
             | AlacEvent::ClipboardLoad(_, _)
-            | AlacEvent::ColorRequest(_, _)
             | AlacEvent::TextAreaSizeRequest(_)
             | AlacEvent::CursorBlinkingChange => return,
         };
@@ -56,15 +126,24 @@ pub(super) struct TerminalSession {
     pub(super) term: Arc<FairMutex<Term<TerminalEventProxy>>>,
     pub(super) tx: EventLoopSender,
     pub(super) shell_pid: Option<u32>,
+    pub(super) wakeup_pending: Arc<std::sync::atomic::AtomicBool>,
     pub(super) io_thread:
         Option<JoinHandle<(EventLoop<tty::Pty, TerminalEventProxy>, EventLoopState)>>,
 }
 
 impl TerminalSession {
-    pub(super) fn spawn(working_dir: &Path) -> std::io::Result<(Self, PtyEventReceiver)> {
+    pub(super) fn spawn(
+        working_dir: &Path,
+        theme_colors: Arc<std::sync::Mutex<PtyThemeColors>>,
+    ) -> std::io::Result<(Self, PtyEventReceiver)> {
         let started = Instant::now();
         let (event_tx, event_rx) = futures::channel::mpsc::unbounded();
-        let proxy = TerminalEventProxy { tx: event_tx };
+        let wakeup_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let proxy = TerminalEventProxy {
+            tx: event_tx,
+            wakeup_pending: Arc::clone(&wakeup_pending),
+            theme_colors: Arc::clone(&theme_colors),
+        };
         let dimensions = GridDimensions {
             columns: DEFAULT_COLUMNS,
             screen_lines: DEFAULT_ROWS,
@@ -106,10 +185,16 @@ impl TerminalSession {
                 term,
                 tx,
                 shell_pid,
+                wakeup_pending,
                 io_thread,
             },
             event_rx,
         ))
+    }
+
+    pub(super) fn clear_wakeup_pending(&self) {
+        self.wakeup_pending
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Returns command names of active child processes spawned by this shell.

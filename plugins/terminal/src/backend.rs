@@ -14,7 +14,7 @@ use std::sync::Arc;
 use githunk_backend::AsyncTerminalExecutor;
 use githunk_plugin_api::ServiceKey;
 use gpui_kit::component::ThemeColor;
-use gpui_kit::{Context, Hsla, Keystroke, Pixels, Size};
+use gpui_kit::{Context, Hsla, Keystroke, Modifiers, Pixels, Size};
 
 use crate::TerminalView;
 
@@ -67,6 +67,24 @@ pub enum TerminalSelectionMode {
     Simple,
     Word,
     Line,
+}
+
+/// Mouse button reported to terminal applications when mouse tracking is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalMouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+}
+
+/// Mouse event phase reported to terminal applications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalMouseEventKind {
+    Press,
+    Release,
+    Move,
 }
 
 /// Scrollbar / keyboard scrollback operations forwarded to a [`TerminalBackend`].
@@ -127,6 +145,19 @@ pub trait TerminalBackend: 'static {
     fn scroll(&mut self, cmd: TerminalScrollCommand) -> bool;
     fn handle_scroll_wheel(&mut self, lines: i32) -> bool {
         self.scroll(TerminalScrollCommand::Delta(lines))
+    }
+    fn mouse_reporting_active(&self) -> bool {
+        false
+    }
+    fn handle_mouse_event(
+        &mut self,
+        _kind: TerminalMouseEventKind,
+        _button: Option<TerminalMouseButton>,
+        _row: usize,
+        _col: usize,
+        _modifiers: Modifiers,
+    ) -> bool {
+        false
     }
 
     fn has_selection(&self) -> bool;

@@ -5,6 +5,7 @@
 //! `apps/server`.
 
 mod keymap;
+mod mouse;
 mod session;
 
 use std::borrow::Cow;
@@ -26,6 +27,7 @@ use alacritty_terminal::tty::{self, Options as PtyOptions, Shell};
 use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _, NamedColor};
 
 pub use keymap::indexed_ansi_rgb;
+pub use mouse::{PtyMouseButton, PtyMouseEventKind, encode_mouse_report};
 pub use session::{PtyEventReceiver, running_child_commands_for_pids};
 
 use keymap::*;
@@ -191,6 +193,7 @@ pub struct PtyEngine {
     working_dir: PathBuf,
     shell_name: String,
     session: Option<TerminalSession>,
+    theme_colors: Arc<std::sync::Mutex<PtyThemeColors>>,
     spawn_error: Option<String>,
     exited: Option<Option<i32>>,
     title: Option<String>,
@@ -205,6 +208,7 @@ impl PtyEngine {
             working_dir,
             shell_name: default_shell_name(),
             session: None,
+            theme_colors: Arc::new(std::sync::Mutex::new(PtyThemeColors::default())),
             spawn_error: None,
             exited: None,
             title: None,
@@ -216,9 +220,15 @@ impl PtyEngine {
         (engine, rx)
     }
 
+    pub fn set_theme_colors(&self, fg: PtyRgb, bg: PtyRgb, cursor: PtyRgb) {
+        if let Ok(mut guard) = self.theme_colors.lock() {
+            *guard = PtyThemeColors { fg, bg, cursor };
+        }
+    }
+
     fn start_session(&mut self) -> Option<PtyEventReceiver> {
         self.session = None;
-        match TerminalSession::spawn(&self.working_dir) {
+        match TerminalSession::spawn(&self.working_dir, Arc::clone(&self.theme_colors)) {
             Ok((session, rx)) => {
                 if let (Some((cw, ch)), (cols, rows)) = (self.last_cell_size, self.last_grid_size)
                     && cols >= MIN_COLUMNS
@@ -276,7 +286,12 @@ impl PtyEngine {
 
     pub fn apply_event(&mut self, event: PtyEvent) -> Option<PtyHostAction> {
         match event {
-            PtyEvent::Wakeup => None,
+            PtyEvent::Wakeup => {
+                if let Some(session) = &self.session {
+                    session.clear_wakeup_pending();
+                }
+                None
+            }
             PtyEvent::Title(title) => {
                 let trimmed = title.trim();
                 self.title = (!trimmed.is_empty()).then(|| trimmed.to_owned());
@@ -474,6 +489,35 @@ impl PtyEngine {
             }
         }
         term.grid().display_offset() != before
+    }
+
+    pub fn mouse_reporting_active(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.term.lock().mode().intersects(TermMode::MOUSE_MODE))
+    }
+
+    pub fn handle_mouse_event(
+        &mut self,
+        kind: PtyMouseEventKind,
+        button: Option<PtyMouseButton>,
+        row: usize,
+        col: usize,
+        modifiers: PtyModifiers,
+    ) -> bool {
+        if modifiers.shift {
+            return false;
+        }
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mode = *session.term.lock().mode();
+        if let Some(bytes) = encode_mouse_report(mode, kind, button, col, row, modifiers) {
+            self.write_bytes(bytes);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn handle_scroll_wheel(&mut self, lines: i32) -> bool {

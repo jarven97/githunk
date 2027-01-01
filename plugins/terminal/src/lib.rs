@@ -12,8 +12,8 @@ mod tests;
 
 pub use backend::{
     RenderedCell, RenderedCursor, TerminalBackend, TerminalBackendFactory, TerminalBackendKey,
-    TerminalCursorShape, TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand,
-    TerminalSelectionMode,
+    TerminalCursorShape, TerminalMouseButton, TerminalMouseEventKind, TerminalPidInspector,
+    TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode,
 };
 pub use command_host::CommandTerminalFactory;
 pub use panel::DraggedTerminalTab;
@@ -721,6 +721,24 @@ impl TerminalView {
         let Some((row, col, right_half)) = self.viewport_cell_from_position(event.position) else {
             return;
         };
+        if !event.modifiers.shift && self.backend.mouse_reporting_active() {
+            let button = match event.button {
+                MouseButton::Left => Some(TerminalMouseButton::Left),
+                MouseButton::Middle => Some(TerminalMouseButton::Middle),
+                MouseButton::Right => Some(TerminalMouseButton::Right),
+                _ => None,
+            };
+            if self.backend.handle_mouse_event(
+                TerminalMouseEventKind::Press,
+                button,
+                row,
+                col,
+                event.modifiers,
+            ) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let mode = match event.click_count {
             2 => TerminalSelectionMode::Word,
             3 => TerminalSelectionMode::Line,
@@ -763,6 +781,26 @@ impl TerminalView {
             cx.notify();
         }
 
+        if !self.selecting && !event.modifiers.shift && self.backend.mouse_reporting_active() {
+            if let Some((row, col, _)) = self.viewport_cell_from_position(event.position) {
+                let button = match event.pressed_button {
+                    Some(MouseButton::Left) => Some(TerminalMouseButton::Left),
+                    Some(MouseButton::Middle) => Some(TerminalMouseButton::Middle),
+                    Some(MouseButton::Right) => Some(TerminalMouseButton::Right),
+                    _ => None,
+                };
+                if self.backend.handle_mouse_event(
+                    TerminalMouseEventKind::Move,
+                    button,
+                    row,
+                    col,
+                    event.modifiers,
+                ) {
+                    return;
+                }
+            }
+        }
+
         if !self.selecting {
             return;
         }
@@ -787,10 +825,33 @@ impl TerminalView {
 
     fn handle_mouse_up(
         &mut self,
-        _event: &MouseUpEvent,
+        event: &MouseUpEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.selecting
+            && self.scrollbar_drag.is_none()
+            && !event.modifiers.shift
+            && self.backend.mouse_reporting_active()
+            && let Some((row, col, _)) = self.viewport_cell_from_position(event.position)
+        {
+            let button = match event.button {
+                MouseButton::Left => Some(TerminalMouseButton::Left),
+                MouseButton::Middle => Some(TerminalMouseButton::Middle),
+                MouseButton::Right => Some(TerminalMouseButton::Right),
+                _ => None,
+            };
+            if self.backend.handle_mouse_event(
+                TerminalMouseEventKind::Release,
+                button,
+                row,
+                col,
+                event.modifiers,
+            ) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let changed = self.selecting || self.scrollbar_drag.is_some();
         self.scrollbar_drag = None;
         self.stop_selection_drag();
@@ -813,6 +874,31 @@ impl TerminalView {
         let lines = accumulate_scroll_lines(&mut self.scroll_accumulator, delta_y, line_height);
         if lines == 0 {
             return;
+        }
+        if !event.modifiers.shift
+            && self.backend.mouse_reporting_active()
+            && let Some((row, col, _)) = self.viewport_cell_from_position(event.position)
+        {
+            let button = if lines > 0 {
+                TerminalMouseButton::WheelUp
+            } else {
+                TerminalMouseButton::WheelDown
+            };
+            let steps = lines.unsigned_abs().min(8);
+            let mut handled = false;
+            for _ in 0..steps {
+                handled |= self.backend.handle_mouse_event(
+                    TerminalMouseEventKind::Press,
+                    Some(button),
+                    row,
+                    col,
+                    event.modifiers,
+                );
+            }
+            if handled {
+                cx.stop_propagation();
+                return;
+            }
         }
         if self.backend.handle_scroll_wheel(lines) {
             cx.stop_propagation();

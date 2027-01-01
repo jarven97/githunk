@@ -16,20 +16,29 @@ use githunk_backend::AsyncTerminalExecutor;
 use githunk_plugin_terminal_pty::next_terminal_flush_delay;
 use githunk_plugin_terminal_pty::{
     PtyColor, PtyCursorShape, PtyEngine, PtyEvent, PtyEventReceiver, PtyHostAction, PtyKeystroke,
-    PtyModifiers, PtyNamedColor, PtyRgb, PtyScrollCommand, PtySelectionMode,
-    running_child_commands_for_pids,
+    PtyModifiers, PtyMouseButton, PtyMouseEventKind, PtyNamedColor, PtyRgb, PtyScrollCommand,
+    PtySelectionMode, running_child_commands_for_pids,
 };
 #[cfg(not(test))]
 use gpui_kit::Task;
 use gpui_kit::component::ThemeColor;
-use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Pixels, Rgba, Size};
+use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Modifiers, Pixels, Rgba, Size};
 
 use crate::{
     RenderedCell, RenderedCursor, TerminalBackend, TerminalBackendFactory, TerminalCursorShape,
-    TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode,
-    TerminalView, TerminalViewEvent, encode_paste_bytes, format_exited_banner,
-    format_spawn_failed_banner,
+    TerminalMouseButton, TerminalMouseEventKind, TerminalPidInspector, TerminalRenderSnapshot,
+    TerminalScrollCommand, TerminalSelectionMode, TerminalView, TerminalViewEvent,
+    encode_paste_bytes, format_exited_banner, format_spawn_failed_banner,
 };
+
+fn hsla_to_pty_rgb(color: Hsla) -> PtyRgb {
+    let rgba = color.to_rgb();
+    PtyRgb {
+        r: (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        g: (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        b: (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    }
+}
 
 fn rgb_to_hsla(rgb: PtyRgb, dim: bool) -> Hsla {
     let scale = if dim { 0.65 } else { 1.0 };
@@ -195,6 +204,11 @@ impl TerminalBackend for PtyTerminalBackend {
         cell_size: Size<Pixels>,
         colors: ThemeColor,
     ) -> Option<TerminalRenderSnapshot> {
+        self.engine.set_theme_colors(
+            hsla_to_pty_rgb(colors.foreground),
+            hsla_to_pty_rgb(colors.background),
+            hsla_to_pty_rgb(colors.primary),
+        );
         let raw = self.engine.render_snapshot(
             cols,
             rows,
@@ -308,6 +322,44 @@ impl TerminalBackend for PtyTerminalBackend {
 
     fn handle_scroll_wheel(&mut self, lines: i32) -> bool {
         self.engine.handle_scroll_wheel(lines)
+    }
+
+    fn mouse_reporting_active(&self) -> bool {
+        self.engine.mouse_reporting_active()
+    }
+
+    fn handle_mouse_event(
+        &mut self,
+        kind: TerminalMouseEventKind,
+        button: Option<TerminalMouseButton>,
+        row: usize,
+        col: usize,
+        modifiers: Modifiers,
+    ) -> bool {
+        let pty_kind = match kind {
+            TerminalMouseEventKind::Press => PtyMouseEventKind::Press,
+            TerminalMouseEventKind::Release => PtyMouseEventKind::Release,
+            TerminalMouseEventKind::Move => PtyMouseEventKind::Move,
+        };
+        let pty_button = button.map(|b| match b {
+            TerminalMouseButton::Left => PtyMouseButton::Left,
+            TerminalMouseButton::Middle => PtyMouseButton::Middle,
+            TerminalMouseButton::Right => PtyMouseButton::Right,
+            TerminalMouseButton::WheelUp => PtyMouseButton::WheelUp,
+            TerminalMouseButton::WheelDown => PtyMouseButton::WheelDown,
+        });
+        self.engine.handle_mouse_event(
+            pty_kind,
+            pty_button,
+            row,
+            col,
+            PtyModifiers {
+                shift: modifiers.shift,
+                alt: modifiers.alt,
+                control: modifiers.control,
+                platform: modifiers.platform,
+            },
+        )
     }
 
     fn has_selection(&self) -> bool {

@@ -283,3 +283,132 @@ fn pty_engine_emits_bell_and_exit_host_actions() {
         "expected Exited action, got {actions:?}"
     );
 }
+
+#[test]
+fn encode_mouse_report_supports_sgr_x10_motion_gating_and_modifiers() {
+    let sgr_report = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+    assert_eq!(
+        encode_mouse_report(
+            sgr_report,
+            PtyMouseEventKind::Press,
+            Some(PtyMouseButton::Left),
+            4,
+            2,
+            PtyModifiers::default(),
+        ),
+        Some(b"\x1b[<0;5;3M".to_vec())
+    );
+    assert_eq!(
+        encode_mouse_report(
+            sgr_report,
+            PtyMouseEventKind::Release,
+            Some(PtyMouseButton::Left),
+            4,
+            2,
+            PtyModifiers::default(),
+        ),
+        Some(b"\x1b[<0;5;3m".to_vec())
+    );
+    assert_eq!(
+        encode_mouse_report(
+            sgr_report,
+            PtyMouseEventKind::Move,
+            Some(PtyMouseButton::Left),
+            4,
+            2,
+            PtyModifiers::default(),
+        ),
+        None
+    );
+    let sgr_drag = TermMode::MOUSE_DRAG | TermMode::SGR_MOUSE;
+    assert_eq!(
+        encode_mouse_report(
+            sgr_drag,
+            PtyMouseEventKind::Move,
+            Some(PtyMouseButton::Left),
+            4,
+            2,
+            PtyModifiers {
+                control: true,
+                ..Default::default()
+            },
+        ),
+        Some(b"\x1b[<48;5;3M".to_vec())
+    );
+    assert_eq!(
+        encode_mouse_report(
+            sgr_report,
+            PtyMouseEventKind::Press,
+            Some(PtyMouseButton::WheelUp),
+            0,
+            0,
+            PtyModifiers::default(),
+        ),
+        Some(b"\x1b[<64;1;1M".to_vec())
+    );
+    assert_eq!(
+        encode_mouse_report(
+            TermMode::MOUSE_REPORT_CLICK,
+            PtyMouseEventKind::Press,
+            Some(PtyMouseButton::Right),
+            0,
+            0,
+            PtyModifiers::default(),
+        ),
+        Some(vec![0x1b, b'[', b'M', 34, 33, 33])
+    );
+}
+
+#[test]
+fn wakeup_events_coalesce_and_color_request_replies_with_theme_rgb() {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    let wakeup_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let theme_colors = Arc::new(std::sync::Mutex::new(PtyThemeColors {
+        fg: PtyRgb {
+            r: 0xaa,
+            g: 0xbb,
+            b: 0xcc,
+        },
+        bg: PtyRgb {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+        },
+        cursor: PtyRgb {
+            r: 0xff,
+            g: 0x00,
+            b: 0x88,
+        },
+    }));
+    let proxy = TerminalEventProxy {
+        tx,
+        wakeup_pending: Arc::clone(&wakeup_pending),
+        theme_colors,
+    };
+
+    proxy.send_event(AlacEvent::Wakeup);
+    proxy.send_event(AlacEvent::Wakeup);
+    proxy.send_event(AlacEvent::Wakeup);
+    assert_eq!(rx.try_recv().ok(), Some(PtyEvent::Wakeup));
+    assert!(rx.try_recv().is_err());
+
+    wakeup_pending.store(false, std::sync::atomic::Ordering::Release);
+    proxy.send_event(AlacEvent::Wakeup);
+    assert_eq!(rx.try_recv().ok(), Some(PtyEvent::Wakeup));
+
+    proxy.send_event(AlacEvent::ColorRequest(
+        NamedColor::Background as usize,
+        Arc::new(|rgb| {
+            format!(
+                "\x1b]11;rgb:{:02x}{:02x}/{:02x}{:02x}/{:02x}{:02x}\x1b\\",
+                rgb.r, rgb.r, rgb.g, rgb.g, rgb.b, rgb.b
+            )
+        }),
+    ));
+    assert_eq!(
+        rx.try_recv().ok(),
+        Some(PtyEvent::PtyWrite(
+            "\x1b]11;rgb:1111/2222/3333\x1b\\".to_owned()
+        ))
+    );
+}
