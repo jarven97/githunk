@@ -183,6 +183,16 @@ pub trait TerminalBackend: 'static {
     fn restart(&mut self, cx: &mut Context<TerminalView>);
 
     fn drain_events(&mut self, _cx: &mut Context<TerminalView>) {}
+    fn searchable_lines(&self) -> Vec<(i32, String)> {
+        self.screen_text()
+            .lines()
+            .enumerate()
+            .map(|(idx, line)| (idx as i32, line.to_owned()))
+            .collect()
+    }
+    fn scroll_to_line(&mut self, _grid_line: i32) -> bool {
+        false
+    }
     fn screen_text(&self) -> String {
         String::new()
     }

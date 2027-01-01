@@ -256,6 +256,26 @@ impl Element for TerminalElement {
             view.backend_mut().recycle_grid_rows(grid_rows);
         });
 
+        let search_highlights = self
+            .view
+            .read(cx)
+            .search
+            .viewport_highlights(display_offset, screen_lines);
+        for hl in search_highlights {
+            let y = origin_y + cell_size.height * hl.row as f32;
+            let x = origin_x + cell_size.width * hl.start_col as f32;
+            let span = (hl.end_col.saturating_sub(hl.start_col) + 1) as f32;
+            let color = if hl.is_active {
+                colors.primary.opacity(0.55)
+            } else {
+                colors.yellow.opacity(0.32)
+            };
+            bg_quads.push(BgQuad {
+                bounds: Bounds::new(point(x, y), size(cell_size.width * span, cell_size.height)),
+                color,
+            });
+        }
+
         let cursor = cursor_info.and_then(|info| {
             if info.shape == TerminalCursorShape::Hidden
                 || info.row < 0

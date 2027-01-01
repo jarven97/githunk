@@ -6,6 +6,13 @@ terminal.clear: Clear
 terminal.copy: Copy
 terminal.paste: Paste
 terminal.select_all: Select All
+terminal.find: Find
+terminal.search_placeholder: Find in terminal…
+terminal.search_no_results: No results
+terminal.search_case_sensitive: Match Case
+terminal.search_regex: Use Regular Expression
+terminal.search_prev: Previous Match
+terminal.search_next: Next Match
 terminal.scroll_to_bottom: Scroll to bottom
 terminal.exited: "Shell exited with status %{code}"
 terminal.exited_unknown: Shell exited

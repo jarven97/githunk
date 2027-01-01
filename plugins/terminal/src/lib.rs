@@ -7,6 +7,7 @@ pub mod plugin;
 #[cfg(all(feature = "pty", not(target_family = "wasm")))]
 pub mod pty_host;
 mod runtime;
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -250,6 +251,7 @@ pub struct TerminalView {
     scroll_accumulator: f32,
     visible: bool,
     dirty_while_hidden: bool,
+    search: search::TerminalSearchState,
     #[cfg(any(test, feature = "test-support"))]
     test_running_commands: Option<Vec<String>>,
 }
@@ -274,6 +276,7 @@ impl TerminalView {
             scroll_accumulator: 0.0,
             visible: true,
             dirty_while_hidden: false,
+            search: search::TerminalSearchState::default(),
             #[cfg(any(test, feature = "test-support"))]
             test_running_commands: None,
         }
@@ -311,6 +314,9 @@ impl TerminalView {
 
     /// Called by backend async tasks when terminal state changed.
     pub fn notify_backend_dirty(&mut self, cx: &mut Context<Self>) {
+        if self.search.is_open() {
+            self.refresh_search_matches();
+        }
         if self.visible {
             cx.notify();
         } else {
@@ -664,6 +670,28 @@ impl TerminalView {
             return;
         }
 
+        let is_find = (modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.shift
+            && key == "f")
+            || (modifiers.control
+                && modifiers.shift
+                && !modifiers.alt
+                && !modifiers.platform
+                && key == "f");
+        if is_find {
+            self.open_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        if key == "escape" && self.search.is_open() {
+            self.close_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+
         if modifiers.platform
             && !modifiers.control
             && !modifiers.alt
@@ -949,6 +977,7 @@ impl Render for TerminalView {
                 let copy_view = menu_view.clone();
                 let paste_view = menu_view.clone();
                 let select_all_view = menu_view.clone();
+                let find_view = menu_view.clone();
                 let clear_view = menu_view.clone();
                 let restart_view = menu_view.clone();
                 menu.item(
@@ -979,6 +1008,15 @@ impl Render for TerminalView {
                             });
                         }),
                 )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.find").to_string())
+                        .icon(Icon::new(AssetIconName::Search))
+                        .on_click(move |_, window, cx| {
+                            find_view.update(cx, |view, cx| {
+                                view.open_search(window, cx);
+                            });
+                        }),
+                )
                 .separator()
                 .item(
                     PopupMenuItem::new(rust_i18n::t!("terminal.clear").to_string())
@@ -1002,6 +1040,9 @@ impl Render for TerminalView {
             .child(TerminalElement {
                 view: view_entity,
                 focus_handle,
+            })
+            .when_some(self.render_search_overlay(cx), |this, overlay| {
+                this.child(overlay)
             })
             .when(scrolled_back, |this| {
                 let bottom_offset = if has_banner { px(42.0) } else { px(10.0) };

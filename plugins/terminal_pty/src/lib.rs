@@ -734,6 +734,51 @@ impl PtyEngine {
         self.start_session()
     }
 
+    pub fn searchable_lines(&self) -> Vec<(i32, String)> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let term = session.term.lock();
+        let grid = term.grid();
+        let history_size = grid.history_size() as i32;
+        let screen_lines = term.screen_lines() as i32;
+        let cols = term.columns();
+        let mut out = Vec::with_capacity((history_size + screen_lines).max(0) as usize);
+        for line_idx in -history_size..screen_lines {
+            let row = &grid[Line(line_idx)];
+            let mut text = String::new();
+            for col in 0..cols {
+                let cell = &row[Column(col)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                let ch = if cell.c == '\0' { ' ' } else { cell.c };
+                text.push(ch);
+            }
+            let trimmed_len = text.trim_end().len();
+            text.truncate(trimmed_len);
+            if !text.is_empty() {
+                out.push((line_idx, text));
+            }
+        }
+        out
+    }
+
+    pub fn scroll_to_line(&mut self, grid_line: i32) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let (screen_lines, history_size) = {
+            let term = session.term.lock();
+            (term.screen_lines() as i32, term.grid().history_size() as i32)
+        };
+        let target_offset = ((screen_lines / 2) - grid_line).clamp(0, history_size) as usize;
+        self.scroll(PtyScrollCommand::Offset(target_offset))
+    }
+
     pub fn screen_text(&self) -> String {
         let Some(session) = &self.session else {
             return String::new();

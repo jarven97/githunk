@@ -453,6 +453,14 @@ impl TerminalBackend for PtyTerminalBackend {
         }
     }
 
+    fn searchable_lines(&self) -> Vec<(i32, String)> {
+        self.engine.searchable_lines()
+    }
+
+    fn scroll_to_line(&mut self, grid_line: i32) -> bool {
+        self.engine.scroll_to_line(grid_line)
+    }
+
     fn screen_text(&self) -> String {
         self.engine.screen_text()
     }

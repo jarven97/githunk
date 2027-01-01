@@ -6,6 +6,13 @@ terminal.clear: 清空
 terminal.copy: 复制
 terminal.paste: 粘贴
 terminal.select_all: 全选
+terminal.find: 查找
+terminal.search_placeholder: 在终端中查找…
+terminal.search_no_results: 无结果
+terminal.search_case_sensitive: 区分大小写
+terminal.search_regex: 使用正则表达式
+terminal.search_prev: 上一个匹配项
+terminal.search_next: 下一个匹配项
 terminal.scroll_to_bottom: 回到底部
 terminal.exited: "终端已退出（状态码 %{code}）"
 terminal.exited_unknown: 终端已退出
