@@ -482,19 +482,25 @@ impl AppShell {
                 cfg!(target_os = "macos"),
                 window.is_fullscreen(),
             );
-            TitleBar::new()
+            div()
+                .w_full()
                 .h_10()
-                .when_some(leading_inset, |bar, inset| bar.pl(inset))
+                .flex_shrink_0()
                 .child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .pr_2()
-                        .child(left)
-                        .child(right),
+                    TitleBar::new()
+                        .h_10()
+                        .when_some(leading_inset, |bar, inset| bar.pl(inset))
+                        .child(
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .pr_2()
+                                .child(left)
+                                .child(right),
+                        ),
                 )
                 .into_any_element()
         } else {

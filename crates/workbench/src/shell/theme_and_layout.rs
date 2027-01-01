@@ -77,14 +77,16 @@ pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
     let target_rem = BASE_REM_SIZE * scale;
     window.set_rem_size(target_rem);
     #[cfg(target_os = "macos")]
-    window.set_traffic_light_position(githunk_ui::ui::titlebar::macos_traffic_light_position(
-        scale,
-    ));
+    let traffic_light_pos = githunk_ui::ui::titlebar::macos_traffic_light_position(scale);
+    #[cfg(target_os = "macos")]
+    window.set_traffic_light_position(traffic_light_pos);
     let current_id = window.window_handle().window_id();
     for handle in cx.windows() {
         if handle.window_id() != current_id {
             let _ = handle.update(cx, |_, other_window, _| {
                 other_window.set_rem_size(target_rem);
+                #[cfg(target_os = "macos")]
+                other_window.set_traffic_light_position(traffic_light_pos);
                 other_window.refresh();
             });
         }

@@ -68,7 +68,6 @@ pub(crate) fn resolve_detached_window_bounds(
 }
 
 fn detached_window_options(
-    title: String,
     bounds: Bounds<Pixels>,
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] zoom: f32,
 ) -> WindowOptions {
@@ -81,7 +80,10 @@ fn detached_window_options(
         ..TitleBar::window_options()
     };
     if let Some(titlebar) = &mut options.titlebar {
-        titlebar.title = Some(title.into());
+        // Keep `titlebar.title = None` (matching the main window) so macOS
+        // hides the native title bar before any `setTitle:` call repositions
+        // traffic lights; the window title is applied inside `open_window`.
+        titlebar.title = None;
         #[cfg(target_os = "macos")]
         {
             titlebar.traffic_light_position =
@@ -128,7 +130,8 @@ impl AppShell {
             .map(|d| d.visible_bounds());
         let bounds = resolve_detached_window_bounds(visible, 0);
         let zoom = current_ui_zoom(cx);
-        let options = detached_window_options(t!("compare.window_title").to_string(), bounds, zoom);
+        let initial_title = t!("compare.window_title").to_string();
+        let options = detached_window_options(bounds, zoom);
 
         let app_weak = cx.weak_entity();
         let diff_mode = self.file_tree_diff.diff_mode;
@@ -140,6 +143,11 @@ impl AppShell {
         let open_task = cx.open_window(options, move |win, cx| {
             let zoom = current_ui_zoom(cx);
             win.set_rem_size(BASE_REM_SIZE * zoom);
+            #[cfg(target_os = "macos")]
+            win.set_traffic_light_position(githunk_ui::ui::titlebar::macos_traffic_light_position(
+                zoom,
+            ));
+            win.set_window_title(&initial_title);
             let app_on_close = app_weak.clone();
             win.on_window_should_close(cx, move |_, cx| {
                 app_on_close
@@ -260,7 +268,7 @@ impl AppShell {
             .as_ref()
             .map(|p| format!("{} — {}", p.display(), repo_name))
             .unwrap_or_else(|| format!("{} — {}", repo_name, t!("compare.window_title_diff")));
-        let options = detached_window_options(title, bounds, zoom);
+        let options = detached_window_options(bounds, zoom);
 
         let app_weak = cx.weak_entity();
         let captured: Rc<RefCell<Option<Entity<AppShell>>>> = Rc::new(RefCell::new(None));
@@ -269,6 +277,11 @@ impl AppShell {
         let open_task = cx.open_window(options, move |win, cx| {
             let zoom = current_ui_zoom(cx);
             win.set_rem_size(BASE_REM_SIZE * zoom);
+            #[cfg(target_os = "macos")]
+            win.set_traffic_light_position(githunk_ui::ui::titlebar::macos_traffic_light_position(
+                zoom,
+            ));
+            win.set_window_title(&title);
             let app_on_close = app_weak.clone();
             win.on_window_should_close(cx, move |_, cx| {
                 app_on_close

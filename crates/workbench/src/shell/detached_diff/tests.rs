@@ -56,6 +56,24 @@ fn detached_window_bounds_scales_to_display_and_cascades_safely() {
     assert!(f32::from(bs.origin.y) + f32::from(bs.size.height) <= 720.0);
 }
 
+#[test]
+fn detached_window_options_omits_native_title_and_aligns_traffic_lights() {
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1400.0), px(900.0)));
+    let opts = super::detached_window_options(bounds, 1.0);
+    let titlebar = opts
+        .titlebar
+        .expect("detached window must configure titlebar");
+    assert!(
+        titlebar.title.is_none(),
+        "detached window titlebar.title must stay None so macOS hides the title before positioning traffic lights"
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        titlebar.traffic_light_position,
+        Some(githunk_ui::ui::titlebar::macos_traffic_light_position(1.0))
+    );
+}
+
 #[gpui_kit::test]
 fn detached_diff_state_tracks_singleton_scratch_and_allocates_repo_window_ids(
     cx: &mut gpui_kit::TestAppContext,

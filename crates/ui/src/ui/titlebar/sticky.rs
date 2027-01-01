@@ -5,12 +5,12 @@ use gpui_kit::{AnyElement, App, Bounds, Pixels, Window, px, rems};
 
 pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
 pub const TITLEBAR_HEIGHT_REMS: f32 = 2.5;
-const MACOS_TRAFFIC_LIGHT_BUTTON_HEIGHT: f32 = 14.0;
+const MACOS_TRAFFIC_LIGHT_BUTTON_HEIGHT: f32 = 16.0;
 const TITLEBAR_BORDER_HEIGHT: f32 = 1.0;
 
-/// Returns the macOS window control origin that vertically centers the 14pt
-/// traffic lights inside the `h_10()` titlebar (excluding its 1px bottom border)
-/// at the active UI zoom scale.
+/// Returns the macOS window control origin that vertically centers the 16pt
+/// `NSWindowCloseButton` traffic lights inside the `h_10()` titlebar
+/// (excluding its 1px bottom border) at the active UI zoom scale.
 pub fn macos_traffic_light_position(ui_zoom: f32) -> gpui_kit::Point<Pixels> {
     let scale = crate::settings::sanitize_ui_zoom(ui_zoom);
     let titlebar_height = f32::from(crate::types::BASE_REM_SIZE) * scale * TITLEBAR_HEIGHT_REMS;

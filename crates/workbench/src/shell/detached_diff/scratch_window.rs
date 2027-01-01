@@ -34,6 +34,7 @@ pub struct ScratchCompareWindowView {
     pub(super) compute_task_gen: u64,
 
     pub(super) search: LocalDiffSearch,
+    last_window_title: Option<String>,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -132,6 +133,7 @@ impl ScratchCompareWindowView {
             syncing_editors: false,
             compute_task_gen: 0,
             search,
+            last_window_title: None,
             _subscriptions: subscriptions,
         }
     }
@@ -316,19 +318,25 @@ impl ScratchCompareWindowView {
                     })),
             );
 
-        TitleBar::new()
+        div()
+            .w_full()
             .h_10()
-            .when_some(leading_inset, |bar, inset| bar.pl(inset))
+            .flex_shrink_0()
             .child(
-                div()
-                    .size_full()
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(left_tabs)
-                    .child(right_mode_toggle),
+                TitleBar::new()
+                    .h_10()
+                    .when_some(leading_inset, |bar, inset| bar.pl(inset))
+                    .child(
+                        div()
+                            .size_full()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(left_tabs)
+                            .child(right_mode_toggle),
+                    ),
             )
             .into_any_element()
     }
@@ -342,7 +350,10 @@ impl Render for ScratchCompareWindowView {
                 self.active_session().title,
                 t!("compare.window_title")
             );
-            window.set_window_title(&win_title);
+            if self.last_window_title.as_deref() != Some(win_title.as_str()) {
+                window.set_window_title(&win_title);
+                self.last_window_title = Some(win_title);
+            }
         }
 
         let colors = cx.theme().colors;

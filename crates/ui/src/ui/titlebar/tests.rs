@@ -214,27 +214,27 @@ fn macos_traffic_light_position_centers_in_h10_titlebar_across_zoom_levels() {
 
     assert_eq!(
         super::macos_traffic_light_position(1.0),
-        point(px(12.0), px(12.5))
+        point(px(12.0), px(11.5))
     );
     assert_eq!(
         super::macos_traffic_light_position(0.75),
-        point(px(12.0), px(7.5))
+        point(px(12.0), px(6.5))
     );
     assert_eq!(
         super::macos_traffic_light_position(0.9),
-        point(px(12.0), px(10.5))
+        point(px(12.0), px(9.5))
     );
     assert_eq!(
         super::macos_traffic_light_position(1.25),
-        point(px(12.0), px(17.5))
+        point(px(12.0), px(16.5))
     );
     assert_eq!(
         super::macos_traffic_light_position(2.0),
-        point(px(12.0), px(32.5))
+        point(px(12.0), px(31.5))
     );
     assert_eq!(
         super::macos_traffic_light_position(f32::NAN),
-        point(px(12.0), px(12.5))
+        point(px(12.0), px(11.5))
     );
 }
 
