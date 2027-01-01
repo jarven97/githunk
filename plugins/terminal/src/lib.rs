@@ -175,7 +175,11 @@ pub(crate) fn drag_autoscroll_delta(mouse_y: f32, top: f32, bottom: f32, cell_he
     }
 }
 
-pub(crate) fn accumulate_scroll_lines(accumulator: &mut f32, delta_y: f32, line_height: f32) -> i32 {
+pub(crate) fn accumulate_scroll_lines(
+    accumulator: &mut f32,
+    delta_y: f32,
+    line_height: f32,
+) -> i32 {
     if delta_y == 0.0 {
         return 0;
     }
@@ -305,7 +309,7 @@ impl TerminalView {
     pub fn current_settings(&self) -> settings::TerminalSettings {
         self.settings
             .as_ref()
-            .map(|view| settings::load_terminal_settings(view))
+            .map(settings::load_terminal_settings)
             .unwrap_or_default()
     }
 
@@ -350,16 +354,16 @@ impl TerminalView {
         }
         let cfg = self.current_settings();
         let line_count = text.lines().count();
-        if cfg.confirm_multiline_paste && (line_count > 1 || text.contains('\n') || text.contains('\r')) {
+        if cfg.confirm_multiline_paste
+            && (line_count > 1 || text.contains('\n') || text.contains('\r'))
+        {
             use gpui_kit::component::WindowExt as _;
             use gpui_kit::component::button::ButtonVariant;
             let view_entity = cx.entity();
             let title = rust_i18n::t!("terminal.multiline_paste_title").to_string();
-            let description = rust_i18n::t!(
-                "terminal.multiline_paste_desc",
-                lines = line_count.max(2)
-            )
-            .to_string();
+            let description =
+                rust_i18n::t!("terminal.multiline_paste_desc", lines = line_count.max(2))
+                    .to_string();
             let ok_text = rust_i18n::t!("terminal.paste_anyway").to_string();
             let cancel_text = rust_i18n::t!("terminal.cancel").to_string();
             let danger = cx.theme().colors.warning;
@@ -655,14 +659,16 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
-            .on_drop::<gpui_kit::ExternalPaths>(cx.listener(|view, paths: &gpui_kit::ExternalPaths, _, cx| {
-                let escaped = settings::format_dropped_paths_for_shell(paths.paths());
-                if !escaped.is_empty() {
-                    view.backend.paste_text(&escaped, cx);
-                    view.backend.scroll(TerminalScrollCommand::Bottom);
-                    cx.notify();
-                }
-            }))
+            .on_drop::<gpui_kit::ExternalPaths>(cx.listener(
+                |view, paths: &gpui_kit::ExternalPaths, _, cx| {
+                    let escaped = settings::format_dropped_paths_for_shell(paths.paths());
+                    if !escaped.is_empty() {
+                        view.backend.paste_text(&escaped, cx);
+                        view.backend.scroll(TerminalScrollCommand::Bottom);
+                        cx.notify();
+                    }
+                },
+            ))
             .context_menu(move |menu, _window, cx| {
                 let has_selection = menu_view.read(cx).has_selection();
                 let copy_view = menu_view.clone();

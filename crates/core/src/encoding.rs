@@ -1,4 +1,7 @@
-use encoding_rs::{BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1251, WINDOWS_1252};
+use encoding_rs::{
+    BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1251,
+    WINDOWS_1252,
+};
 use serde::{Deserialize, Serialize};
 
 /// Supported text file character encodings for Diff, File Preview, and editing.
@@ -114,9 +117,7 @@ fn detect_bomless_utf16(bytes: &[u8]) -> Option<TextEncoding> {
     let mut odd_nul = 0usize;
     let mut printable_le = 0usize;
     let mut printable_be = 0usize;
-    for chunk in sample[..sample_len].chunks_exact(2) {
-        let b0 = chunk[0];
-        let b1 = chunk[1];
+    for &[b0, b1] in sample[..sample_len].as_chunks::<2>().0 {
         if b0 == 0 {
             even_nul += 1;
         }
@@ -132,7 +133,8 @@ fn detect_bomless_utf16(bytes: &[u8]) -> Option<TextEncoding> {
     }
     if odd_nul * 10 >= pairs * 6 && even_nul * 20 <= pairs && printable_le * 10 >= pairs * 5 {
         Some(TextEncoding::Utf16Le)
-    } else if even_nul * 10 >= pairs * 6 && odd_nul * 20 <= pairs && printable_be * 10 >= pairs * 5 {
+    } else if even_nul * 10 >= pairs * 6 && odd_nul * 20 <= pairs && printable_be * 10 >= pairs * 5
+    {
         Some(TextEncoding::Utf16Be)
     } else {
         None
@@ -389,7 +391,10 @@ mod tests {
 
     #[test]
     fn auto_detects_shift_jis_and_euc_kr_and_rejects_binary() {
-        let sjis_bytes = encode_text("こんにちは世界、日本語のテストです。", TextEncoding::ShiftJis);
+        let sjis_bytes = encode_text(
+            "こんにちは世界、日本語のテストです。",
+            TextEncoding::ShiftJis,
+        );
         let dec_sjis = decode_bytes(&sjis_bytes, TextEncoding::Auto).unwrap();
         assert_eq!(dec_sjis.encoding, TextEncoding::ShiftJis);
         assert_eq!(dec_sjis.text, "こんにちは世界、日本語のテストです。");
@@ -399,7 +404,9 @@ mod tests {
         assert_eq!(dec_euckr.encoding, TextEncoding::EucKr);
         assert_eq!(dec_euckr.text, "안녕하세요 한국어 테스트입니다.");
 
-        let binary = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00];
+        let binary = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
+        ];
         assert!(is_likely_binary(&binary));
         assert!(decode_bytes(&binary, TextEncoding::Auto).is_none());
     }
@@ -425,18 +432,23 @@ mod tests {
         assert!(diff.patch.contains("+新内容"));
 
         // Switching explicitly to Windows-1252 and back to GB18030 works in-memory.
-        let as_win1252 = diff.redecode(TextEncoding::Windows1252).expect("redecode win1252");
+        let as_win1252 = diff
+            .redecode(TextEncoding::Windows1252)
+            .expect("redecode win1252");
         assert_eq!(as_win1252.encoding, TextEncoding::Windows1252);
         assert!(!as_win1252.patch.contains("+新内容"));
-        let back_to_gbk = as_win1252.redecode(TextEncoding::Gb18030).expect("redecode gbk");
+        let back_to_gbk = as_win1252
+            .redecode(TextEncoding::Gb18030)
+            .expect("redecode gbk");
         assert_eq!(back_to_gbk.encoding, TextEncoding::Gb18030);
         assert!(back_to_gbk.patch.contains("+新内容"));
 
         // UTF-16 LE diff is decoded as text rather than binary.
         let before_u16 = encode_text("hello\nworld\n", TextEncoding::Utf16Le);
         let after_u16 = encode_text("hello\nrust\n", TextEncoding::Utf16Le);
-        let u16_diff = crate::diff_contents(std::path::Path::new("win.txt"), &before_u16, &after_u16)
-            .expect("utf16 diff");
+        let u16_diff =
+            crate::diff_contents(std::path::Path::new("win.txt"), &before_u16, &after_u16)
+                .expect("utf16 diff");
         assert_eq!(u16_diff.encoding, TextEncoding::Utf16Le);
         assert!(u16_diff.patch.contains("-world"));
         assert!(u16_diff.patch.contains("+rust"));

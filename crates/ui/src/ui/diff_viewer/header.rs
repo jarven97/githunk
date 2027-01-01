@@ -8,12 +8,14 @@ use gpui_kit::component::{Disableable, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Window, div};
 
+pub(crate) type OnSelectEncoding = Rc<dyn Fn(TextEncoding, &mut Window, &mut App)>;
+
 /// Renders a compact toolbar button with a popup menu for switching file text
 /// encoding (Auto Detect, UTF-8, UTF-16, GB18030/GBK, Big5, Shift_JIS, etc.).
 pub(crate) fn render_encoding_picker_button(
     id: &'static str,
     current: TextEncoding,
-    on_select: Rc<dyn Fn(TextEncoding, &mut Window, &mut App)>,
+    on_select: OnSelectEncoding,
 ) -> AnyElement {
     let tooltip = crate::t!("diff.encoding_tooltip").to_string();
     let auto_label = crate::t!("diff.encoding_auto").to_string();
@@ -27,9 +29,11 @@ pub(crate) fn render_encoding_picker_button(
         .dropdown_menu(move |mut menu, _, _| {
             let on_auto = on_select.clone();
             menu = menu
-                .item(PopupMenuItem::new(auto_label.clone()).on_click(move |_, w, cx| {
-                    on_auto(TextEncoding::Auto, w, cx);
-                }))
+                .item(
+                    PopupMenuItem::new(auto_label.clone()).on_click(move |_, w, cx| {
+                        on_auto(TextEncoding::Auto, w, cx);
+                    }),
+                )
                 .separator();
             for &enc in TextEncoding::ALL_EXPLICIT {
                 let cb = on_select.clone();
@@ -343,9 +347,7 @@ pub(super) fn render_diff_header(
         ));
     }
 
-    if has_diff
-        && let Some(on_pop_out) = callbacks.on_pop_out.clone()
-    {
+    if has_diff && let Some(on_pop_out) = callbacks.on_pop_out.clone() {
         let pop_out_label = crate::t!("diff.pop_out").to_string();
         trailing.push(
             Button::new("diff-pop-out")

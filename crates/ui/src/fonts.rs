@@ -180,7 +180,7 @@ fn system_monospace_font_families() -> &'static HashSet<String> {
         let mut monospace = HashSet::new();
         for (_, face_id) in best_face_by_family.values() {
             let is_mono = db
-                .with_face_data(*face_id, |data, index| is_ttf_face_monospace(data, index))
+                .with_face_data(*face_id, is_ttf_face_monospace)
                 .unwrap_or(false);
             if is_mono && let Some(face) = db.face(*face_id) {
                 for (family_name, _) in &face.families {

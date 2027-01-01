@@ -129,7 +129,6 @@ fn compute_hover_byte_offset_cached(
 
 fn compute_caret_x(
     cache: &Rc<RefCell<ShapedLineCache>>,
-    text: &str,
     shared_text: &SharedString,
     mut byte_offset: usize,
     font_family: &SharedString,
@@ -137,6 +136,7 @@ fn compute_caret_x(
     color: Hsla,
     window: &Window,
 ) -> Pixels {
+    let text: &str = shared_text.as_ref();
     if text.is_empty() || byte_offset == 0 {
         return px(0.0);
     }
@@ -202,7 +202,6 @@ pub(crate) fn render_code_viewport(
     {
         let caret_x = compute_caret_x(
             &ctx.shaped_line_cache,
-            text,
             &shared_text,
             caret.byte_offset,
             &ctx.font_family,

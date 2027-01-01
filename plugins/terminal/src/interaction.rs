@@ -10,9 +10,9 @@ use crate::links::{
     TerminalLinkMatch, TerminalLinkTarget, detect_link_at, is_link_activation_modifier,
 };
 use crate::{
-    DRAG_AUTOSCROLL_INTERVAL, SendShiftTab, SendTab, TERMINAL_PADDING_X, TERMINAL_PADDING_Y,
-    TerminalView, accumulate_scroll_lines, compute_scrollbar_geometry,
-    display_offset_for_thumb_top, drag_autoscroll_delta, ScrollbarGeometry,
+    DRAG_AUTOSCROLL_INTERVAL, ScrollbarGeometry, SendShiftTab, SendTab, TERMINAL_PADDING_X,
+    TERMINAL_PADDING_Y, TerminalView, accumulate_scroll_lines, compute_scrollbar_geometry,
+    display_offset_for_thumb_top, drag_autoscroll_delta,
 };
 
 impl TerminalView {
@@ -309,10 +309,7 @@ impl TerminalView {
                 && !modifiers.control
                 && !modifiers.alt
                 && !modifiers.shift)
-                || (modifiers.control
-                    && modifiers.shift
-                    && !modifiers.alt
-                    && !modifiers.platform);
+                || (modifiers.control && modifiers.shift && !modifiers.alt && !modifiers.platform);
             if is_prompt_nav_mod && matches!(key, "up" | "down") {
                 let delta = if key == "up" { -1 } else { 1 };
                 if self.backend.jump_to_prompt(delta) {
@@ -455,23 +452,25 @@ impl TerminalView {
             cx.notify();
         }
 
-        if !self.selecting && !event.modifiers.shift && self.backend.mouse_reporting_active() {
-            if let Some((row, col, _)) = self.viewport_cell_from_position(event.position) {
-                let button = match event.pressed_button {
-                    Some(MouseButton::Left) => Some(TerminalMouseButton::Left),
-                    Some(MouseButton::Middle) => Some(TerminalMouseButton::Middle),
-                    Some(MouseButton::Right) => Some(TerminalMouseButton::Right),
-                    _ => None,
-                };
-                if self.backend.handle_mouse_event(
-                    TerminalMouseEventKind::Move,
-                    button,
-                    row,
-                    col,
-                    event.modifiers,
-                ) {
-                    return;
-                }
+        if !self.selecting
+            && !event.modifiers.shift
+            && self.backend.mouse_reporting_active()
+            && let Some((row, col, _)) = self.viewport_cell_from_position(event.position)
+        {
+            let button = match event.pressed_button {
+                Some(MouseButton::Left) => Some(TerminalMouseButton::Left),
+                Some(MouseButton::Middle) => Some(TerminalMouseButton::Middle),
+                Some(MouseButton::Right) => Some(TerminalMouseButton::Right),
+                _ => None,
+            };
+            if self.backend.handle_mouse_event(
+                TerminalMouseEventKind::Move,
+                button,
+                row,
+                col,
+                event.modifiers,
+            ) {
+                return;
             }
         }
 
