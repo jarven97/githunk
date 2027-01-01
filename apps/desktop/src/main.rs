@@ -215,6 +215,7 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
     let mut options = WindowOptions {
         window_bounds: Some(window_bounds),
         window_min_size: Some(min_size),
+        window_decorations: Some(WindowDecorations::Client),
         ..TitleBar::window_options()
     };
     #[cfg(target_os = "macos")]

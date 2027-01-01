@@ -77,6 +77,7 @@ fn detached_window_options(
             px(DETACHED_WINDOW_MIN_WIDTH),
             px(DETACHED_WINDOW_MIN_HEIGHT),
         )),
+        window_decorations: Some(WindowDecorations::Client),
         ..TitleBar::window_options()
     };
     if let Some(titlebar) = &mut options.titlebar {
