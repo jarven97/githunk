@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use githunk_core::workspace::WorkspaceStore;
-use githunk_core::{ChangeKind, FileChange, RepoContext, RepoSnapshot};
+use githunk_core::{ChangeKind, CommitHistory, CommitInfo, CommitPair, CompactAuthor, FileChange, RepoContext, RepoSnapshot};
 use githunk_diff::DiffMode;
 use githunk_ui::settings::{AppSettings, DiffInlineMode};
-use githunk_ui::state::repo_tab::{CenterView, RepoTab};
+use githunk_ui::state::repo_tab::{ActiveDiff, CenterView, Comparison, RepoTab};
 use gpui_kit::{Bounds, WeakEntity, point, px, size};
 
+use super::commit_picker::{DetachedContextMode, filter_detached_picker_commits};
 use super::model::{CompareLanguage, DetachedDiffState, ScratchSession, ScratchViewState};
 use super::{
     DetachedDiffInit, ScratchCompareWindowView, SharedParentServices,
@@ -262,4 +263,268 @@ fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
     detached_vcx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
+}
+
+fn test_commit(oid: [u8; 20], parents: &[[u8; 20]], author: &str, subject: &str, refs: &[&str]) -> CommitInfo {
+    CommitInfo {
+        oid,
+        parents: parents.iter().copied().collect(),
+        author: CompactAuthor::new(author, format!("{}@example.com", author.to_ascii_lowercase())),
+        authored_at: "2026-12-31T00:00:00Z".into(),
+        subject: subject.into(),
+        body: Default::default(),
+        refs: refs.iter().map(|r| (*r).into()).collect(),
+    }
+}
+
+#[test]
+fn detached_picker_filters_commits_by_sha_subject_author_and_ref() {
+    let c2 = [0xab; 20];
+    let c1 = [0xcd; 20];
+    let c0 = [0xef; 20];
+    let history = CommitHistory {
+        head: Some(c2),
+        commits: vec![
+            test_commit(c2, &[c1], "Alice", "feat: add detached switcher", &["main"]),
+            test_commit(c1, &[c0], "Bob", "fix: handle empty tree", &["v1.2.0"]),
+            test_commit(c0, &[], "Carol", "chore: initial import", &[]),
+        ],
+        truncated: false,
+        timings: Default::default(),
+    };
+
+    assert_eq!(filter_detached_picker_commits(&history, "", 2), vec![0, 1]);
+    assert_eq!(filter_detached_picker_commits(&history, "ababab", 10), vec![0]);
+    assert_eq!(filter_detached_picker_commits(&history, "empty tree", 10), vec![1]);
+    assert_eq!(filter_detached_picker_commits(&history, "v1.2.0", 10), vec![1]);
+    assert_eq!(filter_detached_picker_commits(&history, "Carol", 10), vec![2]);
+    assert!(filter_detached_picker_commits(&history, "nonexistent", 10).is_empty());
+}
+
+#[gpui_kit::test]
+fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let (parent_shell, vcx) =
+        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
+
+    let c2 = [0x22; 20];
+    let c1 = [0x11; 20];
+    let c0 = [0x01; 20];
+    let repo_dir = PathBuf::from("/tmp/githunk-detached-switcher-test");
+    let mut tab_snapshot = RepoTab::new(77, repo_dir.clone());
+    let snapshot = RepoSnapshot {
+        context: RepoContext {
+            work_dir: repo_dir.clone(),
+            git_dir: repo_dir.join(".git"),
+            common_dir: repo_dir.join(".git"),
+            parent_stack: Vec::new(),
+        },
+        branch: "main".to_owned(),
+        head: Some(c2),
+        branches: vec!["main".into()],
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        branch_tips: vec![("main".into(), c2)],
+        branch_tip_times: Vec::new(),
+        branch_upstreams: Vec::new(),
+        tag_tips: Vec::new(),
+        merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
+        changes: vec![FileChange {
+            path: PathBuf::from("src/a.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        }],
+        stashes: Vec::new(),
+        worktrees: Vec::new(),
+        submodules: Vec::new(),
+        initialized_submodules: Vec::new(),
+        refs_fingerprint: 1,
+        sidebar_fingerprint: 1,
+        remote_and_tag_refs_stamp: None,
+    };
+    tab_snapshot.apply_snapshot(snapshot);
+
+    let history = CommitHistory {
+        head: Some(c2),
+        commits: vec![
+            test_commit(c2, &[c1], "Alice", "feat: second", &["main"]),
+            test_commit(c1, &[c0], "Bob", "fix: first", &[]),
+            test_commit(c0, &[], "Carol", "init", &[]),
+        ],
+        truncated: false,
+        timings: Default::default(),
+    };
+    let layout = crate::layout_history_graph(&history, true, false);
+    tab_snapshot.apply_history(history, layout);
+    tab_snapshot.apply_commit_files(
+        c2,
+        vec![
+            FileChange {
+                path: PathBuf::from("src/other.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            },
+            FileChange {
+                path: PathBuf::from("src/a.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            },
+        ],
+    );
+    tab_snapshot.apply_commit_files(
+        c1,
+        vec![FileChange {
+            path: PathBuf::from("src/c1.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Added),
+        }],
+    );
+    tab_snapshot.apply_comparison_files(
+        Comparison::Commits(CommitPair::new(c1, c2)),
+        vec![FileChange {
+            path: PathBuf::from("src/a.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        }],
+    );
+    tab_snapshot.apply_comparison_files(
+        Comparison::Commits(CommitPair::new(c2, c1)),
+        vec![FileChange {
+            path: PathBuf::from("src/a.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        }],
+    );
+    tab_snapshot.select(PathBuf::from("src/a.rs"));
+
+    let (services, host, parent_weak) = vcx.update(|_window, cx| {
+        let p = parent_shell.read(cx);
+        (
+            p.services.clone(),
+            Arc::clone(&p.host),
+            parent_shell.downgrade(),
+        )
+    });
+
+    let init = DetachedDiffInit {
+        window_id: 2,
+        source_tab_id: 77,
+        repo_name: "githunk-detached-switcher-test".into(),
+        parent: parent_weak,
+        tab_snapshot,
+        initial_diff_files: None,
+        settings: AppSettings::default(),
+        keymap: githunk_ui::keymap::KeymapStore::default(),
+        workspaces: WorkspaceStore::default(),
+        services,
+        host,
+        diff_mode: DiffMode::Split,
+        diff_split_ratio: 0.5,
+        diff_full_context: false,
+        diff_inline_mode: DiffInlineMode::Words,
+        diff_multi_file: false,
+        diff_markdown_preview: false,
+        file_tree_view: ui::FileTreeView::Tree,
+        commit_file_tree_view: ui::FileTreeView::Tree,
+        expanded_tree_items: HashSet::new(),
+        shared_services: SharedParentServices {
+            diff_renderer_registry: None,
+            mailmap_preference: None,
+            author_identity: None,
+        },
+        is_native_window: false,
+    };
+
+    let (detached_shell, detached_vcx) =
+        cx.add_window_view(move |window, cx| AppShell::new_detached_diff(init, window, cx));
+
+    // 1. Switch from Working Tree to commit c2 -> preserves preferred path `src/a.rs`.
+    detached_vcx.update(|_window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::WorkingTree);
+            app.detached_switch_to_commit(c2, cx);
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c2));
+            assert_eq!(
+                app.active_tab().unwrap().read(cx).active_diff_target(),
+                Some(ActiveDiff::Commit {
+                    oid: c2,
+                    path: PathBuf::from("src/a.rs"),
+                })
+            );
+        });
+    });
+    detached_vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // 2. Step older to c1 -> falls back to first changed file `src/c1.rs`, then step newer back to c2.
+    detached_vcx.update(|_window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            assert!(app.detached_step_commit(1, cx));
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c1));
+            assert_eq!(
+                app.active_tab().unwrap().read(cx).active_diff_target(),
+                Some(ActiveDiff::Commit {
+                    oid: c1,
+                    path: PathBuf::from("src/c1.rs"),
+                })
+            );
+            assert!(app.detached_step_commit(-1, cx));
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c2));
+            assert!(!app.detached_step_commit(-1, cx));
+        });
+    });
+
+    // 3. Enter two-point comparison (parent c1..c2), swap to (c2..c1), exit back to single commit, then Working Tree.
+    detached_vcx.update(|_window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            app.detached_toggle_compare_mode(cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c1, c2)))
+            );
+            assert_eq!(
+                app.active_tab().unwrap().read(cx).center_view(),
+                CenterView::Diff
+            );
+        });
+    });
+    detached_vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    detached_vcx.update(|_window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            app.detached_swap_comparison(cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c2, c1)))
+            );
+            app.detached_toggle_compare_mode(cx);
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c1));
+            app.detached_switch_to_working_tree(cx);
+            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::WorkingTree);
+            assert_eq!(
+                app.active_tab().unwrap().read(cx).active_diff_target(),
+                Some(ActiveDiff::WorkingTree {
+                    path: PathBuf::from("src/a.rs"),
+                })
+            );
+        });
+    });
+    detached_vcx.update(|window, cx| window.draw(cx).clear(cx));
 }

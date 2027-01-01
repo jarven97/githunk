@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::{FileBlame, oid_hex};
+use githunk_core::FileBlame;
 use githunk_diff::{DiffDocumentFile as DiffFile, DiffMode};
 use githunk_plugin_api::ServiceKey;
 use githunk_ui::settings::AppSettings;
-use githunk_ui::state::repo_tab::{ActiveDiff, Comparison, RepoTab};
+use githunk_ui::state::repo_tab::{ActiveDiff, RepoTab};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -23,12 +23,7 @@ use crate::shell::{
     settings, ui,
 };
 
-fn short_oid(oid: &[u8; 20]) -> String {
-    let hex = oid_hex(oid);
-    hex.chars().take(7).collect()
-}
-
-fn expand_ancestors_for_working_tree(
+pub(super) fn expand_ancestors_for_working_tree(
     expanded: &mut HashSet<SharedString>,
     path: &Path,
     staged: bool,
@@ -48,7 +43,10 @@ fn expand_ancestors_for_working_tree(
     }
 }
 
-fn expand_ancestors_for_commit_tree(expanded: &mut HashSet<SharedString>, path: &Path) {
+pub(super) fn expand_ancestors_for_commit_tree(
+    expanded: &mut HashSet<SharedString>,
+    path: &Path,
+) {
     let mut cur = path.parent();
     while let Some(dir) = cur {
         if dir.as_os_str().is_empty() {
@@ -82,6 +80,9 @@ pub struct DetachedDiffHostContext {
     pub parent: WeakEntity<AppShell>,
     pub inspector_open: bool,
     pub is_native_window: bool,
+    pub picker_search_input: Entity<gpui_kit::component::input::InputState>,
+    pub _picker_search_subscription: Subscription,
+    pub pending_preferred_path: Option<PathBuf>,
 }
 
 /// Snapshot of state captured from the main [`AppShell`] at pop-out time so the
@@ -122,6 +123,18 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let picker_search_input = cx.new(|cx| {
+            gpui_kit::component::input::InputState::new(window, cx)
+                .placeholder(t!("diff.switcher_search_placeholder").to_string())
+        });
+        let picker_search_subscription = cx.subscribe(
+            &picker_search_input,
+            |_app, _input, event: &gpui_kit::component::input::InputEvent, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
         let host_ctx = DetachedDiffHostContext {
             window_id: init.window_id,
             source_tab_id: init.source_tab_id,
@@ -129,6 +142,9 @@ impl AppShell {
             parent: init.parent,
             inspector_open: true,
             is_native_window: init.is_native_window,
+            picker_search_input,
+            _picker_search_subscription: picker_search_subscription,
+            pending_preferred_path: None,
         };
         let mut app = Self::build_shell_core(
             StartupConfig {
@@ -363,25 +379,6 @@ impl AppShell {
         }
     }
 
-    fn detached_context_badge(&self, cx: &App) -> String {
-        let Some(tab) = self.active_tab() else {
-            return t!("diff.context_working_tree").to_string();
-        };
-        let tab_ref = tab.read(cx);
-        match tab_ref.active_diff_target() {
-            Some(ActiveDiff::Commit { oid, .. }) => short_oid(&oid),
-            Some(ActiveDiff::Comparison { comparison, .. }) => match comparison {
-                Comparison::Commits(pair) => {
-                    format!("{}..{}", short_oid(&pair.base), short_oid(&pair.target))
-                }
-                Comparison::WorkingTree { oid } => {
-                    format!("{}..WT", short_oid(&oid))
-                }
-            },
-            _ => t!("diff.context_working_tree").to_string(),
-        }
-    }
-
     fn render_detached_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let Some(ctx) = self.detached_diff_host.as_ref() else {
@@ -390,7 +387,7 @@ impl AppShell {
         let repo_name = ctx.repo_name.clone();
         let inspector_open = ctx.inspector_open;
         let is_native = ctx.is_native_window;
-        let context_badge = self.detached_context_badge(cx);
+        let context_switcher = self.render_detached_context_switcher(cx);
         let active_path = self
             .active_tab()
             .and_then(|t| t.read(cx).active_diff_target())
@@ -420,16 +417,7 @@ impl AppShell {
                     .truncate()
                     .child(repo_name),
             )
-            .child(
-                div()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(colors.secondary)
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(context_badge),
-            )
+            .child(context_switcher)
             .when_some(active_path, |el, path| {
                 el.child(
                     div()
@@ -439,6 +427,12 @@ impl AppShell {
                         .child(path),
                 )
             });
+
+        let inspector_tooltip = if inspector_open {
+            t!("inspector.collapse").to_string()
+        } else {
+            t!("inspector.expand").to_string()
+        };
 
         let right = div()
             .flex()
@@ -454,7 +448,7 @@ impl AppShell {
                         .child(
                             Button::new("detached-prev-file")
                                 .icon(Icon::new(AssetIconName::ChevronUp))
-                                .tooltip(t!("compare.prev_file"))
+                                .tooltip(t!("diff.prev_file").to_string())
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(|app, _, _, cx| {
@@ -471,7 +465,7 @@ impl AppShell {
                         .child(
                             Button::new("detached-next-file")
                                 .icon(Icon::new(AssetIconName::ChevronDown))
-                                .tooltip(t!("compare.next_file"))
+                                .tooltip(t!("diff.next_file").to_string())
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(|app, _, _, cx| {
@@ -483,8 +477,8 @@ impl AppShell {
             .child(
                 Button::new("detached-dock-back")
                     .icon(Icon::new(AssetIconName::PanelBottomClose))
-                    .label(t!("compare.dock_back"))
-                    .tooltip(t!("compare.dock_back_tooltip"))
+                    .label(t!("diff.dock_back").to_string())
+                    .tooltip(t!("diff.dock_back").to_string())
                     .xsmall()
                     .with_variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|app, _, _, cx| app.dock_back_self(cx))),
@@ -492,7 +486,7 @@ impl AppShell {
             .child(
                 Button::new("detached-toggle-inspector")
                     .icon(Icon::new(AssetIconName::PanelRight))
-                    .tooltip(t!("compare.toggle_tree"))
+                    .tooltip(inspector_tooltip)
                     .small()
                     .ghost()
                     .when(inspector_open, |b| b.primary())
@@ -542,7 +536,35 @@ impl AppShell {
             .as_ref()
             .is_some_and(|ctx| ctx.inspector_open);
         let titlebar = self.render_detached_titlebar(cx);
-        let center = self.render_workspace_center(window, cx);
+        let center = if self.active_tab().is_some_and(|t| {
+            t.read(cx).center_view() == githunk_ui::state::repo_tab::CenterView::Graph
+        }) {
+            let loading = self.active_tab().is_some_and(|t| {
+                let tab_ref = t.read(cx);
+                tab_ref
+                    .comparison_target()
+                    .is_some_and(|c| tab_ref.comparison_files_loading(c))
+                    || tab_ref
+                        .selected_commit()
+                        .is_some_and(|oid| tab_ref.commit_files_loading(oid))
+            });
+            let hint = if loading {
+                t!("commit_detail.loading_files").to_string()
+            } else {
+                t!("diff.select_file_hint").to_string()
+            };
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(hint)
+                .into_any_element()
+        } else {
+            self.render_workspace_center(window, cx)
+        };
         let inspector_width = self
             .settings_form
             .settings

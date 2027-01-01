@@ -517,6 +517,13 @@ impl AppShell {
             if !accepted {
                 self.load_comparison_files(current.clone(), target, cx);
             }
+            if accepted
+                && self.detached_diff_host.is_some()
+                && current.read(cx).comparison_selected_path().is_none()
+            {
+                self.detached_auto_select_comparison_file(current.clone(), target, cx);
+                return;
+            }
             if self.file_tree_diff.diff_multi_file && self.active_multi_file_toggle_info(cx).0 {
                 if worktree_refresh {
                     self.refresh_active_worktree_multi_file_diff(cx);
@@ -946,9 +953,17 @@ impl AppShell {
                     }
                 });
                 if accepted {
-                    app.sync_commit_file_tree(cx);
-                    if app.file_tree_diff.diff_multi_file {
-                        app.load_active_multi_file_diff_without_scroll(cx);
+                    if app.detached_diff_host.is_some()
+                        && current.read(cx).selected_commit() == Some(oid)
+                        && current.read(cx).comparison_target().is_none()
+                        && current.read(cx).selected_commit_path().is_none()
+                    {
+                        app.detached_auto_select_commit_file(current, oid, cx);
+                    } else {
+                        app.sync_commit_file_tree(cx);
+                        if app.file_tree_diff.diff_multi_file {
+                            app.load_active_multi_file_diff_without_scroll(cx);
+                        }
                     }
                 }
             });

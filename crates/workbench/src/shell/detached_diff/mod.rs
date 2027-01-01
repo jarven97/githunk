@@ -1,3 +1,4 @@
+mod commit_picker;
 mod local_search;
 mod model;
 mod repo_shell;
@@ -332,6 +333,7 @@ impl AppShell {
             match restore_target {
                 Some(ActiveDiff::WorkingTree { path }) => {
                     tab.update(cx, |tab, cx| {
+                        tab.clear_commit_selection();
                         if restore_staged {
                             tab.select_staged(path);
                         } else {
@@ -343,21 +345,42 @@ impl AppShell {
                     self.sync_file_tree(cx);
                     self.load_diff(tab, cx);
                 }
-                Some(ActiveDiff::Commit { path, .. }) => {
+                Some(ActiveDiff::Commit { oid, path }) => {
                     tab.update(cx, |tab, cx| {
-                        tab.select_commit_path(path);
+                        if tab.selected_commit() != Some(oid) || tab.comparison_target().is_some() {
+                            tab.select_commit_single(oid);
+                        }
+                        if tab.commit_files(oid).is_some() {
+                            tab.select_commit_path(path);
+                        } else {
+                            tab.select_commit_path_unchecked(oid, path);
+                        }
                         tab.error = None;
                         cx.notify();
                     });
+                    self.load_commit_files(tab.clone(), oid, cx);
                     self.sync_commit_file_tree(cx);
                     self.load_commit_diff(tab, cx);
                 }
-                Some(ActiveDiff::Comparison { path, .. }) => {
+                Some(ActiveDiff::Comparison { comparison, path }) => {
                     tab.update(cx, |tab, cx| {
-                        tab.select_comparison_path(path);
+                        if tab.comparison_target() != Some(comparison) {
+                            match comparison {
+                                Comparison::Commits(pair) => {
+                                    tab.compare_commit_pair(pair.base, pair.target);
+                                }
+                                Comparison::WorkingTree { oid } => {
+                                    tab.compare_commit_with_working_tree(oid);
+                                }
+                            }
+                        }
+                        if tab.comparison_files(comparison).is_some() {
+                            tab.select_comparison_path(path);
+                        }
                         tab.error = None;
                         cx.notify();
                     });
+                    self.load_comparison_files(tab.clone(), comparison, cx);
                     self.sync_commit_file_tree(cx);
                     self.load_comparison_diff(tab, cx);
                 }

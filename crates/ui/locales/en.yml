@@ -1212,6 +1212,17 @@ diff.prev_file: Previous file
 diff.next_file: Next file
 diff.context_working_tree: Working Tree
 diff.context_compare: Compare
+diff.switcher_title: Switch commit or working tree
+diff.switcher_tooltip: Switch commit, working tree, or comparison
+diff.switcher_search_placeholder: "Filter by SHA, subject, author, or ref…"
+diff.switcher_pick_base: Select base commit
+diff.switcher_pick_target: Select target commit or working tree
+diff.switcher_newer_commit: Newer commit
+diff.switcher_older_commit: Older commit
+diff.switcher_enter_compare: Compare two revisions
+diff.switcher_exit_compare: Exit comparison mode
+diff.switcher_empty: No matching commits
+diff.switcher_no_history: Commit history is not loaded yet
 diff.json_format: Format JSON
 diff.json_sort_keys: Sort Keys
 diff.ignore_whitespace: Ignore Whitespace
