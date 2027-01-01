@@ -40,6 +40,135 @@ fn encode_terminal_keystroke_handles_special_and_ctrl_and_leaves_plain_text_for_
 }
 
 #[test]
+fn encode_terminal_keystroke_handles_shift_enter_and_macos_editing_keys() {
+    let shift_enter = PtyKeystroke {
+        key: "enter",
+        key_char: None,
+        modifiers: PtyModifiers {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        encode_terminal_keystroke(&shift_enter, TermMode::NONE),
+        Some(b"\x1b[13;2u".to_vec())
+    );
+
+    let ctrl_enter = PtyKeystroke {
+        key: "return",
+        key_char: None,
+        modifiers: PtyModifiers {
+            control: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        encode_terminal_keystroke(&ctrl_enter, TermMode::NONE),
+        Some(b"\x1b[13;5u".to_vec())
+    );
+
+    let alt_enter = PtyKeystroke {
+        key: "enter",
+        key_char: None,
+        modifiers: PtyModifiers {
+            alt: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(
+        encode_terminal_keystroke(&alt_enter, TermMode::NONE),
+        Some(vec![0x1b, b'\r'])
+    );
+
+    let cmd = PtyModifiers {
+        platform: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "left",
+                key_char: None,
+                modifiers: cmd
+            },
+            TermMode::NONE
+        ),
+        Some(vec![0x01])
+    );
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "right",
+                key_char: None,
+                modifiers: cmd
+            },
+            TermMode::NONE
+        ),
+        Some(vec![0x05])
+    );
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "backspace",
+                key_char: None,
+                modifiers: cmd
+            },
+            TermMode::NONE
+        ),
+        Some(vec![0x15])
+    );
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "delete",
+                key_char: None,
+                modifiers: cmd
+            },
+            TermMode::NONE
+        ),
+        Some(vec![0x0b])
+    );
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "c",
+                key_char: Some("c"),
+                modifiers: cmd
+            },
+            TermMode::NONE
+        ),
+        None
+    );
+
+    let alt = PtyModifiers {
+        alt: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "left",
+                key_char: None,
+                modifiers: alt
+            },
+            TermMode::NONE
+        ),
+        Some(b"\x1bb".to_vec())
+    );
+    assert_eq!(
+        encode_terminal_keystroke(
+            &PtyKeystroke {
+                key: "right",
+                key_char: None,
+                modifiers: alt
+            },
+            TermMode::NONE
+        ),
+        Some(b"\x1bf".to_vec())
+    );
+}
+
+#[test]
 fn resolve_pty_color_maps_indexed_and_rgb_colors() {
     let palette = alacritty_terminal::term::color::Colors::default();
     let rgb = resolve_pty_color(

@@ -18,3 +18,5 @@ command_palette.category.terminal: Terminal
 command_palette.action.open_terminal: Open Terminal
 command_palette.action.new_terminal: New terminal
 command_palette.action.close_terminal: Close Current Terminal
+command_palette.action.prev_terminal: Previous Terminal
+command_palette.action.next_terminal: Next Terminal

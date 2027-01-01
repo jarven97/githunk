@@ -483,6 +483,28 @@ impl TerminalRuntimeController {
         self.notify(cx);
     }
 
+    pub(crate) fn select_adjacent_session_in_last_scope(
+        &self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let next_index = {
+            let state = self.state.borrow();
+            let Some(group) = state.group(state.last_scope.as_ref()) else {
+                return false;
+            };
+            let len = group.instances.len();
+            if len <= 1 {
+                return false;
+            }
+            let current = group.active_index.min(len - 1);
+            ((current as isize + delta).rem_euclid(len as isize)) as usize
+        };
+        self.select_session_in_last_scope(next_index, window, cx);
+        true
+    }
+
     fn close_session_by_id(
         &self,
         scope: TerminalScope,

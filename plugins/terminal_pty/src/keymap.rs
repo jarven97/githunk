@@ -167,11 +167,27 @@ pub(super) fn encode_terminal_keystroke(
     let key = keystroke.key;
 
     if modifiers.platform {
+        if !modifiers.control && !modifiers.alt && !modifiers.shift {
+            return match key {
+                "left" => Some(vec![0x01]),      // Ctrl-A: start of line
+                "right" => Some(vec![0x05]),     // Ctrl-E: end of line
+                "backspace" => Some(vec![0x15]), // Ctrl-U: kill line backward
+                "delete" => Some(vec![0x0b]),    // Ctrl-K: kill line forward
+                _ => None,
+            };
+        }
         return None;
     }
 
     match key {
         "enter" | "return" => {
+            if modifiers.alt && !modifiers.shift && !modifiers.control {
+                return Some(vec![0x1b, b'\r']);
+            }
+            if modifiers.shift || modifiers.control || modifiers.alt {
+                let mod_code = csi_modifier_code(modifiers);
+                return Some(format!("\x1b[13;{mod_code}u").into_bytes());
+            }
             if mode.contains(TermMode::LINE_FEED_NEW_LINE) {
                 return Some(b"\r\n".to_vec());
             }
@@ -192,8 +208,18 @@ pub(super) fn encode_terminal_keystroke(
         "escape" => return Some(vec![0x1b]),
         "up" => return Some(csi_cursor_or_tilde(b'A', mode, modifiers)),
         "down" => return Some(csi_cursor_or_tilde(b'B', mode, modifiers)),
-        "right" => return Some(csi_cursor_or_tilde(b'C', mode, modifiers)),
-        "left" => return Some(csi_cursor_or_tilde(b'D', mode, modifiers)),
+        "right" => {
+            if modifiers.alt && !modifiers.control && !modifiers.shift {
+                return Some(b"\x1bf".to_vec());
+            }
+            return Some(csi_cursor_or_tilde(b'C', mode, modifiers));
+        }
+        "left" => {
+            if modifiers.alt && !modifiers.control && !modifiers.shift {
+                return Some(b"\x1bb".to_vec());
+            }
+            return Some(csi_cursor_or_tilde(b'D', mode, modifiers));
+        }
         "home" => return Some(csi_cursor_or_tilde(b'H', mode, modifiers)),
         "end" => return Some(csi_cursor_or_tilde(b'F', mode, modifiers)),
         "insert" => return Some(csi_tilde(2, modifiers)),

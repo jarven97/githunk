@@ -39,6 +39,16 @@ impl CommandMarker for TerminalCloseCommand {
     const ID: &'static str = "terminal.close";
 }
 
+pub struct TerminalPrevSessionCommand;
+impl CommandMarker for TerminalPrevSessionCommand {
+    const ID: &'static str = "terminal.prev_session";
+}
+
+pub struct TerminalNextSessionCommand;
+impl CommandMarker for TerminalNextSessionCommand {
+    const ID: &'static str = "terminal.next_session";
+}
+
 struct TerminalCommandProvider {
     runtime: Rc<TerminalRuntimeController>,
 }
@@ -47,6 +57,9 @@ impl CommandProvider for TerminalCommandProvider {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let cat_terminal = rust_i18n::t!("command_palette.category.terminal").into_owned();
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
+        let new_kb = KeybindingSpec::new("ctrl-shift-`", KeybindingContext::Global);
+        let prev_kb = KeybindingSpec::new("ctrl-pageup", KeybindingContext::Global);
+        let next_kb = KeybindingSpec::new("ctrl-pagedown", KeybindingContext::Global);
         vec![
             CommandSpec::for_marker::<TerminalToggleCommand>(
                 cat_terminal.clone(),
@@ -70,6 +83,7 @@ impl CommandProvider for TerminalCommandProvider {
                 rust_i18n::t!("command_palette.action.new_terminal").into_owned(),
                 IconName::Plus,
             )
+            .with_default_keybinding(new_kb)
             .with_mru_key("terminal.new")
             .with_keywords(vec![
                 "open".into(),
@@ -83,7 +97,7 @@ impl CommandProvider for TerminalCommandProvider {
                 "新建终端".into(),
             ]),
             CommandSpec::for_marker::<TerminalCloseCommand>(
-                cat_terminal,
+                cat_terminal.clone(),
                 rust_i18n::t!("command_palette.action.close_terminal").into_owned(),
                 IconName::Close,
             )
@@ -94,6 +108,35 @@ impl CommandProvider for TerminalCommandProvider {
                 "terminal".into(),
                 "shell".into(),
                 "关闭".into(),
+                "终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalPrevSessionCommand>(
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.prev_terminal").into_owned(),
+                IconName::ChevronLeft,
+            )
+            .with_default_keybinding(prev_kb)
+            .with_keywords(vec![
+                "previous".into(),
+                "prev".into(),
+                "switch".into(),
+                "terminal".into(),
+                "tab".into(),
+                "上一个".into(),
+                "终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalNextSessionCommand>(
+                cat_terminal,
+                rust_i18n::t!("command_palette.action.next_terminal").into_owned(),
+                IconName::ChevronRight,
+            )
+            .with_default_keybinding(next_kb)
+            .with_keywords(vec![
+                "next".into(),
+                "switch".into(),
+                "terminal".into(),
+                "tab".into(),
+                "下一个".into(),
                 "终端".into(),
             ]),
         ]
@@ -146,6 +189,14 @@ impl CommandProvider for TerminalCommandProvider {
                         .close_bottom_panel_if_tab(TerminalPlugin::ID, cx);
                 }
                 true
+            }
+            TerminalPrevSessionCommand::ID => {
+                self.runtime
+                    .select_adjacent_session_in_last_scope(-1, window, cx)
+            }
+            TerminalNextSessionCommand::ID => {
+                self.runtime
+                    .select_adjacent_session_in_last_scope(1, window, cx)
             }
             _ => false,
         }
@@ -321,6 +372,9 @@ impl WorkbenchPlugin for TerminalPlugin {
             .with_order(10),
         );
         let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
+        let new_kb = KeybindingSpec::new("ctrl-shift-`", KeybindingContext::Global);
+        let prev_kb = KeybindingSpec::new("ctrl-pageup", KeybindingContext::Global);
+        let next_kb = KeybindingSpec::new("ctrl-pagedown", KeybindingContext::Global);
         registrar.register_command_provider(Rc::new(TerminalCommandProvider {
             runtime: runtime_for_commands,
         }));
@@ -330,6 +384,33 @@ impl WorkbenchPlugin for TerminalPlugin {
                 LocalizedText::bilingual("Toggle Integrated Terminal", "切换集成终端"),
             )
             .with_default_keybinding(toggle_kb),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalNewSessionCommand>(
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("New Terminal", "新建终端"),
+            )
+            .with_default_keybinding(new_kb),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalCloseCommand>(
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("Close Current Terminal", "关闭当前终端"),
+            ),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalPrevSessionCommand>(
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("Previous Terminal", "上一个终端"),
+            )
+            .with_default_keybinding(prev_kb),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalNextSessionCommand>(
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("Next Terminal", "下一个终端"),
+            )
+            .with_default_keybinding(next_kb),
         );
         Ok(())
     }

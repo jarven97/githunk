@@ -18,3 +18,5 @@ command_palette.category.terminal: 终端
 command_palette.action.open_terminal: 打开终端
 command_palette.action.new_terminal: 新建终端
 command_palette.action.close_terminal: 关闭当前终端
+command_palette.action.prev_terminal: 上一个终端
+command_palette.action.next_terminal: 下一个终端
