@@ -116,7 +116,7 @@ pub struct ReviewController {
     pub(crate) editing_comment_id: Option<String>,
     pub(crate) editing_record_id: Option<String>,
     pub(crate) editing_record_created_at: Option<i64>,
-    pub(crate) finish_popover_open: bool,
+    pub(crate) finish_tab_open_windows: HashSet<gpui_kit::WindowId>,
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
     pub(crate) bookmark_advance: bool,
@@ -206,7 +206,7 @@ impl ReviewController {
             editing_comment_id: None,
             editing_record_id: None,
             editing_record_created_at: None,
-            finish_popover_open: false,
+            finish_tab_open_windows: HashSet::new(),
             comment_filter: ReviewCommentFilter::All,
             annotations_visible,
             bookmark_advance,
@@ -377,7 +377,7 @@ impl ReviewController {
         self.active_popover = None;
         self.pending = None;
         self.editing_comment_id = None;
-        self.finish_popover_open = false;
+        self.finish_tab_open_windows.clear();
         self.pending_jump_popover = None;
         self.pending_focus_inline_card = false;
         self.pending_clear_comment_input = false;
@@ -513,7 +513,11 @@ impl ReviewController {
         }
     }
 
-    pub fn panel_state(&self, cx: &App) -> Option<ReviewPanelState> {
+    pub fn panel_state(
+        &self,
+        window_id: gpui_kit::WindowId,
+        cx: &App,
+    ) -> Option<ReviewPanelState> {
         let context = self.review_context(cx)?;
         let summary_input = self.summary_input.clone()?;
         let draft = self.drafts.get(&context.key);
@@ -569,7 +573,7 @@ impl ReviewController {
             has_content: draft.is_some_and(|draft| {
                 !draft.comments.is_empty() || !draft.summary.trim().is_empty()
             }),
-            finish_popover_open: self.finish_popover_open,
+            finish_popover_open: self.is_finish_tab_open(window_id),
             comment_filter: self.comment_filter,
             annotations_visible: self.annotations_visible,
             comments,
@@ -735,9 +739,24 @@ impl ReviewController {
         self.notify_all(cx);
     }
 
-    pub fn set_finish_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.finish_popover_open = open;
-        self.notify_all(cx);
+    pub fn is_finish_tab_open(&self, window_id: gpui_kit::WindowId) -> bool {
+        self.finish_tab_open_windows.contains(&window_id)
+    }
+
+    pub fn set_finish_popover_open(
+        &mut self,
+        window_id: gpui_kit::WindowId,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = if open {
+            self.finish_tab_open_windows.insert(window_id)
+        } else {
+            self.finish_tab_open_windows.remove(&window_id)
+        };
+        if changed {
+            self.notify_all(cx);
+        }
     }
 
     pub fn set_comment_filter(&mut self, filter: ReviewCommentFilter, cx: &mut Context<Self>) {

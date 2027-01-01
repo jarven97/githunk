@@ -513,3 +513,47 @@ fn save_review_retains_draft_clears_dirty_and_clear_draft_resets(
         assert!(c.check_close_guard(&scope, cx).is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn finish_tab_state_is_isolated_per_window(cx: &mut gpui_kit::TestAppContext) {
+    use githunk_plugin_api::PluginSettingsStore;
+    use githunk_plugin_review_api::MemoryAsyncReviewStore;
+    use gpui_kit::AppContext as _;
+    use std::rc::Rc;
+
+    let main_win = cx.add_empty_window();
+    let main_win_id = main_win.update(|window, _| window.window_handle().window_id());
+    let detached_win = cx.add_empty_window();
+    let detached_win_id = detached_win.update(|window, _| window.window_handle().window_id());
+    assert_ne!(main_win_id, detached_win_id);
+
+    let store = Rc::new(MemoryAsyncReviewStore::default());
+    let settings = Rc::new(PluginSettingsStore::new(Default::default()))
+        .scoped(githunk_plugin_review_api::REVIEW_PLUGIN_ID);
+    let ctrl = cx.new(|_| super::ReviewController::new(store, None, settings, None));
+
+    cx.update(|cx| {
+        ctrl.update(cx, |c, cx| {
+            assert!(!c.is_finish_tab_open(main_win_id));
+            assert!(!c.is_finish_tab_open(detached_win_id));
+
+            c.set_finish_popover_open(detached_win_id, true, cx);
+            assert!(c.is_finish_tab_open(detached_win_id));
+            assert!(
+                !c.is_finish_tab_open(main_win_id),
+                "switching detached window to Finish tab must not switch main window"
+            );
+
+            c.set_finish_popover_open(main_win_id, true, cx);
+            assert!(c.is_finish_tab_open(main_win_id));
+            assert!(c.is_finish_tab_open(detached_win_id));
+
+            c.set_finish_popover_open(detached_win_id, false, cx);
+            assert!(!c.is_finish_tab_open(detached_win_id));
+            assert!(
+                c.is_finish_tab_open(main_win_id),
+                "closing Finish tab in detached window must not close it in main window"
+            );
+        });
+    });
+}

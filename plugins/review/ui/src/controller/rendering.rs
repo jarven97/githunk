@@ -377,7 +377,8 @@ impl ReviewController {
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, AnyElement)> {
         self.sync_summary(window, cx);
-        let state = self.panel_state(cx)?;
+        let window_id = window.window_handle().window_id();
+        let state = self.panel_state(window_id, cx)?;
         let ctrl_weak = cx.weak_entity();
         let props = ReviewBarProps {
             collapsed: self.panel_collapsed,
@@ -406,8 +407,10 @@ impl ReviewController {
             on_set_finish_tab: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |open, cx| {
-                    ctrl.update(cx, |this, cx| this.set_finish_popover_open(open, cx))
-                        .ok();
+                    ctrl.update(cx, |this, cx| {
+                        this.set_finish_popover_open(window_id, open, cx)
+                    })
+                    .ok();
                 }
             }),
             on_set_filter: Rc::new({
