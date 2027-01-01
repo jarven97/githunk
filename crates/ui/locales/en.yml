@@ -1223,6 +1223,12 @@ diff.switcher_enter_compare: Compare two revisions
 diff.switcher_exit_compare: Exit comparison mode
 diff.switcher_empty: No matching commits
 diff.switcher_no_history: Commit history is not loaded yet
+diff.history_sidebar_collapse: Collapse commit history
+diff.history_sidebar_expand: Expand commit history
+diff.compare_side_a_tooltip: Set as base (A)
+diff.compare_side_b_tooltip: Set as target (B)
+diff.compare_swap_tooltip: Click to swap A and B
+diff.history_hint: "Click to view · A/B or ⌘+Click to compare"
 diff.json_format: Format JSON
 diff.json_sort_keys: Sort Keys
 diff.ignore_whitespace: Ignore Whitespace

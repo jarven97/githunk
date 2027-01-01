@@ -1223,6 +1223,12 @@ diff.switcher_enter_compare: 进入双点对比模式
 diff.switcher_exit_compare: 退出对比模式
 diff.switcher_empty: 没有匹配的提交
 diff.switcher_no_history: 提交历史尚未加载
+diff.history_sidebar_collapse: 收起提交历史
+diff.history_sidebar_expand: 展开提交历史
+diff.compare_side_a_tooltip: 设为基准版本 (A)
+diff.compare_side_b_tooltip: 设为目标版本 (B)
+diff.compare_swap_tooltip: 点击互换 A 与 B
+diff.history_hint: "单击查看 · 点 A/B 或 ⌘+点击对比"
 diff.json_format: 格式化 JSON
 diff.json_sort_keys: 键排序
 diff.ignore_whitespace: 忽略空白

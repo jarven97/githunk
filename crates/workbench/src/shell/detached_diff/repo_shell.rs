@@ -78,6 +78,7 @@ pub struct DetachedDiffHostContext {
     pub source_tab_id: u64,
     pub repo_name: String,
     pub parent: WeakEntity<AppShell>,
+    pub history_open: bool,
     pub inspector_open: bool,
     pub is_native_window: bool,
     pub picker_search_input: Entity<gpui_kit::component::input::InputState>,
@@ -140,6 +141,7 @@ impl AppShell {
             source_tab_id: init.source_tab_id,
             repo_name: init.repo_name,
             parent: init.parent,
+            history_open: true,
             inspector_open: true,
             is_native_window: init.is_native_window,
             picker_search_input,
@@ -274,6 +276,13 @@ impl AppShell {
             })
     }
 
+    pub fn toggle_detached_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(ctx) = self.detached_diff_host.as_mut() {
+            ctx.history_open = !ctx.history_open;
+            cx.notify();
+        }
+    }
+
     pub fn toggle_detached_inspector(&mut self, cx: &mut Context<Self>) {
         if let Some(ctx) = self.detached_diff_host.as_mut() {
             ctx.inspector_open = !ctx.inspector_open;
@@ -385,59 +394,72 @@ impl AppShell {
             return div().into_any_element();
         };
         let repo_name = ctx.repo_name.clone();
+        let history_open = ctx.history_open;
         let inspector_open = ctx.inspector_open;
         let is_native = ctx.is_native_window;
-        let context_switcher = self.render_detached_context_switcher(cx);
-        let active_path = self
-            .active_tab()
-            .and_then(|t| t.read(cx).active_diff_target())
-            .map(|target| target.path().display().to_string());
+        let context_summary = self.detached_titlebar_context_summary(cx);
         let (entries, active_idx) = self.detached_file_list(cx);
         let file_count = entries.len();
         let file_pos_label = active_idx
             .map(|i| format!("{}/{}", i + 1, file_count))
             .unwrap_or_else(|| format!("0/{}", file_count));
 
-        let left = div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .overflow_hidden()
-            .child(
-                Icon::new(AssetIconName::FolderGit2)
-                    .size_3p5()
-                    .text_color(colors.muted_foreground),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.foreground)
-                    .truncate()
-                    .child(repo_name),
-            )
-            .child(context_switcher)
-            .when_some(active_path, |el, path| {
-                el.child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .truncate()
-                        .child(path),
-                )
-            });
-
+        let history_tooltip = if history_open {
+            t!("diff.history_sidebar_collapse").to_string()
+        } else {
+            t!("diff.history_sidebar_expand").to_string()
+        };
         let inspector_tooltip = if inspector_open {
             t!("inspector.collapse").to_string()
         } else {
             t!("inspector.expand").to_string()
         };
 
+        let left = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                Button::new("detached-toggle-history")
+                    .icon(Icon::new(AssetIconName::PanelLeft))
+                    .tooltip(history_tooltip)
+                    .small()
+                    .ghost()
+                    .when(history_open, |b| b.primary())
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_detached_history(cx))),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.foreground)
+                    .flex_shrink_0()
+                    .child(repo_name),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(colors.muted_foreground)
+                    .flex_shrink_0()
+                    .child("·"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(colors.muted_foreground)
+                    .truncate()
+                    .child(context_summary),
+            );
+
         let right = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .flex_shrink_0()
             .when(file_count > 1, |el| {
                 el.child(
@@ -449,7 +471,7 @@ impl AppShell {
                             Button::new("detached-prev-file")
                                 .icon(Icon::new(AssetIconName::ChevronUp))
                                 .tooltip(t!("diff.prev_file").to_string())
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.step_detached_file(-1, cx);
@@ -466,7 +488,7 @@ impl AppShell {
                             Button::new("detached-next-file")
                                 .icon(Icon::new(AssetIconName::ChevronDown))
                                 .tooltip(t!("diff.next_file").to_string())
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.step_detached_file(1, cx);
@@ -479,7 +501,7 @@ impl AppShell {
                     .icon(Icon::new(AssetIconName::PanelBottomClose))
                     .label(t!("diff.dock_back").to_string())
                     .tooltip(t!("diff.dock_back").to_string())
-                    .xsmall()
+                    .small()
                     .with_variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|app, _, _, cx| app.dock_back_self(cx))),
             )
@@ -501,7 +523,7 @@ impl AppShell {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap_2()
+                        .gap_3()
                         .pr_2()
                         .child(left)
                         .child(right),
@@ -509,13 +531,13 @@ impl AppShell {
                 .into_any_element()
         } else {
             div()
-                .h(rems(2.25))
+                .h(rems(2.5))
                 .w_full()
-                .px_2()
+                .px_2p5()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_3()
                 .bg(colors.title_bar)
                 .border_b_1()
                 .border_color(colors.border)
@@ -531,11 +553,33 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let inspector_open = self
+        let (history_open, inspector_open) = self
             .detached_diff_host
             .as_ref()
-            .is_some_and(|ctx| ctx.inspector_open);
+            .map(|ctx| (ctx.history_open, ctx.inspector_open))
+            .unwrap_or((false, false));
         let titlebar = self.render_detached_titlebar(cx);
+        let history_width = self
+            .settings_form
+            .settings
+            .dock
+            .left_width
+            .map(px)
+            .unwrap_or_else(|| {
+                rems(githunk_ui::SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size())
+            });
+        let history_sidebar = history_open.then(|| {
+            div()
+                .w(history_width)
+                .h_full()
+                .flex_shrink_0()
+                .min_h_0()
+                .overflow_hidden()
+                .bg(colors.sidebar)
+                .border_r_1()
+                .border_color(colors.border)
+                .child(self.render_detached_history_sidebar(cx))
+        });
         let center = if self.active_tab().is_some_and(|t| {
             t.read(cx).center_view() == githunk_ui::state::repo_tab::CenterView::Graph
         }) {
@@ -731,6 +775,7 @@ impl AppShell {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
+                    .when_some(history_sidebar, |row, panel| row.child(panel))
                     .child(
                         div()
                             .flex_1()

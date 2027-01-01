@@ -1,4 +1,5 @@
 mod commit_picker;
+mod history_sidebar;
 mod local_search;
 mod model;
 mod repo_shell;

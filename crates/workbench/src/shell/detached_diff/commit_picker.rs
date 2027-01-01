@@ -2,19 +2,10 @@ use std::path::PathBuf;
 
 use githunk_core::{CommitHistory, CommitPair, oid_hex};
 use githunk_ui::state::repo_tab::{Comparison, RepoTab};
-use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, FontWeight, div, px, rems};
+use gpui_kit::{App, Context, Entity};
 
 use super::repo_shell::{expand_ancestors_for_commit_tree, expand_ancestors_for_working_tree};
 use crate::shell::AppShell;
-
-const MAX_PICKER_COMMITS: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DetachedContextMode {
@@ -23,14 +14,7 @@ pub(crate) enum DetachedContextMode {
     Comparison(Comparison),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DetachedPickerSlot {
-    Single,
-    CompareBase,
-    CompareTarget,
-}
-
-fn short_oid(oid: &[u8; 20]) -> String {
+pub(super) fn short_oid(oid: &[u8; 20]) -> String {
     let hex = oid_hex(oid);
     hex.chars().take(7).collect()
 }
@@ -316,560 +300,225 @@ impl AppShell {
         }
     }
 
-    fn detached_apply_picker_working_tree(
-        &mut self,
-        slot: DetachedPickerSlot,
-        cx: &mut Context<Self>,
-    ) {
-        match slot {
-            DetachedPickerSlot::Single => self.detached_switch_to_working_tree(cx),
-            DetachedPickerSlot::CompareTarget => {
-                let base_oid = match self.detached_context_mode(cx) {
-                    DetachedContextMode::Comparison(Comparison::Commits(pair)) => Some(pair.base),
-                    DetachedContextMode::Comparison(Comparison::WorkingTree { oid }) => Some(oid),
-                    DetachedContextMode::Commit(oid) => Some(oid),
-                    DetachedContextMode::WorkingTree => None,
-                };
-                if let Some(oid) = base_oid {
-                    self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
-                }
-            }
-            DetachedPickerSlot::CompareBase => {}
-        }
-    }
-
-    fn detached_apply_picker_commit(
-        &mut self,
-        slot: DetachedPickerSlot,
-        oid: [u8; 20],
-        cx: &mut Context<Self>,
-    ) {
-        match slot {
-            DetachedPickerSlot::Single => self.detached_switch_to_commit(oid, cx),
-            DetachedPickerSlot::CompareBase => match self.detached_context_mode(cx) {
-                DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+    /// Kaleidoscope-style `A` (base) assignment:
+    /// - In `A ↔ B` commit comparison: clicking `A` on the already-marked `A` or `B` swaps sides;
+    ///   otherwise replaces `A` while keeping `B`.
+    /// - In `A ↔ WorkingTree`: replaces `A` while keeping `WorkingTree` as `B`.
+    /// - In single-commit view: compares `oid` (as `A`) against the current commit (as `B`),
+    ///   or if clicking `A` on the current commit, compares it against the next newer commit or WorkingTree.
+    /// - In WorkingTree view: compares `oid` (as `A`) against `WorkingTree` (as `B`).
+    pub fn detached_assign_side_a(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        match self.detached_context_mode(cx) {
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                if pair.base == oid || pair.target == oid {
+                    self.detached_swap_comparison(cx);
+                } else {
                     self.detached_switch_to_comparison(
                         Comparison::Commits(CommitPair::new(oid, pair.target)),
                         cx,
                     );
                 }
-                DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
-                    self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
+                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
+            }
+            DetachedContextMode::Commit(current_oid) => {
+                if current_oid != oid {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(oid, current_oid)),
+                        cx,
+                    );
+                } else {
+                    let newer_oid = tab.read(cx).history().and_then(|h| {
+                        let idx = h.commits.iter().position(|c| c.oid == oid)?;
+                        idx.checked_sub(1).map(|i| h.commits[i].oid)
+                    });
+                    let comparison = match newer_oid {
+                        Some(target) => Comparison::Commits(CommitPair::new(oid, target)),
+                        None => Comparison::WorkingTree { oid },
+                    };
+                    self.detached_switch_to_comparison(comparison, cx);
                 }
-                _ => self.detached_switch_to_commit(oid, cx),
-            },
-            DetachedPickerSlot::CompareTarget => match self.detached_context_mode(cx) {
-                DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+            }
+            DetachedContextMode::WorkingTree => {
+                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
+            }
+        }
+    }
+
+    /// Kaleidoscope-style `B` (target) assignment:
+    /// - In `A ↔ B` commit comparison: clicking `B` on the already-marked `A` or `B` swaps sides;
+    ///   otherwise replaces `B` while keeping `A`.
+    /// - In `A ↔ WorkingTree`: if `oid == A`, exits to single commit `oid`; otherwise compares `A → oid`.
+    /// - In single-commit view: compares the current commit (as `A`) against `oid` (as `B`),
+    ///   or if clicking `B` on the current commit, compares its parent (as `A`) against `oid` (as `B`).
+    /// - In WorkingTree view: compares `oid`'s parent (as `A`) against `oid` (as `B`).
+    pub fn detached_assign_side_b(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        match self.detached_context_mode(cx) {
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                if pair.target == oid || pair.base == oid {
+                    self.detached_swap_comparison(cx);
+                } else {
                     self.detached_switch_to_comparison(
                         Comparison::Commits(CommitPair::new(pair.base, oid)),
                         cx,
                     );
                 }
-                DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base }) => {
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base }) => {
+                if base == oid {
+                    self.detached_switch_to_commit(oid, cx);
+                } else {
                     self.detached_switch_to_comparison(
                         Comparison::Commits(CommitPair::new(base, oid)),
                         cx,
                     );
                 }
-                _ => self.detached_switch_to_commit(oid, cx),
-            },
+            }
+            DetachedContextMode::Commit(current_oid) => {
+                if current_oid != oid {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(current_oid, oid)),
+                        cx,
+                    );
+                } else {
+                    let parent_oid = {
+                        let t = tab.read(cx);
+                        t.commit_by_oid(oid)
+                            .and_then(|c| c.parents.first().copied())
+                            .or_else(|| {
+                                let h = t.history()?;
+                                let idx = h.commits.iter().position(|c| c.oid == oid)?;
+                                h.commits.get(idx + 1).map(|c| c.oid)
+                            })
+                    };
+                    if let Some(base) = parent_oid {
+                        self.detached_switch_to_comparison(
+                            Comparison::Commits(CommitPair::new(base, oid)),
+                            cx,
+                        );
+                    }
+                }
+            }
+            DetachedContextMode::WorkingTree => {
+                let parent_oid = {
+                    let t = tab.read(cx);
+                    t.commit_by_oid(oid)
+                        .and_then(|c| c.parents.first().copied())
+                        .or_else(|| {
+                            let h = t.history()?;
+                            let idx = h.commits.iter().position(|c| c.oid == oid)?;
+                            h.commits.get(idx + 1).map(|c| c.oid)
+                        })
+                };
+                if let Some(base) = parent_oid {
+                    self.detached_switch_to_comparison(
+                        Comparison::Commits(CommitPair::new(base, oid)),
+                        cx,
+                    );
+                } else {
+                    self.detached_switch_to_commit(oid, cx);
+                }
+            }
         }
     }
 
-    fn commit_trigger_label(tab: &RepoTab, oid: [u8; 20]) -> String {
-        let short = short_oid(&oid);
-        if let Some(commit) = tab.commit_by_oid(oid)
-            && let Some(first_ref) = commit.refs.iter().next()
-        {
-            return format!("{short} · {first_ref}");
+    /// Assigns Working Tree as side `B` (target), comparing the current base
+    /// commit (or HEAD) against local changes.
+    pub fn detached_assign_working_tree_as_b(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let base_oid = match self.detached_context_mode(cx) {
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => Some(pair.base),
+            DetachedContextMode::Comparison(Comparison::WorkingTree { .. }) => {
+                self.detached_switch_to_working_tree(cx);
+                return;
+            }
+            DetachedContextMode::Commit(oid) => Some(oid),
+            DetachedContextMode::WorkingTree => {
+                let t = tab.read(cx);
+                t.history()
+                    .and_then(|h| h.head.or_else(|| h.commits.first().map(|c| c.oid)))
+            }
+        };
+        if let Some(oid) = base_oid {
+            self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
         }
-        short
     }
 
-    fn render_picker_popover(
-        &self,
-        id: &'static str,
-        slot: DetachedPickerSlot,
-        trigger: Button,
-        tab: Entity<RepoTab>,
-        search_input: Entity<InputState>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let app_weak = cx.weak_entity();
-        let active_mode = self.detached_context_mode(cx);
-        let selected_oid = match (slot, active_mode) {
-            (DetachedPickerSlot::Single, DetachedContextMode::Commit(oid)) => Some(oid),
-            (
-                DetachedPickerSlot::CompareBase,
-                DetachedContextMode::Comparison(Comparison::Commits(pair)),
-            ) => Some(pair.base),
-            (
-                DetachedPickerSlot::CompareBase,
-                DetachedContextMode::Comparison(Comparison::WorkingTree { oid }),
-            ) => Some(oid),
-            (
-                DetachedPickerSlot::CompareTarget,
-                DetachedContextMode::Comparison(Comparison::Commits(pair)),
-            ) => Some(pair.target),
+    /// Fork-style `Cmd/Ctrl + click` on a commit row: compares the currently
+    /// selected commit (or base) with the clicked commit, automatically ordering
+    /// older → newer when both appear in loaded history.
+    pub fn detached_cmd_click_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let anchor_oid = match self.detached_context_mode(cx) {
+            DetachedContextMode::Commit(cur) if cur != oid => Some(cur),
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) if pair.base != oid => {
+                Some(pair.base)
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { oid: base })
+                if base != oid =>
+            {
+                Some(base)
+            }
+            DetachedContextMode::WorkingTree => {
+                self.detached_switch_to_comparison(Comparison::WorkingTree { oid }, cx);
+                return;
+            }
             _ => None,
         };
-        let working_tree_selected = match (slot, active_mode) {
-            (DetachedPickerSlot::Single, DetachedContextMode::WorkingTree) => true,
-            (
-                DetachedPickerSlot::CompareTarget,
-                DetachedContextMode::Comparison(Comparison::WorkingTree { .. }),
-            ) => true,
-            _ => false,
+        let Some(anchor) = anchor_oid else {
+            self.detached_switch_to_commit(oid, cx);
+            return;
         };
-        let allow_working_tree = !matches!(slot, DetachedPickerSlot::CompareBase);
-
-        Popover::new(id)
-            .anchor(Anchor::TopLeft)
-            .trigger(trigger)
-            .content(move |_popover_state, _window, cx| {
-                let colors = cx.theme().colors;
-                let mono_font = cx.theme().mono_font_family.clone();
-                let popover_entity = cx.entity();
-                let query = search_input.read(cx).value().to_string();
-                let (history, worktree_change_count) = {
-                    let tab_ref = tab.read(cx);
-                    (tab_ref.history().cloned(), tab_ref.changes().len())
-                };
-                let matching_indices: Vec<usize> = history
-                    .as_ref()
-                    .map(|h| filter_detached_picker_commits(h, &query, MAX_PICKER_COMMITS))
-                    .unwrap_or_default();
-
-                let header_label = match slot {
-                    DetachedPickerSlot::Single => t!("diff.switcher_title").to_string(),
-                    DetachedPickerSlot::CompareBase => t!("diff.switcher_pick_base").to_string(),
-                    DetachedPickerSlot::CompareTarget => t!("diff.switcher_pick_target").to_string(),
-                };
-
-                let search_for_clear = search_input.clone();
-                let app_for_wt = app_weak.clone();
-                let popover_for_wt = popover_entity.clone();
-
-                v_flex()
-                    .w(rems(28.0))
-                    .gap_2()
-                    .p_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(colors.foreground)
-                            .child(header_label),
-                    )
-                    .child(
-                        Input::new(&search_input)
-                            .xsmall()
-                            .cleanable(true),
-                    )
-                    .when(allow_working_tree, |panel| {
-                        panel.child(
-                            div()
-                                .id("detached-picker-working-tree")
-                                .w_full()
-                                .px_2()
-                                .py_1p5()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .when(working_tree_selected, |row| row.bg(colors.list_active))
-                                .hover(|s| s.bg(colors.list_hover))
-                                .on_click(move |_, window, cx| {
-                                    search_for_clear.update(cx, |s, cx| s.set_value("", window, cx));
-                                    let _ = app_for_wt.update(cx, |app, cx| {
-                                        app.detached_apply_picker_working_tree(slot, cx);
-                                    });
-                                    popover_for_wt.update(cx, |s, cx| s.dismiss(window, cx));
-                                })
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .min_w_0()
-                                        .child(
-                                            Icon::new(AssetIconName::FolderGit2)
-                                                .size_3p5()
-                                                .text_color(colors.primary),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(t!("diff.context_working_tree").to_string()),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .flex_shrink_0()
-                                        .child(
-                                            div()
-                                                .px_1p5()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .bg(colors.secondary)
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(format!("{worktree_change_count}")),
-                                        )
-                                        .when(working_tree_selected, |el| {
-                                            el.child(
-                                                Icon::new(AssetIconName::Check)
-                                                    .size_3()
-                                                    .text_color(colors.primary),
-                                            )
-                                        }),
-                                ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("detached-picker-commit-list")
-                            .w_full()
-                            .max_h(px(340.0))
-                            .overflow_y_scrollbar()
-                            .border_t_1()
-                            .border_color(colors.border)
-                            .pt_1()
-                            .child(if let Some(history) = history {
-                                if matching_indices.is_empty() {
-                                    div()
-                                        .px_2()
-                                        .py_4()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(t!("diff.switcher_empty").to_string())
-                                        .into_any_element()
-                                } else {
-                                    v_flex()
-                                        .w_full()
-                                        .gap_0p5()
-                                        .children(matching_indices.into_iter().map(|idx| {
-                                            let commit = &history.commits[idx];
-                                            let oid = commit.oid;
-                                            let short = short_oid(&oid);
-                                            let subject = commit.subject.as_str().to_owned();
-                                            let author = commit.author_name().to_owned();
-                                            let refs: Vec<String> = commit
-                                                .refs
-                                                .iter()
-                                                .take(2)
-                                                .map(|r| r.as_str().to_owned())
-                                                .collect();
-                                            let is_selected = selected_oid == Some(oid);
-                                            let app_for_row = app_weak.clone();
-                                            let search_for_row = search_input.clone();
-                                            let popover_for_row = popover_entity.clone();
-
-                                            div()
-                                                .id(("detached-picker-commit", idx))
-                                                .w_full()
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_sm()
-                                                .cursor_pointer()
-                                                .when(is_selected, |row| row.bg(colors.list_active))
-                                                .hover(|s| s.bg(colors.list_hover))
-                                                .on_click(move |_, window, cx| {
-                                                    search_for_row.update(cx, |s, cx| {
-                                                        s.set_value("", window, cx);
-                                                    });
-                                                    let _ = app_for_row.update(cx, |app, cx| {
-                                                        app.detached_apply_picker_commit(
-                                                            slot, oid, cx,
-                                                        );
-                                                    });
-                                                    popover_for_row.update(cx, |s, cx| {
-                                                        s.dismiss(window, cx);
-                                                    });
-                                                })
-                                                .child(
-                                                    v_flex()
-                                                        .w_full()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            h_flex()
-                                                                .w_full()
-                                                                .items_center()
-                                                                .justify_between()
-                                                                .gap_1p5()
-                                                                .child(
-                                                                    h_flex()
-                                                                        .flex_1()
-                                                                        .min_w_0()
-                                                                        .items_center()
-                                                                        .gap_1p5()
-                                                                        .child(
-                                                                            div()
-                                                                                .text_xs()
-                                                                                .font_family(mono_font.clone())
-                                                                                .text_color(
-                                                                                    colors
-                                                                                        .muted_foreground,
-                                                                                )
-                                                                                .flex_shrink_0()
-                                                                                .child(short),
-                                                                        )
-                                                                        .child(
-                                                                            div()
-                                                                                .flex_1()
-                                                                                .min_w_0()
-                                                                                .text_xs()
-                                                                                .text_color(
-                                                                                    colors
-                                                                                        .foreground,
-                                                                                )
-                                                                                .truncate()
-                                                                                .child(subject),
-                                                                        ),
-                                                                )
-                                                                .when(is_selected, |el| {
-                                                                    el.child(
-                                                                        Icon::new(
-                                                                            AssetIconName::Check,
-                                                                        )
-                                                                        .size_3()
-                                                                        .text_color(colors.primary),
-                                                                    )
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            h_flex()
-                                                                .w_full()
-                                                                .items_center()
-                                                                .gap_1()
-                                                                .overflow_hidden()
-                                                                .children(refs.into_iter().map(
-                                                                    |r| {
-                                                                        div()
-                                                                            .px_1()
-                                                                            .rounded_sm()
-                                                                            .bg(colors
-                                                                                .primary
-                                                                                .opacity(0.16))
-                                                                            .text_xs()
-                                                                            .text_color(
-                                                                                colors.primary,
-                                                                            )
-                                                                            .child(r)
-                                                                    },
-                                                                ))
-                                                                .child(
-                                                                    div()
-                                                                        .text_xs()
-                                                                        .text_color(
-                                                                            colors.muted_foreground,
-                                                                        )
-                                                                        .truncate()
-                                                                        .child(author),
-                                                                ),
-                                                        ),
-                                                )
-                                        }))
-                                        .into_any_element()
-                                }
-                            } else {
-                                div()
-                                    .px_2()
-                                    .py_4()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(t!("diff.switcher_no_history").to_string())
-                                    .into_any_element()
-                            }),
-                    )
-            })
-            .into_any_element()
+        let pair = {
+            let tab_ref = tab.read(cx);
+            let ordered = tab_ref.history().and_then(|h| {
+                let a_idx = h.commits.iter().position(|c| c.oid == anchor)?;
+                let b_idx = h.commits.iter().position(|c| c.oid == oid)?;
+                // History is newest-first (smaller index = newer), so older has larger index.
+                if a_idx > b_idx {
+                    Some(CommitPair::new(anchor, oid))
+                } else {
+                    Some(CommitPair::new(oid, anchor))
+                }
+            });
+            ordered.unwrap_or_else(|| CommitPair::new(anchor, oid))
+        };
+        self.detached_switch_to_comparison(Comparison::Commits(pair), cx);
     }
 
-    pub(crate) fn render_detached_context_switcher(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Concise, human-readable context summary shown in the detached window's
+    /// TitleBar (includes commit subject rather than just a bare 7-char hash).
+    pub(crate) fn detached_titlebar_context_summary(&self, cx: &App) -> String {
         let Some(tab) = self.active_tab() else {
-            return div().into_any_element();
+            return t!("diff.context_working_tree").to_string();
         };
-        let Some(ctx) = self.detached_diff_host.as_ref() else {
-            return div().into_any_element();
-        };
-        let search_input = ctx.picker_search_input.clone();
-        let mode = self.detached_context_mode(cx);
-        let (has_commits, can_step_newer, can_step_older, single_label, base_label, target_label) = {
-            let tab_ref = tab.read(cx);
-            let history = tab_ref.history();
-            let commit_count = history.map_or(0, |h| h.commits.len());
-            let (newer, older) = match (mode, history) {
-                (DetachedContextMode::Commit(oid), Some(h)) => h
-                    .commits
-                    .iter()
-                    .position(|c| c.oid == oid)
-                    .map(|idx| (idx > 0, idx + 1 < h.commits.len()))
-                    .unwrap_or((false, false)),
-                _ => (false, false),
-            };
-            let single = match mode {
-                DetachedContextMode::WorkingTree => t!("diff.context_working_tree").to_string(),
-                DetachedContextMode::Commit(oid) => Self::commit_trigger_label(tab_ref, oid),
-                DetachedContextMode::Comparison(_) => String::new(),
-            };
-            let (base, target) = match mode {
-                DetachedContextMode::Comparison(Comparison::Commits(pair)) => (
-                    Self::commit_trigger_label(tab_ref, pair.base),
-                    Self::commit_trigger_label(tab_ref, pair.target),
-                ),
-                DetachedContextMode::Comparison(Comparison::WorkingTree { oid }) => (
-                    Self::commit_trigger_label(tab_ref, oid),
-                    t!("diff.context_working_tree").to_string(),
-                ),
-                _ => (String::new(), String::new()),
-            };
-            (commit_count > 0, newer, older, single, base, target)
-        };
-
-        match mode {
-            DetachedContextMode::WorkingTree | DetachedContextMode::Commit(_) => {
-                let is_commit = matches!(mode, DetachedContextMode::Commit(_));
-                let trigger = Button::new("detached-context-switcher-trigger")
-                    .secondary()
-                    .xsmall()
-                    .icon(
-                        Icon::new(if is_commit {
-                            AssetIconName::GitCommitHorizontal
-                        } else {
-                            AssetIconName::FolderGit2
-                        })
-                        .size_3(),
-                    )
-                    .label(single_label)
-                    .tooltip(t!("diff.switcher_tooltip").to_string());
-
-                let picker = self.render_picker_popover(
-                    "detached-context-switcher-popover",
-                    DetachedPickerSlot::Single,
-                    trigger,
-                    tab,
-                    search_input,
-                    cx,
-                );
-
-                h_flex()
-                    .items_center()
-                    .gap_0p5()
-                    .flex_shrink_0()
-                    .when(is_commit && has_commits, |row| {
-                        row.child(
-                            Button::new("detached-prev-commit")
-                                .icon(Icon::new(AssetIconName::ChevronLeft).size_3())
-                                .tooltip(t!("diff.switcher_newer_commit").to_string())
-                                .xsmall()
-                                .ghost()
-                                .disabled(!can_step_newer)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.detached_step_commit(-1, cx);
-                                })),
-                        )
-                    })
-                    .child(picker)
-                    .when(is_commit && has_commits, |row| {
-                        row.child(
-                            Button::new("detached-next-commit")
-                                .icon(Icon::new(AssetIconName::ChevronRight).size_3())
-                                .tooltip(t!("diff.switcher_older_commit").to_string())
-                                .xsmall()
-                                .ghost()
-                                .disabled(!can_step_older)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.detached_step_commit(1, cx);
-                                })),
-                        )
-                    })
-                    .when(has_commits, |row| {
-                        row.child(
-                            Button::new("detached-enter-compare")
-                                .icon(Icon::new(AssetIconName::GitCompare).size_3())
-                                .tooltip(t!("diff.switcher_enter_compare").to_string())
-                                .xsmall()
-                                .ghost()
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.detached_toggle_compare_mode(cx);
-                                })),
-                        )
-                    })
-                    .into_any_element()
+        let tab_ref = tab.read(cx);
+        match self.detached_context_mode(cx) {
+            DetachedContextMode::WorkingTree => t!("diff.context_working_tree").to_string(),
+            DetachedContextMode::Commit(oid) => {
+                let short = short_oid(&oid);
+                if let Some(commit) = tab_ref.commit_by_oid(oid) {
+                    format!("{short} · {}", commit.subject.as_str())
+                } else {
+                    short
+                }
             }
-            DetachedContextMode::Comparison(comparison) => {
-                let can_swap = matches!(comparison, Comparison::Commits(_));
-                let base_trigger = Button::new("detached-compare-base-trigger")
-                    .secondary()
-                    .xsmall()
-                    .icon(Icon::new(AssetIconName::GitCommitHorizontal).size_3())
-                    .label(base_label)
-                    .tooltip(t!("diff.switcher_pick_base").to_string());
-                let target_trigger = Button::new("detached-compare-target-trigger")
-                    .secondary()
-                    .xsmall()
-                    .icon(
-                        Icon::new(if matches!(comparison, Comparison::WorkingTree { .. }) {
-                            AssetIconName::FolderGit2
-                        } else {
-                            AssetIconName::GitCommitHorizontal
-                        })
-                        .size_3(),
-                    )
-                    .label(target_label)
-                    .tooltip(t!("diff.switcher_pick_target").to_string());
-
-                let base_picker = self.render_picker_popover(
-                    "detached-compare-base-popover",
-                    DetachedPickerSlot::CompareBase,
-                    base_trigger,
-                    tab.clone(),
-                    search_input.clone(),
-                    cx,
-                );
-                let target_picker = self.render_picker_popover(
-                    "detached-compare-target-popover",
-                    DetachedPickerSlot::CompareTarget,
-                    target_trigger,
-                    tab,
-                    search_input,
-                    cx,
-                );
-
-                h_flex()
-                    .items_center()
-                    .gap_0p5()
-                    .flex_shrink_0()
-                    .child(base_picker)
-                    .child(
-                        Button::new("detached-swap-comparison")
-                            .icon(Icon::new(AssetIconName::ArrowLeftRight).size_3())
-                            .tooltip(t!("commit_detail.swap_comparison").to_string())
-                            .xsmall()
-                            .ghost()
-                            .disabled(!can_swap)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.detached_swap_comparison(cx);
-                            })),
-                    )
-                    .child(target_picker)
-                    .child(
-                        Button::new("detached-exit-compare")
-                            .icon(Icon::new(AssetIconName::Close).size_3())
-                            .tooltip(t!("diff.switcher_exit_compare").to_string())
-                            .xsmall()
-                            .ghost()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.detached_toggle_compare_mode(cx);
-                            })),
-                    )
-                    .into_any_element()
+            DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                format!("{} → {}", short_oid(&pair.base), short_oid(&pair.target))
+            }
+            DetachedContextMode::Comparison(Comparison::WorkingTree { oid }) => {
+                format!("{} → {}", short_oid(&oid), t!("diff.context_working_tree"))
             }
         }
     }

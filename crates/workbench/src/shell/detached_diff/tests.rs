@@ -516,6 +516,45 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
             );
             app.detached_toggle_compare_mode(cx);
             assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c1));
+            assert!(
+                app.detached_titlebar_context_summary(cx).contains("fix: first"),
+                "titlebar summary should include commit subject"
+            );
+
+            // 4. Kaleidoscope-style inline A/B assignment & one-click swap.
+            app.detached_assign_side_b(c2, cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c1, c2)))
+            );
+            // Clicking A on already-marked A swaps sides.
+            app.detached_assign_side_a(c1, cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c2, c1)))
+            );
+            // Assign Working Tree as B keeps A=c2.
+            app.detached_assign_working_tree_as_b(cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::WorkingTree { oid: c2 })
+            );
+
+            // 5. Fork-style Cmd+click auto-orders older -> newer.
+            app.detached_switch_to_commit(c2, cx);
+            app.detached_cmd_click_commit(c1, cx);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c1, c2)))
+            );
+
+            // 6. Toggle left commit history sidebar & return to Working Tree.
+            assert!(app.detached_diff_host.as_ref().unwrap().history_open);
+            app.toggle_detached_history(cx);
+            assert!(!app.detached_diff_host.as_ref().unwrap().history_open);
+            app.toggle_detached_history(cx);
+            assert!(app.detached_diff_host.as_ref().unwrap().history_open);
+
             app.detached_switch_to_working_tree(cx);
             assert_eq!(app.detached_context_mode(cx), DetachedContextMode::WorkingTree);
             assert_eq!(
