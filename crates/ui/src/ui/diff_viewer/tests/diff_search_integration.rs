@@ -183,6 +183,11 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
+    assert!(
+        vcx.debug_bounds("diff-toggle-search").is_none(),
+        "diff toolbar should not render a search toggle button"
+    );
+
     // Step 1: Drag inside the diff viewport first.
     let diff_drag_start = point(px(120.0), px(120.0));
     let diff_drag_end = point(px(260.0), px(120.0));

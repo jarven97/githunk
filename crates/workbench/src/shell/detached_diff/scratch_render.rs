@@ -60,7 +60,6 @@ impl ScratchCompareWindowView {
 
         let swap_label = t!("compare.swap").to_string();
         let copy_label = t!("diff.copy_patch").to_string();
-        let search_label = t!("diff.search").to_string();
 
         div()
             .id("scratch-compare-toolbar")
@@ -173,18 +172,6 @@ impl ScratchCompareWindowView {
                                 .when(!full_context, |b| b.ghost())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.toggle_full_context(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("scratch-search-toggle")
-                                .icon(Icon::new(AssetIconName::Search))
-                                .xsmall()
-                                .when(self.search.open, |b| b.secondary().toggled(true))
-                                .when(!self.search.open, |b| b.ghost())
-                                .tooltip(search_label.clone())
-                                .accessibility_label(search_label)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.toggle_search(window, cx);
                                 })),
                         )
                         .when(has_patch, |el| {

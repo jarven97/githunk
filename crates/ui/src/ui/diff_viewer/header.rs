@@ -35,12 +35,10 @@ pub(super) fn render_diff_header(
     let is_visual_only = has_custom_renderer && !custom_supports_toggle;
     let full_context = props.full_context;
     let inline_mode = props.inline_mode;
-    let search_open = props.search_open;
     let selected_range = &props.selected_range;
     let blame = &props.blame;
     let file_history = &props.file_history;
     let mode = flags.mode;
-    let showing_structured_conflict = flags.showing_structured_conflict;
     let showing_text_diff = flags.showing_text_diff;
     let showing_blame_view = flags.showing_blame_view;
     let is_multi_file = props.multi_file && props.multi_file_count > 1;
@@ -317,7 +315,6 @@ pub(super) fn render_diff_header(
     let mut toolbar_props = DiffToolbarProps::new(diff_state, mode);
     toolbar_props.inline_unit = inline_mode.to_inline_unit();
     toolbar_props.full_context = full_context;
-    toolbar_props.search_open = search_open;
     toolbar_props.multi_file = props.multi_file;
     toolbar_props.loading_progress = if has_diff {
         props.multi_file_loading.map(|(loaded, total)| {
@@ -334,8 +331,7 @@ pub(super) fn render_diff_header(
     };
     toolbar_props.show_multi_file_toggle =
         (has_diff || props.multi_file) && props.can_toggle_multi_file;
-    toolbar_props.show_search_toggle =
-        has_diff && (showing_text_diff || showing_structured_conflict);
+    toolbar_props.show_search_toggle = false;
     toolbar_props.show_change_nav = show_text_controls;
     toolbar_props.show_context_toggle = show_text_controls;
     toolbar_props.show_inline_unit_toggle = show_text_controls;
@@ -349,7 +345,6 @@ pub(super) fn render_diff_header(
     let on_set_mode = callbacks.on_set_mode.clone();
     let on_toggle_full_context = callbacks.on_toggle_full_context.clone();
     let on_set_inline_mode = callbacks.on_set_inline_mode.clone();
-    let on_toggle_search = callbacks.on_toggle_search.clone();
     let on_toggle_multi_file = callbacks.on_toggle_multi_file.clone();
     let on_copy_patch = callbacks.on_copy_patch.clone();
     let on_close = callbacks.on_close.clone();
@@ -374,9 +369,7 @@ pub(super) fn render_diff_header(
                 };
                 on_set_inline_mode(state_inline.clone(), next, window, cx);
             })),
-            on_toggle_search: Some(Rc::new(move |event: &ClickEvent, window, cx| {
-                on_toggle_search(event, window, cx);
-            })),
+            on_toggle_search: None,
             on_toggle_multi_file: Some(Rc::new(move |event: &ClickEvent, window, cx| {
                 on_toggle_multi_file(event, window, cx);
             })),
