@@ -633,7 +633,7 @@ impl AppShell {
     }
 
     pub fn is_active_log_panel_maximized(&self) -> bool {
-        self.bottom_panel.log_panel_maximized
+        self.bottom_panel.log_panel_maximized.get()
     }
 
     pub fn toggle_log_panel_maximized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -643,8 +643,8 @@ impl AppShell {
         if self.is_active_log_panel_minimized() {
             self.set_log_panel_minimized(false, window, cx);
         }
-        if self.bottom_panel.log_panel_maximized {
-            self.bottom_panel.log_panel_maximized = false;
+        if self.bottom_panel.log_panel_maximized.get() {
+            self.bottom_panel.log_panel_maximized.set(false);
             let restore = self.bottom_panel.log_panel_restore_height.take().unwrap_or_else(|| {
                 rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
             });
@@ -654,7 +654,7 @@ impl AppShell {
                 .workspace_dock
                 .dock_size(gpui_kit::component::dock::DockPlacement::Bottom, cx);
             self.bottom_panel.log_panel_restore_height = current;
-            self.bottom_panel.log_panel_maximized = true;
+            self.bottom_panel.log_panel_maximized.set(true);
             let target = (window.viewport_size().height * 0.78).max(px(360.0));
             self.workspace_dock.set_bottom_height(target, window, cx);
         }

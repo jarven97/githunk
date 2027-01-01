@@ -568,7 +568,10 @@ impl AppShell {
             ..BottomPanelState::default()
         };
         let plugins = crate::plugin::PluginHost::new();
-        let nav = Rc::new(plugins_and_nav::AppShellNavigator::new(cx.weak_entity()));
+        let nav = Rc::new(plugins_and_nav::AppShellNavigator::new(
+            cx.weak_entity(),
+            Rc::clone(&bottom_panel.log_panel_maximized),
+        ));
         plugins
             .services()
             .provide_protected::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(

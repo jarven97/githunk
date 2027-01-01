@@ -290,7 +290,10 @@ impl AppShell {
         let app_notify = cx.weak_entity();
         let app_open_sidebar = cx.weak_entity();
         let app_open_clone = cx.weak_entity();
-        let nav = Rc::new(AppShellNavigator::new(cx.weak_entity()));
+        let nav = Rc::new(AppShellNavigator::new(
+            cx.weak_entity(),
+            Rc::clone(&self.bottom_panel.log_panel_maximized),
+        ));
         #[allow(clippy::type_complexity)]
         let finish_command_palette: Option<
             Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>,

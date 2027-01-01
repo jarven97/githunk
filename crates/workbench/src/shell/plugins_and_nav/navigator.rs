@@ -5,11 +5,18 @@ use super::*;
 /// coupling to `AppShell` internals.
 pub(crate) struct AppShellNavigator {
     app: WeakEntity<AppShell>,
+    bottom_panel_maximized: Rc<std::cell::Cell<bool>>,
 }
 
 impl AppShellNavigator {
-    pub(crate) fn new(app: WeakEntity<AppShell>) -> Self {
-        Self { app }
+    pub(crate) fn new(
+        app: WeakEntity<AppShell>,
+        bottom_panel_maximized: Rc<std::cell::Cell<bool>>,
+    ) -> Self {
+        Self {
+            app,
+            bottom_panel_maximized,
+        }
     }
 }
 
@@ -575,10 +582,8 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
         });
     }
 
-    fn is_bottom_panel_maximized(&self, cx: &App) -> bool {
-        self.app
-            .upgrade()
-            .is_some_and(|entity| entity.read(cx).is_active_log_panel_maximized())
+    fn is_bottom_panel_maximized(&self, _cx: &App) -> bool {
+        self.bottom_panel_maximized.get()
     }
 }
 
