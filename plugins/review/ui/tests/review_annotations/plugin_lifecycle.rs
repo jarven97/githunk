@@ -286,16 +286,16 @@ fn settings_hides_plugins_page_and_manages_feature_toggles_per_page() {
                 assert!(page_count > 0, "expected injected feature settings pages");
                 assert_eq!(
                     app.settings_section_page_index(githunk_ui::SettingsSection::Shortcuts),
-                    2 + page_count,
-                    "shortcuts page should immediately follow General(0), Repository(1), and feature pages"
+                    3 + page_count,
+                    "shortcuts page should immediately follow General(0), Appearance(1), Repository(2), and feature pages"
                 );
                 let review_ix = app
                     .plugin_settings_page_index("review")
                     .expect("review settings page should be registered");
                 assert!(
-                    review_ix >= 2 && review_ix < 2 + page_count,
-                    "review settings page index {review_ix} should be in feature page range 2..{}",
-                    2 + page_count
+                    review_ix >= 3 && review_ix < 3 + page_count,
+                    "review settings page index {review_ix} should be in feature page range 3..{}",
+                    3 + page_count
                 );
                 app.open_plugin_settings_page("review", cx);
             });
