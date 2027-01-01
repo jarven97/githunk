@@ -350,6 +350,9 @@ fn cancellation_interrupts_a_blocked_download() {
     let staging = directory.join("package.dmg");
     let mut asset = asset(b"abc");
     asset.url = url;
+    // Must be >= the server's Content-Length (100) so curl blocks waiting for
+    // the remaining bytes instead of failing immediately with --max-filesize.
+    asset.size = 100;
     let cancel = CancelToken::default();
     let worker_cancel = cancel.clone();
     let worker_staging = staging.clone();
@@ -359,7 +362,10 @@ fn cancellation_interrupts_a_blocked_download() {
     started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     cancel.cancel();
     let error = worker.join().unwrap().unwrap_err();
-    assert!(error.is::<Cancelled>());
+    assert!(
+        error.is::<Cancelled>(),
+        "expected Cancelled, got: {error:#}"
+    );
     assert!(!staging.exists());
     let _ = stop_tx.send(());
     let _ = server.join();

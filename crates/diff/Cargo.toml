@@ -7,7 +7,6 @@ license.workspace = true
 description = "Variable-height virtualized Diff component and headless diff document engine for GPUI Kit"
 
 [dependencies]
-githunk-executor.workspace = true
 githunk-util.workspace = true
 gpui-kit.workspace = true
 lru.workspace = true
@@ -18,6 +17,9 @@ smallvec.workspace = true
 syntect.workspace = true
 two-face.workspace = true
 web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+githunk-executor.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

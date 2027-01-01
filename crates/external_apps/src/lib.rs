@@ -20,6 +20,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -38,8 +39,10 @@ pub fn reap_child(mut child: std::process::Child) {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 static NEXT_ICON_TMP_ID: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn unique_icon_tmp_path(dest_png: &Path) -> PathBuf {
     let id = NEXT_ICON_TMP_ID.fetch_add(1, Ordering::Relaxed);
     let stem = dest_png

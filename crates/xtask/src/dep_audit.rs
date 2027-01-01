@@ -336,10 +336,10 @@ pub(crate) fn audit_workspace_packages(packages: &[WorkspacePackage]) -> Vec<Aud
             if dep_name.starts_with("githunk-") && dep_name != name {
                 let forbidden_standalone = match name {
                     "githunk-motion" => true,
-                    "githunk-diff"
-                    | "githunk-file-tree"
-                    | "githunk-command-palette"
-                    | "githunk-comment-ui" => dep_name != "githunk-util",
+                    "githunk-diff" => !matches!(dep_name, "githunk-util" | "githunk-executor"),
+                    "githunk-file-tree" | "githunk-command-palette" | "githunk-comment-ui" => {
+                        dep_name != "githunk-util"
+                    }
                     "githunk-commit-graph" => !matches!(dep_name, "githunk-util" | "githunk-core"),
                     _ => false,
                 };

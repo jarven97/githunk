@@ -18,12 +18,13 @@
     ]
   },
   "vars": {
-    // Optional: set to a public releases manifest URL (e.g. from a public githunk-releases repo)
-    // when not using an R2 bucket binding.
+    // Public GitHub repository (`owner/repo`) used to resolve the newest release
+    // (including beta/prereleases) with a `latest.json` asset.
+    "RELEASES_GITHUB_REPO": "jarven97/githunk",
+    // Optional: direct override URL for `latest.json` when hosting outside GitHub Releases / R2.
     "RELEASES_MANIFEST_URL": ""
   },
   // Bind the independently deployed Playground Worker (`githunk-playground`).
-  // Create/deploy `githunk-playground` first, or comment this out during initial site-only tests.
   "services": [
     {
       "binding": "PLAYGROUND",

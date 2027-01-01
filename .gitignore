@@ -1,8 +1,8 @@
 /target
 /dist
 /apps/web/pkg
+/playground/dist
 *.log
 .DS_Store
 .env
 .env.*
-/website/package-lock.json

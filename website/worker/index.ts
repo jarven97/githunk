@@ -16,18 +16,77 @@ export interface Env {
   PLAYGROUND?: Fetcher;
   RELEASES?: R2Bucket;
   RELEASES_MANIFEST_URL?: string;
+  RELEASES_GITHUB_REPO?: string;
 }
 
 import {
   VALID_ASSET_KEY,
   decodeDownloadKey,
+  extractAtomReleaseTags,
+  extractExpandedManifestUrl,
   isSafeRedirectUrl,
+  parseGithubRepo,
   resolveR2ReleaseKey,
   rewritePlaygroundPath,
   sanitizeDownloadFilename,
-} from "./routing.mjs";
+  selectNewestReleaseManifestUrl,
+} from "./routing.ts";
 
 export { rewritePlaygroundPath };
+
+async function fetchJson<T>(url: string, headers: Record<string, string> = {}): Promise<T | null> {
+  if (!isSafeRedirectUrl(url)) return null;
+  try {
+    const resp = await fetch(url, {
+      cf: { cacheTtl: 300, cacheEverything: true },
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "githunk-website",
+        ...headers,
+      },
+    });
+    if (resp.ok) {
+      return (await resp.json()) as T;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function resolveGithubManifestUrl(repo: string): Promise<string | null> {
+  const apiUrl = `https://api.github.com/repos/${repo}/releases?per_page=20`;
+  const entries = await fetchJson<unknown[]>(apiUrl, {
+    Accept: "application/vnd.github+json",
+  });
+  const fromApi = selectNewestReleaseManifestUrl(entries);
+  if (fromApi) return fromApi;
+
+  // Fallback to Atom feed + expanded_assets when GitHub API is rate-limited.
+  try {
+    const feedResp = await fetch(`https://github.com/${repo}/releases.atom`, {
+      cf: { cacheTtl: 300, cacheEverything: true },
+      headers: { "User-Agent": "githunk-website" },
+    });
+    if (!feedResp.ok) return null;
+    const tags = extractAtomReleaseTags(await feedResp.text(), repo).slice(0, 6);
+    for (const tag of tags) {
+      const assetsResp = await fetch(
+        `https://github.com/${repo}/releases/expanded_assets/${encodeURIComponent(tag)}`,
+        {
+          cf: { cacheTtl: 300, cacheEverything: true },
+          headers: { "User-Agent": "githunk-website" },
+        },
+      );
+      if (!assetsResp.ok) continue;
+      const manifestUrl = extractExpandedManifestUrl(await assetsResp.text(), tag);
+      if (manifestUrl) return manifestUrl;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 async function readManifest(env: Env): Promise<ReleaseManifest | null> {
   if (env.RELEASES) {
@@ -42,17 +101,16 @@ async function readManifest(env: Env): Promise<ReleaseManifest | null> {
   }
 
   const manifestUrl = env.RELEASES_MANIFEST_URL?.trim();
-  if (manifestUrl && isSafeRedirectUrl(manifestUrl)) {
-    try {
-      const resp = await fetch(manifestUrl, {
-        cf: { cacheTtl: 300, cacheEverything: true },
-        headers: { Accept: "application/json" },
-      });
-      if (resp.ok) {
-        return (await resp.json()) as ReleaseManifest;
-      }
-    } catch {
-      return null;
+  if (manifestUrl) {
+    const manifest = await fetchJson<ReleaseManifest>(manifestUrl);
+    if (manifest) return manifest;
+  }
+
+  const repo = parseGithubRepo(env.RELEASES_GITHUB_REPO);
+  if (repo) {
+    const resolvedUrl = await resolveGithubManifestUrl(repo);
+    if (resolvedUrl) {
+      return await fetchJson<ReleaseManifest>(resolvedUrl);
     }
   }
 

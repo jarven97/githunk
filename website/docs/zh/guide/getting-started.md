@@ -4,7 +4,7 @@ GitHunk 运行在 **macOS**、**Windows**、**Linux**（Wayland 与 X11）以及
 
 ## 浏览器免安装体验
 
-直接打开 [GitHunk Playground](/zh/playground/){target="_self" rel="external"}，即可在不安装任何软件的情况下体验提交图谱、原生 Diff 视图、Hunk 暂存、冲突编辑器、内嵌演示终端与命令面板。
+直接打开 [GitHunk Playground](/zh/playground/){target="_blank" rel="noopener noreferrer"}，即可在不安装任何软件的情况下体验提交图谱、原生 Diff 视图、Hunk 暂存、冲突编辑器、内嵌演示终端与命令面板。
 
 ## 桌面端快速上手
 

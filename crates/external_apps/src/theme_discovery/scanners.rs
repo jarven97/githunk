@@ -107,7 +107,9 @@ pub(super) fn parse_jsonc(input: &str) -> Option<serde_json::Value> {
     serde_json::from_str(&strip_jsonc(input)).ok()
 }
 
-pub(super) fn zed_theme_dirs(home: &Path) -> Vec<PathBuf> {
+pub(super) fn zed_theme_dirs(
+    #[cfg_attr(target_os = "windows", allow(unused_variables))] home: &Path,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(target_os = "macos")]
     {
@@ -140,7 +142,9 @@ pub(super) fn zed_theme_dirs(home: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-pub(super) fn zed_settings_paths(home: &Path) -> Vec<PathBuf> {
+pub(super) fn zed_settings_paths(
+    #[cfg_attr(target_os = "windows", allow(unused_variables))] home: &Path,
+) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     #[cfg(target_os = "windows")]
     {
@@ -158,7 +162,10 @@ pub(super) fn zed_settings_paths(home: &Path) -> Vec<PathBuf> {
     paths
 }
 
-pub(super) fn vscode_user_dirs(spec: &ExternalAppSpec, home: &Path) -> Vec<PathBuf> {
+pub(super) fn vscode_user_dirs(
+    spec: &ExternalAppSpec,
+    #[cfg_attr(target_os = "windows", allow(unused_variables))] home: &Path,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for dir_name in spec.vscode_app_support_dirs {
         #[cfg(target_os = "macos")]

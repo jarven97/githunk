@@ -25,4 +25,4 @@ Every desktop release publishes a signed checksum file (`SHA256SUMS.txt`) alongs
 
 ## Prefer Zero Install?
 
-Launch the standalone [WebAssembly Playground](/playground/){target="_self" rel="external"} directly in your browser to explore the full `AppShell` with an in-memory demo repository.
+Launch the standalone [WebAssembly Playground](/playground/){target="_blank" rel="noopener noreferrer"} directly in your browser to explore the full `AppShell` with an in-memory demo repository.

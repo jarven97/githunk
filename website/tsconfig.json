@@ -5,6 +5,7 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["@cloudflare/workers-types"]
   },
@@ -12,5 +13,8 @@
     "worker/**/*.ts",
     "docs/.vitepress/**/*.ts",
     "docs/.vitepress/**/*.vue"
+  ],
+  "exclude": [
+    "worker/**/*.test.ts"
   ]
 }

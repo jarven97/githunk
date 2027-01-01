@@ -487,284 +487,326 @@ pub fn render_file_preview(
                 .border_b_1()
                 .border_color(colors.border)
                 .bg(colors.sidebar)
-                .when_some(icon_spec, |header, spec| {
-                    header.child(
-                        Icon::new(spec.icon)
-                            .size_4()
-                            .text_color(spec.accent.color(colors)),
-                    )
-                })
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(path_label),
-                )
-                .when_some(
-                    meta_label.filter(|label| !label.is_empty() && !props.is_editing),
-                    |header, label| {
-                        header.child(
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .when_some(icon_spec, |header, spec| {
+                            header.child(
+                                Icon::new(spec.icon)
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .text_color(spec.accent.color(colors)),
+                            )
+                        })
+                        .child(
                             div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(label),
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .child(path_label),
                         )
-                    },
-                )
-                .when(props.is_editing, |header| {
-                    let on_save = callbacks.on_save_edit.clone();
-                    let on_cancel = callbacks.on_cancel_edit.clone();
-                    let save_label = if props.is_saving {
-                        crate::t!("preview.saving").to_string()
-                    } else {
-                        crate::t!("preview.save").to_string()
-                    };
-                    let cancel_label = if props.is_dirty {
-                        crate::t!("preview.discard_edits").to_string()
-                    } else {
-                        crate::t!("preview.done_editing").to_string()
-                    };
-                    header
-                        .when(props.is_dirty, |header| {
-                            header.child(
-                                Tag::new()
-                                    .text_color(colors.warning)
-                                    .child(crate::t!("preview.unsaved").to_string()),
-                            )
-                        })
-                        .child(
-                            Button::new("file-preview-save")
-                                .label(save_label)
-                                .primary()
-                                .compact()
-                                .disabled(!props.is_dirty || props.is_saving)
-                                .tooltip(crate::keymap::format_tooltip_with_shortcut(
-                                    crate::t!("preview.save_tooltip").to_string(),
-                                    "conflict.save",
-                                    cx,
-                                ))
-                                .debug_selector(|| "file-preview-save".into())
-                                .on_click(move |event, window, cx| {
-                                    on_save(event, window, cx);
-                                }),
-                        )
-                        .child(
-                            Button::new("file-preview-cancel-edit")
-                                .label(cancel_label)
-                                .ghost()
-                                .compact()
-                                .disabled(props.is_saving)
-                                .debug_selector(|| "file-preview-cancel-edit".into())
-                                .on_click(move |event, window, cx| {
-                                    on_cancel(event, window, cx);
-                                }),
-                        )
-                })
-                .when(!props.is_editing && props.can_edit, |header| {
-                    let on_start_edit = callbacks.on_start_edit.clone();
-                    header.child(
-                        Button::new("file-preview-edit")
-                            .icon(Icon::new(AssetIconName::Pencil))
-                            .ghost()
-                            .compact()
-                            .tooltip(crate::t!("preview.edit_tooltip").to_string())
-                            .accessibility_label(crate::t!("preview.edit_tooltip").to_string())
-                            .debug_selector(|| "file-preview-edit".into())
-                            .on_click(move |event, window, cx| {
-                                on_start_edit(event, window, cx);
-                            }),
-                    )
-                })
-                .when(showing_text_source, |header| {
-                    let on_toggle_search = callbacks.on_toggle_search.clone();
-                    let blame_toggle = (!props.is_editing)
-                        .then(|| {
-                            props
-                                .blame
-                                .as_ref()
-                                .map(|b| (b.enabled, b.on_toggle.clone()))
-                        })
-                        .flatten();
-                    let history_toggle = props
-                        .file_history
-                        .as_ref()
-                        .map(|h| (h.open, h.on_toggle.clone()));
-                    let selection_history = props.selected_range.clone().and_then(|range| {
-                        let lo = range.start().min(range.end());
-                        let hi = range.start().max(range.end());
-                        props
-                            .file_history
-                            .as_ref()
-                            .map(|h| (lo, hi, h.on_open_selection.clone()))
-                    });
-                    header
-                        .when_some(selection_history, |header, (lo, hi, on_open_selection)| {
-                            header.child(
-                                Button::new("file-preview-selection-history")
-                                    .label(
-                                        crate::t!("history.selection_button", start = lo, end = hi)
-                                            .to_string(),
-                                    )
-                                    .ghost()
-                                    .compact()
-                                    .debug_selector(|| "file-preview-selection-history".into())
-                                    .on_click(move |_, window, cx| {
-                                        on_open_selection(lo, hi, window, cx);
-                                    }),
-                            )
-                        })
                         .when_some(
-                            history_toggle,
-                            |header, (history_open, on_toggle_history)| {
+                            meta_label.filter(|label| !label.is_empty() && !props.is_editing),
+                            |header, label| {
                                 header.child(
-                                    Button::new("file-preview-toggle-history")
-                                        .label(crate::t!("history.toggle").to_string())
-                                        .when(history_open, |b| b.secondary())
-                                        .when(!history_open, |b| b.ghost())
-                                        .compact()
-                                        .toggled(history_open)
-                                        .tooltip(crate::t!("history.tooltip").to_string())
-                                        .accessibility_label(
-                                            crate::t!("history.tooltip").to_string(),
-                                        )
-                                        .debug_selector(|| "file-preview-toggle-history".into())
-                                        .on_click(move |event, window, cx| {
-                                            on_toggle_history(event, window, cx);
-                                        }),
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(label),
                                 )
                             },
                         )
-                        .when_some(blame_toggle, |header, (blame_enabled, on_toggle_blame)| {
-                            header.child(
-                                Button::new("file-preview-toggle-blame")
-                                    .label(crate::t!("blame.toggle").to_string())
-                                    .when(blame_enabled, |b| b.secondary())
-                                    .when(!blame_enabled, |b| b.ghost())
-                                    .compact()
-                                    .toggled(blame_enabled)
-                                    .tooltip(crate::t!("blame.tooltip").to_string())
-                                    .accessibility_label(crate::t!("blame.tooltip").to_string())
-                                    .debug_selector(|| "file-preview-toggle-blame".into())
-                                    .on_click(move |event, window, cx| {
-                                        on_toggle_blame(event, window, cx);
-                                    }),
-                            )
-                        })
-                        .child(
-                            Button::new("file-preview-toggle-search")
-                                .icon(Icon::new(AssetIconName::Search))
-                                .when(props.search_open, |b| b.secondary())
-                                .when(!props.search_open, |b| b.ghost())
-                                .compact()
-                                .toggled(props.search_open)
-                                .tooltip(crate::t!("diff.search").to_string())
-                                .accessibility_label(crate::t!("diff.search").to_string())
-                                .debug_selector(|| "file-preview-toggle-search".into())
-                                .on_click(move |event, window, cx| {
-                                    on_toggle_search(event, window, cx);
-                                }),
-                        )
-                })
-                .when(
-                    has_custom_renderer && custom_supports_toggle && !props.is_editing,
-                    |header| {
-                        let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
-                        let rendered = props.custom_renderer_active;
-                        let label = props
-                            .custom_renderer_label
-                            .clone()
-                            .unwrap_or_else(|| crate::t!("diff.preview").to_string().into());
-                        header.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
+                        .when(props.is_editing, |header| {
+                            let on_save = callbacks.on_save_edit.clone();
+                            let on_cancel = callbacks.on_cancel_edit.clone();
+                            let save_label = if props.is_saving {
+                                crate::t!("preview.saving").to_string()
+                            } else {
+                                crate::t!("preview.save").to_string()
+                            };
+                            let cancel_label = if props.is_dirty {
+                                crate::t!("preview.discard_edits").to_string()
+                            } else {
+                                crate::t!("preview.done_editing").to_string()
+                            };
+                            header
+                                .when(props.is_dirty, |header| {
+                                    header.child(
+                                        Tag::new()
+                                            .text_color(colors.warning)
+                                            .child(crate::t!("preview.unsaved").to_string()),
+                                    )
+                                })
                                 .child(
-                                    Button::new("file-preview-md-source")
-                                        .label(crate::t!("preview.source").to_string())
-                                        .when(!rendered, |b| b.secondary())
-                                        .when(rendered, |b| b.ghost())
+                                    Button::new("file-preview-save")
+                                        .label(save_label)
+                                        .primary()
                                         .compact()
-                                        .toggled(!rendered)
-                                        .on_click({
-                                            let on_toggle = on_toggle.clone();
-                                            move |event, window, cx| {
-                                                if rendered {
-                                                    on_toggle(event, window, cx);
-                                                }
-                                            }
+                                        .disabled(!props.is_dirty || props.is_saving)
+                                        .tooltip(crate::keymap::format_tooltip_with_shortcut(
+                                            crate::t!("preview.save_tooltip").to_string(),
+                                            "conflict.save",
+                                            cx,
+                                        ))
+                                        .debug_selector(|| "file-preview-save".into())
+                                        .on_click(move |event, window, cx| {
+                                            on_save(event, window, cx);
                                         }),
                                 )
                                 .child(
-                                    Button::new("file-preview-md-rendered")
-                                        .label(label)
-                                        .when(rendered, |b| b.secondary())
-                                        .when(!rendered, |b| b.ghost())
+                                    Button::new("file-preview-cancel-edit")
+                                        .label(cancel_label)
+                                        .ghost()
                                         .compact()
-                                        .toggled(rendered)
+                                        .disabled(props.is_saving)
+                                        .debug_selector(|| "file-preview-cancel-edit".into())
                                         .on_click(move |event, window, cx| {
-                                            if !rendered {
-                                                on_toggle(event, window, cx);
-                                            }
+                                            on_cancel(event, window, cx);
                                         }),
-                                ),
+                                )
+                        })
+                        .when(!props.is_editing && props.can_edit, |header| {
+                            let on_start_edit = callbacks.on_start_edit.clone();
+                            header.child(
+                                Button::new("file-preview-edit")
+                                    .icon(Icon::new(AssetIconName::Pencil))
+                                    .ghost()
+                                    .compact()
+                                    .tooltip(crate::t!("preview.edit_tooltip").to_string())
+                                    .accessibility_label(
+                                        crate::t!("preview.edit_tooltip").to_string(),
+                                    )
+                                    .debug_selector(|| "file-preview-edit".into())
+                                    .on_click(move |event, window, cx| {
+                                        on_start_edit(event, window, cx);
+                                    }),
+                            )
+                        })
+                        .when(showing_text_source, |header| {
+                            let on_toggle_search = callbacks.on_toggle_search.clone();
+                            let blame_toggle = (!props.is_editing)
+                                .then(|| {
+                                    props
+                                        .blame
+                                        .as_ref()
+                                        .map(|b| (b.enabled, b.on_toggle.clone()))
+                                })
+                                .flatten();
+                            let history_toggle = props
+                                .file_history
+                                .as_ref()
+                                .map(|h| (h.open, h.on_toggle.clone()));
+                            let selection_history =
+                                props.selected_range.clone().and_then(|range| {
+                                    let lo = range.start().min(range.end());
+                                    let hi = range.start().max(range.end());
+                                    props
+                                        .file_history
+                                        .as_ref()
+                                        .map(|h| (lo, hi, h.on_open_selection.clone()))
+                                });
+                            header
+                                .when_some(
+                                    selection_history,
+                                    |header, (lo, hi, on_open_selection)| {
+                                        header.child(
+                                            Button::new("file-preview-selection-history")
+                                                .label(
+                                                    crate::t!(
+                                                        "history.selection_button",
+                                                        start = lo,
+                                                        end = hi
+                                                    )
+                                                    .to_string(),
+                                                )
+                                                .ghost()
+                                                .compact()
+                                                .debug_selector(|| {
+                                                    "file-preview-selection-history".into()
+                                                })
+                                                .on_click(move |_, window, cx| {
+                                                    on_open_selection(lo, hi, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
+                                .when_some(
+                                    history_toggle,
+                                    |header, (history_open, on_toggle_history)| {
+                                        header.child(
+                                            Button::new("file-preview-toggle-history")
+                                                .label(crate::t!("history.toggle").to_string())
+                                                .when(history_open, |b| b.secondary())
+                                                .when(!history_open, |b| b.ghost())
+                                                .compact()
+                                                .toggled(history_open)
+                                                .tooltip(crate::t!("history.tooltip").to_string())
+                                                .accessibility_label(
+                                                    crate::t!("history.tooltip").to_string(),
+                                                )
+                                                .debug_selector(|| {
+                                                    "file-preview-toggle-history".into()
+                                                })
+                                                .on_click(move |event, window, cx| {
+                                                    on_toggle_history(event, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
+                                .when_some(
+                                    blame_toggle,
+                                    |header, (blame_enabled, on_toggle_blame)| {
+                                        header.child(
+                                            Button::new("file-preview-toggle-blame")
+                                                .label(crate::t!("blame.toggle").to_string())
+                                                .when(blame_enabled, |b| b.secondary())
+                                                .when(!blame_enabled, |b| b.ghost())
+                                                .compact()
+                                                .toggled(blame_enabled)
+                                                .tooltip(crate::t!("blame.tooltip").to_string())
+                                                .accessibility_label(
+                                                    crate::t!("blame.tooltip").to_string(),
+                                                )
+                                                .debug_selector(|| {
+                                                    "file-preview-toggle-blame".into()
+                                                })
+                                                .on_click(move |event, window, cx| {
+                                                    on_toggle_blame(event, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
+                                .child(
+                                    Button::new("file-preview-toggle-search")
+                                        .icon(Icon::new(AssetIconName::Search))
+                                        .when(props.search_open, |b| b.secondary())
+                                        .when(!props.search_open, |b| b.ghost())
+                                        .compact()
+                                        .toggled(props.search_open)
+                                        .tooltip(crate::t!("diff.search").to_string())
+                                        .accessibility_label(crate::t!("diff.search").to_string())
+                                        .debug_selector(|| "file-preview-toggle-search".into())
+                                        .on_click(move |event, window, cx| {
+                                            on_toggle_search(event, window, cx);
+                                        }),
+                                )
+                        })
+                        .when(
+                            has_custom_renderer && custom_supports_toggle && !props.is_editing,
+                            |header| {
+                                let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
+                                let rendered = props.custom_renderer_active;
+                                let label =
+                                    props.custom_renderer_label.clone().unwrap_or_else(|| {
+                                        crate::t!("diff.preview").to_string().into()
+                                    });
+                                header.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            Button::new("file-preview-md-source")
+                                                .label(crate::t!("preview.source").to_string())
+                                                .when(!rendered, |b| b.secondary())
+                                                .when(rendered, |b| b.ghost())
+                                                .compact()
+                                                .toggled(!rendered)
+                                                .on_click({
+                                                    let on_toggle = on_toggle.clone();
+                                                    move |event, window, cx| {
+                                                        if rendered {
+                                                            on_toggle(event, window, cx);
+                                                        }
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("file-preview-md-rendered")
+                                                .label(label)
+                                                .when(rendered, |b| b.secondary())
+                                                .when(!rendered, |b| b.ghost())
+                                                .compact()
+                                                .toggled(rendered)
+                                                .on_click(move |event, window, cx| {
+                                                    if !rendered {
+                                                        on_toggle(event, window, cx);
+                                                    }
+                                                }),
+                                        ),
+                                )
+                            },
                         )
-                    },
-                )
-                .when_some(path_buf.clone(), |header, path| {
-                    let on_copy = callbacks.on_copy_path.clone();
-                    let on_open = callbacks.on_open_default.clone();
-                    header
-                        .child(
-                            Button::new("file-preview-copy-path")
-                                .icon(Icon::new(AssetIconName::Copy))
-                                .ghost()
-                                .compact()
-                                .tooltip(crate::t!("files.copy_path").to_string())
-                                .accessibility_label(crate::t!("files.copy_path").to_string())
-                                .on_click({
-                                    let path = path.clone();
-                                    move |_, window, cx| on_copy(path.clone(), window, cx)
-                                }),
-                        )
-                        .child(
-                            Button::new("file-preview-open-default")
-                                .icon(Icon::new(AssetIconName::ExternalLink))
-                                .ghost()
-                                .compact()
-                                .tooltip(crate::t!("files.open_default").to_string())
-                                .accessibility_label(crate::t!("files.open_default").to_string())
-                                .on_click(move |_, window, cx| on_open(path.clone(), window, cx)),
-                        )
-                })
-                .when_some(
-                    props
-                        .preview
-                        .filter(|p| p.can_redecode() && !props.is_editing)
-                        .map(|p| p.encoding)
-                        .zip(callbacks.on_set_encoding.clone()),
-                    |row, (encoding, on_set_encoding)| {
-                        row.child(
-                            crate::ui::diff_viewer::header::render_encoding_picker_button(
-                                "file-preview-encoding-picker",
-                                encoding,
-                                on_set_encoding,
-                            ),
-                        )
-                    },
+                        .when_some(path_buf.clone(), |header, path| {
+                            let on_copy = callbacks.on_copy_path.clone();
+                            let on_open = callbacks.on_open_default.clone();
+                            header
+                                .child(
+                                    Button::new("file-preview-copy-path")
+                                        .icon(Icon::new(AssetIconName::Copy))
+                                        .ghost()
+                                        .compact()
+                                        .tooltip(crate::t!("files.copy_path").to_string())
+                                        .accessibility_label(
+                                            crate::t!("files.copy_path").to_string(),
+                                        )
+                                        .on_click({
+                                            let path = path.clone();
+                                            move |_, window, cx| on_copy(path.clone(), window, cx)
+                                        }),
+                                )
+                                .child(
+                                    Button::new("file-preview-open-default")
+                                        .icon(Icon::new(AssetIconName::ExternalLink))
+                                        .ghost()
+                                        .compact()
+                                        .tooltip(crate::t!("files.open_default").to_string())
+                                        .accessibility_label(
+                                            crate::t!("files.open_default").to_string(),
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            on_open(path.clone(), window, cx)
+                                        }),
+                                )
+                        })
+                        .when_some(
+                            props
+                                .preview
+                                .filter(|p| p.can_redecode() && !props.is_editing)
+                                .map(|p| p.encoding)
+                                .zip(callbacks.on_set_encoding.clone()),
+                            |row, (encoding, on_set_encoding)| {
+                                row.child(
+                                    crate::ui::diff_viewer::header::render_encoding_picker_button(
+                                        "file-preview-encoding-picker",
+                                        encoding,
+                                        on_set_encoding,
+                                    ),
+                                )
+                            },
+                        ),
                 )
                 .child(
-                    Button::new("file-preview-close")
-                        .icon(Icon::new(AssetIconName::X))
-                        .ghost()
-                        .compact()
-                        .tooltip(crate::t!("preview.close").to_string())
-                        .accessibility_label(crate::t!("preview.close").to_string())
-                        .debug_selector(|| "file-preview-close".into())
-                        .on_click(move |event, window, cx| (callbacks.on_close)(event, window, cx)),
+                    div().flex_shrink_0().child(
+                        Button::new("file-preview-close")
+                            .icon(Icon::new(AssetIconName::X))
+                            .ghost()
+                            .compact()
+                            .tooltip(crate::t!("preview.close").to_string())
+                            .accessibility_label(crate::t!("preview.close").to_string())
+                            .debug_selector(|| "file-preview-close".into())
+                            .on_click(move |event, window, cx| {
+                                (callbacks.on_close)(event, window, cx)
+                            }),
+                    ),
                 ),
         )
         .child(

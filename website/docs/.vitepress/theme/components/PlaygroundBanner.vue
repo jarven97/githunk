@@ -28,7 +28,12 @@ const playgroundHref = computed(() =>
         }}
       </p>
     </div>
-    <a class="gh-banner-cta" :href="playgroundHref" rel="external">
+    <a
+      class="gh-banner-cta"
+      :href="playgroundHref"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
       {{ isZh ? "打开中文 Playground →" : "Open Playground →" }}
     </a>
   </section>

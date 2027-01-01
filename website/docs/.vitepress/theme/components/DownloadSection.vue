@@ -55,6 +55,18 @@ const platforms = computed<PlatformCard[]>(() => [
     subtitle: isZh.value ? "ARM64 · setup.exe 安装程序" : "ARM64 · setup.exe installer",
     badge: "aarch64",
   },
+  {
+    key: "linux-x86_64",
+    title: "Linux (x64)",
+    subtitle: isZh.value ? "64-bit · .tar.gz 归档包" : "64-bit · .tar.gz archive",
+    badge: "x86_64",
+  },
+  {
+    key: "linux-aarch64",
+    title: "Linux (ARM64)",
+    subtitle: isZh.value ? "ARM64 · .tar.gz 归档包" : "ARM64 · .tar.gz archive",
+    badge: "aarch64",
+  },
 ]);
 
 function detectPlatformKey(): string {
@@ -65,6 +77,11 @@ function detectPlatformKey(): string {
     return ua.includes("arm64") || ua.includes("aarch64")
       ? "windows-aarch64"
       : "windows-x86_64";
+  }
+  if ((ua.includes("linux") || platform.includes("linux")) && !ua.includes("android")) {
+    return ua.includes("arm64") || ua.includes("aarch64")
+      ? "linux-aarch64"
+      : "linux-x86_64";
   }
   return "macos-aarch64-dmg";
 }
@@ -109,7 +126,7 @@ onMounted(async () => {
             {{
               isZh
                 ? `最新版本 v${release.version} · 自动匹配当前系统`
-                : `Latest release v${release.version} · Native builds for macOS & Windows`
+                : `Latest release v${release.version} · Native builds for macOS, Windows & Linux`
             }}
           </template>
           <template v-else-if="loading">
@@ -124,7 +141,12 @@ onMounted(async () => {
           </template>
         </p>
       </div>
-      <a class="gh-playground-pill" :href="playgroundHref" rel="external">
+      <a
+        class="gh-playground-pill"
+        :href="playgroundHref"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         {{ isZh ? "在浏览器中运行 Playground →" : "Launch Web Playground →" }}
       </a>
     </div>

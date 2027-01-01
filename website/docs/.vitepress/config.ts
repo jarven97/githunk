@@ -9,6 +9,10 @@ export default defineConfig({
   head: [
     ["link", { rel: "icon", type: "image/svg+xml", href: "/logo.svg" }],
     ["meta", { name: "theme-color", content: "#0f111a" }],
+    ["meta", { name: "robots", content: "index, follow" }],
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:site_name", content: "GitHunk" }],
+    ["meta", { name: "twitter:card", content: "summary" }],
   ],
   themeConfig: {
     logo: "/logo.svg",
@@ -16,6 +20,9 @@ export default defineConfig({
     search: {
       provider: "local",
     },
+    socialLinks: [
+      { icon: "github", link: "https://github.com/jarven97/githunk" },
+    ],
   },
   locales: {
     root: {
@@ -24,6 +31,46 @@ export default defineConfig({
       title: "GitHunk",
       description:
         "Local-first Git GUI and code review workbench built with Rust, GPUI, and gix.",
+      head: [
+        [
+          "meta",
+          {
+            name: "keywords",
+            content:
+              "GitHunk, Git GUI, Git client, diff viewer, code review, commit graph, Remote-SSH, Rust, GPUI, gix, WebAssembly, cross-platform",
+          },
+        ],
+        [
+          "meta",
+          {
+            property: "og:title",
+            content: "GitHunk — Local-first Git GUI & Code Review Workbench",
+          },
+        ],
+        [
+          "meta",
+          {
+            property: "og:description",
+            content:
+              "Local-first Git GUI and code review workbench built with Rust, GPUI, and gix.",
+          },
+        ],
+        [
+          "meta",
+          {
+            name: "twitter:title",
+            content: "GitHunk — Local-first Git GUI & Code Review Workbench",
+          },
+        ],
+        [
+          "meta",
+          {
+            name: "twitter:description",
+            content:
+              "Local-first Git GUI and code review workbench built with Rust, GPUI, and gix.",
+          },
+        ],
+      ],
       themeConfig: {
         nav: [
           { text: "Guide", link: "/guide/getting-started" },
@@ -33,8 +80,8 @@ export default defineConfig({
           {
             text: "Playground",
             link: "/playground/",
-            target: "_self",
-            rel: "external",
+            target: "_blank",
+            rel: "noopener noreferrer",
           },
         ],
         sidebar: [
@@ -60,7 +107,7 @@ export default defineConfig({
           },
         ],
         footer: {
-          message: "Built with Rust, GPUI Kit, and gix. Licensed under Apache-2.0.",
+          message: 'Built with Rust, GPUI Kit, and gix. Licensed under Apache-2.0 · <a href="https://github.com/jarven97/githunk" target="_blank" rel="noreferrer">GitHub</a>.',
           copyright: "Copyright © GitHunk",
         },
       },
@@ -72,6 +119,46 @@ export default defineConfig({
       title: "GitHunk",
       description:
         "基于 Rust、GPUI 与 gix 打造的本地优先跨平台 Git 客户端与代码审阅工作台。",
+      head: [
+        [
+          "meta",
+          {
+            name: "keywords",
+            content:
+              "GitHunk, Git 客户端, Git GUI, 代码审阅, Diff 视图, 提交图, 远程 SSH, Rust, GPUI, gix, WebAssembly, 跨平台",
+          },
+        ],
+        [
+          "meta",
+          {
+            property: "og:title",
+            content: "GitHunk — 本地优先跨平台 Git 客户端与代码审阅工作台",
+          },
+        ],
+        [
+          "meta",
+          {
+            property: "og:description",
+            content:
+              "基于 Rust、GPUI 与 gix 打造的本地优先跨平台 Git 客户端与代码审阅工作台。",
+          },
+        ],
+        [
+          "meta",
+          {
+            name: "twitter:title",
+            content: "GitHunk — 本地优先跨平台 Git 客户端与代码审阅工作台",
+          },
+        ],
+        [
+          "meta",
+          {
+            name: "twitter:description",
+            content:
+              "基于 Rust、GPUI 与 gix 打造的本地优先跨平台 Git 客户端与代码审阅工作台。",
+          },
+        ],
+      ],
       themeConfig: {
         nav: [
           { text: "使用指南", link: "/zh/guide/getting-started" },
@@ -81,8 +168,8 @@ export default defineConfig({
           {
             text: "在线体验",
             link: "/zh/playground/",
-            target: "_self",
-            rel: "external",
+            target: "_blank",
+            rel: "noopener noreferrer",
           },
         ],
         sidebar: [
@@ -122,7 +209,7 @@ export default defineConfig({
         sidebarMenuLabel: "菜单",
         darkModeSwitchLabel: "主题",
         footer: {
-          message: "基于 Rust、GPUI Kit 与 gix 打造，采用 Apache-2.0 协议。",
+          message: '基于 Rust、GPUI Kit 与 gix 打造，采用 Apache-2.0 协议 · <a href="https://github.com/jarven97/githunk" target="_blank" rel="noreferrer">GitHub</a>。',
           copyright: "Copyright © GitHunk",
         },
       },

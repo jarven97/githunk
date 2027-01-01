@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GitHunk Playground — Interactive WebAssembly Git Workbench</title>
+    <meta
+      name="description"
+      content="Try GitHunk directly in your browser. Explore an interactive WebAssembly Git client, diff viewer, commit graph, and code review workbench with no installation required."
+    />
+    <meta
+      name="keywords"
+      content="GitHunk, GitHunk Playground, Git GUI, diff viewer, commit graph, code review, WebAssembly, WASM, Rust, GPUI, interactive demo"
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#0f111a" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="GitHunk" />
+    <meta property="og:title" content="GitHunk Playground — Interactive WebAssembly Git Workbench" />
+    <meta
+      property="og:description"
+      content="Try GitHunk directly in your browser. Explore an interactive WebAssembly Git client, diff viewer, commit graph, and code review workbench with no installation required."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="GitHunk Playground — Interactive WebAssembly Git Workbench" />
+    <meta
+      name="twitter:description"
+      content="Try GitHunk directly in your browser with an interactive WebAssembly Git client, diff viewer, and commit graph."
+    />
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0f111a;
+        color: #e6edf3;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      #githunk-boot-screen {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: radial-gradient(circle at 25% 20%, #1a2238 0%, #0f111a 65%);
+        z-index: 20;
+      }
+      #githunk-boot-title {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      #githunk-boot-status {
+        font-size: 13px;
+        opacity: 0.72;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="githunk-boot-screen">
+      <div id="githunk-boot-title">GitHunk Playground</div>
+      <div id="githunk-boot-status">Booting WebAssembly workbench…</div>
+    </div>
+    <script type="module" src="./boot.js"></script>
+  </body>
+</html>

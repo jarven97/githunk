@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg-grad" x1="200" y1="44" x2="824" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2235"/>
+      <stop offset="48%" stop-color="#121420"/>
+      <stop offset="100%" stop-color="#090A11"/>
+    </linearGradient>
+    <radialGradient id="top-sheen" cx="512" cy="120" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#090A11" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ambient-glow" cx="512" cy="512" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090A11" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-grad" x1="512" y1="44" x2="512" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="25%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="inner-plate" x1="512" y1="148" x2="512" y2="876" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.055"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
+    </linearGradient>
+    <linearGradient id="left-lane" x1="344" y1="260" x2="344" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E879F9"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="right-lane" x1="680" y1="260" x2="680" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="50%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="bridge-grad" x1="344" y1="640" x2="680" y2="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS squircle base -->
+  <rect x="44" y="44" width="936" height="936" rx="212" fill="url(#bg-grad)"/>
+  <rect x="44" y="44" width="936" height="936" rx="212" fill="url(#top-sheen)"/>
+  <rect x="44" y="44" width="936" height="936" rx="212" fill="url(#ambient-glow)"/>
+  <rect x="46" y="46" width="932" height="932" rx="210" fill="none" stroke="url(#rim-grad)" stroke-width="4"/>
+
+  <!-- Subtle inner frosted plate -->
+  <rect x="148" y="148" width="728" height="728" rx="142" fill="url(#inner-plate)" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+
+  <!-- Commit graph H monogram -->
+  <g>
+    <!-- Merge S-curve bridge -->
+    <path d="M 344 656 C 344 476, 680 548, 680 368"
+          fill="none"
+          stroke="url(#bridge-grad)"
+          stroke-width="50"
+          stroke-linecap="round"/>
+
+    <!-- Left vertical branch -->
+    <line x1="344" y1="276" x2="344" y2="748"
+          stroke="url(#left-lane)"
+          stroke-width="50"
+          stroke-linecap="round"/>
+
+    <!-- Right vertical branch -->
+    <line x1="680" y1="276" x2="680" y2="748"
+          stroke="url(#right-lane)"
+          stroke-width="50"
+          stroke-linecap="round"/>
+
+    <!-- 4 crisp hollow commit ring nodes -->
+    <circle cx="344" cy="276" r="68" fill="#131624"/>
+    <circle cx="344" cy="276" r="46" fill="#181C2E" stroke="#E879F9" stroke-width="24"/>
+
+    <circle cx="344" cy="748" r="68" fill="#0F111C"/>
+    <circle cx="344" cy="748" r="46" fill="#141726" stroke="#818CF8" stroke-width="24"/>
+
+    <circle cx="680" cy="276" r="68" fill="#131624"/>
+    <circle cx="680" cy="276" r="46" fill="#181C2E" stroke="#2DD4BF" stroke-width="24"/>
+
+    <circle cx="680" cy="748" r="68" fill="#0F111C"/>
+    <circle cx="680" cy="748" r="46" fill="#141726" stroke="#38BDF8" stroke-width="24"/>
+  </g>
+</svg>

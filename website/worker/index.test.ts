@@ -2,12 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   VALID_ASSET_KEY,
+  compareSemver,
   decodeDownloadKey,
+  extractAtomReleaseTags,
+  extractExpandedManifestUrl,
   isSafeRedirectUrl,
+  parseGithubRepo,
+  parseSemver,
   resolveR2ReleaseKey,
   rewritePlaygroundPath,
   sanitizeDownloadFilename,
-} from "./routing.mjs";
+  selectNewestReleaseManifestUrl,
+} from "./routing.ts";
 
 test("redirects bare playground paths to trailing slash", () => {
   assert.deepEqual(rewritePlaygroundPath("/playground"), {
@@ -49,6 +55,8 @@ test("validates download platform keys safely", () => {
   assert.equal(VALID_ASSET_KEY.test("macos-x86_64-dmg"), true);
   assert.equal(VALID_ASSET_KEY.test("windows-x86_64"), true);
   assert.equal(VALID_ASSET_KEY.test("windows-aarch64"), true);
+  assert.equal(VALID_ASSET_KEY.test("linux-x86_64"), true);
+  assert.equal(VALID_ASSET_KEY.test("linux-aarch64"), true);
   assert.equal(VALID_ASSET_KEY.test("../secret"), false);
   assert.equal(VALID_ASSET_KEY.test("MACOS"), false);
 });
@@ -87,4 +95,56 @@ test("isSafeRedirectUrl accepts only https URLs without control chars", () => {
   assert.equal(isSafeRedirectUrl("javascript:alert(1)"), false);
   assert.equal(isSafeRedirectUrl(injectedUrl), false);
   assert.equal(isSafeRedirectUrl(""), false);
+});
+
+test("parseGithubRepo validates owner/repo slugs", () => {
+  assert.equal(parseGithubRepo("jarven97/githunk"), "jarven97/githunk");
+  assert.equal(parseGithubRepo("jarven97/githunk.git/"), "jarven97/githunk");
+  assert.equal(parseGithubRepo("../evil"), null);
+  assert.equal(parseGithubRepo("only-owner"), null);
+});
+
+test("selectNewestReleaseManifestUrl picks newest beta or stable release", () => {
+  const base = ["https", "://example.invalid/releases/download"].join("");
+  const entries = [
+    {
+      tag_name: "v9.0.0",
+      draft: true,
+      assets: [{ name: "latest.json", browser_download_url: `${base}/v9.0.0/latest.json` }],
+    },
+    {
+      tag_name: "v0.0.1-beta.2",
+      prerelease: true,
+      assets: [{ name: "latest.json", browser_download_url: `${base}/v0.0.1-beta.2/latest.json` }],
+    },
+    {
+      tag_name: "v0.0.1-beta.11",
+      prerelease: true,
+      assets: [{ name: "latest.json", browser_download_url: `${base}/v0.0.1-beta.11/latest.json` }],
+    },
+  ];
+  assert.equal(selectNewestReleaseManifestUrl(entries), `${base}/v0.0.1-beta.11/latest.json`);
+  const stable = parseSemver("v0.0.1");
+  const beta = parseSemver("v0.0.1-beta.11");
+  assert.ok(stable && beta && compareSemver(stable, beta) > 0);
+});
+
+test("extractAtomReleaseTags and extractExpandedManifestUrl handle beta tags", () => {
+  const feed = `
+    <link href="/jarven97/githunk/releases/tag/v0.0.1-beta.1"/>
+    <link href="/jarven97/githunk/releases/tag/v0.0.1-beta.10"/>
+    <link href="/jarven97/githunk/releases/tag/v0.0.1-beta.2"/>
+  `;
+  assert.deepEqual(extractAtomReleaseTags(feed, "jarven97/githunk"), [
+    "v0.0.1-beta.10",
+    "v0.0.1-beta.2",
+    "v0.0.1-beta.1",
+  ]);
+  const html = `<a href="/jarven97/githunk/releases/download/v0.0.1-beta.10/latest.json">latest.json</a>`;
+  assert.equal(
+    extractExpandedManifestUrl(html, "v0.0.1-beta.10")?.endsWith(
+      "/jarven97/githunk/releases/download/v0.0.1-beta.10/latest.json",
+    ),
+    true,
+  );
 });

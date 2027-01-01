@@ -21,11 +21,12 @@ npm run dev
 
 ## Deploying to Cloudflare Workers (Builds)
 
-1. In Cloudflare Dashboard → **Workers & Pages** → Create Worker from Git (supports private GitHub repos).
+1. In Cloudflare Dashboard → **Workers & Pages** → Create Worker from Git (supports private and public GitHub repos).
 2. Configure:
    - **Root directory**: `website`
    - **Build command**: `npm ci && npm run build`
    - **Deploy command**: `npx wrangler deploy`
    - **Watch paths**: `website/**` (so Rust commits do not trigger website rebuilds)
+   - **Build environment variables**: `NODE_VERSION=24` (also pinned in `website/.node-version`)
 3. Deploy the Playground separately as Worker `githunk-playground` (so the `PLAYGROUND` Service Binding resolves).
-4. Optional: enable the `RELEASES` R2 bucket binding in `wrangler.jsonc` (or set `RELEASES_MANIFEST_URL`) to activate desktop download links automatically.
+4. Desktop downloads resolve the latest GitHub Release (including beta prereleases) from `RELEASES_GITHUB_REPO` in `wrangler.jsonc`; optionally enable the `RELEASES` R2 bucket binding (or set `RELEASES_MANIFEST_URL`) to host installers directly on Cloudflare.

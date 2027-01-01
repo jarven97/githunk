@@ -25,4 +25,4 @@
 
 ## 想先免安装体验？
 
-直接打开独立运行的 [WebAssembly Playground](/zh/playground/){target="_self" rel="external"}，在浏览器中免配置体验完整工作台与内存演示仓库。
+直接打开独立运行的 [WebAssembly Playground](/zh/playground/){target="_blank" rel="noopener noreferrer"}，在浏览器中免配置体验完整工作台与内存演示仓库。

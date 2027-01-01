@@ -12,14 +12,17 @@ hero:
     - theme: brand
       text: Launch Playground
       link: /playground/
-      target: _self
-      rel: external
+      target: _blank
+      rel: noopener noreferrer
     - theme: alt
       text: Download Desktop
       link: /download
     - theme: alt
       text: Read the Guide
       link: /guide/getting-started
+    - theme: alt
+      text: GitHub
+      link: https://github.com/jarven97/githunk
 
 features:
   - icon: ⚡

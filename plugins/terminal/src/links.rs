@@ -147,7 +147,7 @@ fn looks_like_file_path(raw_path: &str, working_dir: &Path, has_line: bool) -> b
 fn normalize_repo_path(raw_path: &str, working_dir: &Path) -> PathBuf {
     let stripped = raw_path.strip_prefix("./").unwrap_or(raw_path);
     let p = Path::new(stripped);
-    if p.is_absolute()
+    if (p.is_absolute() || p.has_root())
         && let Ok(rel) = p.strip_prefix(working_dir)
     {
         return rel.to_path_buf();

@@ -294,5 +294,7 @@ mod tests {
         ]);
         #[cfg(not(windows))]
         assert_eq!(escaped, "'/tmp/my file.txt' '/tmp/it'\\''s.rs'");
+        #[cfg(windows)]
+        assert_eq!(escaped, "\"/tmp/my file.txt\" \"/tmp/it's.rs\"");
     }
 }

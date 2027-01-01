@@ -231,6 +231,17 @@ fn dep_audit_passes_clean_graph_and_catches_all_fifteen_boundary_rules() {
                 dep("githunk-remote-proto", DepKind::Normal, None),
             ],
         },
+        WorkspacePackage {
+            name: "githunk-diff".to_owned(),
+            dependencies: vec![
+                dep("githunk-util", DepKind::Normal, None),
+                dep(
+                    "githunk-executor",
+                    DepKind::Normal,
+                    Some("cfg(not(target_family = \"wasm\"))"),
+                ),
+            ],
+        },
     ];
     assert!(
         audit_workspace_packages(&clean).is_empty(),

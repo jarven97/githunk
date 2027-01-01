@@ -484,14 +484,18 @@ mod tests {
     #[test]
     fn worker_recovers_from_panic_and_keeps_serving_subsequent_tasks() {
         let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
+        let counters = Arc::clone(&executor.counters);
         executor.spawn(GithunkExecutorPool::Interactive, || {
             panic!("deliberate executor worker panic test");
         });
         let rx = executor.spawn_oneshot(GithunkExecutorPool::Interactive, || 42usize);
         assert_eq!(futures::executor::block_on(rx), Ok(42));
-        assert_eq!(executor.metrics().worker_task_panics, 1);
-        assert!(executor.metrics().completed_tasks >= 1);
+        // Join workers before reading metrics so `counters.completed` is updated
+        // after the oneshot sender wakes this thread.
         executor.join();
+        let metrics = counters.snapshot();
+        assert_eq!(metrics.worker_task_panics, 1);
+        assert!(metrics.completed_tasks >= 1);
     }
 
     #[test]

@@ -12,14 +12,17 @@ hero:
     - theme: brand
       text: 启动在线 Playground
       link: /zh/playground/
-      target: _self
-      rel: external
+      target: _blank
+      rel: noopener noreferrer
     - theme: alt
       text: 下载桌面端
       link: /zh/download
     - theme: alt
       text: 阅读使用指南
       link: /zh/guide/getting-started
+    - theme: alt
+      text: GitHub
+      link: https://github.com/jarven97/githunk
 
 features:
   - icon: ⚡

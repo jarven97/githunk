@@ -4,7 +4,7 @@ GitHunk runs on **macOS**, **Windows**, **Linux** (Wayland & X11), and directly 
 
 ## Try Instantly in Your Browser
 
-Open the [GitHunk Playground](/playground/){target="_self" rel="external"} to explore the commit graph, native diff viewer, hunk staging, conflict editor, embedded demo terminal, and command palette without installing anything.
+Open the [GitHunk Playground](/playground/){target="_blank" rel="noopener noreferrer"} to explore the commit graph, native diff viewer, hunk staging, conflict editor, embedded demo terminal, and command palette without installing anything.
 
 ## Desktop Quick Start
 

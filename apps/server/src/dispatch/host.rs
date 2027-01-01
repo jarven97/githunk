@@ -83,12 +83,12 @@ pub(super) fn open_path_in_editor_on_host(
             None => None,
         };
         let app = githunk_external_apps::resolve_selected_app(app_id);
-        return githunk_external_apps::open_path_in_app(&app, target).map_err(|e| {
+        githunk_external_apps::open_path_in_app(&app, target).map_err(|e| {
             RpcError::new(
                 RpcErrorCode::Internal,
                 format!("open in {} failed: {e}", app.default_label),
             )
-        });
+        })
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
