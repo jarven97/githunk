@@ -32,7 +32,6 @@ pub enum GithunkExecutorPool {
     Compute,
 }
 
-
 impl GithunkExecutorPool {
     pub const fn name(self) -> &'static str {
         match self {

@@ -10,23 +10,21 @@ pub use githunk_plugin_api::{
     CliCommandServiceKey, CliCommandSpec, CliInvocation, CliOutcome, CloseBlocker, CloseGuard,
     CloseGuardBackgroundTask, CloseGuardRegistry, CloseGuardScope, CloseGuardServiceKey,
     CodeMenuContext, CodeViewExtension, CodeViewExtensionRegistry, CodeViewExtensionServiceKey,
-    CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec,
-    DiffAnchor, DiffOverlayLayer, DiffSide, EventBus, GutterMarkerRenderFn, KeybindingContext,
-    KeybindingSpec, LocalizedText, MenuTarget, NoopShellNavigator, OriginExtension,
-    OriginExtensionRegistry, OriginExtensionServiceKey, PluginContext, PluginError, PluginHandle,
-    PluginHost, PluginManifest, PluginMenuContext, PluginReadContext, PluginRegistrar,
-    PluginSettingsRead, PluginSettingsScope, PluginSettingsStore, PluginSettingsView,
-    PluginShortcutSpec, PluginStatus, ServiceKey, ServiceRegistry, SettingFieldKind,
-    SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement, SettingsSectionSpec,
-    ShellNavigator, TextDecoration, TextDecorationRegistry, TextDecorationServiceKey,
-    TextDecorator, UiItemContribution, UiSlot, ViewActivateFn, ViewContribution, ViewRenderFn,
-    ViewSlot, ViewVisibilityFn, WindowOverlay, WindowOverlayActiveCallback, WindowOverlayHost,
-    WindowOverlayHostKey, WorkbenchDiffHost, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
-    WorkspaceSummary, plugin_secret_key,
+    CommandMarker, CommandProvider, CommandRegistry, CommandServiceKey, CommandSpec, DiffAnchor,
+    DiffOverlayLayer, DiffSide, EventBus, GutterMarkerRenderFn, KeybindingContext, KeybindingSpec,
+    LocalizedText, MenuTarget, NoopShellNavigator, OriginExtension, OriginExtensionRegistry,
+    OriginExtensionServiceKey, PluginContext, PluginError, PluginHandle, PluginHost,
+    PluginManifest, PluginMenuContext, PluginReadContext, PluginRegistrar, PluginSettingsRead,
+    PluginSettingsScope, PluginSettingsStore, PluginSettingsView, PluginShortcutSpec, PluginStatus,
+    ServiceKey, ServiceRegistry, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, ShellNavigator, TextDecoration, TextDecorationRegistry,
+    TextDecorationServiceKey, TextDecorator, UiItemContribution, UiSlot, ViewActivateFn,
+    ViewContribution, ViewRenderFn, ViewSlot, ViewVisibilityFn, WindowOverlay,
+    WindowOverlayActiveCallback, WindowOverlayHost, WindowOverlayHostKey, WorkbenchDiffHost,
+    WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary, plugin_secret_key,
 };
 
 use githunk_ui::ui::{PluginActionItem, PluginCommandItem};
-
 
 /// Converts a [`CommandSpec`] from `githunk-plugin-api` into a UI Command
 /// Palette entry.

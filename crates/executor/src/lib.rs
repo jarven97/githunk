@@ -18,10 +18,9 @@ pub use cancellation::{
 pub use mutation_gate::{MutationGate, MutationGateMetrics};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{
-    GithunkExecutor, GithunkExecutorMetrics, LatestTaskSlot,
-    background_fetch_worker_threads, background_history_worker_threads, compute_worker_threads,
-    diff_worker_threads, init_githunk_executor, interactive_worker_threads,
-    repo_load_worker_threads,
+    GithunkExecutor, GithunkExecutorMetrics, LatestTaskSlot, background_fetch_worker_threads,
+    background_history_worker_threads, compute_worker_threads, diff_worker_threads,
+    init_githunk_executor, interactive_worker_threads, repo_load_worker_threads,
 };
 
 use std::future::Future;

@@ -34,7 +34,6 @@ pub struct GithunkExecutorMetrics {
     pub completed_tasks: u64,
 }
 
-
 struct PoolCounters {
     panics: AtomicU64,
     superseded: AtomicU64,
@@ -240,7 +239,6 @@ pub struct GithunkExecutor {
     counters: Arc<PoolCounters>,
 }
 
-
 static GLOBAL_EXECUTOR: OnceLock<GithunkExecutor> = OnceLock::new();
 
 /// Explicitly initializes the global [`GithunkExecutor`] on the calling thread.
@@ -250,7 +248,6 @@ static GLOBAL_EXECUTOR: OnceLock<GithunkExecutor> = OnceLock::new();
 pub fn init_githunk_executor() -> &'static GithunkExecutor {
     GLOBAL_EXECUTOR.get_or_init(GithunkExecutor::new_default)
 }
-
 
 impl GithunkExecutor {
     pub fn global() -> &'static Self {
@@ -443,9 +440,13 @@ mod tests {
 
         let other_slot = LatestTaskSlot::new();
         let other_tx = done_tx.clone();
-        executor.spawn_latest(GithunkExecutorPool::DiffAndMetadata, &other_slot, move || {
-            let _ = other_tx.send(999);
-        });
+        executor.spawn_latest(
+            GithunkExecutorPool::DiffAndMetadata,
+            &other_slot,
+            move || {
+                let _ = other_tx.send(999);
+            },
+        );
 
         let _ = release_tx.send(());
         let first = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -469,8 +470,10 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let slot = LatestTaskSlot::new();
-        let rx_old = executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 1);
-        let rx_new = executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 2);
+        let rx_old =
+            executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 1);
+        let rx_new =
+            executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 2);
         let _ = release_tx.send(());
 
         assert!(futures::executor::block_on(rx_old).is_err());

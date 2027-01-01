@@ -307,7 +307,8 @@ impl LocalAsyncActivityBackend {
         &self,
         task: impl FnOnce() -> T + Send + 'static,
     ) -> BoxFuture<'static, Option<T>> {
-        let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
+        let inner_rx =
+            GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {
@@ -324,7 +325,8 @@ impl LocalAsyncActivityBackend {
         &self,
         task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
     ) -> BoxFuture<'static, Result<T, BackendError>> {
-        let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
+        let inner_rx =
+            GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {

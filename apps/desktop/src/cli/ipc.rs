@@ -69,7 +69,8 @@ pub(super) fn handle_ipc_connection<S: Read + Write>(
         && expected_token.is_none_or(|token| ct_eq(req.token.as_bytes(), token.as_bytes()))
     {
         let response = on_request(req);
-        let mut encoded = serde_json::to_string(&response).unwrap_or_else(|_| r#"{"ok":true,"exit_code":0}"#.to_owned());
+        let mut encoded = serde_json::to_string(&response)
+            .unwrap_or_else(|_| r#"{"ok":true,"exit_code":0}"#.to_owned());
         encoded.push('\n');
         let _ = stream.write_all(encoded.as_bytes());
         let _ = stream.flush();

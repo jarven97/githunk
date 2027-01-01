@@ -12,7 +12,8 @@ fn spawn_io<T: Send + 'static>(
     runner: Option<&AsyncDeliveryRunner>,
     task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, BackendError>> {
-    let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
+    let inner_rx =
+        GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
     if let Some(deliver) = runner {
         let (tx, rx) = futures::channel::oneshot::channel();
         deliver(Box::new(move || {

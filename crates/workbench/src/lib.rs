@@ -13,7 +13,7 @@ pub mod shell;
 mod shell_ui;
 pub use plugin::{
     ActiveRepoInfo, CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, PluginContext,
-    PluginReadContext, PluginHost, ShellNavigator, TextDecoration, UiSlot, WorkbenchPlugin,
+    PluginHost, PluginReadContext, ShellNavigator, TextDecoration, UiSlot, WorkbenchPlugin,
     WorkspaceSummary,
 };
 pub use shell::AppShell;

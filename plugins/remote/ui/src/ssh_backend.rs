@@ -92,13 +92,15 @@ fn default_ssh_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> SshCon
             cfg.identity_file = identity_file;
             cfg.strict_host_key_checking = true;
 
-            let inner_rx =
-                GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::Interactive, move || {
+            let inner_rx = GithunkExecutor::global().spawn_oneshot(
+                GithunkExecutorPool::Interactive,
+                move || {
                     let transport = SshProxyTransport::spawn_with_on_close(&cfg, true, on_close)?;
                     let client = RemoteClient::new(Arc::new(transport));
                     let caps = client.handshake("githunk-desktop", None)?;
                     Ok((client, caps))
-                });
+                },
+            );
             let (client, caps) = if let Some(deliver) = &runner {
                 let (tx, rx) = futures::channel::oneshot::channel();
                 deliver(Box::new(move || {

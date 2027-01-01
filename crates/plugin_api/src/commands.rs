@@ -499,7 +499,6 @@ pub struct CommandRegistry {
     owner_by_command_id: RefCell<HashMap<String, &'static str>>,
 }
 
-
 impl CommandRegistry {
     pub fn new() -> Self {
         Self::default()

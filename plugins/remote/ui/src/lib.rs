@@ -28,7 +28,6 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 use rust_i18n::t;
 
-
 /// Pluggable Remote plugin implementing [`WorkbenchPlugin`], aggregating
 /// [`RemoteTransportProvider`] backends in [`RemoteRegistry`], and
 /// self-registering [`RemoteSessionKey`] during [`WorkbenchPlugin::on_mount`].

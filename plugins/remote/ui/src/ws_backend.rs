@@ -103,13 +103,15 @@ fn default_ws_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> WsConne
             let cfg = WebSocketConnectConfig::new(&endpoint, token)?;
             let handshake_token = cfg.auth_token.clone();
 
-            let inner_rx =
-                GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::Interactive, move || {
+            let inner_rx = GithunkExecutor::global().spawn_oneshot(
+                GithunkExecutorPool::Interactive,
+                move || {
                     let transport = WebSocketTransport::connect_with_on_close(&cfg, on_close)?;
                     let client = RemoteClient::new(Arc::new(transport));
                     let caps = client.handshake("githunk-desktop", handshake_token)?;
                     Ok((client, caps))
-                });
+                },
+            );
             let (client, caps) = if let Some(deliver) = &runner {
                 let (tx, rx) = futures::channel::oneshot::channel();
                 deliver(Box::new(move || {
