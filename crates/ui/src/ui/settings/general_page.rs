@@ -627,9 +627,6 @@ fn build_general_page(
     if let Some(group) = cli_group {
         general_page = general_page.group(group);
     }
-    if let Some(group) = super::plugin_sections::build_standalone_modules_group(props, callbacks) {
-        general_page = general_page.group(group);
-    }
     super::plugin_sections::append_plugin_groups(
         general_page,
         githunk_plugin_api::SettingsPlacement::General,

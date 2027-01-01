@@ -81,8 +81,6 @@ settings.language: 语言
 settings.language.auto: 自动
 settings.language.zh_cn: 简体中文
 settings.language.en: English
-settings.modules.title: 功能模块
-settings.modules.description: 管理可选功能模块。
 settings.branch_grouping.label: 分支分组
 settings.branch_grouping.description: 按正则顺序拆分分支层级。
 settings.branch_grouping.placeholder: "/"

@@ -81,8 +81,6 @@ settings.language: Language
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
 settings.language.en: English
-settings.modules.title: Modules
-settings.modules.description: Toggle optional modules.
 settings.branch_grouping.label: Branch Grouping
 settings.branch_grouping.description: Regex rules applied in order to group branches.
 settings.branch_grouping.placeholder: "/"
