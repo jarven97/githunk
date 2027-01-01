@@ -38,8 +38,10 @@ pub(super) fn render_submodule_diff(
                      dirty: bool| {
         div()
             .debug_selector(move || selector.into())
-            .flex_1()
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
             .min_w_0()
+            .max_w_full()
             .p_4()
             .rounded_md()
             .border_1()
@@ -51,11 +53,14 @@ pub(super) fn render_submodule_diff(
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .min_w_0()
                     .child(
                         div()
+                            .min_w_0()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(accent)
                             .child(label),
@@ -83,12 +88,17 @@ pub(super) fn render_submodule_diff(
                         .items_center()
                         .gap_2()
                         .min_w_0()
+                        .overflow_hidden()
                         .child(
                             div()
+                                .id(ElementId::Name(format!("{selector}-oid-scroll-{oid}").into()))
                                 .debug_selector(move || oid_selector.clone())
                                 .flex_1()
                                 .min_w_0()
+                                .overflow_x_scroll()
+                                .whitespace_nowrap()
                                 .cursor_text()
+                                .text_xs()
                                 .font_family(mono_font_family.clone())
                                 .text_color(accent)
                                 .child(SelectableText::new(
@@ -124,21 +134,27 @@ pub(super) fn render_submodule_diff(
     };
 
     div()
+        .id("diff-submodule-view")
         .debug_selector(|| "diff-submodule-view".into())
         .flex_1()
+        .min_w_0()
         .min_h_0()
-        .p_6()
+        .overflow_y_scroll()
+        .p_5()
         .flex()
         .flex_col()
         .gap_4()
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
+                .min_w_0()
                 .child(
                     div()
+                        .min_w_0()
                         .text_sm()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::t!("diff.submodule_title").to_string()),
@@ -161,10 +177,12 @@ pub(super) fn render_submodule_diff(
         )
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap_4()
-                .min_w_0()
                 .child(side_card(
                     "diff-submodule-before",
                     before_label,

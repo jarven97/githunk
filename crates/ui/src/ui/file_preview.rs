@@ -775,11 +775,16 @@ fn render_submodule_preview(
     mono_font_family: SharedString,
 ) -> AnyElement {
     div()
+        .id("file-preview-submodule")
         .debug_selector(|| "file-preview-submodule".into())
         .flex_1()
-        .p_6()
+        .min_w_0()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_5()
         .child(
             div()
+                .min_w_0()
                 .p_4()
                 .rounded_md()
                 .border_1()
@@ -791,10 +796,13 @@ fn render_submodule_preview(
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
+                        .min_w_0()
                         .child(
                             div()
+                                .min_w_0()
                                 .text_sm()
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(crate::t!("diff.submodule_title").to_string()),
@@ -820,12 +828,19 @@ fn render_submodule_preview(
                             .items_center()
                             .gap_2()
                             .min_w_0()
+                            .overflow_hidden()
                             .child(
                                 div()
+                                    .id(gpui_kit::ElementId::Name(
+                                        format!("file-preview-submodule-oid-scroll-{oid}").into(),
+                                    ))
                                     .debug_selector(|| "file-preview-submodule-oid".into())
                                     .flex_1()
                                     .min_w_0()
+                                    .overflow_x_scroll()
+                                    .whitespace_nowrap()
                                     .cursor_text()
+                                    .text_xs()
                                     .font_family(mono_font_family)
                                     .text_color(colors.foreground)
                                     .child(SelectableText::new(

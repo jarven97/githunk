@@ -294,6 +294,75 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
 }
 
 #[gpui_kit::test]
+fn submodule_diff_wraps_and_stays_within_narrow_windows(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, Render, Window, div, px};
+
+    struct Harness {
+        width: f32,
+        height: f32,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use super::super::ActiveTheme as _;
+            let colors = cx.theme().colors;
+            let body = super::super::render_submodule_diff(
+                Some(Path::new("vendor/submodule-repo")),
+                &super::super::SubmoduleDiff {
+                    before_oid: Some("1111111111111111111111111111111111111111".into()),
+                    after_oid: Some("2222222222222222222222222222222222222222".into()),
+                    dirty: true,
+                },
+                true,
+                false,
+                super::super::Rc::new(|_, _, _| {}),
+                colors,
+                cx.theme().mono_font_family.clone(),
+            );
+            div()
+                .w(px(self.width))
+                .h(px(self.height))
+                .flex()
+                .child(body)
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    for (width, height) in [(500.0_f32, 300.0_f32), (300.0_f32, 240.0_f32)] {
+        let (_, vcx) = cx.add_window_view(move |_, _| Harness { width, height });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let before = vcx
+            .debug_bounds("diff-submodule-before")
+            .expect("missing diff-submodule-before");
+        let after = vcx
+            .debug_bounds("diff-submodule-after")
+            .expect("missing diff-submodule-after");
+        let before_copy = vcx
+            .debug_bounds("diff-submodule-before-copy")
+            .expect("missing diff-submodule-before-copy");
+        let after_copy = vcx
+            .debug_bounds("diff-submodule-after-copy")
+            .expect("missing diff-submodule-after-copy");
+
+        assert!(
+            before.bottom() <= after.top() + px(1.0),
+            "width={width}: before ({before:?}) must stack above after ({after:?})"
+        );
+        assert!(
+            before.right() <= px(width) + px(1.0) && after.right() <= px(width) + px(1.0),
+            "width={width}: cards must stay within viewport: before={before:?} after={after:?}"
+        );
+        assert!(
+            before_copy.right() <= before.right() + px(1.0)
+                && after_copy.right() <= after.right() + px(1.0),
+            "width={width}: copy buttons must stay inside cards: before_copy={before_copy:?} after_copy={after_copy:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::prelude::*;
     use gpui_kit::{Context, Entity, Modifiers, MouseButton, Render, Window, div, point, px};
