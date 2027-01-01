@@ -26,6 +26,13 @@ pub use types::{
     compute_commit_authors, validate_undo_preconditions,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InFlightPush {
+    pub id: u64,
+    pub target_key: String,
+    pub busy_message: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct RepoTab {
     pub id: u64,
@@ -69,6 +76,8 @@ pub struct RepoTab {
     pub last_git_meta_stamp: Option<u64>,
     pub busy: Option<String>,
     pub active_toolbar_op: Option<ActiveToolbarOperation>,
+    in_flight_pushes: Vec<InFlightPush>,
+    next_push_id: u64,
     pub error: Option<String>,
     pub notice: Option<String>,
     pub generation: u64,

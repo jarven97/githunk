@@ -43,6 +43,8 @@ impl RepoTab {
             last_git_meta_stamp: None,
             busy: None,
             active_toolbar_op: None,
+            in_flight_pushes: Vec::new(),
+            next_push_id: 0,
             error: None,
             notice: None,
             generation: 0,
@@ -188,6 +190,7 @@ impl RepoTab {
         self.last_git_stamp = None;
         self.last_git_meta_stamp = None;
         self.active_toolbar_op = None;
+        self.in_flight_pushes.clear();
         self.error = None;
         self.notice = None;
         self.generation += 1;
@@ -417,6 +420,7 @@ impl RepoTab {
         self.last_git_meta_stamp = None;
         self.busy = None;
         self.active_toolbar_op = None;
+        self.in_flight_pushes.clear();
         self.error = None;
         self.notice = None;
         self.generation += 1;

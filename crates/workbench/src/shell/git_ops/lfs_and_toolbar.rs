@@ -500,21 +500,26 @@ impl AppShell {
             return;
         };
         let is_push = matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push));
-        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
-            if tab.busy.is_some() {
-                return None;
-            }
+        let Some((id, context, worktree, op_token)) = tab.update(cx, |tab, cx| {
             let context = tab.snapshot.as_ref()?.context.clone();
             let worktree = tab.active_worktree.clone();
-            tab.busy = Some(busy_message);
-            tab.active_toolbar_op = toolbar_op;
+            let op_token = if is_push {
+                let push_key = tab.current_branch_push_key();
+                let push_id = tab.begin_push(push_key, busy_message)?;
+                Err(push_id)
+            } else {
+                if tab.busy.is_some() {
+                    return None;
+                }
+                tab.busy = Some(busy_message);
+                tab.active_toolbar_op = toolbar_op;
+                tab.generation += 1;
+                Ok(tab.begin_operation())
+            };
             tab.error = None;
             tab.notice = None;
-            if !is_push {
-                tab.generation += 1;
-            }
             cx.notify();
-            Some((tab.id, context, worktree, tab.begin_operation()))
+            Some((tab.id, context, worktree, op_token))
         }) else {
             return;
         };
@@ -535,7 +540,14 @@ impl AppShell {
         };
         githunk_logger::oplog::repo_action(&worktree, "git-op", &log_detail);
         let app = cx.weak_entity();
-        spawn_log_refresh_while_busy(id, generation, cx.weak_entity(), cx);
+        match op_token {
+            Ok(generation) => {
+                spawn_log_refresh_while_busy(id, generation, cx.weak_entity(), cx);
+            }
+            Err(push_id) => {
+                spawn_log_refresh_while_pushing(id, push_id, cx.weak_entity(), cx);
+            }
+        }
         cx.spawn(async move |_, cx| {
             let result = operation(Rc::clone(&bundle), context.clone()).await;
             let post_head = if result.is_ok() && needs_post_head {
@@ -549,10 +561,16 @@ impl AppShell {
                 };
                 let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
-                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                    if tab.active_worktree != worktree {
                         return false;
                     }
-                    if !tab.finish_operation(generation) {
+                    let finished = match op_token {
+                        Ok(generation) => {
+                            tab.accepts_operation(generation) && tab.finish_operation(generation)
+                        }
+                        Err(push_id) => tab.finish_push(push_id),
+                    };
+                    if !finished {
                         return false;
                     }
                     match result {

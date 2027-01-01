@@ -133,6 +133,10 @@ pub(crate) fn build(
     // - Remote branches (when no local branch on this commit): Merge into HEAD
     if caps.show_remote_sync {
         let tip_of_current = facts.tip_of_current() && !custom_disabled;
+        let head_push_key = target.tab.read(cx).current_branch_push_key();
+        let can_push_head = scope_active
+            && facts.tip_of_current()
+            && target.tab.read(cx).can_push_target(&head_push_key);
         menu = menu
             .item(menu_action(
                 crate::t!("commit_menu.pull").to_string(),
@@ -141,12 +145,13 @@ pub(crate) fn build(
                 CommitHistoryAction::Pull,
                 !tip_of_current,
             ))
-            .item(menu_action(
+            .item(menu_push_action(
                 crate::t!("commit_menu.push").to_string(),
                 IconName::CloudUpload,
                 &target,
                 CommitHistoryAction::Push,
-                !tip_of_current,
+                head_push_key,
+                !can_push_head,
             ));
         let upstream =
             facts
@@ -229,22 +234,36 @@ pub(crate) fn build(
                         }
                     },
                 );
-                menu = branch_picker(
+                let push_disabled_by_branch: std::collections::HashMap<String, bool> = {
+                    let tab_read = target.tab.read(cx);
+                    syncable
+                        .iter()
+                        .map(|branch| {
+                            let key = RepoTab::push_branch_key(branch);
+                            (
+                                branch.clone(),
+                                !scope_active || !tab_read.can_push_target(&key),
+                            )
+                        })
+                        .collect()
+                };
+                menu = branch_picker_with_disabled(
                     menu,
                     IconName::CloudUpload,
                     crate::t!("commit_menu.push").to_string(),
                     |branch| crate::t!("commit_menu.push_named", name = branch).to_string(),
                     syncable,
                     crate::t!("commit_menu.push").to_string(),
-                    custom_disabled,
+                    move |branch| push_disabled_by_branch.get(branch).copied().unwrap_or(true),
                     window,
                     cx,
                     move |branch, _, cx| {
                         if let Some((remote, remote_branch)) =
                             resolve_branch_remote_pair(&push_facts, &branch)
                         {
+                            let push_key = RepoTab::push_branch_key(&branch);
                             let ready = push_target.scope.is_active(&push_target.host, cx)
-                                && push_target.tab.read(cx).busy.is_none();
+                                && push_target.tab.read(cx).can_push_target(&push_key);
                             if ready {
                                 (push_target.host.run_commit_operation)(
                                     push_target.tab.clone(),

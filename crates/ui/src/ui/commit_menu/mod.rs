@@ -95,6 +95,34 @@ fn menu_branch_action(
         })
 }
 
+/// Runs a push action (branch, HEAD, or tag) even while another distinct push
+/// is in flight, guarding only against duplicate pushes of the same target.
+fn menu_push_action(
+    label: String,
+    icon: IconName,
+    target: &CommitMenuTarget,
+    action: CommitHistoryAction,
+    push_key: String,
+    disabled: bool,
+) -> PopupMenuItem {
+    let target = target.clone();
+    PopupMenuItem::new(label)
+        .icon(Icon::new(icon))
+        .disabled(disabled)
+        .on_click(move |_, _, cx| {
+            let ready = target.scope.is_active(&target.host, cx)
+                && target.tab.read(cx).can_push_target(&push_key);
+            if ready {
+                (target.host.run_commit_operation)(
+                    target.tab.clone(),
+                    target.oid,
+                    action.clone(),
+                    cx,
+                );
+            }
+        })
+}
+
 /// One item when there is a single branch to choose, a submenu when there are
 /// several, and a disabled explanation when there is none.
 #[allow(clippy::too_many_arguments)]
@@ -110,6 +138,33 @@ fn branch_picker(
     cx: &mut gpui_kit::Context<PopupMenu>,
     on_pick: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
+    branch_picker_with_disabled(
+        menu,
+        icon,
+        submenu_label,
+        item_label,
+        choices,
+        empty_label,
+        move |_| disabled,
+        window,
+        cx,
+        on_pick,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn branch_picker_with_disabled(
+    menu: PopupMenu,
+    icon: IconName,
+    submenu_label: String,
+    item_label: impl Fn(&str) -> String + Clone + 'static,
+    choices: Vec<String>,
+    empty_label: String,
+    is_disabled: impl Fn(&str) -> bool + Clone + 'static,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<PopupMenu>,
+    on_pick: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
     match choices.len() {
         0 => menu.item(
             PopupMenuItem::new(empty_label)
@@ -119,6 +174,7 @@ fn branch_picker(
         1 => {
             let choice = choices[0].clone();
             let label = item_label(&choice);
+            let disabled = is_disabled(&choice);
             let on_pick = on_pick.clone();
             menu.item(
                 PopupMenuItem::new(label)
@@ -132,6 +188,7 @@ fn branch_picker(
                 let mut submenu = submenu.min_w(rems(15.0).to_pixels(window.rem_size()));
                 for choice in &choices {
                     let label = item_label(choice);
+                    let disabled = is_disabled(choice);
                     let on_pick = on_pick.clone();
                     let chosen = choice.clone();
                     submenu = submenu.item(

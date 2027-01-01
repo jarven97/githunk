@@ -232,6 +232,42 @@ pub fn spawn_log_refresh_while_busy(
     .detach();
 }
 
+pub fn spawn_log_refresh_while_pushing(
+    tab_id: u64,
+    push_id: u64,
+    app: WeakEntity<AppShell>,
+    cx: &mut Context<AppShell>,
+) {
+    cx.spawn(async move |_, cx| {
+        let mut last_rev = githunk_logger::oplog::revision();
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let still_running = app
+                .update(cx, |app, cx| {
+                    let Some(tab) = app.repository_tab(tab_id, cx) else {
+                        return false;
+                    };
+                    if !tab.read(cx).has_in_flight_push(push_id) {
+                        return false;
+                    }
+                    let rev = githunk_logger::oplog::revision();
+                    if rev != last_rev {
+                        last_rev = rev;
+                        cx.notify();
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if !still_running {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn default_pull_remote_name(remotes: &[githunk_core::RemoteInfo]) -> Option<String> {
     remotes
         .iter()

@@ -467,3 +467,63 @@ fn clear_solo_under_parent_resolves_symlinked_ancestor_for_nonexistent_submodule
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn in_flight_pushes_allow_distinct_targets_and_block_duplicates_and_non_push_ops() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-concurrent-push");
+    let mut tab = RepoTab::new(1, path.clone());
+    tab.apply_snapshot(sample_snapshot(&path));
+
+    let main_key = RepoTab::push_branch_key("main");
+    let feature_key = RepoTab::push_branch_key("feature");
+    let tag_key = RepoTab::push_tag_key("origin", "v1.0.0");
+
+    assert_eq!(tab.current_branch_push_key(), main_key);
+    assert!(tab.can_push_target(&main_key));
+    assert!(tab.can_push_target(&feature_key));
+    assert!(tab.can_push_target(&tag_key));
+
+    // Start pushing `main`.
+    let main_push = tab
+        .begin_push(main_key.clone(), "Pushing...".to_owned())
+        .expect("main push starts");
+    assert!(tab.is_pushing());
+    assert_eq!(tab.in_flight_push_count(), 1);
+    assert_eq!(tab.busy.as_deref(), Some("Pushing..."));
+    assert!(!tab.can_push_target(&main_key));
+    assert!(
+        tab.begin_push(main_key.clone(), "Pushing...".to_owned())
+            .is_none()
+    );
+
+    // Distinct branch & tag remain pushable while `main` is pushing.
+    assert!(tab.can_push_target(&feature_key));
+    assert!(tab.can_push_target(&tag_key));
+    let feature_push = tab
+        .begin_push(feature_key.clone(), "Pushing...".to_owned())
+        .expect("feature push starts concurrently");
+    assert_eq!(tab.in_flight_push_count(), 2);
+    assert_eq!(tab.busy.as_deref(), Some("Pushing... (+1)"));
+    assert!(!tab.can_push_target(&feature_key));
+
+    // Finishing `main` keeps `busy` and `is_pushing` active until `feature` finishes too.
+    assert!(tab.finish_push(main_push));
+    assert!(tab.is_pushing());
+    assert_eq!(tab.in_flight_push_count(), 1);
+    assert_eq!(tab.busy.as_deref(), Some("Pushing..."));
+    assert!(tab.can_push_target(&main_key));
+    assert!(!tab.can_push_target(&feature_key));
+
+    // Finishing the last push clears busy state completely.
+    assert!(tab.finish_push(feature_push));
+    assert!(!tab.is_pushing());
+    assert_eq!(tab.in_flight_push_count(), 0);
+    assert!(tab.busy.is_none());
+    assert!(tab.active_toolbar_op.is_none());
+
+    // Non-push busy operations must still block all pushes.
+    tab.busy = Some("Pulling...".to_owned());
+    tab.active_toolbar_op = Some(ActiveToolbarOperation::Pull);
+    assert!(!tab.can_push_target(&main_key));
+    assert!(tab.begin_push(main_key, "Pushing...".to_owned()).is_none());
+}

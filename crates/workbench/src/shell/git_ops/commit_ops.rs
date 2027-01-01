@@ -17,7 +17,7 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return false;
         };
-        let Some((id, context, worktree, prev_checkout)) = tab.update(cx, |tab, cx| {
+        let Some((id, context, worktree, prev_checkout, op_token)) = tab.update(cx, |tab, cx| {
             // Deleting a branch is about the branch, not the commit being on
             // screen: a branch whose tip sits past the loaded page of history
             // is still a branch the sidebar row can name.
@@ -25,31 +25,46 @@ impl AppShell {
             let commit_loaded = tab
                 .history()
                 .is_some_and(|history| history.commits.iter().any(|commit| commit.oid == oid));
-            if tab.busy.is_some() || (needs_commit && !commit_loaded) {
+            if needs_commit && !commit_loaded {
                 return None;
             }
+            let push_key = match &action {
+                CommitHistoryAction::Push => Some(tab.current_branch_push_key()),
+                CommitHistoryAction::PushBranch { local_branch, .. } => {
+                    Some(state::RepoTab::push_branch_key(local_branch))
+                }
+                CommitHistoryAction::PushTag { remote, tag } => {
+                    Some(state::RepoTab::push_tag_key(remote, tag))
+                }
+                _ => None,
+            };
             let snapshot = tab.snapshot.as_ref()?;
             let context = snapshot.context.clone();
             let prev_checkout = current_checkout_target(snapshot);
             let worktree = tab.active_worktree.clone();
-            tab.busy = Some(action.busy_message());
-            tab.active_toolbar_op = match &action {
-                CommitHistoryAction::Pull | CommitHistoryAction::PullBranch { .. } => {
-                    Some(state::ActiveToolbarOperation::Pull)
+            let op_token = if let Some(push_key) = push_key {
+                let push_id = tab.begin_push(push_key, action.busy_message())?;
+                Err(push_id)
+            } else {
+                if tab.busy.is_some() {
+                    return None;
                 }
-                CommitHistoryAction::Push
-                | CommitHistoryAction::PushBranch { .. }
-                | CommitHistoryAction::PushTag { .. } => Some(state::ActiveToolbarOperation::Push),
-                _ => None,
+                tab.busy = Some(action.busy_message());
+                tab.active_toolbar_op = match &action {
+                    CommitHistoryAction::Pull | CommitHistoryAction::PullBranch { .. } => {
+                        Some(state::ActiveToolbarOperation::Pull)
+                    }
+                    _ => None,
+                };
+                Ok(tab.begin_operation())
             };
             tab.error = None;
             tab.notice = None;
             cx.notify();
-            Some((tab.id, context, worktree, prev_checkout))
+            Some((tab.id, context, worktree, prev_checkout, op_token))
         }) else {
             return false;
         };
-        let operation_generation = tab.update(cx, |tab, _| tab.begin_operation());
         let oid_hex = githunk_core::oid_hex(&oid);
         githunk_logger::oplog::repo_action(
             &worktree,
@@ -60,7 +75,13 @@ impl AppShell {
         let log_action = format!("{action:?}");
         let log_oid = oid_hex.clone();
         let is_create_tag = matches!(&action, CommitHistoryAction::CreateTag { .. });
+        let is_push_action = op_token.is_err();
         let git_success_event = match &action {
+            CommitHistoryAction::Push
+            | CommitHistoryAction::PushBranch { .. }
+            | CommitHistoryAction::PushTag { .. } => {
+                Some(githunk_plugin_api::GitOperationKind::PushSuccess)
+            }
             CommitHistoryAction::CreateTag { .. } => {
                 Some(githunk_plugin_api::GitOperationKind::TagCreated)
             }
@@ -79,12 +100,9 @@ impl AppShell {
             _ => None,
         };
         let is_pull_action = matches!(&action, CommitHistoryAction::Pull);
-        let is_remote_history_op = matches!(
+        let is_pull_history_op = matches!(
             &action,
-            CommitHistoryAction::Pull
-                | CommitHistoryAction::PullBranch { .. }
-                | CommitHistoryAction::Push
-                | CommitHistoryAction::PushBranch { .. }
+            CommitHistoryAction::Pull | CommitHistoryAction::PullBranch { .. }
         );
         let push_branch_target = match &action {
             CommitHistoryAction::Push => Some(None),
@@ -103,7 +121,14 @@ impl AppShell {
         let operation_worktree = worktree.clone();
         let operation_oid = oid_hex;
         let app = cx.weak_entity();
-        spawn_log_refresh_while_busy(id, operation_generation, cx.weak_entity(), cx);
+        match op_token {
+            Ok(operation_generation) => {
+                spawn_log_refresh_while_busy(id, operation_generation, cx.weak_entity(), cx);
+            }
+            Err(push_id) => {
+                spawn_log_refresh_while_pushing(id, push_id, cx.weak_entity(), cx);
+            }
+        }
         cx.spawn(async move |_, cx| {
             let oid = operation_oid;
             let prev_head = resolve_head_hex(&bundle, &context).await;
@@ -443,14 +468,21 @@ impl AppShell {
                 };
                 let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
-                    // Guard with `operation_generation` (not `tab.generation`): the file
-                    // watcher increments `tab.generation` while `git pull`/`push`/etc.
+                    // Guard with `operation_generation` / `push_id` (not `tab.generation`):
+                    // the file watcher increments `tab.generation` while `git pull`/`push`/etc.
                     // is writing to `.git/`, which must never discard the operation's
                     // completion or leave `tab.busy` permanently stuck.
-                    if tab.active_worktree != operation_worktree
-                        || !tab.accepts_operation(operation_generation)
-                        || !tab.finish_operation(operation_generation)
-                    {
+                    if tab.active_worktree != operation_worktree {
+                        return false;
+                    }
+                    let finished = match op_token {
+                        Ok(operation_generation) => {
+                            tab.accepts_operation(operation_generation)
+                                && tab.finish_operation(operation_generation)
+                        }
+                        Err(push_id) => tab.finish_push(push_id),
+                    };
+                    if !finished {
                         return false;
                     }
                     match result {
@@ -494,7 +526,9 @@ impl AppShell {
                             cx,
                         );
                     }
-                    if is_remote_history_op {
+                    if is_push_action {
+                        app.refresh_tab_after_push(current, cx);
+                    } else if is_pull_history_op {
                         app.refresh_tab_inner(current, cx, true, false, true);
                     } else {
                         app.refresh_tab(current, cx);
@@ -528,7 +562,11 @@ impl AppShell {
                     if let Err(error) = &result {
                         app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
                     }
-                    app.refresh_tab_after_failure(current, cx);
+                    if is_push_action {
+                        app.refresh_tab_after_push(current, cx);
+                    } else {
+                        app.refresh_tab_after_failure(current, cx);
+                    }
                 }
                 cx.notify();
             });

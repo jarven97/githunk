@@ -138,7 +138,9 @@ fn build_tag_menu(
     if !remotes.is_empty() {
         if remotes.len() == 1 {
             let remote = remotes[0].name.clone();
-            menu = menu.item(menu_branch_action(
+            let push_key = RepoTab::push_tag_key(&remote, &tag);
+            let push_disabled = !scope_active || !tab.read(cx).can_push_target(&push_key);
+            menu = menu.item(menu_push_action(
                 crate::t!("commit_menu.push_tag_named", name = &tag, remote = &remote).to_string(),
                 IconName::CloudUpload,
                 &target,
@@ -146,10 +148,21 @@ fn build_tag_menu(
                     remote,
                     tag: tag.clone(),
                 },
-                op_disabled,
+                push_key,
+                push_disabled,
             ));
         } else {
-            let push_remotes: Vec<String> = remotes.iter().map(|r| r.name.clone()).collect();
+            let push_remotes: Vec<(String, String, bool)> = {
+                let tab_read = tab.read(cx);
+                remotes
+                    .iter()
+                    .map(|r| {
+                        let key = RepoTab::push_tag_key(&r.name, &tag);
+                        let disabled = !scope_active || !tab_read.can_push_target(&key);
+                        (r.name.clone(), key, disabled)
+                    })
+                    .collect()
+            };
             let push_target = target.clone();
             let push_tag = tag.clone();
             menu = menu.submenu_with_icon(
@@ -159,14 +172,14 @@ fn build_tag_menu(
                 cx,
                 move |mut submenu, window, _| {
                     submenu = submenu.min_w(rems(15.0).to_pixels(window.rem_size()));
-                    for remote in &push_remotes {
+                    for (remote, push_key, push_disabled) in &push_remotes {
                         let label = crate::t!(
                             "commit_menu.push_tag_named",
                             name = &push_tag,
                             remote = remote
                         )
                         .to_string();
-                        submenu = submenu.item(menu_branch_action(
+                        submenu = submenu.item(menu_push_action(
                             label,
                             IconName::CloudUpload,
                             &push_target,
@@ -174,7 +187,8 @@ fn build_tag_menu(
                                 remote: remote.clone(),
                                 tag: push_tag.clone(),
                             },
-                            op_disabled,
+                            push_key.clone(),
+                            *push_disabled,
                         ));
                     }
                     submenu
