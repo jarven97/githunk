@@ -293,20 +293,12 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
     app.update(cx, |app, cx| app.open_settings(cx));
     draw_frames(cx);
     assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
-    assert_eq!(cx.debug_bounds("non-repo-bottom-log-panel"), None);
+    assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
     with_app(cx, |cx| {
         let app_ref = app.read(cx);
         assert!(app_ref.bottom_panel.log_panel_open);
-        assert!(!app_ref.bottom_panel.non_repo_log_panel_open);
-        assert!(!app_ref.is_active_log_panel_open());
+        assert!(app_ref.is_active_log_panel_open());
     });
-
-    let settings_toggle = cx
-        .debug_bounds("status-bar-log-toggle")
-        .expect("status bar log toggle on settings");
-    cx.simulate_click(settings_toggle.center(), gpui_kit::Modifiers::default());
-    draw_frames(cx);
-    assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
     assert!(cx.debug_bounds("bottom-panel-tab-terminal").is_some());
     assert!(cx.debug_bounds("bottom-panel-tab-app").is_some());
     assert_eq!(cx.debug_bounds("bottom-panel-tab-repo"), None);
@@ -336,6 +328,13 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
             .expect("repo_b tab")
     });
     app.update(cx, |app, cx| app.activate_app_tab(tab_b_index_initial, cx));
+    draw_frames(cx);
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    let reopen_toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle on repo_b");
+    cx.simulate_click(reopen_toggle.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     assert!(cx.debug_bounds("log-panel").is_some());
     assert!(cx.debug_bounds("bottom-panel-tab-repo").is_some());
