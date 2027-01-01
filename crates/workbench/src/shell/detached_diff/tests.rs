@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_core::ChangeKind;
+use githunk_core::{ChangeKind, FileChange};
 use githunk_diff::DiffMode;
-use gpui_kit::WeakEntity;
+use githunk_file_tree::FileTreeView;
+use githunk_ui::settings::DiffInlineMode;
+use gpui_kit::{Bounds, WeakEntity, point, px, size};
 
 use super::model::{
-    CompareLanguage, DetachedDiffMode, DetachedDiffState, DetachedRepoFileEntry,
+    CompareLanguage, DetachedDiffState, DetachedRepoContext, DetachedRepoFileEntry,
     DetachedRepoFileKind, DetachedRepoSnapshot, ScratchSession, ScratchViewState,
 };
-use super::window_view::DetachedDiffWindowView;
+use super::{DetachedRepoDiffWindowView, ScratchCompareWindowView, resolve_detached_window_bounds};
 use crate::shell::AppShell;
 
 #[test]
@@ -28,11 +30,32 @@ fn scratch_session_auto_detects_json_and_filename() {
 }
 
 #[test]
+fn detached_window_bounds_scales_to_display_and_cascades_safely() {
+    let display = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+    let b0 = resolve_detached_window_bounds(Some(display), 0);
+    let b1 = resolve_detached_window_bounds(Some(display), 1);
+
+    assert!(f32::from(b0.size.width) >= 1360.0 && f32::from(b0.size.width) <= 1760.0);
+    assert!(f32::from(b0.size.height) >= 860.0 && f32::from(b0.size.height) <= 1120.0);
+    assert_eq!(f32::from(b1.origin.x) - f32::from(b0.origin.x), 28.0);
+    assert_eq!(f32::from(b1.origin.y) - f32::from(b0.origin.y), 28.0);
+
+    // Small display clamps cleanly inside visible bounds
+    let small = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)));
+    let bs = resolve_detached_window_bounds(Some(small), 5);
+    assert!(f32::from(bs.size.width) <= 1280.0);
+    assert!(f32::from(bs.size.height) <= 720.0);
+    assert!(f32::from(bs.origin.x) + f32::from(bs.size.width) <= 1280.0);
+    assert!(f32::from(bs.origin.y) + f32::from(bs.size.height) <= 720.0);
+}
+
+#[test]
 fn repo_snapshot_identifies_json_candidates() {
     let make = |path: &str| DetachedRepoSnapshot {
         tab_id: 1,
         repo_name: "demo".into(),
         worktree: PathBuf::from("/tmp/demo"),
+        context: DetachedRepoContext::WorkingTree,
         target: None,
         path: Some(PathBuf::from(path)),
         old_path: None,
@@ -43,6 +66,7 @@ fn repo_snapshot_identifies_json_candidates() {
         removed: 1,
         patch: Arc::new(String::new()),
         full_patch: Arc::new(String::new()),
+        raw_changes: Vec::new(),
         files: Vec::new(),
         active_file_index: None,
         busy: false,
@@ -57,48 +81,32 @@ fn repo_snapshot_identifies_json_candidates() {
 }
 
 #[gpui_kit::test]
-fn detached_diff_state_routes_only_bound_tab_in_follow_mode(cx: &mut gpui_kit::TestAppContext) {
+fn detached_diff_state_tracks_singleton_scratch_and_allocates_repo_window_ids(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     cx.update(|cx| {
         let mut state = DetachedDiffState::new();
-        assert!(!state.should_route_diff(1, cx));
+        assert!(!state.is_scratch_open(cx));
+        assert!(!state.has_any_repo_window(cx));
+        assert_eq!(state.allocate_repo_window_id(), 1);
+        assert_eq!(state.allocate_repo_window_id(), 2);
 
-        // Simulate web fallback tab open in Repository + Follow mode bound to tab 1
-        state.web_tab_open = true;
-        state.mode = DetachedDiffMode::Repository;
-        state.follow = true;
-        state.bound_tab_id = Some(1);
-        assert!(state.should_route_diff(1, cx));
-        assert!(!state.should_route_diff(2, cx));
-
-        // Pin mode stops routing
-        state.follow = false;
-        assert!(!state.should_route_diff(1, cx));
-
-        // Scratch mode stops routing
-        state.follow = true;
-        state.mode = DetachedDiffMode::Scratch;
-        assert!(!state.should_route_diff(1, cx));
+        state.scratch_web_tab_open = true;
+        assert!(state.is_scratch_open(cx));
+        state.clear_scratch();
+        assert!(!state.is_scratch_open(cx));
     });
 }
 
 #[gpui_kit::test]
-fn scratch_compare_sessions_json_format_and_error_pills(cx: &mut gpui_kit::TestAppContext) {
+fn scratch_compare_window_sessions_json_format_and_error_pills(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
     let (view, vcx) = cx.add_window_view(|window, cx| {
         let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
-        DetachedDiffWindowView::new(
-            weak_app,
-            DetachedDiffMode::Scratch,
-            None,
-            DiffMode::Split,
-            false,
-            false,
-            window,
-            cx,
-        )
+        ScratchCompareWindowView::new(weak_app, DiffMode::Split, false, false, window, cx)
     });
 
     // 1. Add JSON texts with reversed keys, enable Format + Sort Keys, switch to Diff -> identical!
@@ -144,15 +152,17 @@ fn scratch_compare_sessions_json_format_and_error_pills(cx: &mut gpui_kit::TestA
 }
 
 #[gpui_kit::test]
-fn repo_mode_json_format_and_drawer_follow_toggles(cx: &mut gpui_kit::TestAppContext) {
+fn detached_repo_window_tree_panel_and_json_format_work_independently(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
     let full_patch = concat!(
-        "diff --git a/data.json b/data.json\n",
-        "--- a/data.json\n",
-        "+++ b/data.json\n",
+        "diff --git a/config/data.json b/config/data.json\n",
+        "--- a/config/data.json\n",
+        "+++ b/config/data.json\n",
         "@@ -1,1 +1,1 @@\n",
         "-{\"b\":1,\"a\":2}\n",
         "+{\"a\":2,\"b\":3}\n",
@@ -161,8 +171,9 @@ fn repo_mode_json_format_and_drawer_follow_toggles(cx: &mut gpui_kit::TestAppCon
         tab_id: 7,
         repo_name: "demo".into(),
         worktree: PathBuf::from("/tmp/demo"),
+        context: DetachedRepoContext::WorkingTree,
         target: None,
-        path: Some(PathBuf::from("data.json")),
+        path: Some(PathBuf::from("config/data.json")),
         old_path: None,
         is_working_tree: true,
         has_change: true,
@@ -171,8 +182,14 @@ fn repo_mode_json_format_and_drawer_follow_toggles(cx: &mut gpui_kit::TestAppCon
         removed: 1,
         patch: Arc::new(full_patch.to_owned()),
         full_patch: Arc::new(full_patch.to_owned()),
+        raw_changes: vec![FileChange {
+            path: PathBuf::from("config/data.json"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        }],
         files: vec![DetachedRepoFileEntry {
-            path: PathBuf::from("data.json"),
+            path: PathBuf::from("config/data.json"),
             old_path: None,
             kind: DetachedRepoFileKind::WorkingTreeUnstaged,
             status: ChangeKind::Modified,
@@ -186,12 +203,14 @@ fn repo_mode_json_format_and_drawer_follow_toggles(cx: &mut gpui_kit::TestAppCon
 
     let (view, vcx) = cx.add_window_view(move |window, cx| {
         let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
-        DetachedDiffWindowView::new(
+        DetachedRepoDiffWindowView::new(
+            1,
             weak_app,
-            DetachedDiffMode::Repository,
-            Some(snapshot.clone()),
+            snapshot.clone(),
             DiffMode::Split,
             false,
+            DiffInlineMode::Words,
+            0.5,
             false,
             window,
             cx,
@@ -200,22 +219,22 @@ fn repo_mode_json_format_and_drawer_follow_toggles(cx: &mut gpui_kit::TestAppCon
 
     vcx.update(|_window, cx| {
         view.update(cx, |v, cx| {
-            assert!(!v.drawer_open);
-            v.toggle_drawer(cx);
-            assert!(v.drawer_open);
-
-            assert!(v.follow);
-            v.toggle_follow(cx);
-            assert!(!v.follow);
+            // File tree starts open by default in Tree view
+            assert!(v.tree_open);
+            assert_eq!(v.tree_view, FileTreeView::Tree);
+            v.toggle_tree_view(cx);
+            assert_eq!(v.tree_view, FileTreeView::List);
+            v.toggle_tree_panel(cx);
+            assert!(!v.tree_open);
 
             // Format + Sort keys on Repo JSON patch
-            v.toggle_repo_json_sort_keys(cx);
-            assert!(v.repo_json_format);
-            assert!(v.repo_json_sort_keys);
-            assert!(v.repo_json_error_before.is_none());
-            assert!(v.repo_json_error_after.is_none());
-            assert!(v.repo_rendered_patch.contains("\"a\": 2"));
-            assert!(v.repo_rendered_patch.contains("\"b\": 3"));
+            v.toggle_json_sort_keys(cx);
+            assert!(v.json_format);
+            assert!(v.json_sort_keys);
+            assert!(v.json_error_before.is_none());
+            assert!(v.json_error_after.is_none());
+            assert!(v.rendered_patch.contains("\"a\": 2"));
+            assert!(v.rendered_patch.contains("\"b\": 3"));
         });
     });
 }

@@ -451,8 +451,6 @@ impl AppShell {
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         if let Some(tab) = self.active_tab() {
-            let tab_id = tab.read(cx).id;
-            let route_detached = self.should_route_diff_to_detached_window(tab_id, cx);
             tab.update(cx, |tab, cx| {
                 if preserve_diff {
                     tab.select_preserving_diff(path, staged);
@@ -460,9 +458,6 @@ impl AppShell {
                     tab.select_staged(path);
                 } else {
                     tab.select(path);
-                }
-                if route_detached {
-                    tab.show_graph();
                 }
                 tab.error = None;
                 cx.notify();
@@ -478,9 +473,6 @@ impl AppShell {
                 } else {
                     self.load_diff(tab, cx);
                 }
-            }
-            if route_detached {
-                self.sync_detached_repo_diff_if_open(tab_id, false, cx);
             }
         }
         cx.notify();

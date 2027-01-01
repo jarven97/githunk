@@ -6,9 +6,9 @@ use githunk_diff::parse_unified_patch;
 use gpui_kit::*;
 
 use super::model::{CompareLanguage, ScratchSession, ScratchViewState};
-use super::window_view::{DetachedDiffWindowView, SCRATCH_RECOMPUTE_DEBOUNCE_MS};
+use super::scratch_window::{SCRATCH_RECOMPUTE_DEBOUNCE_MS, ScratchCompareWindowView};
 
-impl DetachedDiffWindowView {
+impl ScratchCompareWindowView {
     pub fn new_scratch_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_session_id;
         self.next_session_id += 1;
@@ -21,8 +21,8 @@ impl DetachedDiffWindowView {
         self.sessions.push(session);
         self.active_session = self.sessions.len() - 1;
         self.sync_editors_from_active_session(window, cx);
-        let mode = self.repo_diff_mode;
-        self.scratch_diff_state.update(cx, |s, cx| {
+        let mode = self.diff_mode;
+        self.diff_state.update(cx, |s, cx| {
             s.replace_files_with_options(Vec::new(), mode, None, Some(3), false, cx);
         });
         cx.notify();
@@ -94,7 +94,7 @@ impl DetachedDiffWindowView {
         self.active_session_mut().view_state = next;
         match next {
             ScratchViewState::Edit => {
-                self.search_open = false;
+                self.close_search(window, cx);
                 self.sync_editors_from_active_session(window, cx);
             }
             ScratchViewState::Diff => {
@@ -199,10 +199,7 @@ impl DetachedDiffWindowView {
     }
 
     pub fn paste_scratch_side(&mut self, is_left: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-        else {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
         self.set_scratch_side_text(is_left, None, text, window, cx);
@@ -418,11 +415,11 @@ impl DetachedDiffWindowView {
         session.computed_generation = dirty_gen;
 
         if idx == self.active_session {
-            let mode = self.repo_diff_mode;
-            let expand_all = self.repo_full_context;
+            let mode = self.diff_mode;
+            let expand_all = self.full_context;
             let ctx_lines = if expand_all { None } else { Some(3) };
             let inline_unit = Some(githunk_diff::DiffInlineUnit::Word);
-            self.scratch_diff_state.update(cx, |state, cx| {
+            self.diff_state.update(cx, |state, cx| {
                 state.replace_files_preserving_scroll_with_options(
                     files,
                     mode,
@@ -433,6 +430,10 @@ impl DetachedDiffWindowView {
                 );
                 state.clear_syntax_highlighter(cx);
             });
+            if self.search.open {
+                let patch = self.active_session().diff_patch.clone();
+                self.search.recompute(&self.diff_state, &patch, cx);
+            }
         }
         cx.notify();
     }

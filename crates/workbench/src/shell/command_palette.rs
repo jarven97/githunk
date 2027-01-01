@@ -400,7 +400,7 @@ impl AppShell {
             sidebar_placement: self.settings_form.settings.dock.sidebar_placement,
             nav_sidebar_hover_open: self.settings_form.settings.dock.nav_sidebar_hover_open,
             diff_mode: self.file_tree_diff.diff_mode,
-            detached_diff_open: self.detached_diff.is_open(cx),
+            detached_diff_open: self.detached_diff.has_any_repo_window(cx),
             recent_repositories,
             recent_workspace_groups,
             current_theme: self.settings_form.settings.theme.clone(),

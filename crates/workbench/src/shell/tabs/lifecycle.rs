@@ -308,7 +308,7 @@ impl AppShell {
         let closed = self.tab_state.tabs.remove(index);
         if let AppTabId::Plugin(plugin_id) = closed.id {
             if plugin_id == detached_diff::COMPARE_TAB_PLUGIN_ID {
-                self.handle_detached_window_closed(cx);
+                self.handle_scratch_window_closed(cx);
             }
             self.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::PluginTabClosed {

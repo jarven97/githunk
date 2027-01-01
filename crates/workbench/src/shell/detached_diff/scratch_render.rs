@@ -3,22 +3,21 @@ use githunk_diff::{DiffMode, NativeDiff};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Editor;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-
 use super::model::ScratchViewState;
-use super::window_view::DetachedDiffWindowView;
+use super::scratch_window::ScratchCompareWindowView;
 
-impl DetachedDiffWindowView {
-    pub(super) fn render_scratch_mode(
+impl ScratchCompareWindowView {
+    pub(super) fn render_scratch_body(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
-        let tab_strip = self.render_scratch_session_tabs(cx);
         let toolbar = self.render_scratch_toolbar(cx);
         let body = match self.active_session().view_state {
             ScratchViewState::Edit => self.render_scratch_edit_body(window, cx),
@@ -31,82 +30,15 @@ impl DetachedDiffWindowView {
             .flex()
             .flex_col()
             .bg(colors.background)
-            .child(tab_strip)
             .child(toolbar)
-            .child(div().flex_1().min_h_0().min_w_0().relative().flex().child(body))
-            .into_any_element()
-    }
-
-    fn render_scratch_session_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors;
-        let can_close = self.sessions.len() > 1;
-        let new_label = t!("compare.new_session").to_string();
-
-        div()
-            .id("scratch-session-tabs")
-            .h_8()
-            .px_2()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .bg(colors.muted.opacity(0.4))
-            .border_b_1()
-            .border_color(colors.border)
-            .children(self.sessions.iter().enumerate().map(|(ix, session)| {
-                let is_active = ix == self.active_session;
-                let close_label = t!("common.close").to_string();
-                div()
-                    .id(("scratch-tab", session.id))
-                    .h_6()
-                    .px_2()
-                    .rounded_sm()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(is_active, |el| {
-                        el.bg(colors.background)
-                            .text_color(colors.foreground)
-                            .border_1()
-                            .border_color(colors.border)
-                    })
-                    .when(!is_active, |el| {
-                        el.text_color(colors.muted_foreground)
-                            .hover(|h| h.bg(colors.accent.opacity(0.5)))
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, window, cx| {
-                            view.select_scratch_session(ix, window, cx);
-                        }),
-                    )
-                    .child(session.title.clone())
-                    .when(can_close, |el| {
-                        el.child(
-                            Button::new(("scratch-tab-close", session.id))
-                                .icon(Icon::new(AssetIconName::X).size_3())
-                                .ghost()
-                                .xsmall()
-                                .tooltip(close_label.clone())
-                                .accessibility_label(close_label)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.close_scratch_session(ix, window, cx);
-                                })),
-                        )
-                    })
-            }))
             .child(
-                Button::new("scratch-new-session")
-                    .icon(Icon::new(AssetIconName::Plus))
-                    .ghost()
-                    .xsmall()
-                    .tooltip(new_label.clone())
-                    .accessibility_label(new_label)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.new_scratch_session(window, cx);
-                    })),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .relative()
+                    .flex()
+                    .child(body),
             )
             .into_any_element()
     }
@@ -114,14 +46,13 @@ impl DetachedDiffWindowView {
     fn render_scratch_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let session = self.active_session();
-        let is_edit = session.view_state == ScratchViewState::Edit;
         let is_diff = session.view_state == ScratchViewState::Diff;
         let format_json = session.options.format_json;
         let sort_keys = session.options.sort_json_keys;
         let ignore_ws = session.options.ignore_whitespace;
         let lang_label = session.language.label();
-        let is_split = self.repo_diff_mode == DiffMode::Split;
-        let full_context = self.repo_full_context;
+        let is_split = self.diff_mode == DiffMode::Split;
+        let full_context = self.full_context;
         let added = session.added;
         let removed = session.removed;
         let has_patch = !session.diff_patch.is_empty();
@@ -148,29 +79,6 @@ impl DetachedDiffWindowView {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(
-                        Button::new("scratch-mode-edit")
-                            .label(t!("compare.edit_mode").to_string())
-                            .xsmall()
-                            .when(is_edit, |b| b.secondary().toggled(true))
-                            .when(!is_edit, |b| b.ghost())
-                            .tooltip(t!("compare.toggle_mode_tooltip").to_string())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.set_scratch_view_state(ScratchViewState::Edit, window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("scratch-mode-diff")
-                            .label(t!("compare.diff_mode").to_string())
-                            .xsmall()
-                            .when(is_diff, |b| b.primary())
-                            .when(!is_diff, |b| b.ghost())
-                            .tooltip(t!("compare.toggle_mode_tooltip").to_string())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.set_scratch_view_state(ScratchViewState::Diff, window, cx);
-                            })),
-                    )
-                    .child(div().w(px(1.0)).h_4().bg(colors.border))
                     .child(
                         Button::new("scratch-lang-cycle")
                             .label(format!("{}: {lang_label}", t!("compare.language")))
@@ -271,8 +179,8 @@ impl DetachedDiffWindowView {
                             Button::new("scratch-search-toggle")
                                 .icon(Icon::new(AssetIconName::Search))
                                 .xsmall()
-                                .when(self.search_open, |b| b.secondary().toggled(true))
-                                .when(!self.search_open, |b| b.ghost())
+                                .when(self.search.open, |b| b.secondary().toggled(true))
+                                .when(!self.search.open, |b| b.ghost())
                                 .tooltip(search_label.clone())
                                 .accessibility_label(search_label)
                                 .on_click(cx.listener(|view, _, window, cx| {
@@ -502,14 +410,30 @@ impl DetachedDiffWindowView {
                 .child(t!("compare.identical").to_string())
                 .into_any_element()
         } else {
-            let (span_highlights, decorations) = self.search_state.build_highlights(colors);
-            let search_bar = self.build_local_search_bar(cx);
-            let diff_el = NativeDiff::new(&self.scratch_diff_state)
+            let (span_highlights, decorations) = self.search.build_highlights(colors);
+            let search_bar = self.search.render_overlay(
+                "scratch",
+                cx,
+                |view, _, cx| {
+                    view.search.step(false, &view.diff_state, cx);
+                    cx.notify();
+                },
+                |view, _, cx| {
+                    view.search.step(true, &view.diff_state, cx);
+                    cx.notify();
+                },
+                |view, window, cx| {
+                    view.close_search(window, cx);
+                },
+            );
+            let view_weak = cx.weak_entity();
+            let diff_el = NativeDiff::new(&self.diff_state)
                 .font_size(githunk_ui::current_code_diff_font_size(cx))
                 .span_highlights(span_highlights)
                 .decorations(decorations)
                 .show_add_comment_gutter(false);
             div()
+                .id("scratch-diff-surface")
                 .relative()
                 .flex_1()
                 .min_h_0()
@@ -517,6 +441,9 @@ impl DetachedDiffWindowView {
                 .size_full()
                 .flex()
                 .flex_col()
+                .context_menu(move |menu, _window, cx| {
+                    build_scratch_diff_context_menu(menu, view_weak.clone(), cx)
+                })
                 .child(diff_el)
                 .children(search_bar)
                 .into_any_element()
@@ -530,6 +457,93 @@ impl DetachedDiffWindowView {
             .child(content)
             .into_any_element()
     }
+}
+
+fn build_scratch_diff_context_menu(
+    mut menu: PopupMenu,
+    view: WeakEntity<ScratchCompareWindowView>,
+    cx: &App,
+) -> PopupMenu {
+    let Some(entity) = view.upgrade() else {
+        return menu;
+    };
+    let (patch, mode, full_context, format_json, sort_keys) = {
+        let v = entity.read(cx);
+        let s = v.active_session();
+        (
+            s.diff_patch.as_ref().clone(),
+            v.diff_mode,
+            v.full_context,
+            s.options.format_json,
+            s.options.sort_json_keys,
+        )
+    };
+
+    if !patch.is_empty() {
+        menu = menu.item(
+            PopupMenuItem::new(t!("diff.copy_patch").to_string()).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(patch.clone()));
+            }),
+        );
+    }
+
+    let next_mode = if mode == DiffMode::Split {
+        DiffMode::Unified
+    } else {
+        DiffMode::Split
+    };
+    let mode_label = if mode == DiffMode::Split {
+        t!("diff.unified").to_string()
+    } else {
+        t!("diff.split").to_string()
+    };
+
+    menu.item(
+        PopupMenuItem::new(t!("compare.swap").to_string()).on_click({
+            let view = view.clone();
+            move |_, window, cx| {
+                view.update(cx, |v, cx| v.swap_scratch_sides(window, cx))
+                    .ok();
+            }
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(t!("diff.json_format").to_string())
+            .checked(format_json)
+            .on_click({
+                let view = view.clone();
+                move |_, _, cx| {
+                    view.update(cx, |v, cx| v.toggle_scratch_format_json(cx))
+                        .ok();
+                }
+            }),
+    )
+    .item(
+        PopupMenuItem::new(t!("diff.json_sort_keys").to_string())
+            .checked(sort_keys)
+            .on_click({
+                let view = view.clone();
+                move |_, _, cx| {
+                    view.update(cx, |v, cx| v.toggle_scratch_sort_keys(cx))
+                        .ok();
+                }
+            }),
+    )
+    .separator()
+    .item(PopupMenuItem::new(mode_label).on_click({
+        let view = view.clone();
+        move |_, _, cx| {
+            view.update(cx, |v, cx| v.set_diff_mode(next_mode, cx)).ok();
+        }
+    }))
+    .item(
+        PopupMenuItem::new(t!("diff.full_context").to_string())
+            .checked(full_context)
+            .on_click(move |_, _, cx| {
+                view.update(cx, |v, cx| v.toggle_full_context(cx)).ok();
+            }),
+    )
 }
 
 pub(super) fn render_json_error_pill(

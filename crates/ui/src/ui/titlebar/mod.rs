@@ -108,7 +108,6 @@ pub struct TitleBarProps {
 pub struct TitleBarCallbacks {
     pub on_open_hub: TitleBarActionCallback,
     pub on_open_command_palette: TitleBarActionCallback,
-    pub on_open_compare: Option<TitleBarActionCallback>,
     pub on_open_settings: TitleBarActionCallback,
     pub on_toggle_tab_mode: Option<TitleBarActionCallback>,
     pub on_scroll_notify: Rc<dyn Fn(&mut App)>,
@@ -310,7 +309,6 @@ pub fn render(
         );
 
     let on_open_command_palette = Rc::clone(&callbacks.on_open_command_palette);
-    let on_open_compare = callbacks.on_open_compare.clone();
     let on_open_settings = Rc::clone(&callbacks.on_open_settings);
     let on_toggle_tab_mode = callbacks.on_toggle_tab_mode.clone();
     let tab_mode_grouped = props.tab_mode_grouped;
@@ -370,19 +368,7 @@ pub fn render(
                     on_open_command_palette(window, cx);
                 }),
         )
-        .when_some(on_open_compare, |actions, cb| {
-            let label = t!("compare.open_tooltip").to_string();
-            actions.child(
-                Button::new("titlebar-open-compare")
-                    .icon(Icon::new(AssetIconName::Columns2))
-                    .ghost()
-                    .p_0()
-                    .tooltip(label.clone())
-                    .accessibility_label(label)
-                    .debug_selector(|| "titlebar-open-compare".into())
-                    .on_click(move |_: &ClickEvent, window, cx| cb(window, cx)),
-            )
-        })
+
         .when_some(layout_control, |actions, control| {
             actions
                 .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))

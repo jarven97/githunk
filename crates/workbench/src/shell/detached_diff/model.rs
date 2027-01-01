@@ -2,23 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use githunk_core::{
-    ChangeKind, CompareTransformOptions, JsonErrorLocation, looks_like_json,
+    ChangeKind, CompareTransformOptions, FileChange, JsonErrorLocation, looks_like_json,
 };
-use githunk_ui::state::repo_tab::ActiveDiff;
-use gpui_kit::{AnyWindowHandle, App, Entity};
+use githunk_ui::state::{Comparison, repo_tab::ActiveDiff};
+use gpui_kit::{App, Entity, WindowHandle};
 
-use super::DetachedDiffWindowView;
+use super::{DetachedRepoDiffWindowView, ScratchCompareWindowView};
 
 /// Plugin tab identifier used on non-desktop (WASM/Web) hosts where native
 /// secondary OS windows are unavailable.
 pub const COMPARE_TAB_PLUGIN_ID: &str = "compare";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DetachedDiffMode {
-    #[default]
-    Scratch,
-    Repository,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CompareLanguage {
@@ -188,6 +181,13 @@ pub enum DetachedRepoFileKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetachedRepoContext {
+    WorkingTree,
+    Commit { oid: [u8; 20], short_sha: String },
+    Comparison { comparison: Comparison, label: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetachedRepoFileEntry {
     pub path: PathBuf,
     pub old_path: Option<PathBuf>,
@@ -201,6 +201,7 @@ pub struct DetachedRepoSnapshot {
     pub tab_id: u64,
     pub repo_name: String,
     pub worktree: PathBuf,
+    pub context: DetachedRepoContext,
     pub target: Option<ActiveDiff>,
     pub path: Option<PathBuf>,
     pub old_path: Option<PathBuf>,
@@ -211,6 +212,7 @@ pub struct DetachedRepoSnapshot {
     pub removed: u32,
     pub patch: Arc<String>,
     pub full_patch: Arc<String>,
+    pub raw_changes: Vec<FileChange>,
     pub files: Vec<DetachedRepoFileEntry>,
     pub active_file_index: Option<usize>,
     pub busy: bool,
@@ -240,59 +242,102 @@ impl DetachedRepoSnapshot {
             self.patch.as_str()
         }
     }
+
+    pub fn context_badge(&self) -> String {
+        match &self.context {
+            DetachedRepoContext::WorkingTree => t!("diff.context_working_tree").to_string(),
+            DetachedRepoContext::Commit { short_sha, .. } => short_sha.clone(),
+            DetachedRepoContext::Comparison { label, .. } => label.clone(),
+        }
+    }
 }
 
-#[derive(Default)]
+pub struct DetachedRepoWindowSlot {
+    pub id: u64,
+    pub tab_id: u64,
+    pub handle: WindowHandle<gpui_kit::base::Root>,
+    pub view: Entity<DetachedRepoDiffWindowView>,
+}
+
+/// Manages all independent secondary windows:
+/// - **Scratch Compare**: strictly single-instance (launched from Status Bar or Command Palette).
+/// - **Repository Diff**: multi-instance, fully isolated snapshots (launched from DiffViewer Pop-Out).
 pub struct DetachedDiffState {
-    pub window: Option<AnyWindowHandle>,
-    pub view: Option<Entity<DetachedDiffWindowView>>,
-    pub mode: DetachedDiffMode,
-    pub follow: bool,
-    pub bound_tab_id: Option<u64>,
-    pub web_tab_open: bool,
-    /// Set when the user explicitly selects a file from inside the detached
-    /// window (drawer or Prev/Next stepper) so the async diff result still
-    /// lands even while `follow == false` (Pin mode).
-    pub pending_explicit_sync: bool,
+    pub scratch_window: Option<WindowHandle<gpui_kit::base::Root>>,
+    pub scratch_view: Option<Entity<ScratchCompareWindowView>>,
+    pub scratch_web_tab_open: bool,
+    pub repo_windows: Vec<DetachedRepoWindowSlot>,
+    pub next_repo_window_id: u64,
+}
+
+impl Default for DetachedDiffState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DetachedDiffState {
     pub fn new() -> Self {
         Self {
-            window: None,
-            view: None,
-            mode: DetachedDiffMode::Scratch,
-            follow: true,
-            bound_tab_id: None,
-            web_tab_open: false,
-            pending_explicit_sync: false,
+            scratch_window: None,
+            scratch_view: None,
+            scratch_web_tab_open: false,
+            repo_windows: Vec::new(),
+            next_repo_window_id: 1,
         }
     }
 
-    pub fn is_desktop_window_alive(&self, cx: &App) -> bool {
-        self.window
-            .is_some_and(|handle| cx.windows().contains(&handle))
+    pub fn allocate_repo_window_id(&mut self) -> u64 {
+        let id = self.next_repo_window_id;
+        self.next_repo_window_id = self.next_repo_window_id.wrapping_add(1).max(1);
+        id
     }
 
-    pub fn is_open(&self, cx: &App) -> bool {
-        self.is_desktop_window_alive(cx) || self.web_tab_open
+    pub fn is_scratch_desktop_alive(&self, cx: &App) -> bool {
+        self.scratch_window
+            .is_some_and(|handle| cx.windows().contains(&handle.into()))
     }
 
-    /// Returns true when clicks/refreshes in `tab_id` should push directly to
-    /// the detached Repo Diff window instead of covering the main window's
-    /// Commit Graph.
-    pub fn should_route_diff(&self, tab_id: u64, cx: &App) -> bool {
-        self.is_open(cx)
-            && self.mode == DetachedDiffMode::Repository
-            && self.follow
-            && self.bound_tab_id == Some(tab_id)
+    pub fn is_scratch_open(&self, cx: &App) -> bool {
+        self.is_scratch_desktop_alive(cx) || self.scratch_web_tab_open
     }
 
-    pub fn clear(&mut self) {
-        self.window = None;
-        self.view = None;
-        self.bound_tab_id = None;
-        self.web_tab_open = false;
-        self.pending_explicit_sync = false;
+    pub fn clear_scratch(&mut self) {
+        self.scratch_window = None;
+        self.scratch_view = None;
+        self.scratch_web_tab_open = false;
+    }
+
+    pub fn prune_dead_repo_windows(&mut self, cx: &App) {
+        let live = cx.windows();
+        self.repo_windows
+            .retain(|slot| live.contains(&slot.handle.into()));
+    }
+
+    pub fn has_any_repo_window(&self, cx: &App) -> bool {
+        let live = cx.windows();
+        self.repo_windows
+            .iter()
+            .any(|slot| live.contains(&slot.handle.into()))
+    }
+
+    pub fn live_repo_window_count(&self, cx: &App) -> usize {
+        let live = cx.windows();
+        self.repo_windows
+            .iter()
+            .filter(|slot| live.contains(&slot.handle.into()))
+            .count()
+    }
+
+    pub fn repo_window(&self, window_id: u64) -> Option<&DetachedRepoWindowSlot> {
+        self.repo_windows.iter().find(|slot| slot.id == window_id)
+    }
+
+    pub fn remove_repo_window(&mut self, window_id: u64) -> Option<DetachedRepoWindowSlot> {
+        let pos = self
+            .repo_windows
+            .iter()
+            .position(|slot| slot.id == window_id)?;
+        Some(self.repo_windows.remove(pos))
     }
 }

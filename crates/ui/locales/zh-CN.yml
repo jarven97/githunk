@@ -1207,13 +1207,11 @@ settings.theme_editor.field.list_hover: 列表悬停行
 settings.theme_editor.field.list_hover_desc: "列表悬停行底色"
 diff.pop_out: 在独立窗口打开
 diff.dock_back: 停靠回主窗口
-diff.follow: 跟随
-diff.pin: 已固定
-diff.follow_tooltip: "跟随主窗口的文件与提交选择实时更新"
-diff.pin_tooltip: "已固定当前快照，主窗口切换不会覆盖此视图"
 diff.files_drawer: 变更文件
 diff.prev_file: 上一个文件
 diff.next_file: 下一个文件
+diff.context_working_tree: 工作区
+diff.context_compare: 对比
 diff.json_format: 格式化 JSON
 diff.json_sort_keys: 键排序
 diff.ignore_whitespace: 忽略空白
@@ -1223,10 +1221,9 @@ diff.split: 分栏
 diff.unified: 统一
 diff.prev_match: 上一处匹配
 diff.next_match: 下一处匹配
-compare.window_title: GitHunk 独立对比
+compare.window_title: GitHunk 自由对比
 compare.window_title_diff: GitHunk Diff
-compare.open_tooltip: 打开独立对比与 Diff 窗口
-compare.titlebar_tooltip: 打开独立对比与 Diff 窗口
+compare.status_bar_tooltip: 自由对比
 compare.new_session: 新建对比
 compare.session_title: "对比 %{n}"
 compare.edit_mode: 编辑
@@ -1241,8 +1238,6 @@ compare.swap: 交换左右
 compare.language: 语言
 compare.empty_hint: "在左右两侧输入或载入内容，然后切换到对比视图"
 compare.identical: "两侧内容完全一致"
-compare.mode_repo: 仓库 Diff
-compare.mode_scratch: 自由对比
-command_palette.action.open_compare: "对比：打开独立对比与 Diff 窗口"
+command_palette.action.open_compare: "对比：打开自由对比窗口"
 command_palette.action.diff_pop_out: "Diff：在独立窗口打开"
 command_palette.action.diff_dock_back: "Diff：停靠回主窗口"

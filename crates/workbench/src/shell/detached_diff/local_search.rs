@@ -1,92 +1,113 @@
 use githunk_diff::{DiffSide, NativeDiffState as DiffState};
+use githunk_plugin_api::{DiffDecoration, DiffSpanHighlight};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::shell_ui as ui;
 
-use super::model::{DetachedDiffMode, ScratchViewState};
-use super::window_view::DetachedDiffWindowView;
+/// Self-contained local Diff search controller shared by both
+/// `DetachedRepoDiffWindowView` and `ScratchCompareWindowView`.
+pub struct LocalDiffSearch {
+    pub input: Entity<InputState>,
+    pub state: ui::DiffSearchState,
+    pub open: bool,
+}
 
-impl DetachedDiffWindowView {
-    pub fn active_diff_state_entity(&self) -> Option<&Entity<DiffState>> {
-        match self.mode {
-            DetachedDiffMode::Repository => Some(&self.repo_diff_state),
-            DetachedDiffMode::Scratch => {
-                (self.active_session().view_state == ScratchViewState::Diff)
-                    .then_some(&self.scratch_diff_state)
+impl LocalDiffSearch {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("diff.search_placeholder").to_string())
+                .clean_on_escape()
+        });
+        Self {
+            input,
+            state: ui::DiffSearchState::default(),
+            open: false,
+        }
+    }
+
+    pub fn subscribe<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        on_change: impl Fn(&mut V, String, &mut Context<V>) + 'static,
+        on_enter: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        cx.subscribe(&self.input, move |view, input, event: &InputEvent, cx| {
+            match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    on_change(view, query, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    on_enter(view, cx);
+                }
+                _ => {}
             }
-        }
+        })
     }
 
-    pub fn active_patch_str(&self) -> &str {
-        match self.mode {
-            DetachedDiffMode::Repository => self.repo_rendered_patch.as_str(),
-            DetachedDiffMode::Scratch => self.active_session().diff_patch.as_str(),
-        }
-    }
-
-    pub fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_diff_state_entity().is_none() {
-            return;
-        }
-        if self.search_open {
-            self.close_search(window, cx);
+    pub fn toggle(
+        &mut self,
+        diff_state: &Entity<DiffState>,
+        patch: &str,
+        fallback_focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.open {
+            self.close(fallback_focus, window, cx);
         } else {
-            self.search_open = true;
-            self.search_state.active_side = DiffSide::Modified;
-            self.search_state.right.open = true;
-            let focus = self.search_input.read(cx).focus_handle(cx);
+            self.open = true;
+            self.state.active_side = DiffSide::Modified;
+            self.state.right.open = true;
+            let focus = self.input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
-            let query = self.search_input.read(cx).value().to_string();
-            self.set_search_query(query, cx);
-            cx.notify();
+            let query = self.input.read(cx).value().to_string();
+            self.set_query(query, diff_state, patch, cx);
         }
     }
 
-    pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_open {
+    pub fn close(&mut self, fallback_focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+        if !self.open {
             return;
         }
-        self.search_open = false;
-        self.search_state.left.open = false;
-        self.search_state.right.open = false;
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+        self.open = false;
+        self.state.left.open = false;
+        self.state.right.open = false;
+        window.focus(fallback_focus, cx);
     }
 
-    pub fn set_search_query(&mut self, query: String, cx: &mut Context<Self>) {
-        self.search_state.right.query = query;
-        self.search_state.right.active_index = None;
-        self.recompute_local_search(cx);
+    pub fn set_query(
+        &mut self,
+        query: String,
+        diff_state: &Entity<DiffState>,
+        patch: &str,
+        cx: &mut App,
+    ) {
+        self.state.right.query = query;
+        self.state.right.active_index = None;
+        self.recompute(diff_state, patch, cx);
     }
 
-    pub fn step_search(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(pos) = self
-            .search_state
-            .step_search_side(DiffSide::Modified, forward)
-            && let Some(state) = self.active_diff_state_entity().cloned()
-        {
-            state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos, cx));
+    pub fn step(&mut self, forward: bool, diff_state: &Entity<DiffState>, cx: &mut App) {
+        if let Some(pos) = self.state.step_search_side(DiffSide::Modified, forward) {
+            diff_state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos, cx));
         }
-        cx.notify();
     }
 
-    fn recompute_local_search(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = self.active_diff_state_entity().cloned() else {
-            return;
-        };
-        let patch = self.active_patch_str().to_owned();
+    pub fn recompute(&mut self, diff_state: &Entity<DiffState>, patch: &str, cx: &mut App) {
         {
-            let diff_ref = state.read(cx);
+            let diff_ref = diff_state.read(cx);
             let mode = diff_ref.mode();
             let files = diff_ref.files();
-            let fp = ui::files_fingerprint_fast(files, Some(patch.as_str()));
-            self.search_state
-                .sync_for_files(fp, mode, Some(patch.as_str()), files);
-            self.search_state.recompute_search_side_anchored(
+            let fp = ui::files_fingerprint_fast(files, Some(patch));
+            self.state.sync_for_files(fp, mode, Some(patch), files);
+            self.state.recompute_search_side_anchored(
                 DiffSide::Modified,
                 mode,
                 files,
@@ -94,21 +115,37 @@ impl DetachedDiffWindowView {
             );
         }
         if let Some(pos) = self
-            .search_state
+            .state
             .side_state(DiffSide::Modified)
             .active_match_position()
         {
-            state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos, cx));
+            diff_state.update(cx, |s, cx| s.scroll_to_line_if_needed(pos, cx));
         }
-        cx.notify();
     }
 
-    pub(super) fn build_local_search_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.search_open {
+    pub fn build_highlights(
+        &mut self,
+        colors: ThemeColor,
+    ) -> (Vec<DiffSpanHighlight>, Vec<DiffDecoration>) {
+        if !self.open {
+            return (Vec::new(), Vec::new());
+        }
+        self.state.build_highlights(colors)
+    }
+
+    pub fn render_overlay<V: 'static>(
+        &self,
+        id_prefix: &'static str,
+        cx: &mut Context<V>,
+        on_prev: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        on_next: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        on_close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Option<AnyElement> {
+        if !self.open {
             return None;
         }
         let colors = cx.theme().colors;
-        let side_state = self.search_state.side_state(DiffSide::Modified);
+        let side_state = self.state.side_state(DiffSide::Modified);
         let count_label = if side_state.query.is_empty() {
             String::new()
         } else if side_state.matches.is_empty() {
@@ -123,9 +160,10 @@ impl DetachedDiffWindowView {
         let prev_label = t!("diff.prev_match").to_string();
         let next_label = t!("diff.next_match").to_string();
         let close_label = t!("common.close").to_string();
+
         Some(
             div()
-                .id("detached-diff-search-bar")
+                .id(format!("{id_prefix}-search-bar"))
                 .absolute()
                 .top_2()
                 .right_3()
@@ -139,11 +177,7 @@ impl DetachedDiffWindowView {
                 .border_color(colors.border)
                 .bg(colors.popover)
                 .shadow_md()
-                .child(
-                    div()
-                        .w(px(200.0))
-                        .child(gpui_kit::component::input::Input::new(&self.search_input)),
-                )
+                .child(div().w(px(210.0)).child(Input::new(&self.input)))
                 .when(!count_label.is_empty(), |el| {
                     el.child(
                         div()
@@ -154,31 +188,37 @@ impl DetachedDiffWindowView {
                     )
                 })
                 .child(
-                    Button::new("detached-search-prev")
+                    Button::new(format!("{id_prefix}-search-prev"))
                         .icon(Icon::new(AssetIconName::ChevronUp))
                         .ghost()
                         .xsmall()
                         .tooltip(prev_label.clone())
                         .accessibility_label(prev_label)
-                        .on_click(cx.listener(|view, _, _, cx| view.step_search(false, cx))),
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            on_prev(view, window, cx);
+                        })),
                 )
                 .child(
-                    Button::new("detached-search-next")
+                    Button::new(format!("{id_prefix}-search-next"))
                         .icon(Icon::new(AssetIconName::ChevronDown))
                         .ghost()
                         .xsmall()
                         .tooltip(next_label.clone())
                         .accessibility_label(next_label)
-                        .on_click(cx.listener(|view, _, _, cx| view.step_search(true, cx))),
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            on_next(view, window, cx);
+                        })),
                 )
                 .child(
-                    Button::new("detached-search-close")
+                    Button::new(format!("{id_prefix}-search-close"))
                         .icon(Icon::new(AssetIconName::X))
                         .ghost()
                         .xsmall()
                         .tooltip(close_label.clone())
                         .accessibility_label(close_label)
-                        .on_click(cx.listener(|view, _, window, cx| view.close_search(window, cx))),
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            on_close(view, window, cx);
+                        })),
                 )
                 .into_any_element(),
         )

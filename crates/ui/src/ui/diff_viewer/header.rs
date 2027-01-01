@@ -186,6 +186,8 @@ pub(super) fn render_diff_header(
                     .into_any_element(),
             );
         }
+    }
+    if has_diff && !is_multi_file && !flags.is_conflict_view {
         extra_controls.extend(toolbar_extras);
     }
 

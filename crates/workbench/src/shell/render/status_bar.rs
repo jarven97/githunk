@@ -231,6 +231,26 @@ impl AppShell {
                             )
                     })
                     .child({
+                        let scratch_open = self.detached_diff.is_scratch_open(cx);
+                        let compare_label = t!("compare.status_bar_tooltip").to_string();
+                        div()
+                            .debug_selector(|| "status-bar-open-compare".into())
+                            .child(
+                                Button::new("status-bar-open-compare")
+                                    .icon(Icon::new(AssetIconName::Columns2).size_3p5())
+                                    .small()
+                                    .when(scratch_open, |button| button.secondary())
+                                    .when(!scratch_open, |button| button.ghost())
+                                    .selected(scratch_open)
+                                    .toggled(scratch_open)
+                                    .tooltip(compare_label.clone())
+                                    .accessibility_label(compare_label)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.open_scratch_compare(window, cx)
+                                    })),
+                            )
+                    })
+                    .child({
                         let active_visible = self.is_active_log_panel_open()
                             && !self.is_active_log_panel_minimized();
                         let log_shortcut = githunk_ui::keymap::display_plugin_shortcut(
