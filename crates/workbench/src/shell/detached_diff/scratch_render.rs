@@ -452,7 +452,7 @@ impl ScratchCompareWindowView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .child(Editor::new(editor).h_full().w_full()),
+                    .child(Editor::new(editor).appearance(false).h_full().w_full()),
             )
             .into_any_element()
     }
