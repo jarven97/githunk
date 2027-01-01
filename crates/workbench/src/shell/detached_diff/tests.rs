@@ -725,3 +725,155 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
     });
     detached_vcx.update(|window, cx| window.draw(cx).clear(cx));
 }
+
+#[gpui_kit::test]
+fn detached_compare_dropdown_blocks_scroll_passthrough(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{Modifiers, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let (parent_shell, vcx) =
+        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
+
+    let repo_dir = PathBuf::from("/tmp/githunk-detached-scroll-test");
+    let mut tab_snapshot = RepoTab::new(88, repo_dir.clone());
+    let head_oid = [0x10; 20];
+    let snapshot = RepoSnapshot {
+        context: RepoContext {
+            work_dir: repo_dir.clone(),
+            git_dir: repo_dir.join(".git"),
+            common_dir: repo_dir.join(".git"),
+            parent_stack: Vec::new(),
+        },
+        branch: "main".to_owned(),
+        head: Some(head_oid),
+        branches: vec!["main".into()],
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        branch_tips: vec![("main".into(), head_oid)],
+        branch_tip_times: Vec::new(),
+        branch_upstreams: Vec::new(),
+        tag_tips: Vec::new(),
+        merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
+        changes: vec![FileChange {
+            path: PathBuf::from("src/a.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        }],
+        stashes: Vec::new(),
+        worktrees: Vec::new(),
+        submodules: Vec::new(),
+        initialized_submodules: Vec::new(),
+        refs_fingerprint: 1,
+        sidebar_fingerprint: 1,
+        remote_and_tag_refs_stamp: None,
+    };
+    tab_snapshot.apply_snapshot(snapshot);
+
+    // Populate enough commits so the dropdown uniform_list overflows and can scroll.
+    let commits: Vec<CommitInfo> = (0u8..30)
+        .map(|i| test_commit([i + 1; 20], &[], "Dev", &format!("commit #{i}"), &[]))
+        .collect();
+    let history = CommitHistory {
+        head: Some(head_oid),
+        commits,
+        truncated: false,
+        timings: Default::default(),
+    };
+    let layout = crate::layout_history_graph(&history, true, false);
+    tab_snapshot.apply_history(history, layout);
+
+    let (services, host, parent_weak) = vcx.update(|_window, cx| {
+        let p = parent_shell.read(cx);
+        (
+            p.services.clone(),
+            Arc::clone(&p.host),
+            parent_shell.downgrade(),
+        )
+    });
+
+    let init = DetachedDiffInit {
+        window_id: 3,
+        source_tab_id: 88,
+        repo_name: "githunk-detached-scroll-test".into(),
+        parent: parent_weak,
+        tab_snapshot,
+        initial_diff_files: None,
+        settings: AppSettings::default(),
+        keymap: githunk_ui::keymap::KeymapStore::default(),
+        workspaces: WorkspaceStore::default(),
+        services,
+        host,
+        diff_mode: DiffMode::Split,
+        diff_split_ratio: 0.5,
+        diff_full_context: false,
+        diff_inline_mode: DiffInlineMode::Words,
+        diff_multi_file: false,
+        diff_markdown_preview: false,
+        file_tree_view: ui::FileTreeView::Tree,
+        commit_file_tree_view: ui::FileTreeView::Tree,
+        expanded_tree_items: HashSet::new(),
+        shared_services: SharedParentServices {
+            diff_renderer_registry: None,
+            mailmap_preference: None,
+            author_identity: None,
+        },
+        is_native_window: false,
+    };
+
+    let (detached_shell, detached_vcx) =
+        cx.add_window_view(move |window, cx| AppShell::new_detached_diff(init, window, cx));
+
+    detached_vcx.update(|window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            app.open_detached_compare_select(CompareSelectSide::Base, window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    // Scroll inside the open dropdown list: must scroll the dropdown and stop propagation.
+    let dropdown_result = detached_vcx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(px(140.0), px(220.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            }),
+            cx,
+        )
+    });
+    assert!(
+        !dropdown_result.propagate,
+        "scrolling inside compare dropdown must stop propagation to underlying diff view"
+    );
+
+    // Scroll on the backdrop outside the dropdown: must also be occluded and stopped.
+    let backdrop_result = detached_vcx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(px(760.0), px(300.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            }),
+            cx,
+        )
+    });
+    assert!(
+        !backdrop_result.propagate,
+        "scrolling on compare dropdown backdrop must not pass through to underlying diff view"
+    );
+}

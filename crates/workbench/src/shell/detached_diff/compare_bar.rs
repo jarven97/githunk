@@ -366,7 +366,11 @@ impl AppShell {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| {
                 cx.stop_propagation();
             })
             .child(
@@ -396,12 +400,16 @@ impl AppShell {
                 .id("detached-compare-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|app, _, window, cx| {
                         app.close_detached_compare_select(window, cx);
                     }),
                 )
+                .on_scroll(|_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .child(positioned)
                 .into_any_element(),
         )
