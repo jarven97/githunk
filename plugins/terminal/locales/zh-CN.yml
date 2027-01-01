@@ -4,7 +4,11 @@ terminal.close: 关闭终端
 terminal.restart: 重启
 terminal.clear: 清空
 terminal.copy: 复制
+terminal.copy_all: 复制全部输出
 terminal.paste: 粘贴
+terminal.multiline_paste_title: "确认粘贴多行内容？"
+terminal.multiline_paste_desc: "即将向终端粘贴 %{lines} 行文本，换行符可能会立即执行命令。"
+terminal.paste_anyway: "仍然粘贴"
 terminal.select_all: 全选
 terminal.find: 查找
 terminal.search_placeholder: 在终端中查找…

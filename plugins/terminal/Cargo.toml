@@ -24,6 +24,7 @@ githunk-plugin-terminal-pty = { workspace = true, optional = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 githunk-core.workspace = true

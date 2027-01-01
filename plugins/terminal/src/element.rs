@@ -91,8 +91,18 @@ impl Element for TerminalElement {
         let theme = cx.theme().clone();
         let colors = theme.colors;
         let font_family = theme.mono_font_family.clone();
-        let font_size = window.rem_size() * (f32::from(theme.mono_font_size) / 16.0);
-        let cell_size = measure_cell_size(&font_family, font_size, window);
+        let (cfg, font_delta) = {
+            let v = self.view.read(cx);
+            (v.current_settings(), v.font_size_delta)
+        };
+        let base_px = if cfg.font_size > 0.0 {
+            cfg.font_size
+        } else {
+            f32::from(theme.mono_font_size)
+        };
+        let effective_px = (base_px + font_delta).clamp(9.0, 32.0);
+        let font_size = window.rem_size() * (effective_px / 16.0);
+        let cell_size = measure_cell_size_with_ratio(&font_family, font_size, cfg.line_height, window);
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
@@ -346,9 +356,10 @@ impl Element for TerminalElement {
             {
                 return None;
             }
+            let shape = cfg.cursor_shape.unwrap_or(info.shape);
             let cursor_x = origin_x + cell_size.width * info.col as f32;
             let cursor_y = origin_y + cell_size.height * info.row as f32;
-            let cursor_bounds = match info.shape {
+            let cursor_bounds = match shape {
                 TerminalCursorShape::Underline => Bounds::new(
                     point(cursor_x, cursor_y + cell_size.height - px(2.0)),
                     size(cell_size.width, px(2.0)),
@@ -363,7 +374,7 @@ impl Element for TerminalElement {
             Some(CursorPaint {
                 bounds: cursor_bounds,
                 color: colors.primary,
-                shape: info.shape,
+                shape,
                 focused,
             })
         });
@@ -580,9 +591,10 @@ pub(super) fn text_run_for_cell(family: &SharedString, len: usize, cell: &Render
     }
 }
 
-pub(super) fn measure_cell_size(
+pub(super) fn measure_cell_size_with_ratio(
     family: &SharedString,
     font_size: Pixels,
+    line_height_ratio: f32,
     window: &Window,
 ) -> Size<Pixels> {
     let run = TextRun {
@@ -595,7 +607,8 @@ pub(super) fn measure_cell_size(
             .text_system()
             .shape_line("M".into(), font_size, std::slice::from_ref(&run), None);
     let width = shaped.width.max(px(6.0));
-    let height = (font_size * LINE_HEIGHT_RATIO).ceil().max(px(12.0));
+    let ratio = line_height_ratio.clamp(1.0, 2.0);
+    let height = (font_size * ratio).ceil().max(px(12.0));
     size(width, height)
 }
 

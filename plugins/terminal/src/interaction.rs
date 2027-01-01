@@ -233,55 +233,81 @@ impl TerminalView {
                 && !modifiers.platform
                 && key == "v");
         if is_paste {
-            self.paste_clipboard(cx);
+            self.paste_clipboard_with_confirm(window, cx);
             cx.stop_propagation();
             return;
         }
 
-        let is_select_all = (modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && key == "a")
-            || (modifiers.control
-                && modifiers.shift
-                && !modifiers.alt
-                && !modifiers.platform
-                && key == "a");
-        if is_select_all && self.select_all(cx) {
-            cx.stop_propagation();
-            return;
+        let cfg = self.current_settings();
+        let zoom_mod = (modifiers.platform && !modifiers.control && !modifiers.alt)
+            || (modifiers.control && modifiers.shift && !modifiers.alt && !modifiers.platform);
+        if zoom_mod {
+            match key {
+                "=" | "+" => {
+                    self.adjust_font_size(1.0, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "-" => {
+                    self.adjust_font_size(-1.0, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "0" => {
+                    self.reset_font_size(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
         }
 
-        let is_find = (modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && key == "f")
-            || (modifiers.control
-                && modifiers.shift
+        if !cfg.passthrough_app_shortcuts {
+            let is_select_all = (modifiers.platform
+                && !modifiers.control
                 && !modifiers.alt
-                && !modifiers.platform
-                && key == "f");
-        if is_find {
-            self.open_search(window, cx);
-            cx.stop_propagation();
-            return;
+                && !modifiers.shift
+                && key == "a")
+                || (modifiers.control
+                    && modifiers.shift
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && key == "a");
+            if is_select_all && self.select_all(cx) {
+                cx.stop_propagation();
+                return;
+            }
+
+            let is_find = (modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift
+                && key == "f")
+                || (modifiers.control
+                    && modifiers.shift
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && key == "f");
+            if is_find {
+                self.open_search(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+
+            if modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift
+                && key == "k"
+            {
+                self.clear(cx);
+                cx.stop_propagation();
+                return;
+            }
         }
 
         if key == "escape" && self.search.is_open() {
             self.close_search(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-
-        if modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && !modifiers.shift
-            && key == "k"
-        {
-            self.clear(cx);
             cx.stop_propagation();
             return;
         }
@@ -482,9 +508,13 @@ impl TerminalView {
                 return;
             }
         }
-        let changed = self.selecting || self.scrollbar_drag.is_some();
+        let was_selecting = self.selecting;
+        let changed = was_selecting || self.scrollbar_drag.is_some();
         self.scrollbar_drag = None;
         self.stop_selection_drag();
+        if was_selecting && self.current_settings().copy_on_select && self.has_selection() {
+            self.copy_selection(cx);
+        }
         if changed {
             cx.notify();
         }

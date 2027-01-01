@@ -129,6 +129,7 @@ impl TerminalRuntimeState {
 pub(crate) struct TerminalRuntimeController {
     pub(crate) backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
     services: ServiceRegistryView,
+    settings: Option<githunk_plugin_api::PluginSettingsView>,
     last_command_alert: Rc<Cell<Option<Instant>>>,
     pub(crate) state: RefCell<TerminalRuntimeState>,
     pub(crate) ui: RefCell<TerminalPanelUiState>,
@@ -156,6 +157,7 @@ impl TerminalRuntimeController {
     pub(crate) fn new(
         backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
         services: ServiceRegistryView,
+        settings: Option<githunk_plugin_api::PluginSettingsView>,
     ) -> Self {
         let executor = services
             .get::<HostTerminalExecutorKey>()
@@ -168,6 +170,7 @@ impl TerminalRuntimeController {
         Self {
             backend_factory,
             services,
+            settings,
             last_command_alert: Rc::new(Cell::new(None)),
             state: RefCell::new(initial),
             ui: RefCell::new(TerminalPanelUiState::default()),
@@ -251,8 +254,12 @@ impl TerminalRuntimeController {
         };
         let factory = self.backend_factory.as_deref();
         let services_for_links = self.services.clone();
+        let settings_view = self.settings.clone();
         let view = cx.new(|cx| {
             let mut tv = TerminalView::new_with_factory(factory, dir, executor, cx);
+            if let Some(settings) = settings_view {
+                tv.set_settings(settings);
+            }
             tv.set_link_opener(Rc::new(move |target, working_dir, cx| {
                 if let crate::links::TerminalLinkTarget::FilePath { path, line, .. } = target
                     && let Some(nav) =

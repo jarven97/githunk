@@ -4,7 +4,11 @@ terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
 terminal.copy: Copy
+terminal.copy_all: Copy All Output
 terminal.paste: Paste
+terminal.multiline_paste_title: "Paste Multiple Lines?"
+terminal.multiline_paste_desc: "You are about to paste %{lines} lines into the terminal, which may execute commands immediately."
+terminal.paste_anyway: "Paste Anyway"
 terminal.select_all: Select All
 terminal.find: Find
 terminal.search_placeholder: Find in terminal…

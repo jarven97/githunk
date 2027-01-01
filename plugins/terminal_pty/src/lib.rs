@@ -37,7 +37,7 @@ pub const DEFAULT_COLUMNS: usize = 80;
 pub const DEFAULT_ROWS: usize = 24;
 pub const MIN_COLUMNS: u16 = 20;
 pub const MIN_ROWS: u16 = 2;
-pub const DEFAULT_SCROLLBACK_LINES: usize = 3_000;
+pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
 
 pub fn next_terminal_flush_delay(last_flush: Option<Instant>, now: Instant) -> Duration {

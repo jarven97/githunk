@@ -3012,6 +3012,7 @@ dependencies = [
  "gpui-kit",
  "regex",
  "rust-i18n",
+ "serde_json",
  "web-time",
 ]
 

@@ -12,6 +12,7 @@ pub mod pty_host;
 mod runtime;
 mod runtime_lifecycle;
 mod search;
+pub mod settings;
 pub mod split_layout;
 #[cfg(test)]
 mod tests;
@@ -99,7 +100,6 @@ const SCROLLBAR_TRACK_WIDTH: f32 = 12.0;
 const SCROLLBAR_THUMB_WIDTH: f32 = 6.0;
 const SCROLLBAR_THUMB_MIN_HEIGHT: f32 = 24.0;
 const SCROLLBAR_MARGIN_RIGHT: f32 = 2.0;
-const LINE_HEIGHT_RATIO: f32 = 1.35;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScrollbarGeometry {
@@ -260,6 +260,8 @@ pub struct TerminalView {
     pub(crate) link_opener: Option<links::TerminalLinkOpener>,
     pub(crate) bell_flash_until: Option<web_time::Instant>,
     pub(crate) has_unread_bell: bool,
+    pub(crate) settings: Option<githunk_plugin_api::PluginSettingsView>,
+    pub(crate) font_size_delta: f32,
     #[cfg(any(test, feature = "test-support"))]
     test_running_commands: Option<Vec<String>>,
 }
@@ -289,9 +291,103 @@ impl TerminalView {
             link_opener: None,
             bell_flash_until: None,
             has_unread_bell: false,
+            settings: None,
+            font_size_delta: 0.0,
             #[cfg(any(test, feature = "test-support"))]
             test_running_commands: None,
         }
+    }
+
+    pub fn set_settings(&mut self, settings: githunk_plugin_api::PluginSettingsView) {
+        self.settings = Some(settings);
+    }
+
+    pub fn current_settings(&self) -> settings::TerminalSettings {
+        self.settings
+            .as_ref()
+            .map(|view| settings::load_terminal_settings(view))
+            .unwrap_or_default()
+    }
+
+    pub fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let next = (self.font_size_delta + delta).clamp(-4.0, 12.0);
+        if (next - self.font_size_delta).abs() > f32::EPSILON {
+            self.font_size_delta = next;
+            self.row_shape_cache.clear();
+            cx.notify();
+        }
+    }
+
+    pub fn reset_font_size(&mut self, cx: &mut Context<Self>) {
+        if self.font_size_delta.abs() > f32::EPSILON {
+            self.font_size_delta = 0.0;
+            self.row_shape_cache.clear();
+            cx.notify();
+        }
+    }
+
+    pub fn copy_all_output(&self, cx: &mut Context<Self>) -> bool {
+        let lines: Vec<String> = self
+            .backend
+            .searchable_lines()
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect();
+        let joined = lines.join("\n");
+        if joined.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(joined));
+        true
+    }
+
+    pub fn paste_clipboard_with_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let cfg = self.current_settings();
+        let line_count = text.lines().count();
+        if cfg.confirm_multiline_paste && (line_count > 1 || text.contains('\n') || text.contains('\r')) {
+            use gpui_kit::component::WindowExt as _;
+            use gpui_kit::component::button::ButtonVariant;
+            let view_entity = cx.entity();
+            let title = rust_i18n::t!("terminal.multiline_paste_title").to_string();
+            let description = rust_i18n::t!(
+                "terminal.multiline_paste_desc",
+                lines = line_count.max(2)
+            )
+            .to_string();
+            let ok_text = rust_i18n::t!("terminal.paste_anyway").to_string();
+            let cancel_text = rust_i18n::t!("terminal.cancel").to_string();
+            let danger = cx.theme().colors.warning;
+            window.open_alert_dialog(cx, move |alert, _, _| {
+                let view_entity = view_entity.clone();
+                let text = text.clone();
+                alert
+                    .title(title.clone())
+                    .description(description.clone())
+                    .icon(Icon::new(AssetIconName::TriangleAlert).text_color(danger))
+                    .confirm()
+                    .ok_text(ok_text.clone())
+                    .cancel_text(cancel_text.clone())
+                    .ok_variant(ButtonVariant::Primary)
+                    .on_ok(move |_, _, cx| {
+                        view_entity.update(cx, |view, cx| {
+                            view.backend.paste_text(&text, cx);
+                            view.backend.scroll(TerminalScrollCommand::Bottom);
+                            cx.notify();
+                        });
+                        true
+                    })
+            });
+            return;
+        }
+        self.backend.paste_text(&text, cx);
+        self.backend.scroll(TerminalScrollCommand::Bottom);
+        cx.notify();
     }
 
     pub fn trigger_visual_bell(&mut self, cx: &mut Context<Self>) {
@@ -559,9 +655,18 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .on_drop::<gpui_kit::ExternalPaths>(cx.listener(|view, paths: &gpui_kit::ExternalPaths, _, cx| {
+                let escaped = settings::format_dropped_paths_for_shell(paths.paths());
+                if !escaped.is_empty() {
+                    view.backend.paste_text(&escaped, cx);
+                    view.backend.scroll(TerminalScrollCommand::Bottom);
+                    cx.notify();
+                }
+            }))
             .context_menu(move |menu, _window, cx| {
                 let has_selection = menu_view.read(cx).has_selection();
                 let copy_view = menu_view.clone();
+                let copy_all_view = menu_view.clone();
                 let paste_view = menu_view.clone();
                 let select_all_view = menu_view.clone();
                 let find_view = menu_view.clone();
@@ -578,11 +683,20 @@ impl Render for TerminalView {
                         }),
                 )
                 .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.copy_all").to_string())
+                        .icon(Icon::new(AssetIconName::Copy))
+                        .on_click(move |_, _, cx| {
+                            copy_all_view.update(cx, |view, cx| {
+                                view.copy_all_output(cx);
+                            });
+                        }),
+                )
+                .item(
                     PopupMenuItem::new(rust_i18n::t!("terminal.paste").to_string())
                         .icon(Icon::new(AssetIconName::ClipboardPaste))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             paste_view.update(cx, |view, cx| {
-                                view.paste_clipboard(cx);
+                                view.paste_clipboard_with_confirm(window, cx);
                             });
                         }),
                 )

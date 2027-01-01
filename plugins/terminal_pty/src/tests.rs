@@ -202,7 +202,7 @@ fn terminal_flush_delay_is_zero_when_idle_and_paces_high_throughput_bursts() {
     );
     let burst = next_terminal_flush_delay(Some(now - Duration::from_millis(4)), now);
     assert!(burst > Duration::ZERO && burst <= TERMINAL_FRAME_PACE);
-    assert_eq!(DEFAULT_SCROLLBACK_LINES, 3_000);
+    assert_eq!(DEFAULT_SCROLLBACK_LINES, 10_000);
 }
 
 #[test]

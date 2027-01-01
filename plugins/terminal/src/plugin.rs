@@ -15,7 +15,8 @@ use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardBackgroundTask,
     CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, KeybindingContext,
     KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
+    PluginRegistrar, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin,
 };
 use githunk_shell_services::HostTerminalExecutorKey;
 use gpui_kit::assets::IconName;
@@ -313,6 +314,15 @@ impl WorkbenchPlugin for TerminalPlugin {
         crate::set_locale(locale);
     }
 
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.register_settings_section(crate::settings::terminal_settings_section());
+        Ok(())
+    }
+
     fn on_activate(
         &self,
         registrar: &mut ActivePluginRegistrar<'_>,
@@ -324,6 +334,7 @@ impl WorkbenchPlugin for TerminalPlugin {
         let runtime = Rc::new(TerminalRuntimeController::new(
             self.backend_factory.clone(),
             registrar.services(),
+            Some(registrar.settings().read_only()),
         ));
         *self.runtime.borrow_mut() = Some(Rc::clone(&runtime));
         registrar.register_close_guard(Rc::new(TerminalCloseGuard {
