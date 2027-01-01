@@ -545,7 +545,9 @@ pub fn edit_remote(
 
 pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
     validate_remote_name(name)?;
-    cli.run(&context.work_dir, &["remote", "remove", "--", name])
+    // `git remote remove` rejects `--` (expects exact `argc == 2`);
+    // `validate_remote_name` above already forbids names starting with `-`.
+    cli.run(&context.work_dir, &["remote", "remove", name])
 }
 
 #[cfg(test)]
