@@ -92,6 +92,9 @@ pub trait TerminalBackend: 'static {
     fn status_banner(&self) -> Option<String> {
         None
     }
+    fn is_exited(&self) -> bool {
+        false
+    }
     fn shell_pid(&self) -> Option<u32> {
         None
     }

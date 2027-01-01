@@ -10,6 +10,10 @@ terminal.scroll_to_bottom: Scroll to bottom
 terminal.exited: "Shell exited with status %{code}"
 terminal.exited_unknown: Shell exited
 terminal.spawn_failed: "Failed to start shell: %{error}"
+terminal.close_confirm_title: "Close Terminal?"
+terminal.close_confirm_desc: "Running task(s) in this terminal: %{commands}. Closing will terminate them."
+terminal.close_anyway: "Close Anyway"
+terminal.cancel: "Cancel"
 command_palette.category.terminal: Terminal
 command_palette.action.open_terminal: Open Terminal
 command_palette.action.new_terminal: New terminal

@@ -347,19 +347,24 @@ pub(crate) fn render_terminal_panel(
                 .child(div().text_xs().min_w_0().truncate().child(item.title))
                 .when(can_close, |d| {
                     d.child(
-                        Button::new(ElementId::Name(
-                            format!("terminal-session-close-{id}").into(),
-                        ))
-                        .icon(Icon::new(AssetIconName::X).size_3())
-                        .small()
-                        .ghost()
-                        .p_0()
-                        .flex_shrink_0()
-                        .tooltip(rust_i18n::t!("terminal.close").to_string())
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            rt_close.close_session_in_last_scope(ix, window, cx);
-                        }),
+                        div()
+                            .flex_shrink_0()
+                            .debug_selector(move || format!("terminal-tab-close-{ix}"))
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("terminal-session-close-{id}").into(),
+                                ))
+                                .icon(Icon::new(AssetIconName::X).size_3())
+                                .small()
+                                .ghost()
+                                .p_0()
+                                .flex_shrink_0()
+                                .tooltip(rust_i18n::t!("terminal.close").to_string())
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    rt_close.request_close_session_in_last_scope(ix, window, cx);
+                                }),
+                            ),
                     )
                 })
         }));

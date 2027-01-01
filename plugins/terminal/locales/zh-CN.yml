@@ -10,6 +10,10 @@ terminal.scroll_to_bottom: 回到底部
 terminal.exited: "终端已退出（状态码 %{code}）"
 terminal.exited_unknown: 终端已退出
 terminal.spawn_failed: "无法启动终端：%{error}"
+terminal.close_confirm_title: "关闭终端前确认"
+terminal.close_confirm_desc: "当前终端有任务正在运行：%{commands}。关闭将中断这些任务。"
+terminal.close_anyway: "仍然关闭"
+terminal.cancel: "取消"
 command_palette.category.terminal: 终端
 command_palette.action.open_terminal: 打开终端
 command_palette.action.new_terminal: 新建终端

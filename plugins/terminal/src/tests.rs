@@ -363,3 +363,120 @@ fn terminal_tab_and_shift_tab_stay_focused_inside_root(cx: &mut gpui_kit::TestAp
     );
 }
 
+#[gpui_kit::test]
+fn enter_restarts_exited_terminal_backend(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::Cell;
+
+    struct ExitedBackend {
+        dir: PathBuf,
+        exited: Rc<Cell<bool>>,
+        restarts: Rc<Cell<usize>>,
+    }
+
+    impl TerminalBackend for ExitedBackend {
+        fn working_dir(&self) -> &Path {
+            &self.dir
+        }
+        fn shell_name(&self) -> &str {
+            "sh"
+        }
+        fn title(&self) -> Option<&str> {
+            None
+        }
+        fn is_exited(&self) -> bool {
+            self.exited.get()
+        }
+        fn render_snapshot(
+            &mut self,
+            _cols: u16,
+            _rows: u16,
+            _cell_size: Size<Pixels>,
+            _colors: ThemeColor,
+        ) -> Option<TerminalRenderSnapshot> {
+            None
+        }
+        fn cursor_viewport_position(&self) -> (usize, usize) {
+            (0, 0)
+        }
+        fn history_size(&self) -> usize {
+            0
+        }
+        fn screen_lines(&self) -> usize {
+            DEFAULT_ROWS
+        }
+        fn screen_cols(&self) -> usize {
+            DEFAULT_COLUMNS
+        }
+        fn display_offset(&self) -> usize {
+            0
+        }
+        fn scroll(&mut self, _cmd: TerminalScrollCommand) -> bool {
+            false
+        }
+        fn has_selection(&self) -> bool {
+            false
+        }
+        fn clear_selection(&mut self) {}
+        fn start_selection(
+            &mut self,
+            _viewport_row: usize,
+            _col: usize,
+            _right_half: bool,
+            _mode: TerminalSelectionMode,
+        ) {
+        }
+        fn update_selection(&mut self, _viewport_row: usize, _col: usize, _right_half: bool) -> bool {
+            false
+        }
+        fn select_all(&mut self) -> bool {
+            false
+        }
+        fn selected_text(&self) -> Option<String> {
+            None
+        }
+        fn handle_key_down(
+            &mut self,
+            _keystroke: &gpui_kit::Keystroke,
+            _cx: &mut Context<TerminalView>,
+        ) -> bool {
+            false
+        }
+        fn commit_text(&mut self, _text: &str, _cx: &mut Context<TerminalView>) {}
+        fn paste_text(&mut self, _text: &str, _cx: &mut Context<TerminalView>) {}
+        fn write_bytes(&mut self, _bytes: Vec<u8>) {}
+        fn clear(&mut self, _cx: &mut Context<TerminalView>) {}
+        fn restart(&mut self, _cx: &mut Context<TerminalView>) {
+            self.restarts.set(self.restarts.get() + 1);
+            self.exited.set(false);
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let exited = Rc::new(Cell::new(true));
+    let restarts = Rc::new(Cell::new(0usize));
+    let dir = std::env::temp_dir();
+
+    let (terminal, cx) = cx.add_window_view(|_, cx| {
+        TerminalView::new_with_backend(
+            Box::new(ExitedBackend {
+                dir,
+                exited: exited.clone(),
+                restarts: restarts.clone(),
+            }),
+            cx,
+        )
+    });
+    let focus = terminal.read_with(cx, |v, cx| v.focus_handle(cx));
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&focus, cx);
+        window.draw(cx).clear(cx);
+    });
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(restarts.get(), 1);
+    assert!(!exited.get());
+}
+
+

@@ -583,6 +583,111 @@ fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks(
     assert_eq!(cx.debug_bounds("log-panel"), None);
 }
 
+#[gpui_kit::test]
+fn single_tab_close_guards_running_task_and_toggle_minimizes_panel(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    githunk_ui::i18n::apply_locale("en");
+    let repo = test_repo();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    draw_frames(cx);
+
+    cx.update(|window, cx| {
+        if let Some(nav) = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+        {
+            nav.0.toggle_bottom_panel_tab("terminal", cx);
+        } else {
+            app.update(cx, |app, cx| {
+                app.set_log_panel_open(true, window, cx);
+                app.set_bottom_panel_tab(BottomPanelTab::plugin("terminal"), window, cx);
+            });
+        }
+    });
+    draw_frames(cx);
+
+    let new_term_btn = cx
+        .debug_bounds("terminal-panel-new")
+        .expect("new terminal button");
+    cx.simulate_click(new_term_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    let (scope, active_term) = with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab = app_ref.active_tab().unwrap().read(cx);
+        let scope = (tab.id, tab.active_worktree.clone());
+        let svc = app_ref
+            .plugins
+            .services()
+            .get::<githunk_plugin_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service");
+        assert_eq!(svc.session_count(Some(&scope)), 2);
+        let term = svc.view_for_scope(Some(&scope)).expect("active terminal");
+        (scope, term)
+    });
+
+    cx.update(|_, cx| {
+        active_term.update(cx, |view, _| {
+            view.set_test_running_commands(Some(vec!["cargo test".to_owned()]));
+        });
+    });
+
+    let close_tab_btn = cx
+        .debug_bounds("terminal-tab-close-1")
+        .expect("close button on second terminal tab");
+    cx.simulate_click(close_tab_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    assert!(
+        cx.update(|window, cx| window.has_active_dialog(cx)),
+        "closing a single terminal tab with a running task must open confirmation dialog"
+    );
+    with_app(cx, |cx| {
+        let svc = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_plugin_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service");
+        assert_eq!(
+            svc.session_count(Some(&scope)),
+            2,
+            "session must remain alive while confirmation dialog is open"
+        );
+    });
+
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+        if let Some(nav) = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_shell_services::BuiltinPanelNavigatorKey>()
+        {
+            nav.0.toggle_bottom_panel_tab("terminal", cx);
+        }
+    });
+    draw_frames(cx);
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(app_ref.bottom_panel.log_panel_open);
+        assert!(
+            app_ref.bottom_panel.log_panel_minimized,
+            "toggling active terminal tab must minimize instead of closing"
+        );
+        let svc = app_ref
+            .plugins
+            .services()
+            .get::<githunk_plugin_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service");
+        assert_eq!(svc.session_count(Some(&scope)), 2);
+    });
+}
+
 struct FakeBottomPanelTabsPlugin;
 
 impl githunk_plugin_api::WorkbenchPlugin for FakeBottomPanelTabsPlugin {

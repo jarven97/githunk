@@ -176,6 +176,10 @@ impl TerminalBackend for PtyTerminalBackend {
         }
     }
 
+    fn is_exited(&self) -> bool {
+        self.engine.exited().is_some()
+    }
+
     fn shell_pid(&self) -> Option<u32> {
         self.engine.shell_pid()
     }

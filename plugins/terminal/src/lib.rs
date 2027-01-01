@@ -675,6 +675,18 @@ impl TerminalView {
             return;
         }
 
+        if self.backend.is_exited()
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.shift
+            && matches!(key, "enter" | "return")
+        {
+            self.restart(cx);
+            cx.stop_propagation();
+            return;
+        }
+
         if self.backend.handle_key_down(&event.keystroke, cx) {
             cx.stop_propagation();
             cx.notify();
