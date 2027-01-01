@@ -368,7 +368,6 @@ pub fn render(
                     on_open_command_palette(window, cx);
                 }),
         )
-
         .when_some(layout_control, |actions, control| {
             actions
                 .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))

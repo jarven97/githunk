@@ -310,8 +310,8 @@ mod tests {
             sort_json_keys: true,
             ignore_whitespace: false,
         };
-        let res = compute_scratch_diff(Path::new("compare.json"), left, right, opts)
-            .expect("diff ok");
+        let res =
+            compute_scratch_diff(Path::new("compare.json"), left, right, opts).expect("diff ok");
         assert!(res.left_formatted);
         assert!(res.right_formatted);
         assert!(res.left_json_error.is_none());
@@ -329,8 +329,8 @@ mod tests {
             sort_json_keys: false,
             ignore_whitespace: false,
         };
-        let res = compute_scratch_diff(Path::new("broken.json"), left, right, opts)
-            .expect("diff ok");
+        let res =
+            compute_scratch_diff(Path::new("broken.json"), left, right, opts).expect("diff ok");
         assert!(res.left_json_error.is_some());
         assert!(res.right_json_error.is_none());
         assert!(!res.left_formatted);

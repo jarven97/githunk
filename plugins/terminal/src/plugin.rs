@@ -272,14 +272,12 @@ impl CommandProvider for TerminalCommandProvider {
                 }
                 true
             }
-            TerminalPrevSessionCommand::ID => {
-                self.runtime
-                    .select_adjacent_session_in_last_scope(-1, window, cx)
-            }
-            TerminalNextSessionCommand::ID => {
-                self.runtime
-                    .select_adjacent_session_in_last_scope(1, window, cx)
-            }
+            TerminalPrevSessionCommand::ID => self
+                .runtime
+                .select_adjacent_session_in_last_scope(-1, window, cx),
+            TerminalNextSessionCommand::ID => self
+                .runtime
+                .select_adjacent_session_in_last_scope(1, window, cx),
             TerminalSplitRightCommand::ID => {
                 let dir = resolve_terminal_dir(&ctx);
                 panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
@@ -548,12 +546,10 @@ impl WorkbenchPlugin for TerminalPlugin {
             )
             .with_default_keybinding(new_kb),
         );
-        registrar.register_shortcut(
-            PluginShortcutSpec::for_marker::<TerminalCloseCommand>(
-                LocalizedText::bilingual("Terminal", "终端"),
-                LocalizedText::bilingual("Close Current Terminal", "关闭当前终端"),
-            ),
-        );
+        registrar.register_shortcut(PluginShortcutSpec::for_marker::<TerminalCloseCommand>(
+            LocalizedText::bilingual("Terminal", "终端"),
+            LocalizedText::bilingual("Close Current Terminal", "关闭当前终端"),
+        ));
         registrar.register_shortcut(
             PluginShortcutSpec::for_marker::<TerminalPrevSessionCommand>(
                 LocalizedText::bilingual("Terminal", "终端"),

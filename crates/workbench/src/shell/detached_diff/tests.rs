@@ -4,7 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_core::workspace::WorkspaceStore;
-use githunk_core::{ChangeKind, CommitHistory, CommitInfo, CommitPair, CompactAuthor, FileChange, RepoContext, RepoSnapshot};
+use githunk_core::{
+    ChangeKind, CommitHistory, CommitInfo, CommitPair, CompactAuthor, FileChange, RepoContext,
+    RepoSnapshot,
+};
 use githunk_diff::DiffMode;
 use githunk_ui::settings::{AppSettings, DiffInlineMode};
 use githunk_ui::state::repo_tab::{ActiveDiff, CenterView, Comparison, RepoTab};
@@ -133,8 +136,7 @@ fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
 
-    let (parent_shell, vcx) =
-        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
+    let (parent_shell, vcx) = cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
 
     let repo_dir = PathBuf::from("/tmp/githunk-detached-test-repo");
     let mut tab_snapshot = RepoTab::new(42, repo_dir.clone());
@@ -267,11 +269,20 @@ fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
     });
 }
 
-fn test_commit(oid: [u8; 20], parents: &[[u8; 20]], author: &str, subject: &str, refs: &[&str]) -> CommitInfo {
+fn test_commit(
+    oid: [u8; 20],
+    parents: &[[u8; 20]],
+    author: &str,
+    subject: &str,
+    refs: &[&str],
+) -> CommitInfo {
     CommitInfo {
         oid,
         parents: parents.iter().copied().collect(),
-        author: CompactAuthor::new(author, format!("{}@example.com", author.to_ascii_lowercase())),
+        author: CompactAuthor::new(
+            author,
+            format!("{}@example.com", author.to_ascii_lowercase()),
+        ),
         authored_at: "2026-12-31T00:00:00Z".into(),
         subject: subject.into(),
         body: Default::default(),
@@ -345,18 +356,34 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "",
     );
-    assert!(base_rows.iter().any(|r| matches!(r, CompareSelectRow::AutoParent { .. })));
-    assert!(base_rows.iter().any(|r| matches!(r, CompareSelectRow::Head { oid, .. } if *oid == c2)));
+    assert!(
+        base_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::AutoParent { .. }))
+    );
+    assert!(
+        base_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Head { oid, .. } if *oid == c2))
+    );
     let local_branch_names: Vec<&str> = base_rows
         .iter()
         .filter_map(|r| match r {
-            CompareSelectRow::Branch { name, is_remote: false, .. } => Some(name.as_ref()),
+            CompareSelectRow::Branch {
+                name,
+                is_remote: false,
+                ..
+            } => Some(name.as_ref()),
             _ => None,
         })
         .collect();
     assert_eq!(local_branch_names, vec!["main", "feature/auth"]);
     assert!(base_rows.iter().any(|r| matches!(r, CompareSelectRow::Branch { name, is_remote: true, .. } if name.as_ref() == "origin/release")));
-    assert!(base_rows.iter().any(|r| matches!(r, CompareSelectRow::Tag { name, .. } if name.as_ref() == "v1.2.0")));
+    assert!(
+        base_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Tag { name, .. } if name.as_ref() == "v1.2.0"))
+    );
 
     // Target default view includes Working Tree instead of AutoParent.
     let target_rows = build_compare_select_rows(
@@ -366,8 +393,18 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "",
     );
-    assert!(target_rows.iter().any(|r| matches!(r, CompareSelectRow::WorkingTree { change_count: 1, selected: true })));
-    assert!(!target_rows.iter().any(|r| matches!(r, CompareSelectRow::AutoParent { .. })));
+    assert!(target_rows.iter().any(|r| matches!(
+        r,
+        CompareSelectRow::WorkingTree {
+            change_count: 1,
+            selected: true
+        }
+    )));
+    assert!(
+        !target_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::AutoParent { .. }))
+    );
 
     // Search across branch, remote branch, tag, commit subject, author, and hex SHA prefix.
     let auth_rows = build_compare_select_rows(
@@ -377,7 +414,9 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "auth",
     );
-    assert!(auth_rows.iter().any(|r| matches!(r, CompareSelectRow::Branch { name, .. } if name.as_ref() == "feature/auth")));
+    assert!(auth_rows.iter().any(
+        |r| matches!(r, CompareSelectRow::Branch { name, .. } if name.as_ref() == "feature/auth")
+    ));
 
     let remote_rows = build_compare_select_rows(
         CompareSelectSide::Target,
@@ -395,8 +434,16 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "v1.2.0",
     );
-    assert!(tag_rows.iter().any(|r| matches!(r, CompareSelectRow::Tag { name, .. } if name.as_ref() == "v1.2.0")));
-    assert!(tag_rows.iter().any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c1)));
+    assert!(
+        tag_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Tag { name, .. } if name.as_ref() == "v1.2.0"))
+    );
+    assert!(
+        tag_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c1))
+    );
 
     let sha_rows = build_compare_select_rows(
         CompareSelectSide::Target,
@@ -405,7 +452,11 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "ababab",
     );
-    assert!(sha_rows.iter().any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c2)));
+    assert!(
+        sha_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c2))
+    );
 
     let author_rows = build_compare_select_rows(
         CompareSelectSide::Target,
@@ -414,12 +465,22 @@ fn compare_select_groups_refs_and_commits_with_search_and_early_exit_caps() {
         DetachedContextMode::WorkingTree,
         "carol",
     );
-    assert!(author_rows.iter().any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c0)));
+    assert!(
+        author_rows
+            .iter()
+            .any(|r| matches!(r, CompareSelectRow::Commit { oid, .. } if *oid == c0))
+    );
 
     // Large history early-exit cap: >60 commits caps at 60 commit rows.
     let mut many_commits = Vec::with_capacity(120);
     for i in 0u8..120 {
-        many_commits.push(test_commit([i; 20], &[], "Dev", &format!("commit #{i}"), &[]));
+        many_commits.push(test_commit(
+            [i; 20],
+            &[],
+            "Dev",
+            &format!("commit #{i}"),
+            &[],
+        ));
     }
     let large_history = CommitHistory {
         head: Some([0; 20]),
@@ -450,8 +511,7 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
 
-    let (parent_shell, vcx) =
-        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
+    let (parent_shell, vcx) = cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
 
     let c2 = [0x22; 20];
     let c1 = [0x11; 20];
@@ -599,9 +659,15 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
     // 1. Switch from Working Tree to commit c2 -> preserves preferred path `src/a.rs`.
     detached_vcx.update(|_window, cx| {
         detached_shell.update(cx, |app, cx| {
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::WorkingTree);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::WorkingTree
+            );
             app.detached_switch_to_commit(c2, cx);
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c2));
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Commit(c2)
+            );
             assert_eq!(
                 app.active_tab().unwrap().read(cx).active_diff_target(),
                 Some(ActiveDiff::Commit {
@@ -617,7 +683,10 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
     detached_vcx.update(|_window, cx| {
         detached_shell.update(cx, |app, cx| {
             assert!(app.detached_step_commit(1, cx));
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c1));
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Commit(c1)
+            );
             assert_eq!(
                 app.active_tab().unwrap().read(cx).active_diff_target(),
                 Some(ActiveDiff::Commit {
@@ -626,7 +695,10 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
                 })
             );
             assert!(app.detached_step_commit(-1, cx));
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c2));
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Commit(c2)
+            );
             assert!(!app.detached_step_commit(-1, cx));
         });
     });
@@ -655,9 +727,13 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
                 DetachedContextMode::Comparison(Comparison::Commits(CommitPair::new(c2, c1)))
             );
             app.detached_toggle_compare_mode(cx);
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c1));
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Commit(c1)
+            );
             assert!(
-                app.detached_titlebar_context_summary(cx).contains("fix: first"),
+                app.detached_titlebar_context_summary(cx)
+                    .contains("fix: first"),
                 "titlebar summary should include commit subject"
             );
 
@@ -676,7 +752,10 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
             );
             // Picking Base=AutoParent collapses back to single Commit(c2).
             app.detached_select_base_auto_parent(cx);
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::Commit(c2));
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::Commit(c2)
+            );
             // Picking Base=c1 then Target=WorkingTree enters Comparison::WorkingTree { oid: c1 }.
             app.detached_select_base_oid(c1, cx);
             app.detached_select_target_working_tree(cx);
@@ -686,7 +765,10 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
             );
             // Picking Base=HEAD (c2) while Target is WorkingTree returns to native WorkingTree mode.
             app.detached_select_base_oid(c2, cx);
-            assert_eq!(app.detached_context_mode(cx), DetachedContextMode::WorkingTree);
+            assert_eq!(
+                app.detached_context_mode(cx),
+                DetachedContextMode::WorkingTree
+            );
             assert_eq!(
                 app.active_tab().unwrap().read(cx).active_diff_target(),
                 Some(ActiveDiff::WorkingTree {
@@ -706,7 +788,10 @@ fn detached_commit_switcher_cycles_working_tree_commits_and_comparisons(
             );
             let rows_a = app.cached_compare_select_rows(CompareSelectSide::Base, cx);
             let rows_b = app.cached_compare_select_rows(CompareSelectSide::Base, cx);
-            assert!(Rc::ptr_eq(&rows_a, &rows_b), "cache should reuse Rc without rebuilding");
+            assert!(
+                Rc::ptr_eq(&rows_a, &rows_b),
+                "cache should reuse Rc without rebuilding"
+            );
 
             let initial_hi = app.detached_diff_host.as_ref().unwrap().select_highlight;
             app.step_detached_compare_highlight(1, cx);
@@ -735,8 +820,7 @@ fn detached_compare_dropdown_blocks_scroll_passthrough(cx: &mut gpui_kit::TestAp
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
 
-    let (parent_shell, vcx) =
-        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
+    let (parent_shell, vcx) = cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
 
     let repo_dir = PathBuf::from("/tmp/githunk-detached-scroll-test");
     let mut tab_snapshot = RepoTab::new(88, repo_dir.clone());
@@ -883,7 +967,8 @@ fn scratch_file_bytes_auto_decodes_non_utf8_and_rejects_binary() {
     use super::scratch_actions::decode_scratch_file_bytes;
 
     // GB18030 encoded Chinese text (non-UTF-8; long enough for reliable chardetng detection).
-    let sample = "这是一段使用 GB18030 编码保存的中文测试文本，用于验证自由对比窗口的自动编码检测。\n";
+    let sample =
+        "这是一段使用 GB18030 编码保存的中文测试文本，用于验证自由对比窗口的自动编码检测。\n";
     let gb_bytes = githunk_core::encode_text(sample, githunk_core::TextEncoding::Gb18030);
     let decoded = decode_scratch_file_bytes(&gb_bytes).expect("decode GB18030 text");
     assert_eq!(decoded, sample);
@@ -947,4 +1032,3 @@ fn scratch_compare_ux_hunk_nav_auto_diff_and_patch_guard(cx: &mut gpui_kit::Test
         });
     });
 }
-

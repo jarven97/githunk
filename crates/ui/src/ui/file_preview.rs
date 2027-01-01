@@ -700,11 +700,13 @@ pub fn render_file_preview(
                         .map(|p| p.encoding)
                         .zip(callbacks.on_set_encoding.clone()),
                     |row, (encoding, on_set_encoding)| {
-                        row.child(crate::ui::diff_viewer::header::render_encoding_picker_button(
-                            "file-preview-encoding-picker",
-                            encoding,
-                            on_set_encoding,
-                        ))
+                        row.child(
+                            crate::ui::diff_viewer::header::render_encoding_picker_button(
+                                "file-preview-encoding-picker",
+                                encoding,
+                                on_set_encoding,
+                            ),
+                        )
                     },
                 )
                 .child(

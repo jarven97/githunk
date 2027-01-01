@@ -330,38 +330,37 @@ impl Render for AppShell {
             },
             _ => None,
         };
-        let (non_repo_icon, non_repo_title) = if active_plugin_nav_view_id
-            == Some(detached_diff::COMPARE_TAB_PLUGIN_ID)
-        {
-            (
-                Some(AssetIconName::Columns2),
-                t!("compare.window_title").to_string(),
-            )
-        } else if let Some(view_id) = active_plugin_nav_view_id {
-            let locale = rust_i18n::locale();
-            let views =
-                self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
-            let matched = views
-                .iter()
-                .find(|v| v.id == view_id)
-                .or_else(|| views.iter().find(|v| v.plugin_id == view_id));
-            let icon = matched.map(|v| v.icon);
-            let title = matched
-                .map(|v| v.resolved_title(&locale).to_owned())
-                .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
-                .unwrap_or_else(|| view_id.to_owned());
-            (icon, title)
-        } else if active == Some(AppTabId::Settings) {
-            (
-                Some(AssetIconName::Settings),
-                t!("settings.title").to_string(),
-            )
-        } else {
-            (
-                Some(AssetIconName::LayoutDashboard),
-                t!("hub.title").to_string(),
-            )
-        };
+        let (non_repo_icon, non_repo_title) =
+            if active_plugin_nav_view_id == Some(detached_diff::COMPARE_TAB_PLUGIN_ID) {
+                (
+                    Some(AssetIconName::Columns2),
+                    t!("compare.window_title").to_string(),
+                )
+            } else if let Some(view_id) = active_plugin_nav_view_id {
+                let locale = rust_i18n::locale();
+                let views =
+                    self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage, cx);
+                let matched = views
+                    .iter()
+                    .find(|v| v.id == view_id)
+                    .or_else(|| views.iter().find(|v| v.plugin_id == view_id));
+                let icon = matched.map(|v| v.icon);
+                let title = matched
+                    .map(|v| v.resolved_title(&locale).to_owned())
+                    .or_else(|| self.plugins.get(view_id).map(|p| p.display_name()))
+                    .unwrap_or_else(|| view_id.to_owned());
+                (icon, title)
+            } else if active == Some(AppTabId::Settings) {
+                (
+                    Some(AssetIconName::Settings),
+                    t!("settings.title").to_string(),
+                )
+            } else {
+                (
+                    Some(AssetIconName::LayoutDashboard),
+                    t!("hub.title").to_string(),
+                )
+            };
         let header_element = if tab_bar_placement.is_vertical() {
             if has_repository_tab {
                 self.render_command_toolbar(window, cx)
@@ -537,21 +536,23 @@ impl Render for AppShell {
                             app.cancel_recording_keymap_action(cx);
                         }),
                     )
-                    .capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
-                        let key = event.keystroke.key.to_ascii_lowercase();
-                        let no_mods = !event.keystroke.modifiers.control
-                            && !event.keystroke.modifiers.alt
-                            && !event.keystroke.modifiers.shift
-                            && !event.keystroke.modifiers.platform;
-                        if key == "escape" && no_mods {
-                            app.cancel_recording_keymap_action(cx);
-                            cx.stop_propagation();
-                            return;
-                        }
-                        if app.record_keymap_keystroke(&event.keystroke, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
+                    .capture_key_down(cx.listener(
+                        |app, event: &KeyDownEvent, _, cx| {
+                            let key = event.keystroke.key.to_ascii_lowercase();
+                            let no_mods = !event.keystroke.modifiers.control
+                                && !event.keystroke.modifiers.alt
+                                && !event.keystroke.modifiers.shift
+                                && !event.keystroke.modifiers.platform;
+                            if key == "escape" && no_mods {
+                                app.cancel_recording_keymap_action(cx);
+                                cx.stop_propagation();
+                                return;
+                            }
+                            if app.record_keymap_keystroke(&event.keystroke, cx) {
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
                 },
             )
             .on_action(

@@ -645,9 +645,11 @@ impl AppShell {
         }
         if self.bottom_panel.log_panel_maximized.get() {
             self.bottom_panel.log_panel_maximized.set(false);
-            let restore = self.bottom_panel.log_panel_restore_height.take().unwrap_or_else(|| {
-                rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
-            });
+            let restore = self
+                .bottom_panel
+                .log_panel_restore_height
+                .take()
+                .unwrap_or_else(|| rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size()));
             self.workspace_dock.set_bottom_height(restore, window, cx);
         } else {
             let current = self

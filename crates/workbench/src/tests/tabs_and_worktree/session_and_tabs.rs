@@ -940,8 +940,7 @@ fn switch_tab_follows_workspace_group_visual_order_and_skips_hidden_tabs(
     });
 
     app.update(cx, |app, cx| {
-        app.settings_form.settings.dock.tab_bar_placement =
-            crate::settings::TabBarPlacement::Top;
+        app.settings_form.settings.dock.tab_bar_placement = crate::settings::TabBarPlacement::Top;
         app.switch_tab(1, cx);
         assert_eq!(app.active_tab().map(|t| t.read(cx).id), Some(3));
         app.switch_tab(1, cx);

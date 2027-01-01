@@ -144,7 +144,10 @@ pub fn parse_windows_cim_process_csv(csv: &str, parent_pids: &[u32]) -> Vec<Stri
         {
             continue;
         }
-        if !commands.iter().any(|c: &String| c.eq_ignore_ascii_case(name)) {
+        if !commands
+            .iter()
+            .any(|c: &String| c.eq_ignore_ascii_case(name))
+        {
             commands.push(name.to_owned());
         }
     }

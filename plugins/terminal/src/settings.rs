@@ -54,7 +54,10 @@ pub fn load_terminal_settings<R: PluginSettingsRead>(read: &R) -> TerminalSettin
     if let Some(v) = read.get("line_height").and_then(|v| v.as_f64()) {
         cfg.line_height = (v as f32).clamp(1.0, 2.0);
     }
-    if let Some(s) = read.get("cursor_shape").and_then(|v| v.as_str().map(ToOwned::to_owned)) {
+    if let Some(s) = read
+        .get("cursor_shape")
+        .and_then(|v| v.as_str().map(ToOwned::to_owned))
+    {
         cfg.cursor_shape = match s.as_str() {
             "block" => Some(TerminalCursorShape::Block),
             "beam" => Some(TerminalCursorShape::Beam),
@@ -65,13 +68,19 @@ pub fn load_terminal_settings<R: PluginSettingsRead>(read: &R) -> TerminalSettin
     if let Some(b) = read.get("copy_on_select").and_then(|v| v.as_bool()) {
         cfg.copy_on_select = b;
     }
-    if let Some(b) = read.get("confirm_multiline_paste").and_then(|v| v.as_bool()) {
+    if let Some(b) = read
+        .get("confirm_multiline_paste")
+        .and_then(|v| v.as_bool())
+    {
         cfg.confirm_multiline_paste = b;
     }
     if let Some(v) = read.get("min_contrast").and_then(|v| v.as_f64()) {
         cfg.min_contrast = (v as f32).clamp(1.0, 7.0);
     }
-    if let Some(b) = read.get("passthrough_app_shortcuts").and_then(|v| v.as_bool()) {
+    if let Some(b) = read
+        .get("passthrough_app_shortcuts")
+        .and_then(|v| v.as_bool())
+    {
         cfg.passthrough_app_shortcuts = b;
     }
     cfg
@@ -197,7 +206,10 @@ pub fn terminal_settings_section() -> SettingsSectionSpec {
             },
             SettingFieldSpec {
                 key: "passthrough_app_shortcuts".to_owned(),
-                label: LocalizedText::bilingual("Pass App Shortcuts to Shell", "将应用快捷键透传给终端"),
+                label: LocalizedText::bilingual(
+                    "Pass App Shortcuts to Shell",
+                    "将应用快捷键透传给终端",
+                ),
                 description: Some(LocalizedText::bilingual(
                     "Forward shortcuts like Cmd+K / Cmd+F directly to the shell instead of handling them in GitHunk.",
                     "启用后将 Cmd+K、Cmd+F 等快捷键直接透传给终端内 TUI 应用（如 Vim / Tmux）。",

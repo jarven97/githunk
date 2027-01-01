@@ -226,7 +226,10 @@ pub trait TerminalBackend: 'static {
         None
     }
     fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
-        self.screen_text().lines().nth(viewport_row).map(ToOwned::to_owned)
+        self.screen_text()
+            .lines()
+            .nth(viewport_row)
+            .map(ToOwned::to_owned)
     }
     fn command_marks(&self) -> Vec<TerminalCommandMark> {
         Vec::new()

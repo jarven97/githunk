@@ -127,7 +127,8 @@ impl AppShell {
                 if order.len() < 2 {
                     return;
                 }
-                let next_pos = ((pos as isize + direction).rem_euclid(order.len() as isize)) as usize;
+                let next_pos =
+                    ((pos as isize + direction).rem_euclid(order.len() as isize)) as usize;
                 order[next_pos]
             }
             None if direction > 0 => order[0],

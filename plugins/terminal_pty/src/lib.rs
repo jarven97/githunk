@@ -891,7 +891,10 @@ impl PtyEngine {
         };
         let (screen_lines, history_size) = {
             let term = session.term.lock();
-            (term.screen_lines() as i32, term.grid().history_size() as i32)
+            (
+                term.screen_lines() as i32,
+                term.grid().history_size() as i32,
+            )
         };
         let target_offset = ((screen_lines / 2) - grid_line).clamp(0, history_size) as usize;
         self.scroll(PtyScrollCommand::Offset(target_offset))

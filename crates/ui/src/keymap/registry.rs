@@ -116,7 +116,6 @@ pub static ACTION_REGISTRY: &[ActionSpec] = &[
         default_other: &["["],
         build_action: || Box::new(DiffPrevHunk),
     },
-
     ActionSpec {
         id: "diff.close",
         category: ActionCategory::Diff,

@@ -37,8 +37,9 @@ impl LocalDiffSearch {
         on_change: impl Fn(&mut V, String, &mut Context<V>) + 'static,
         on_enter: impl Fn(&mut V, &mut Context<V>) + 'static,
     ) -> Subscription {
-        cx.subscribe(&self.input, move |view, input, event: &InputEvent, cx| {
-            match event {
+        cx.subscribe(
+            &self.input,
+            move |view, input, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     let query = input.read(cx).value().to_string();
                     on_change(view, query, cx);
@@ -47,8 +48,8 @@ impl LocalDiffSearch {
                     on_enter(view, cx);
                 }
                 _ => {}
-            }
-        })
+            },
+        )
     }
 
     pub fn toggle(
@@ -107,12 +108,10 @@ impl LocalDiffSearch {
             let files = diff_ref.files();
             let fp = ui::files_fingerprint_fast(files, Some(patch));
             self.state.sync_for_files(fp, mode, Some(patch), files);
-            self.state.recompute_search_side_anchored(
-                DiffSide::Modified,
-                mode,
-                files,
-                |pos| diff_ref.is_position_at_or_after_viewport_top(pos),
-            );
+            self.state
+                .recompute_search_side_anchored(DiffSide::Modified, mode, files, |pos| {
+                    diff_ref.is_position_at_or_after_viewport_top(pos)
+                });
         }
         if let Some(pos) = self
             .state

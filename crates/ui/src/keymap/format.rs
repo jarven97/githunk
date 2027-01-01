@@ -1,5 +1,5 @@
-use gpui_kit::Keystroke;
 use super::is_macos_platform;
+use gpui_kit::Keystroke;
 
 pub fn normalize_binding_string(raw: &str) -> Option<String> {
     let trimmed = raw.trim();

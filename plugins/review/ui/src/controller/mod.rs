@@ -521,11 +521,7 @@ impl ReviewController {
         }
     }
 
-    pub fn panel_state(
-        &self,
-        window_id: gpui_kit::WindowId,
-        cx: &App,
-    ) -> Option<ReviewPanelState> {
+    pub fn panel_state(&self, window_id: gpui_kit::WindowId, cx: &App) -> Option<ReviewPanelState> {
         let context = self.review_context(cx)?;
         let summary_input = self.summary_input.clone()?;
         let draft = self.drafts.get(&context.key);

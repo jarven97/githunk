@@ -456,10 +456,8 @@ impl AppShell {
                     code_path,
                     cx,
                 );
-                let inspector_views = parent.visible_plugin_views_for_slot(
-                    crate::plugin::ViewSlot::InspectorSection,
-                    cx,
-                );
+                let inspector_views = parent
+                    .visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx);
                 let mut panes: Vec<ui::AccordionPane> = Vec::new();
                 let mut extras: Vec<(gpui_kit::SharedString, AnyElement)> = Vec::new();
                 if !inspector_views.is_empty() {

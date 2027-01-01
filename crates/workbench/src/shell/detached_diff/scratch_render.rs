@@ -169,7 +169,9 @@ impl ScratchCompareWindowView {
                                 .gap_2()
                                 .text_sm()
                                 .child(div().text_color(colors.success).child(format!("+{added}")))
-                                .child(div().text_color(colors.danger).child(format!("−{removed}"))),
+                                .child(
+                                    div().text_color(colors.danger).child(format!("−{removed}")),
+                                ),
                         )
                     })
                     .when(is_diff && hunk_count > 0, |el| {
@@ -293,9 +295,11 @@ impl ScratchCompareWindowView {
             .bg(colors.muted.opacity(0.3))
             .border_b_1()
             .border_color(colors.border)
-            .on_drop::<ExternalPaths>(cx.listener(move |view, paths: &ExternalPaths, window, cx| {
-                view.handle_dropped_paths(paths, is_left, window, cx);
-            }))
+            .on_drop::<ExternalPaths>(cx.listener(
+                move |view, paths: &ExternalPaths, window, cx| {
+                    view.handle_dropped_paths(paths, is_left, window, cx);
+                },
+            ))
             .child(
                 div()
                     .flex()
@@ -385,11 +389,7 @@ impl ScratchCompareWindowView {
             .into_any_element()
     }
 
-    fn render_scratch_edit_body(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_scratch_edit_body(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let session = self.active_session();
         let left_pane = self.render_scratch_editor_pane(
@@ -441,9 +441,11 @@ impl ScratchCompareWindowView {
             .h_full()
             .flex()
             .flex_col()
-            .on_drop::<ExternalPaths>(cx.listener(move |view, paths: &ExternalPaths, window, cx| {
-                view.handle_dropped_paths(paths, is_left, window, cx);
-            }))
+            .on_drop::<ExternalPaths>(cx.listener(
+                move |view, paths: &ExternalPaths, window, cx| {
+                    view.handle_dropped_paths(paths, is_left, window, cx);
+                },
+            ))
             .child(header)
             .child(
                 div()
@@ -697,8 +699,7 @@ fn build_scratch_diff_context_menu(
             .on_click({
                 let view = view.clone();
                 move |_, _, cx| {
-                    view.update(cx, |v, cx| v.toggle_scratch_sort_keys(cx))
-                        .ok();
+                    view.update(cx, |v, cx| v.toggle_scratch_sort_keys(cx)).ok();
                 }
             }),
     )

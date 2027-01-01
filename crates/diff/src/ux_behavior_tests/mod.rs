@@ -795,4 +795,3 @@ fn append_files_ordered_preserves_selected_file_when_earlier_files_arrive(cx: &m
         "arriving earlier files must preserve z.rs header anchor instead of snapping to a.rs"
     );
 }
-

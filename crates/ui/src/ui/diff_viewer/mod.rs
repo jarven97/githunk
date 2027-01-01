@@ -47,10 +47,9 @@ pub use self::types::{
     ConflictApplyAllCallback, ConflictModeCallback, ConflictStepCallback, ConflictViewLayer,
     DiffClickCallback, DiffCodeContextMenuCallback, DiffCodeHoverExitCallback,
     DiffCodeMouseDownCallback, DiffCodeMouseUpCallback, DiffEncodingCallback,
-    DiffInlineModeCallback,
-    DiffLineClickCallback, DiffLineHoverCallback, DiffModeCallback, DiffPatchCallback,
-    DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback, DiffStateCallback,
-    DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
+    DiffInlineModeCallback, DiffLineClickCallback, DiffLineHoverCallback, DiffModeCallback,
+    DiffPatchCallback, DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback,
+    DiffStateCallback, DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
     DiffViewerCallbacks, DiffViewerProps, FileHistoryRevisionCallback,
     FileHistorySelectionCallback, FileHistoryViewLayer,
 };

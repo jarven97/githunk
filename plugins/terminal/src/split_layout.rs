@@ -127,19 +127,15 @@ impl SplitTree {
             SplitNode::Split { first, second, .. } => {
                 if matches!(first.as_ref(), SplitNode::Leaf { pane_id } if *pane_id == target_pane_id)
                 {
-                    let replacement = std::mem::replace(
-                        second.as_mut(),
-                        SplitNode::Leaf { pane_id: 0 },
-                    );
+                    let replacement =
+                        std::mem::replace(second.as_mut(), SplitNode::Leaf { pane_id: 0 });
                     *node = replacement;
                     return true;
                 }
                 if matches!(second.as_ref(), SplitNode::Leaf { pane_id } if *pane_id == target_pane_id)
                 {
-                    let replacement = std::mem::replace(
-                        first.as_mut(),
-                        SplitNode::Leaf { pane_id: 0 },
-                    );
+                    let replacement =
+                        std::mem::replace(first.as_mut(), SplitNode::Leaf { pane_id: 0 });
                     *node = replacement;
                     return true;
                 }

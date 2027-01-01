@@ -91,8 +91,11 @@ fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
     if nb.len() > hb.len() {
         return false;
     }
-    hb.windows(nb.len())
-        .any(|win| win.iter().zip(nb).all(|(a, b)| a.to_ascii_lowercase() == *b))
+    hb.windows(nb.len()).any(|win| {
+        win.iter()
+            .zip(nb)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
 }
 
 #[inline]
@@ -352,13 +355,14 @@ pub(crate) fn build_compare_select_rows(
                 break;
             }
             if is_searching {
-                let matches = contains_ascii_case_insensitive(commit.subject.as_str(), &query_lower)
-                    || contains_ascii_case_insensitive(commit.author_name(), &query_lower)
-                    || commit
-                        .refs
-                        .iter()
-                        .any(|r| contains_ascii_case_insensitive(r.as_str(), &query_lower))
-                    || hex_query.is_some_and(|hex| oid_starts_with_hex(&commit.oid, hex));
+                let matches =
+                    contains_ascii_case_insensitive(commit.subject.as_str(), &query_lower)
+                        || contains_ascii_case_insensitive(commit.author_name(), &query_lower)
+                        || commit
+                            .refs
+                            .iter()
+                            .any(|r| contains_ascii_case_insensitive(r.as_str(), &query_lower))
+                        || hex_query.is_some_and(|hex| oid_starts_with_hex(&commit.oid, hex));
                 if !matches {
                     continue;
                 }

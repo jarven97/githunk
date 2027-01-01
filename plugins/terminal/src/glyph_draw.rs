@@ -116,7 +116,7 @@ fn emit_block_element(
     };
 
     match ch {
-        '\u{2580}' => push_frac(out, 0.0, 0.0, 1.0, 0.5),   // ▀ upper half
+        '\u{2580}' => push_frac(out, 0.0, 0.0, 1.0, 0.5), // ▀ upper half
         '\u{2581}' => push_frac(out, 0.0, 7.0 / 8.0, 1.0, 1.0 / 8.0), // ▁
         '\u{2582}' => push_frac(out, 0.0, 6.0 / 8.0, 1.0, 2.0 / 8.0), // ▂
         '\u{2583}' => push_frac(out, 0.0, 5.0 / 8.0, 1.0, 3.0 / 8.0), // ▃
@@ -124,7 +124,7 @@ fn emit_block_element(
         '\u{2585}' => push_frac(out, 0.0, 3.0 / 8.0, 1.0, 5.0 / 8.0), // ▅
         '\u{2586}' => push_frac(out, 0.0, 2.0 / 8.0, 1.0, 6.0 / 8.0), // ▆
         '\u{2587}' => push_frac(out, 0.0, 1.0 / 8.0, 1.0, 7.0 / 8.0), // ▇
-        '\u{2588}' => push_frac(out, 0.0, 0.0, 1.0, 1.0),   // █ full block
+        '\u{2588}' => push_frac(out, 0.0, 0.0, 1.0, 1.0), // █ full block
         '\u{2589}' => push_frac(out, 0.0, 0.0, 7.0 / 8.0, 1.0), // ▉
         '\u{258A}' => push_frac(out, 0.0, 0.0, 6.0 / 8.0, 1.0), // ▊
         '\u{258B}' => push_frac(out, 0.0, 0.0, 5.0 / 8.0, 1.0), // ▋
@@ -132,7 +132,7 @@ fn emit_block_element(
         '\u{258D}' => push_frac(out, 0.0, 0.0, 3.0 / 8.0, 1.0), // ▍
         '\u{258E}' => push_frac(out, 0.0, 0.0, 2.0 / 8.0, 1.0), // ▎
         '\u{258F}' => push_frac(out, 0.0, 0.0, 1.0 / 8.0, 1.0), // ▏
-        '\u{2590}' => push_frac(out, 0.5, 0.0, 0.5, 1.0),   // ▐ right half
+        '\u{2590}' => push_frac(out, 0.5, 0.0, 0.5, 1.0), // ▐ right half
         '\u{2591}' => out.push(rect(x, y, w, h, color.opacity(0.25))), // ░ light shade
         '\u{2592}' => out.push(rect(x, y, w, h, color.opacity(0.50))), // ▒ medium shade
         '\u{2593}' => out.push(rect(x, y, w, h, color.opacity(0.75))), // ▓ dark shade
@@ -183,115 +183,115 @@ fn box_arms(ch: char) -> Option<(Arm, Arm, Arm, Arm)> {
     use Arm::{Double as D, Heavy as H, Light as L, None as N};
     // (left, right, up, down)
     Some(match ch {
-        '\u{2500}' => (L, L, N, N), // ─
-        '\u{2501}' => (H, H, N, N), // ━
-        '\u{2502}' => (N, N, L, L), // │
-        '\u{2503}' => (N, N, H, H), // ┃
+        '\u{2500}' => (L, L, N, N),              // ─
+        '\u{2501}' => (H, H, N, N),              // ━
+        '\u{2502}' => (N, N, L, L),              // │
+        '\u{2503}' => (N, N, H, H),              // ┃
         '\u{250C}' | '\u{256D}' => (N, L, N, L), // ┌ ╭
-        '\u{250D}' => (N, H, N, L), // ┍
-        '\u{250E}' => (N, L, N, H), // ┎
-        '\u{250F}' => (N, H, N, H), // ┏
+        '\u{250D}' => (N, H, N, L),              // ┍
+        '\u{250E}' => (N, L, N, H),              // ┎
+        '\u{250F}' => (N, H, N, H),              // ┏
         '\u{2510}' | '\u{256E}' => (L, N, N, L), // ┐ ╮
-        '\u{2511}' => (H, N, N, L), // ┑
-        '\u{2512}' => (L, N, N, H), // ┒
-        '\u{2513}' => (H, N, N, H), // ┓
+        '\u{2511}' => (H, N, N, L),              // ┑
+        '\u{2512}' => (L, N, N, H),              // ┒
+        '\u{2513}' => (H, N, N, H),              // ┓
         '\u{2514}' | '\u{2570}' => (N, L, L, N), // └ ╰
-        '\u{2515}' => (N, H, L, N), // ┕
-        '\u{2516}' => (N, L, H, N), // ┖
-        '\u{2517}' => (N, H, H, N), // ┗
+        '\u{2515}' => (N, H, L, N),              // ┕
+        '\u{2516}' => (N, L, H, N),              // ┖
+        '\u{2517}' => (N, H, H, N),              // ┗
         '\u{2518}' | '\u{256F}' => (L, N, L, N), // ┘ ╯
-        '\u{2519}' => (H, N, L, N), // ┙
-        '\u{251A}' => (L, N, H, N), // ┚
-        '\u{251B}' => (H, N, H, N), // ┛
-        '\u{251C}' => (N, L, L, L), // ├
-        '\u{251D}' => (N, H, L, L), // ┝
-        '\u{251E}' => (N, L, H, L), // ┞
-        '\u{251F}' => (N, L, L, H), // ┟
-        '\u{2520}' => (N, L, H, H), // ┠
-        '\u{2521}' => (N, H, H, L), // ┡
-        '\u{2522}' => (N, H, L, H), // ┢
-        '\u{2523}' => (N, H, H, H), // ┣
-        '\u{2524}' => (L, N, L, L), // ┤
-        '\u{2525}' => (H, N, L, L), // ┥
-        '\u{2526}' => (L, N, H, L), // ┦
-        '\u{2527}' => (L, N, L, H), // ┧
-        '\u{2528}' => (L, N, H, H), // ┨
-        '\u{2529}' => (H, N, H, L), // ┩
-        '\u{252A}' => (H, N, L, H), // ┪
-        '\u{252B}' => (H, N, H, H), // ┫
-        '\u{252C}' => (L, L, N, L), // ┬
-        '\u{252D}' => (H, L, N, L), // ┭
-        '\u{252E}' => (L, H, N, L), // ┮
-        '\u{252F}' => (H, H, N, L), // ┯
-        '\u{2530}' => (L, L, N, H), // ┰
-        '\u{2531}' => (H, L, N, H), // ┱
-        '\u{2532}' => (L, H, N, H), // ┲
-        '\u{2533}' => (H, H, N, H), // ┳
-        '\u{2534}' => (L, L, L, N), // ┴
-        '\u{2535}' => (H, L, L, N), // ┵
-        '\u{2536}' => (L, H, L, N), // ┶
-        '\u{2537}' => (H, H, L, N), // ┷
-        '\u{2538}' => (L, L, H, N), // ┸
-        '\u{2539}' => (H, L, H, N), // ┹
-        '\u{253A}' => (L, H, H, N), // ┺
-        '\u{253B}' => (H, H, H, N), // ┻
-        '\u{253C}' => (L, L, L, L), // ┼
-        '\u{253D}' => (H, L, L, L), // ┽
-        '\u{253E}' => (L, H, L, L), // ┾
-        '\u{253F}' => (H, H, L, L), // ┿
-        '\u{2540}' => (L, L, H, L), // ╀
-        '\u{2541}' => (L, L, L, H), // ╁
-        '\u{2542}' => (L, L, H, H), // ╂
-        '\u{2543}' => (H, L, H, L), // ╃
-        '\u{2544}' => (L, H, H, L), // ╄
-        '\u{2545}' => (H, L, L, H), // ╅
-        '\u{2546}' => (L, H, L, H), // ╆
-        '\u{2547}' => (H, H, H, L), // ╇
-        '\u{2548}' => (H, H, L, H), // ╈
-        '\u{2549}' => (H, L, H, H), // ╉
-        '\u{254A}' => (L, H, H, H), // ╊
-        '\u{254B}' => (H, H, H, H), // ╋
-        '\u{2550}' => (D, D, N, N), // ═
-        '\u{2551}' => (N, N, D, D), // ║
-        '\u{2552}' => (N, D, N, L), // ╒
-        '\u{2553}' => (N, L, N, D), // ╓
-        '\u{2554}' => (N, D, N, D), // ╔
-        '\u{2555}' => (D, N, N, L), // ╕
-        '\u{2556}' => (L, N, N, D), // ╖
-        '\u{2557}' => (D, N, N, D), // ╗
-        '\u{2558}' => (N, D, L, N), // ╘
-        '\u{2559}' => (N, L, D, N), // ╙
-        '\u{255A}' => (N, D, D, N), // ╚
-        '\u{255B}' => (D, N, L, N), // ╛
-        '\u{255C}' => (L, N, D, N), // ╜
-        '\u{255D}' => (D, N, D, N), // ╝
-        '\u{255E}' => (N, D, L, L), // ╞
-        '\u{255F}' => (N, L, D, D), // ╟
-        '\u{2560}' => (N, D, D, D), // ╠
-        '\u{2561}' => (D, N, L, L), // ╡
-        '\u{2562}' => (L, N, D, D), // ╢
-        '\u{2563}' => (D, N, D, D), // ╣
-        '\u{2564}' => (D, D, N, L), // ╤
-        '\u{2565}' => (L, L, N, D), // ╥
-        '\u{2566}' => (D, D, N, D), // ╦
-        '\u{2567}' => (D, D, L, N), // ╧
-        '\u{2568}' => (L, L, D, N), // ╨
-        '\u{2569}' => (D, D, D, N), // ╩
-        '\u{256A}' => (D, D, L, L), // ╪
-        '\u{256B}' => (L, L, D, D), // ╫
-        '\u{256C}' => (D, D, D, D), // ╬
-        '\u{2574}' => (L, N, N, N), // ╴
-        '\u{2575}' => (N, N, L, N), // ╵
-        '\u{2576}' => (N, L, N, N), // ╶
-        '\u{2577}' => (N, N, N, L), // ╷
-        '\u{2578}' => (H, N, N, N), // ╸
-        '\u{2579}' => (N, N, H, N), // ╹
-        '\u{257A}' => (N, H, N, N), // ╺
-        '\u{257B}' => (N, N, N, H), // ╻
-        '\u{257C}' => (L, H, N, N), // ╼
-        '\u{257D}' => (N, N, L, H), // ╽
-        '\u{257E}' => (H, L, N, N), // ╾
-        '\u{257F}' => (N, N, H, L), // ╿
+        '\u{2519}' => (H, N, L, N),              // ┙
+        '\u{251A}' => (L, N, H, N),              // ┚
+        '\u{251B}' => (H, N, H, N),              // ┛
+        '\u{251C}' => (N, L, L, L),              // ├
+        '\u{251D}' => (N, H, L, L),              // ┝
+        '\u{251E}' => (N, L, H, L),              // ┞
+        '\u{251F}' => (N, L, L, H),              // ┟
+        '\u{2520}' => (N, L, H, H),              // ┠
+        '\u{2521}' => (N, H, H, L),              // ┡
+        '\u{2522}' => (N, H, L, H),              // ┢
+        '\u{2523}' => (N, H, H, H),              // ┣
+        '\u{2524}' => (L, N, L, L),              // ┤
+        '\u{2525}' => (H, N, L, L),              // ┥
+        '\u{2526}' => (L, N, H, L),              // ┦
+        '\u{2527}' => (L, N, L, H),              // ┧
+        '\u{2528}' => (L, N, H, H),              // ┨
+        '\u{2529}' => (H, N, H, L),              // ┩
+        '\u{252A}' => (H, N, L, H),              // ┪
+        '\u{252B}' => (H, N, H, H),              // ┫
+        '\u{252C}' => (L, L, N, L),              // ┬
+        '\u{252D}' => (H, L, N, L),              // ┭
+        '\u{252E}' => (L, H, N, L),              // ┮
+        '\u{252F}' => (H, H, N, L),              // ┯
+        '\u{2530}' => (L, L, N, H),              // ┰
+        '\u{2531}' => (H, L, N, H),              // ┱
+        '\u{2532}' => (L, H, N, H),              // ┲
+        '\u{2533}' => (H, H, N, H),              // ┳
+        '\u{2534}' => (L, L, L, N),              // ┴
+        '\u{2535}' => (H, L, L, N),              // ┵
+        '\u{2536}' => (L, H, L, N),              // ┶
+        '\u{2537}' => (H, H, L, N),              // ┷
+        '\u{2538}' => (L, L, H, N),              // ┸
+        '\u{2539}' => (H, L, H, N),              // ┹
+        '\u{253A}' => (L, H, H, N),              // ┺
+        '\u{253B}' => (H, H, H, N),              // ┻
+        '\u{253C}' => (L, L, L, L),              // ┼
+        '\u{253D}' => (H, L, L, L),              // ┽
+        '\u{253E}' => (L, H, L, L),              // ┾
+        '\u{253F}' => (H, H, L, L),              // ┿
+        '\u{2540}' => (L, L, H, L),              // ╀
+        '\u{2541}' => (L, L, L, H),              // ╁
+        '\u{2542}' => (L, L, H, H),              // ╂
+        '\u{2543}' => (H, L, H, L),              // ╃
+        '\u{2544}' => (L, H, H, L),              // ╄
+        '\u{2545}' => (H, L, L, H),              // ╅
+        '\u{2546}' => (L, H, L, H),              // ╆
+        '\u{2547}' => (H, H, H, L),              // ╇
+        '\u{2548}' => (H, H, L, H),              // ╈
+        '\u{2549}' => (H, L, H, H),              // ╉
+        '\u{254A}' => (L, H, H, H),              // ╊
+        '\u{254B}' => (H, H, H, H),              // ╋
+        '\u{2550}' => (D, D, N, N),              // ═
+        '\u{2551}' => (N, N, D, D),              // ║
+        '\u{2552}' => (N, D, N, L),              // ╒
+        '\u{2553}' => (N, L, N, D),              // ╓
+        '\u{2554}' => (N, D, N, D),              // ╔
+        '\u{2555}' => (D, N, N, L),              // ╕
+        '\u{2556}' => (L, N, N, D),              // ╖
+        '\u{2557}' => (D, N, N, D),              // ╗
+        '\u{2558}' => (N, D, L, N),              // ╘
+        '\u{2559}' => (N, L, D, N),              // ╙
+        '\u{255A}' => (N, D, D, N),              // ╚
+        '\u{255B}' => (D, N, L, N),              // ╛
+        '\u{255C}' => (L, N, D, N),              // ╜
+        '\u{255D}' => (D, N, D, N),              // ╝
+        '\u{255E}' => (N, D, L, L),              // ╞
+        '\u{255F}' => (N, L, D, D),              // ╟
+        '\u{2560}' => (N, D, D, D),              // ╠
+        '\u{2561}' => (D, N, L, L),              // ╡
+        '\u{2562}' => (L, N, D, D),              // ╢
+        '\u{2563}' => (D, N, D, D),              // ╣
+        '\u{2564}' => (D, D, N, L),              // ╤
+        '\u{2565}' => (L, L, N, D),              // ╥
+        '\u{2566}' => (D, D, N, D),              // ╦
+        '\u{2567}' => (D, D, L, N),              // ╧
+        '\u{2568}' => (L, L, D, N),              // ╨
+        '\u{2569}' => (D, D, D, N),              // ╩
+        '\u{256A}' => (D, D, L, L),              // ╪
+        '\u{256B}' => (L, L, D, D),              // ╫
+        '\u{256C}' => (D, D, D, D),              // ╬
+        '\u{2574}' => (L, N, N, N),              // ╴
+        '\u{2575}' => (N, N, L, N),              // ╵
+        '\u{2576}' => (N, L, N, N),              // ╶
+        '\u{2577}' => (N, N, N, L),              // ╷
+        '\u{2578}' => (H, N, N, N),              // ╸
+        '\u{2579}' => (N, N, H, N),              // ╹
+        '\u{257A}' => (N, H, N, N),              // ╺
+        '\u{257B}' => (N, N, N, H),              // ╻
+        '\u{257C}' => (L, H, N, N),              // ╼
+        '\u{257D}' => (N, N, L, H),              // ╽
+        '\u{257E}' => (H, L, N, N),              // ╾
+        '\u{257F}' => (N, N, H, L),              // ╿
         _ => return None,
     })
 }
@@ -372,19 +372,55 @@ fn emit_box_drawing(
     let draw_h = |out: &mut Vec<DrawQuad>, arm: Arm, x_start: f32, x_end: f32| match arm {
         Arm::None => {}
         Arm::Light => out.push(rect(x_start, cy, x_end - x_start, light, color)),
-        Arm::Heavy => out.push(rect(x_start, mid_y - heavy * 0.5, x_end - x_start, heavy, color)),
+        Arm::Heavy => out.push(rect(
+            x_start,
+            mid_y - heavy * 0.5,
+            x_end - x_start,
+            heavy,
+            color,
+        )),
         Arm::Double => {
-            out.push(rect(x_start, cy - double_gap, x_end - x_start, light, color));
-            out.push(rect(x_start, cy + double_gap, x_end - x_start, light, color));
+            out.push(rect(
+                x_start,
+                cy - double_gap,
+                x_end - x_start,
+                light,
+                color,
+            ));
+            out.push(rect(
+                x_start,
+                cy + double_gap,
+                x_end - x_start,
+                light,
+                color,
+            ));
         }
     };
     let draw_v = |out: &mut Vec<DrawQuad>, arm: Arm, y_start: f32, y_end: f32| match arm {
         Arm::None => {}
         Arm::Light => out.push(rect(cx, y_start, light, y_end - y_start, color)),
-        Arm::Heavy => out.push(rect(mid_x - heavy * 0.5, y_start, heavy, y_end - y_start, color)),
+        Arm::Heavy => out.push(rect(
+            mid_x - heavy * 0.5,
+            y_start,
+            heavy,
+            y_end - y_start,
+            color,
+        )),
         Arm::Double => {
-            out.push(rect(cx - double_gap, y_start, light, y_end - y_start, color));
-            out.push(rect(cx + double_gap, y_start, light, y_end - y_start, color));
+            out.push(rect(
+                cx - double_gap,
+                y_start,
+                light,
+                y_end - y_start,
+                color,
+            ));
+            out.push(rect(
+                cx + double_gap,
+                y_start,
+                light,
+                y_end - y_start,
+                color,
+            ));
         }
     };
 
@@ -406,12 +442,7 @@ fn emit_box_drawing(
     true
 }
 
-fn emit_powerline(
-    ch: char,
-    bounds: Bounds<Pixels>,
-    color: Hsla,
-    out: &mut Vec<DrawQuad>,
-) -> bool {
+fn emit_powerline(ch: char, bounds: Bounds<Pixels>, color: Hsla, out: &mut Vec<DrawQuad>) -> bool {
     let x = f32::from(bounds.left());
     let y = f32::from(bounds.top());
     let w = f32::from(bounds.size.width).max(1.0);
@@ -525,8 +556,13 @@ mod tests {
             a: 1.0,
         });
 
-        for ch in ['─', '│', '┌', '╬', '╭', '█', '▄', '░', '▙', '\u{E0B0}', '\u{E0B2}'] {
-            assert!(is_geometric_glyph(ch), "expected geometric glyph for {ch:?}");
+        for ch in [
+            '─', '│', '┌', '╬', '╭', '█', '▄', '░', '▙', '\u{E0B0}', '\u{E0B2}',
+        ] {
+            assert!(
+                is_geometric_glyph(ch),
+                "expected geometric glyph for {ch:?}"
+            );
             let mut quads = Vec::new();
             assert!(emit_geometric_glyph(ch, bounds, white, &mut quads));
             assert!(!quads.is_empty(), "expected quads for {ch:?}");

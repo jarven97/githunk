@@ -224,8 +224,10 @@ impl TerminalView {
                     .placeholder(rust_i18n::t!("terminal.search_placeholder").to_string())
                     .default_value(initial_query.clone())
             });
-            let sub = cx.subscribe_in(&input, window, |view, input, event, window, cx| {
-                match event {
+            let sub = cx.subscribe_in(
+                &input,
+                window,
+                |view, input, event, window, cx| match event {
                     InputEvent::Change => {
                         view.search.query = input.read(cx).value().to_string();
                         view.refresh_search_matches();
@@ -240,8 +242,8 @@ impl TerminalView {
                     _ => {
                         let _ = window;
                     }
-                }
-            });
+                },
+            );
             self.search.input = Some(input);
             self.search._input_sub = Some(sub);
         } else if let Some(input) = self.search.input.clone() {

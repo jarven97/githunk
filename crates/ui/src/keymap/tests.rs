@@ -383,7 +383,11 @@ fn display_plugin_shortcut_respects_defaults_overrides_and_unbinds(
         );
         assert_eq!(
             default_display.as_deref(),
-            Some(if is_macos_platform() { "⌘J" } else { "Ctrl+J" })
+            Some(if is_macos_platform() {
+                "⌘J"
+            } else {
+                "Ctrl+J"
+            })
         );
 
         assert!(store.set_plugin_keystroke(&log_spec, "alt-l"));
@@ -415,7 +419,11 @@ fn display_plugin_shortcut_respects_defaults_overrides_and_unbinds(
         let fallback_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
         assert_eq!(
             display_plugin_shortcut("terminal.toggle", Some(&fallback_kb), &[], cx).as_deref(),
-            Some(if is_macos_platform() { "⌃`" } else { "Ctrl+`" })
+            Some(if is_macos_platform() {
+                "⌃`"
+            } else {
+                "Ctrl+`"
+            })
         );
     });
 }

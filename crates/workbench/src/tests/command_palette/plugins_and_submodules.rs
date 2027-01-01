@@ -675,4 +675,3 @@ fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility
         );
     });
 }
-

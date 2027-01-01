@@ -396,8 +396,7 @@ impl LogPanelPlugin {
                 IconName::PanelBottomOpen,
             )
             .with_default_keybinding(
-                KeybindingSpec::new("cmd-j", KeybindingContext::Global)
-                    .with_non_macos("ctrl-j"),
+                KeybindingSpec::new("cmd-j", KeybindingContext::Global).with_non_macos("ctrl-j"),
             )
             .with_mru_key("view.log_panel")
             .with_keywords(vec![
@@ -687,8 +686,7 @@ impl WorkbenchPlugin for LogPanelPlugin {
                 LocalizedText::bilingual("Toggle Console", "切换控制台"),
             )
             .with_default_keybinding(
-                KeybindingSpec::new("cmd-j", KeybindingContext::Global)
-                    .with_non_macos("ctrl-j"),
+                KeybindingSpec::new("cmd-j", KeybindingContext::Global).with_non_macos("ctrl-j"),
             ),
         );
 

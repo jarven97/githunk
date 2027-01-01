@@ -38,9 +38,7 @@ pub fn encode_mouse_report(
             if button.is_none() && !mode.contains(TermMode::MOUSE_MOTION) {
                 return None;
             }
-            if button.is_some()
-                && !mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
-            {
+            if button.is_some() && !mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
                 return None;
             }
         }

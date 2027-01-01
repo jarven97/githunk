@@ -612,4 +612,3 @@ fn reprojection_preserves_scroll_anchor_across_fold_mode_inline_and_collapse(
         assert_eq!(s.list_state().logical_scroll_top().item_ix, header_row);
     });
 }
-

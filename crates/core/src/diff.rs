@@ -157,8 +157,7 @@ impl FileDiff {
         }
         let before = self.raw_before.as_deref().map(Vec::as_slice);
         let after = self.raw_after.as_deref().map(Vec::as_slice);
-        let blob =
-            crate::diff_blobs_with_encoding(&self.path, before, after, requested).ok()?;
+        let blob = crate::diff_blobs_with_encoding(&self.path, before, after, requested).ok()?;
         let (markdown_before, markdown_preview) = if crate::is_markdown_path(&self.path) {
             (
                 before

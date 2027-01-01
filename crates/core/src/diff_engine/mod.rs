@@ -316,18 +316,18 @@ pub fn diff_blobs_with_encoding(
         explicit => explicit,
     };
 
-    let (decoded_before_owned, decoded_after_owned) =
-        if resolved_encoding == crate::TextEncoding::Utf8
-            && std::str::from_utf8(before_raw).is_ok()
-            && std::str::from_utf8(after_raw).is_ok()
-        {
-            (None, None)
-        } else {
-            (
-                crate::encoding::decode_bytes(before_raw, resolved_encoding).map(|d| d.text),
-                crate::encoding::decode_bytes(after_raw, resolved_encoding).map(|d| d.text),
-            )
-        };
+    let (decoded_before_owned, decoded_after_owned) = if resolved_encoding
+        == crate::TextEncoding::Utf8
+        && std::str::from_utf8(before_raw).is_ok()
+        && std::str::from_utf8(after_raw).is_ok()
+    {
+        (None, None)
+    } else {
+        (
+            crate::encoding::decode_bytes(before_raw, resolved_encoding).map(|d| d.text),
+            crate::encoding::decode_bytes(after_raw, resolved_encoding).map(|d| d.text),
+        )
+    };
     let before_bytes = decoded_before_owned
         .as_deref()
         .map(str::as_bytes)

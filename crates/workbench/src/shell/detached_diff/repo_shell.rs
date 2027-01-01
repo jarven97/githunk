@@ -43,10 +43,7 @@ pub(super) fn expand_ancestors_for_working_tree(
     }
 }
 
-pub(super) fn expand_ancestors_for_commit_tree(
-    expanded: &mut HashSet<SharedString>,
-    path: &Path,
-) {
+pub(super) fn expand_ancestors_for_commit_tree(expanded: &mut HashSet<SharedString>, path: &Path) {
     let mut cur = path.parent();
     while let Some(dir) = cur {
         if dir.as_os_str().is_empty() {
@@ -62,9 +59,8 @@ pub(super) fn expand_ancestors_for_commit_tree(
 /// SVG), mailmap preferences, and author avatars without mounting duplicate
 /// plugins.
 pub struct SharedParentServices {
-    pub diff_renderer_registry: Option<
-        Rc<<githunk_plugin_api::DiffRendererRegistryServiceKey as ServiceKey>::Service>,
-    >,
+    pub diff_renderer_registry:
+        Option<Rc<<githunk_plugin_api::DiffRendererRegistryServiceKey as ServiceKey>::Service>>,
     pub mailmap_preference:
         Option<Rc<<githunk_shell_services::MailmapPreferenceKey as ServiceKey>::Service>>,
     pub author_identity:
@@ -221,10 +217,7 @@ impl AppShell {
                 );
             }
             Some(ActiveDiff::Commit { path, .. } | ActiveDiff::Comparison { path, .. }) => {
-                expand_ancestors_for_commit_tree(
-                    &mut app.file_tree_diff.expanded_tree_items,
-                    path,
-                );
+                expand_ancestors_for_commit_tree(&mut app.file_tree_diff.expanded_tree_items, path);
             }
             None => {}
         }
@@ -675,11 +668,9 @@ impl AppShell {
             .on_action(cx.listener(|app, _: &NextDiffSearchMatch, window, cx| {
                 app.step_focused_diff_search(true, window, cx);
             }))
-            .on_action(
-                cx.listener(|app, _: &PreviousDiffSearchMatch, window, cx| {
-                    app.step_focused_diff_search(false, window, cx);
-                }),
-            )
+            .on_action(cx.listener(|app, _: &PreviousDiffSearchMatch, window, cx| {
+                app.step_focused_diff_search(false, window, cx);
+            }))
             .on_action(cx.listener(|app, _: &CloseDiffSearch, window, cx| {
                 app.close_focused_diff_search(window, cx);
             }))

@@ -72,10 +72,18 @@ impl ScratchCompareWindowView {
         cx.notify();
     }
 
-    pub fn sync_editors_from_active_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn sync_editors_from_active_session(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (left, right, lang) = {
             let s = self.active_session();
-            (s.left_text.clone(), s.right_text.clone(), s.effective_syntax_lang())
+            (
+                s.left_text.clone(),
+                s.right_text.clone(),
+                s.effective_syntax_lang(),
+            )
         };
         self.syncing_editors = true;
         self.left_editor.update(cx, |ed, cx| {
@@ -186,7 +194,12 @@ impl ScratchCompareWindowView {
         cx.notify();
     }
 
-    pub fn clear_scratch_side(&mut self, is_left: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn clear_scratch_side(
+        &mut self,
+        is_left: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let session = self.active_session_mut();
         if is_left {
             session.left_text.clear();
@@ -281,7 +294,12 @@ impl ScratchCompareWindowView {
         !s.diff_patch.is_empty() && !s.options.format_json && !s.options.sort_json_keys
     }
 
-    pub fn paste_scratch_side(&mut self, is_left: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn paste_scratch_side(
+        &mut self,
+        is_left: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -333,7 +351,12 @@ impl ScratchCompareWindowView {
         cx.notify();
     }
 
-    pub fn pick_file_for_side(&mut self, is_left: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn pick_file_for_side(
+        &mut self,
+        is_left: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(not(target_family = "wasm"))]
         {
             let prompt = cx.prompt_for_paths(gpui_kit::PathPromptOptions {

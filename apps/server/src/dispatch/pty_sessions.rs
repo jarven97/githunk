@@ -28,10 +28,7 @@ impl PtySessionManager {
         cols: u16,
         rows: u16,
     ) -> Result<WirePtySessionInfo, RpcError> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|err| err.into_inner());
         if sessions.len() >= MAX_PTY_SESSIONS {
             return Err(RpcError::new(
                 RpcErrorCode::InvalidRequest,
@@ -63,10 +60,7 @@ impl PtySessionManager {
                 "PTY input chunk exceeds 64 KiB limit",
             ));
         }
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|err| err.into_inner());
         let session = sessions.get_mut(&session_id).ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::NotFound,
@@ -78,10 +72,7 @@ impl PtySessionManager {
     }
 
     pub(super) fn resize(&self, session_id: u64, cols: u16, rows: u16) -> Result<(), RpcError> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|err| err.into_inner());
         let session = sessions.get_mut(&session_id).ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::NotFound,
@@ -95,10 +86,7 @@ impl PtySessionManager {
     }
 
     pub(super) fn poll(&self, session_id: u64) -> Result<WirePtyPollOutput, RpcError> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|err| err.into_inner());
         let session = sessions.get_mut(&session_id).ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::NotFound,
@@ -122,10 +110,7 @@ impl PtySessionManager {
     }
 
     pub(super) fn close(&self, session_id: u64) -> Result<(), RpcError> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut sessions = self.sessions.lock().unwrap_or_else(|err| err.into_inner());
         sessions.remove(&session_id).ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::NotFound,

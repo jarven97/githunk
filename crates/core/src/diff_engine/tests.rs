@@ -99,10 +99,8 @@ fn identical_content_has_only_file_header() {
 
 #[test]
 fn multiple_hunks_keep_line_numbers_and_statistics() {
-    let before =
-        b"alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nlambda\nmu\n";
-    let after =
-        b"ALPHA\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nLAMBDA\nmu\n";
+    let before = b"alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nlambda\nmu\n";
+    let after = b"ALPHA\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nLAMBDA\nmu\n";
     let diff = diff_blobs(Path::new("multi.rs"), before, after).unwrap();
 
     assert_eq!(diff.added, 2);
@@ -165,9 +163,10 @@ fn no_trailing_newlines_emit_markers_for_both_sides() {
 
     assert_eq!(diff.added, 1);
     assert_eq!(diff.removed, 1);
-    assert!(diff.patch.contains(
-        "-two\n\\ No newline at end of file\n+three\n\\ No newline at end of file\n"
-    ));
+    assert!(
+        diff.patch
+            .contains("-two\n\\ No newline at end of file\n+three\n\\ No newline at end of file\n")
+    );
     assert_eq!(
         diff.patch.matches("\\ No newline at end of file\n").count(),
         2
@@ -185,8 +184,7 @@ fn no_trailing_newlines_emit_markers_for_both_sides() {
 
 #[test]
 fn invalid_utf8_decodes_without_panicking() {
-    let auto_diff =
-        diff_blobs(Path::new("invalid.txt"), b"same\n\xff\n", b"same\n\xfe\n").unwrap();
+    let auto_diff = diff_blobs(Path::new("invalid.txt"), b"same\n\xff\n", b"same\n\xfe\n").unwrap();
     assert_eq!(auto_diff.added, 1);
     assert_eq!(auto_diff.removed, 1);
     assert_ne!(auto_diff.encoding, crate::TextEncoding::Utf8);

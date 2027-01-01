@@ -594,4 +594,3 @@ fn bulk_operation_completion_is_rejected_after_a_worktree_switch() {
         },
     );
 }
-

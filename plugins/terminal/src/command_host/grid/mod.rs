@@ -10,7 +10,10 @@ use ansi::*;
 #[cfg(test)]
 mod tests;
 
-use crate::{RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot, TerminalUnderlineStyle};
+use crate::{
+    RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot,
+    TerminalUnderlineStyle,
+};
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{Hsla, Rgba};
 

@@ -242,7 +242,8 @@ fn render_split_node(
             second,
             ..
         } => {
-            let left_or_top = render_split_node(first, active_pane_id, multi_pane, views, runtime, cx);
+            let left_or_top =
+                render_split_node(first, active_pane_id, multi_pane, views, runtime, cx);
             let right_or_bottom =
                 render_split_node(second, active_pane_id, multi_pane, views, runtime, cx);
             let container = match axis {

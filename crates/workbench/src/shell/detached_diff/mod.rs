@@ -128,8 +128,7 @@ impl AppShell {
             .map(|d| d.visible_bounds());
         let bounds = resolve_detached_window_bounds(visible, 0);
         let zoom = current_ui_zoom(cx);
-        let options =
-            detached_window_options(t!("compare.window_title").to_string(), bounds, zoom);
+        let options = detached_window_options(t!("compare.window_title").to_string(), bounds, zoom);
 
         let app_weak = cx.weak_entity();
         let diff_mode = self.file_tree_diff.diff_mode;

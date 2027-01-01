@@ -110,9 +110,7 @@ fn parse_osc133_payload(payload: &[u8]) -> Option<Osc133Event> {
         "B" => Some(Osc133Event::CommandStart),
         "C" => Some(Osc133Event::CommandExecuted),
         "D" => {
-            let exit_code = parts
-                .next()
-                .and_then(|raw| raw.trim().parse::<i32>().ok());
+            let exit_code = parts.next().and_then(|raw| raw.trim().parse::<i32>().ok());
             Some(Osc133Event::CommandFinished { exit_code })
         }
         _ => None,
@@ -247,7 +245,11 @@ mod tests {
             t0 + Duration::from_millis(45),
         );
         tracker.record(Osc133Event::PromptStart, -5, t0 + Duration::from_millis(50));
-        tracker.record(Osc133Event::CommandExecuted, -5, t0 + Duration::from_millis(50));
+        tracker.record(
+            Osc133Event::CommandExecuted,
+            -5,
+            t0 + Duration::from_millis(50),
+        );
         tracker.record(
             Osc133Event::CommandFinished { exit_code: Some(1) },
             -2,

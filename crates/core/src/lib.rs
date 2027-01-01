@@ -90,10 +90,10 @@ pub use diff_engine::{
     diff_blobs_with_presence, diff_contents, extract_code_excerpt_from_rows, is_markdown_path,
     normalize_quoted_patch_paths, truncate_display_line,
 };
+pub use diff_row::{DiffRow, LineKind};
 pub use encoding::{
     DecodedText, TextEncoding, decode_bytes, detect_encoding, encode_text, is_likely_binary,
 };
-pub use diff_row::{DiffRow, LineKind};
 pub use graph_layout::{
     GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
     layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,

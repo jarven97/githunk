@@ -307,7 +307,9 @@ impl WorkbenchDiffHostImpl {
                         target_oid: oid_hex(&pair.target),
                         branch_name: None,
                     },
-                    tab_ref.comparison_files(comparison).map_or(0, |f| f.len() as u32),
+                    tab_ref
+                        .comparison_files(comparison)
+                        .map_or(0, |f| f.len() as u32),
                     Self::commit_author_for_oid(tab_ref, pair.target),
                 ),
             }
@@ -321,7 +323,6 @@ impl WorkbenchDiffHostImpl {
         };
         Self::build_diff_context(shell, tab_ref, target, total_files, author)
     }
-
 }
 
 impl WorkbenchDiffHost for WorkbenchDiffHostImpl {

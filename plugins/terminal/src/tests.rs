@@ -248,7 +248,12 @@ fn terminal_tab_and_shift_tab_stay_focused_inside_root(cx: &mut gpui_kit::TestAp
             _mode: TerminalSelectionMode,
         ) {
         }
-        fn update_selection(&mut self, _viewport_row: usize, _col: usize, _right_half: bool) -> bool {
+        fn update_selection(
+            &mut self,
+            _viewport_row: usize,
+            _col: usize,
+            _right_half: bool,
+        ) -> bool {
             false
         }
         fn select_all(&mut self) -> bool {
@@ -425,7 +430,12 @@ fn enter_restarts_exited_terminal_backend(cx: &mut gpui_kit::TestAppContext) {
             _mode: TerminalSelectionMode,
         ) {
         }
-        fn update_selection(&mut self, _viewport_row: usize, _col: usize, _right_half: bool) -> bool {
+        fn update_selection(
+            &mut self,
+            _viewport_row: usize,
+            _col: usize,
+            _right_half: bool,
+        ) -> bool {
             false
         }
         fn select_all(&mut self) -> bool {
@@ -478,5 +488,3 @@ fn enter_restarts_exited_terminal_backend(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(restarts.get(), 1);
     assert!(!exited.get());
 }
-
-

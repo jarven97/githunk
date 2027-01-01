@@ -138,7 +138,9 @@ fn looks_like_file_path(raw_path: &str, working_dir: &Path, has_line: bool) -> b
     let has_ext = Path::new(raw_path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|ext| !ext.is_empty() && ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric()));
+        .is_some_and(|ext| {
+            !ext.is_empty() && ext.len() <= 8 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        });
     (has_slash && (has_ext || has_line)) || (has_ext && has_line)
 }
 

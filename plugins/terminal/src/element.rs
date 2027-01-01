@@ -103,7 +103,8 @@ impl Element for TerminalElement {
         };
         let effective_px = (base_px + font_delta).clamp(9.0, 32.0);
         let font_size = window.rem_size() * (effective_px / 16.0);
-        let cell_size = measure_cell_size_with_ratio(&font_family, font_size, cfg.line_height, window);
+        let cell_size =
+            measure_cell_size_with_ratio(&font_family, font_size, cfg.line_height, window);
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
@@ -203,7 +204,12 @@ impl Element for TerminalElement {
                         | TerminalUnderlineStyle::Dashed
                 ) {
                     let ul_color = cell.underline_color.unwrap_or(cell.fg);
-                    emit_custom_underline(cell.underline_style, cell_bounds, ul_color, &mut fg_quads);
+                    emit_custom_underline(
+                        cell.underline_style,
+                        cell_bounds,
+                        ul_color,
+                        &mut fg_quads,
+                    );
                 }
             }
 
@@ -251,7 +257,11 @@ impl Element for TerminalElement {
                             text.push(zc);
                         }
                     }
-                    runs.push(text_run_for_cell(&font_family, text.len() - before_len, cell));
+                    runs.push(text_run_for_cell(
+                        &font_family,
+                        text.len() - before_len,
+                        cell,
+                    ));
                     col += 1;
                 } else {
                     while col < screen_cols {

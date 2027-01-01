@@ -1,6 +1,6 @@
-mod focus_and_callbacks;
 mod dialog_focus;
 mod filtering_and_shortcuts;
+mod focus_and_callbacks;
 mod plugins_and_submodules;
 mod remote_recent_repos;
 

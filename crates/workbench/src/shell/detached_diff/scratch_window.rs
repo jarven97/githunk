@@ -48,8 +48,7 @@ impl ScratchCompareWindowView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let diff_state =
-            cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(initial_diff_mode));
+        let diff_state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(initial_diff_mode));
         let left_editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(true)
@@ -138,11 +137,15 @@ impl ScratchCompareWindowView {
     }
 
     pub fn active_session(&self) -> &ScratchSession {
-        &self.sessions[self.active_session.min(self.sessions.len().saturating_sub(1))]
+        &self.sessions[self
+            .active_session
+            .min(self.sessions.len().saturating_sub(1))]
     }
 
     pub fn active_session_mut(&mut self) -> &mut ScratchSession {
-        let idx = self.active_session.min(self.sessions.len().saturating_sub(1));
+        let idx = self
+            .active_session
+            .min(self.sessions.len().saturating_sub(1));
         &mut self.sessions[idx]
     }
 
@@ -189,9 +192,9 @@ impl ScratchCompareWindowView {
         } else {
             cx.defer(move |cx| {
                 app.update(cx, |app, cx| {
-                    if let Some(idx) = app.app_tab_index(
-                        crate::shell::AppTabId::Plugin(COMPARE_TAB_PLUGIN_ID),
-                    ) {
+                    if let Some(idx) =
+                        app.app_tab_index(crate::shell::AppTabId::Plugin(COMPARE_TAB_PLUGIN_ID))
+                    {
                         app.close_tab(idx, cx);
                     }
                     app.handle_scratch_window_closed(cx);

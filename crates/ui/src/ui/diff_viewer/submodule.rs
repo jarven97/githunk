@@ -91,7 +91,9 @@ pub(super) fn render_submodule_diff(
                         .overflow_hidden()
                         .child(
                             div()
-                                .id(ElementId::Name(format!("{selector}-oid-scroll-{oid}").into()))
+                                .id(ElementId::Name(
+                                    format!("{selector}-oid-scroll-{oid}").into(),
+                                ))
                                 .debug_selector(move || oid_selector.clone())
                                 .flex_1()
                                 .min_w_0()

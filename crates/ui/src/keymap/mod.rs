@@ -2,8 +2,8 @@
 //! keybinding application (with `NoAction` shadowing for unbind/rebind),
 //! conflict detection, and platform shortcut formatting.
 
-mod registry;
 mod format;
+mod registry;
 pub use format::*;
 pub use registry::*;
 #[cfg(test)]
@@ -730,11 +730,7 @@ pub fn append_shortcut_to_tooltip(label: impl Into<String>, shortcut: Option<&st
 }
 
 /// Formats a tooltip by appending the live shortcut for built-in `action_id`.
-pub fn format_tooltip_with_shortcut(
-    label: impl Into<String>,
-    action_id: &str,
-    cx: &App,
-) -> String {
+pub fn format_tooltip_with_shortcut(label: impl Into<String>, action_id: &str, cx: &App) -> String {
     let shortcut = display_shortcut(action_id, cx);
     append_shortcut_to_tooltip(label, shortcut.as_deref())
 }

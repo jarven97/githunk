@@ -24,7 +24,9 @@ fn resolve_oid_display_label(
     let short = short_oid(&oid);
     if let Some(snap) = snapshot {
         if snap.head == Some(oid) && !snap.branch.is_empty() {
-            let subject = tab.commit_by_oid(oid).map(|c| c.subject.as_str().to_owned());
+            let subject = tab
+                .commit_by_oid(oid)
+                .map(|c| c.subject.as_str().to_owned());
             return (
                 AssetIconName::GitBranch,
                 format!("{} ({short})", snap.branch),
@@ -32,7 +34,9 @@ fn resolve_oid_display_label(
             );
         }
         if let Some((branch, _)) = snap.branch_tips.iter().find(|(_, tip)| *tip == oid) {
-            let subject = tab.commit_by_oid(oid).map(|c| c.subject.as_str().to_owned());
+            let subject = tab
+                .commit_by_oid(oid)
+                .map(|c| c.subject.as_str().to_owned());
             return (
                 AssetIconName::GitBranch,
                 format!("{} ({short})", branch.as_ref()),
@@ -40,7 +44,9 @@ fn resolve_oid_display_label(
             );
         }
         if let Some((tag, _)) = snap.tag_tips.iter().find(|(_, tip)| *tip == oid) {
-            let subject = tab.commit_by_oid(oid).map(|c| c.subject.as_str().to_owned());
+            let subject = tab
+                .commit_by_oid(oid)
+                .map(|c| c.subject.as_str().to_owned());
             return (
                 AssetIconName::Tag,
                 format!("{} ({short})", tag.as_ref()),
@@ -48,7 +54,9 @@ fn resolve_oid_display_label(
             );
         }
     }
-    let subject = tab.commit_by_oid(oid).map(|c| c.subject.as_str().to_owned());
+    let subject = tab
+        .commit_by_oid(oid)
+        .map(|c| c.subject.as_str().to_owned());
     (AssetIconName::GitCommitHorizontal, short, subject)
 }
 
@@ -62,91 +70,98 @@ impl AppShell {
             .as_ref()
             .and_then(|ctx| ctx.open_select);
         let mode = self.detached_context_mode(cx);
-        let can_swap = matches!(mode, DetachedContextMode::Comparison(Comparison::Commits(_)));
+        let can_swap = matches!(
+            mode,
+            DetachedContextMode::Comparison(Comparison::Commits(_))
+        );
 
-        let (base_icon, base_primary, base_secondary, target_icon, target_primary, target_secondary) =
-            if let Some(tab) = self.active_tab() {
-                let t = tab.read(cx);
-                let snap = t.snapshot.as_ref();
-                let changes_count = t.changes().len();
-                let wt_label = if changes_count > 0 {
-                    format!("{} ({changes_count})", t!("diff.context_working_tree"))
-                } else {
-                    t!("diff.context_working_tree").to_string()
-                };
-                match mode {
-                    DetachedContextMode::WorkingTree => {
-                        let branch = snap.map(|s| s.branch.as_str()).unwrap_or("");
-                        let head_label = if !branch.is_empty() {
-                            format!("HEAD ({branch})")
-                        } else {
-                            "HEAD".to_owned()
-                        };
-                        (
-                            AssetIconName::GitBranch,
-                            head_label,
-                            None,
-                            AssetIconName::FileDiff,
-                            wt_label,
-                            None,
-                        )
-                    }
-                    DetachedContextMode::Commit(oid) => {
-                        let parent_label = t
-                            .commit_by_oid(oid)
-                            .and_then(|c| c.parents.first())
-                            .map(|p| {
-                                t!("diff.compare_auto_parent_short", oid = short_oid(p)).to_string()
-                            })
-                            .unwrap_or_else(|| t!("diff.compare_root_commit").to_string());
-                        let (t_icon, t_primary, t_secondary) =
-                            resolve_oid_display_label(oid, snap, t);
-                        (
-                            AssetIconName::GitCommitHorizontal,
-                            parent_label,
-                            None,
-                            t_icon,
-                            t_primary,
-                            t_secondary,
-                        )
-                    }
-                    DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
-                        let (b_icon, b_primary, b_secondary) =
-                            resolve_oid_display_label(pair.base, snap, t);
-                        let (t_icon, t_primary, t_secondary) =
-                            resolve_oid_display_label(pair.target, snap, t);
-                        (
-                            b_icon,
-                            b_primary,
-                            b_secondary,
-                            t_icon,
-                            t_primary,
-                            t_secondary,
-                        )
-                    }
-                    DetachedContextMode::Comparison(Comparison::WorkingTree { oid }) => {
-                        let (b_icon, b_primary, b_secondary) =
-                            resolve_oid_display_label(oid, snap, t);
-                        (
-                            b_icon,
-                            b_primary,
-                            b_secondary,
-                            AssetIconName::FileDiff,
-                            wt_label,
-                            None,
-                        )
-                    }
-                }
+        let (
+            base_icon,
+            base_primary,
+            base_secondary,
+            target_icon,
+            target_primary,
+            target_secondary,
+        ) = if let Some(tab) = self.active_tab() {
+            let t = tab.read(cx);
+            let snap = t.snapshot.as_ref();
+            let changes_count = t.changes().len();
+            let wt_label = if changes_count > 0 {
+                format!("{} ({changes_count})", t!("diff.context_working_tree"))
             } else {
-                (
-                    AssetIconName::GitBranch,
-                    "HEAD".to_owned(),
-                    None,
-                    AssetIconName::FileDiff,
-                    t!("diff.context_working_tree").to_string(),
-                    None,
-                )
+                t!("diff.context_working_tree").to_string()
             };
+            match mode {
+                DetachedContextMode::WorkingTree => {
+                    let branch = snap.map(|s| s.branch.as_str()).unwrap_or("");
+                    let head_label = if !branch.is_empty() {
+                        format!("HEAD ({branch})")
+                    } else {
+                        "HEAD".to_owned()
+                    };
+                    (
+                        AssetIconName::GitBranch,
+                        head_label,
+                        None,
+                        AssetIconName::FileDiff,
+                        wt_label,
+                        None,
+                    )
+                }
+                DetachedContextMode::Commit(oid) => {
+                    let parent_label = t
+                        .commit_by_oid(oid)
+                        .and_then(|c| c.parents.first())
+                        .map(|p| {
+                            t!("diff.compare_auto_parent_short", oid = short_oid(p)).to_string()
+                        })
+                        .unwrap_or_else(|| t!("diff.compare_root_commit").to_string());
+                    let (t_icon, t_primary, t_secondary) = resolve_oid_display_label(oid, snap, t);
+                    (
+                        AssetIconName::GitCommitHorizontal,
+                        parent_label,
+                        None,
+                        t_icon,
+                        t_primary,
+                        t_secondary,
+                    )
+                }
+                DetachedContextMode::Comparison(Comparison::Commits(pair)) => {
+                    let (b_icon, b_primary, b_secondary) =
+                        resolve_oid_display_label(pair.base, snap, t);
+                    let (t_icon, t_primary, t_secondary) =
+                        resolve_oid_display_label(pair.target, snap, t);
+                    (
+                        b_icon,
+                        b_primary,
+                        b_secondary,
+                        t_icon,
+                        t_primary,
+                        t_secondary,
+                    )
+                }
+                DetachedContextMode::Comparison(Comparison::WorkingTree { oid }) => {
+                    let (b_icon, b_primary, b_secondary) = resolve_oid_display_label(oid, snap, t);
+                    (
+                        b_icon,
+                        b_primary,
+                        b_secondary,
+                        AssetIconName::FileDiff,
+                        wt_label,
+                        None,
+                    )
+                }
+            }
+        } else {
+            (
+                AssetIconName::GitBranch,
+                "HEAD".to_owned(),
+                None,
+                AssetIconName::FileDiff,
+                t!("diff.context_working_tree").to_string(),
+                None,
+            )
+        };
 
         let render_trigger = |id: &'static str,
                               side: CompareSelectSide,

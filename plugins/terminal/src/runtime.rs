@@ -16,10 +16,10 @@ use web_time::Instant;
 
 use crate::backend::TerminalBackendFactory;
 use crate::panel::{TerminalDragSide, TerminalPanelUiState, TerminalTabItem};
-use crate::split_layout::{SplitAxis, SplitNode, SplitTree};
-use crate::{TerminalView, TerminalViewEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::runtime_lifecycle::{TerminalTestService, TerminalTestServiceKey};
+use crate::split_layout::{SplitAxis, SplitNode, SplitTree};
+use crate::{TerminalView, TerminalViewEvent};
 
 /// Scoped key identifying a repository tab/worktree terminal session group.
 /// `None` identifies the fallback (non-repo / Hub) session group.
@@ -52,7 +52,11 @@ impl TerminalInstance {
     }
 
     fn display_title(&self, cx: &App) -> String {
-        if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(custom) = self
+            .custom_title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             return custom.to_owned();
         }
         self.active_view().read(cx).display_title().to_owned()
@@ -77,7 +81,9 @@ impl TerminalSessionGroup {
     }
 
     fn active_instance_mut(&mut self) -> Option<&mut TerminalInstance> {
-        let idx = self.active_index.min(self.instances.len().saturating_sub(1));
+        let idx = self
+            .active_index
+            .min(self.instances.len().saturating_sub(1));
         self.instances.get_mut(idx)
     }
 
@@ -116,12 +122,7 @@ impl TerminalRuntimeState {
         self.sessions
             .values()
             .chain(std::iter::once(&self.fallback))
-            .flat_map(|group| {
-                group
-                    .instances
-                    .iter()
-                    .flat_map(TerminalInstance::all_views)
-            })
+            .flat_map(|group| group.instances.iter().flat_map(TerminalInstance::all_views))
             .collect()
     }
 }
@@ -477,7 +478,11 @@ impl TerminalRuntimeController {
         }
     }
 
-    pub(crate) fn close_active_pane_in_last_scope(&self, window: &mut Window, cx: &mut App) -> bool {
+    pub(crate) fn close_active_pane_in_last_scope(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let scope = self.state.borrow().last_scope.clone();
         let next_view = {
             let mut state = self.state.borrow_mut();
@@ -511,9 +516,7 @@ impl TerminalRuntimeController {
         name: Option<String>,
         cx: &mut App,
     ) {
-        let normalized = name
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        let normalized = name.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let changed = {
             let mut state = self.state.borrow_mut();
             let scope = state.last_scope.clone();
@@ -679,7 +682,13 @@ impl TerminalRuntimeController {
         }
     }
 
-    pub(crate) fn close_session(&self, scope: TerminalScope, index: usize, window: &mut Window, cx: &mut App) {
+    pub(crate) fn close_session(
+        &self,
+        scope: TerminalScope,
+        index: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let view = {
             let mut state = self.state.borrow_mut();
             let Some(group) = state.group_mut(scope.as_ref()) else {
@@ -822,7 +831,6 @@ impl TerminalRuntimeController {
         true
     }
 
-
     #[allow(dead_code)]
     pub(crate) fn close_session_in_last_scope(
         &self,
@@ -897,7 +905,6 @@ impl TerminalRuntimeController {
             self.notify(cx);
         }
     }
-
 }
 
 #[cfg(test)]

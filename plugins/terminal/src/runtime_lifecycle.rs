@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
-use gpui_kit::{App, EntityId, Focusable as _, Window};
 #[cfg(any(test, feature = "test-support"))]
 use gpui_kit::Entity;
+use gpui_kit::{App, EntityId, Focusable as _, Window};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::TerminalView;

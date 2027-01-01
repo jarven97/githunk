@@ -91,8 +91,10 @@ impl AppShell {
         let target = self.search_inputs.editor_search_target;
         self.search_inputs.editor_search_open = false;
         self.search_inputs.editor_search_target = EditorSearchTarget::None;
-        self.search_inputs.editor_search_debounce_gen =
-            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
+        self.search_inputs.editor_search_debounce_gen = self
+            .search_inputs
+            .editor_search_debounce_gen
+            .wrapping_add(1);
         if let Some(editor) = self.active_editor_for_target(target, cx) {
             editor.update(cx, |state, cx| state.close_search(cx));
             editor.read(cx).focus_handle(cx).focus(window, cx);
@@ -125,8 +127,10 @@ impl AppShell {
         if !self.search_inputs.editor_search_open {
             return;
         }
-        self.search_inputs.editor_search_debounce_gen =
-            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
+        self.search_inputs.editor_search_debounce_gen = self
+            .search_inputs
+            .editor_search_debounce_gen
+            .wrapping_add(1);
         let debounce_gen = self.search_inputs.editor_search_debounce_gen;
         if cfg!(any(test, feature = "test-support")) || query.is_empty() {
             self.apply_editor_search_query(query, cx);
@@ -149,8 +153,10 @@ impl AppShell {
     pub fn toggle_editor_search_case(&mut self, cx: &mut Context<Self>) {
         self.search_inputs.editor_search_case_sensitive =
             !self.search_inputs.editor_search_case_sensitive;
-        self.search_inputs.editor_search_debounce_gen =
-            self.search_inputs.editor_search_debounce_gen.wrapping_add(1);
+        self.search_inputs.editor_search_debounce_gen = self
+            .search_inputs
+            .editor_search_debounce_gen
+            .wrapping_add(1);
         let query = self
             .search_inputs
             .editor_search_input
