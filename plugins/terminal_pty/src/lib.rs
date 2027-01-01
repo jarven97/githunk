@@ -7,6 +7,7 @@
 mod keymap;
 mod mouse;
 mod osc133;
+mod profiles;
 mod session;
 
 use std::borrow::Cow;
@@ -32,6 +33,7 @@ pub use mouse::{PtyMouseButton, PtyMouseEventKind, encode_mouse_report};
 pub use osc133::{
     CommandMarkTracker, Osc133Event, Osc133Scanner, PtyCommandMark, looks_like_shell_prompt,
 };
+pub use profiles::{ShellProfile, discover_shell_profiles, parse_windows_cim_process_csv};
 pub use session::{PtyEventReceiver, running_child_commands_for_pids};
 
 use keymap::*;

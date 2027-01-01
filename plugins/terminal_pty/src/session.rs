@@ -340,11 +340,42 @@ pub fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
     {
         child_commands_for_ppids(parent_pids)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_child_commands_for_ppids(parent_pids)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     {
         let _ = parent_pids;
         Vec::new()
     }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_child_commands_for_ppids(parent_pids: &[u32]) -> Vec<String> {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if parent_pids.is_empty() {
+        return Vec::new();
+    }
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | Select-Object ParentProcessId,Name | ConvertTo-Csv -NoTypeInformation",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    crate::profiles::parse_windows_cim_process_csv(&stdout, parent_pids)
 }
 
 #[cfg(unix)]
