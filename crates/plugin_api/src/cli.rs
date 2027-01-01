@@ -287,6 +287,18 @@ pub trait ShellNavigator {
         cx: &mut App,
     ) -> Result<(), String>;
 
+    /// Opens `repo_path`, previews `rel_path`, and optionally moves the code
+    /// cursor to 1-based `line`.
+    fn open_repo_file_at(
+        &self,
+        _repo_path: PathBuf,
+        _rel_path: String,
+        _line: Option<usize>,
+        _cx: &mut App,
+    ) -> Result<(), String> {
+        Err("file navigation is not available in this context".into())
+    }
+
     /// Opens all repositories belonging to the workspace matching `id_or_name`.
     fn open_workspace(&self, id_or_name: &str, cx: &mut App) -> Result<(), String>;
 

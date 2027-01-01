@@ -276,6 +276,18 @@ impl Element for TerminalElement {
             });
         }
 
+        if let Some(link) = self.view.read(cx).hovered_link.clone()
+            && link.row < screen_lines
+        {
+            let y = origin_y + cell_size.height * (link.row as f32 + 1.0) - px(2.0);
+            let x = origin_x + cell_size.width * link.start_col as f32;
+            let span = (link.end_col.saturating_sub(link.start_col) + 1) as f32;
+            bg_quads.push(BgQuad {
+                bounds: Bounds::new(point(x, y), size(cell_size.width * span, px(1.5))),
+                color: colors.primary,
+            });
+        }
+
         let cursor = cursor_info.and_then(|info| {
             if info.shape == TerminalCursorShape::Hidden
                 || info.row < 0

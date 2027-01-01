@@ -206,7 +206,19 @@ impl TerminalRuntimeController {
             (id, state.executor.clone())
         };
         let factory = self.backend_factory.as_deref();
-        let view = cx.new(|cx| TerminalView::new_with_factory(factory, dir, executor, cx));
+        let services_for_links = self.services.clone();
+        let view = cx.new(|cx| {
+            let mut tv = TerminalView::new_with_factory(factory, dir, executor, cx);
+            tv.set_link_opener(Rc::new(move |target, working_dir, cx| {
+                if let crate::links::TerminalLinkTarget::FilePath { path, line, .. } = target
+                    && let Some(nav) = services_for_links.get::<githunk_plugin_api::ShellNavigatorKey>()
+                {
+                    let rel = path.to_string_lossy().to_string();
+                    let _ = nav.0.open_repo_file_at(working_dir.to_path_buf(), rel, line, cx);
+                }
+            }));
+            tv
+        });
         let services_for_notify = self.services.clone();
         let _subscription = cx.observe(&view, move |view, cx| {
             if view.read(cx).is_visible()

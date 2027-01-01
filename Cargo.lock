@@ -3010,6 +3010,7 @@ dependencies = [
  "githunk-ui",
  "githunk-workbench",
  "gpui-kit",
+ "regex",
  "rust-i18n",
  "web-time",
 ]

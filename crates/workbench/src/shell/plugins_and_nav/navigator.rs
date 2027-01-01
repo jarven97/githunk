@@ -108,6 +108,39 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
             .map_err(|_| "workbench window is unavailable".to_owned())?
     }
 
+    fn open_repo_file_at(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        line: Option<usize>,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                let Some(tab) = app.active_tab() else {
+                    return Err("could not open repository tab".to_owned());
+                };
+                let path = PathBuf::from(&rel_path);
+                if tab.read(cx).snapshot.is_some() {
+                    app.open_repo_file(path, cx);
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.open_file_preview(path);
+                        tab.error = None;
+                        cx.notify();
+                    });
+                }
+                if let Some(line_no) = line {
+                    let pos = DiffLinePosition::new(rel_path, DiffSide::Modified, line_no.max(1));
+                    app.set_code_cursor(pos, cx);
+                }
+                cx.notify();
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
     fn open_workspace(&self, id_or_name: &str, cx: &mut App) -> Result<(), String> {
         self.app
             .update(cx, |app, cx| {

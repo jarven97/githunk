@@ -193,6 +193,12 @@ pub trait TerminalBackend: 'static {
     fn scroll_to_line(&mut self, _grid_line: i32) -> bool {
         false
     }
+    fn hyperlink_at(&self, _viewport_row: usize, _col: usize) -> Option<String> {
+        None
+    }
+    fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
+        self.screen_text().lines().nth(viewport_row).map(ToOwned::to_owned)
+    }
     fn screen_text(&self) -> String {
         String::new()
     }

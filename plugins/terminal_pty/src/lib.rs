@@ -779,6 +779,45 @@ impl PtyEngine {
         self.scroll(PtyScrollCommand::Offset(target_offset))
     }
 
+    pub fn hyperlink_at(&self, viewport_row: usize, col: usize) -> Option<String> {
+        let session = self.session.as_ref()?;
+        let term = session.term.lock();
+        let rows = term.screen_lines();
+        let cols = term.columns();
+        if viewport_row >= rows || col >= cols {
+            return None;
+        }
+        let line_idx = viewport_row as i32 - term.grid().display_offset() as i32;
+        let cell = &term.grid()[Line(line_idx)][Column(col)];
+        cell.hyperlink().map(|h| h.uri().to_owned())
+    }
+
+    pub fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
+        let session = self.session.as_ref()?;
+        let term = session.term.lock();
+        let rows = term.screen_lines();
+        let cols = term.columns();
+        if viewport_row >= rows {
+            return None;
+        }
+        let line_idx = viewport_row as i32 - term.grid().display_offset() as i32;
+        let row = &term.grid()[Line(line_idx)];
+        let mut text = String::new();
+        for col in 0..cols {
+            let cell = &row[Column(col)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            text.push(if cell.c == '\0' { ' ' } else { cell.c });
+        }
+        let trimmed_len = text.trim_end().len();
+        text.truncate(trimmed_len);
+        Some(text)
+    }
+
     pub fn screen_text(&self) -> String {
         let Some(session) = &self.session else {
             return String::new();

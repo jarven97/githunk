@@ -461,6 +461,14 @@ impl TerminalBackend for PtyTerminalBackend {
         self.engine.scroll_to_line(grid_line)
     }
 
+    fn hyperlink_at(&self, viewport_row: usize, col: usize) -> Option<String> {
+        self.engine.hyperlink_at(viewport_row, col)
+    }
+
+    fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
+        self.engine.viewport_line_text(viewport_row)
+    }
+
     fn screen_text(&self) -> String {
         self.engine.screen_text()
     }
