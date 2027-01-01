@@ -2,20 +2,6 @@
 import { computed, onMounted, ref } from "vue";
 import { useData } from "vitepress";
 
-interface ReleaseAsset {
-  url: string;
-  sha256: string;
-  size: number;
-}
-
-interface LatestResponse {
-  available: boolean;
-  version: string | null;
-  notes: string;
-  pub_date: string | null;
-  assets: Record<string, ReleaseAsset>;
-}
-
 interface PlatformCard {
   key: string;
   title: string;
@@ -26,8 +12,6 @@ interface PlatformCard {
 const { lang } = useData();
 const isZh = computed(() => lang.value.toLowerCase().startsWith("zh"));
 
-const loading = ref(true);
-const release = ref<LatestResponse | null>(null);
 const detectedKey = ref<string>("macos-aarch64-dmg");
 
 const platforms = computed<PlatformCard[]>(() => [
@@ -86,31 +70,12 @@ function detectPlatformKey(): string {
   return "macos-aarch64-dmg";
 }
 
-function formatSize(bytes?: number): string {
-  if (!bytes || !Number.isFinite(bytes)) return "";
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function assetFor(key: string): ReleaseAsset | undefined {
-  return release.value?.assets?.[key];
-}
-
 const playgroundHref = computed(() =>
   isZh.value ? "/zh/playground/" : "/playground/",
 );
 
-onMounted(async () => {
+onMounted(() => {
   detectedKey.value = detectPlatformKey();
-  try {
-    const resp = await fetch("/api/latest", { headers: { Accept: "application/json" } });
-    if (resp.ok) {
-      release.value = (await resp.json()) as LatestResponse;
-    }
-  } catch {
-    release.value = null;
-  } finally {
-    loading.value = false;
-  }
 });
 </script>
 
@@ -122,23 +87,11 @@ onMounted(async () => {
           {{ isZh ? "下载 GitHunk 桌面端" : "Download GitHunk Desktop" }}
         </h2>
         <p class="gh-download-sub">
-          <template v-if="release?.available && release.version">
-            {{
-              isZh
-                ? `最新版本 v${release.version} · 自动匹配当前系统`
-                : `Latest release v${release.version} · Native builds for macOS, Windows & Linux`
-            }}
-          </template>
-          <template v-else-if="loading">
-            {{ isZh ? "正在获取最新版本信息…" : "Checking latest release…" }}
-          </template>
-          <template v-else>
-            {{
-              isZh
-                ? "桌面安装包即将上架，现在即可直接体验浏览器端 Playground。"
-                : "Desktop installers are being published. Try the full in-browser Playground right now."
-            }}
-          </template>
+          {{
+            isZh
+              ? "自动匹配当前系统 · 点击直接获取最新版本安装包"
+              : "Native builds for macOS, Windows & Linux · Always redirects to the latest release"
+          }}
         </p>
       </div>
       <a
@@ -164,19 +117,9 @@ onMounted(async () => {
         </div>
         <p class="gh-card-sub">{{ item.subtitle }}</p>
         <div class="gh-card-footer">
-          <a
-            v-if="assetFor(item.key)"
-            class="gh-dl-btn"
-            :href="`/download/${item.key}`"
-          >
+          <a class="gh-dl-btn" :href="`/download/${item.key}`">
             {{ isZh ? "立即下载" : "Download" }}
-            <span v-if="assetFor(item.key)?.size" class="gh-dl-size">
-              {{ formatSize(assetFor(item.key)?.size) }}
-            </span>
           </a>
-          <span v-else class="gh-dl-soon">
-            {{ isZh ? "即将提供" : "Coming soon" }}
-          </span>
         </div>
       </div>
     </div>
@@ -301,21 +244,5 @@ onMounted(async () => {
   text-decoration: none;
   color: #ffffff;
   background: linear-gradient(135deg, #a855f7 0%, #0ea5e9 100%);
-}
-
-.gh-dl-size {
-  font-weight: 400;
-  opacity: 0.88;
-  font-size: 0.8rem;
-}
-
-.gh-dl-soon {
-  display: inline-block;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 0.82rem;
-  color: var(--vp-c-text-3);
-  background: var(--vp-c-bg-alt);
-  border: 1px dashed var(--vp-c-border);
 }
 </style>

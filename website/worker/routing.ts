@@ -137,6 +137,15 @@ export function parseGithubRepo(raw: string | undefined): string | null {
 }
 
 /**
+ * Builds the GitHub Releases page URL used as a fallback redirect when
+ * `latest.json` or a requested platform asset cannot be resolved.
+ */
+export function resolveReleasesPageUrl(rawRepo: string | undefined): string | null {
+  const repo = parseGithubRepo(rawRepo);
+  return repo ? `https://github.com/${repo}/releases` : null;
+}
+
+/**
  * Parses a SemVer tag (with optional leading `v` and prerelease suffix).
  */
 export function parseSemver(raw: unknown): ParsedSemver | null {

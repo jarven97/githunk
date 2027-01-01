@@ -10,6 +10,7 @@ import {
   parseGithubRepo,
   parseSemver,
   resolveR2ReleaseKey,
+  resolveReleasesPageUrl,
   rewritePlaygroundPath,
   sanitizeDownloadFilename,
   selectNewestReleaseManifestUrl,
@@ -102,6 +103,14 @@ test("parseGithubRepo validates owner/repo slugs", () => {
   assert.equal(parseGithubRepo("jarven97/githunk.git/"), "jarven97/githunk");
   assert.equal(parseGithubRepo("../evil"), null);
   assert.equal(parseGithubRepo("only-owner"), null);
+});
+
+test("resolveReleasesPageUrl builds fallback releases URL", () => {
+  assert.equal(
+    resolveReleasesPageUrl("jarven97/githunk")?.endsWith("/jarven97/githunk/releases"),
+    true,
+  );
+  assert.equal(resolveReleasesPageUrl("../evil"), null);
 });
 
 test("selectNewestReleaseManifestUrl picks newest beta or stable release", () => {

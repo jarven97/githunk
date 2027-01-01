@@ -27,6 +27,7 @@ import {
   isSafeRedirectUrl,
   parseGithubRepo,
   resolveR2ReleaseKey,
+  resolveReleasesPageUrl,
   rewritePlaygroundPath,
   sanitizeDownloadFilename,
   selectNewestReleaseManifestUrl,
@@ -128,6 +129,14 @@ function jsonResponse(body: unknown, status = 200, maxAge = 60): Response {
   });
 }
 
+function downloadFallback(env: Env, error: string, status = 404, maxAge = 30): Response {
+  const releasesUrl = resolveReleasesPageUrl(env.RELEASES_GITHUB_REPO);
+  if (releasesUrl) {
+    return Response.redirect(releasesUrl, 302);
+  }
+  return jsonResponse({ error }, status, maxAge);
+}
+
 async function handleDownload(
   key: string,
   env: Env,
@@ -138,18 +147,18 @@ async function handleDownload(
 
   const manifest = await readManifest(env);
   if (!manifest) {
-    return jsonResponse({ error: "Release manifest not configured yet" }, 404, 30);
+    return downloadFallback(env, "Release manifest not configured yet");
   }
 
   const asset = manifest.assets?.[key];
   if (!asset?.url) {
-    return jsonResponse({ error: `Asset '${key}' is not available in ${manifest.version}` }, 404, 30);
+    return downloadFallback(env, `Asset '${key}' is not available in ${manifest.version}`);
   }
 
   // If the manifest points to an R2 object path (`r2://releases/...`), stream directly from R2.
   if (asset.url.startsWith("r2://")) {
     if (!env.RELEASES) {
-      return jsonResponse({ error: "R2 release bucket is not configured" }, 404, 30);
+      return downloadFallback(env, "R2 release bucket is not configured");
     }
     const r2Key = resolveR2ReleaseKey(asset.url);
     if (!r2Key) {
@@ -157,7 +166,7 @@ async function handleDownload(
     }
     const obj = await env.RELEASES.get(r2Key);
     if (!obj) {
-      return jsonResponse({ error: "Installer artifact missing from R2" }, 404, 30);
+      return downloadFallback(env, "Installer artifact missing from R2");
     }
     const filename = sanitizeDownloadFilename(
       r2Key.split("/").pop() || "",
@@ -173,7 +182,7 @@ async function handleDownload(
   }
 
   if (!isSafeRedirectUrl(asset.url)) {
-    return jsonResponse({ error: "Invalid release download URL" }, 502, 0);
+    return downloadFallback(env, "Invalid release download URL", 502, 0);
   }
   return Response.redirect(asset.url.trim(), 302);
 }
