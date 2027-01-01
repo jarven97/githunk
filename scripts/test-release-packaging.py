@@ -226,14 +226,16 @@ class PackagingTests(unittest.TestCase):
 
     def test_release_workflow_packages_linux_web_and_server(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-        self.assertIn("quality-linux:", workflow)
+        self.assertIn("build-macos:", workflow)
+        self.assertIn("build-windows:", workflow)
         self.assertIn("build-linux:", workflow)
         self.assertIn("scripts/bundle-linux.sh", workflow)
         self.assertIn("build-web:", workflow)
         self.assertIn("scripts/bundle-web.sh", workflow)
-        self.assertIn("build-server:", workflow)
+        self.assertIn("run_quality: true", workflow)
+        self.assertIn("build_server: true", workflow)
         self.assertIn("githunk-server", workflow)
-        self.assertIn("needs: [prepare, build-macos, build-windows, build-linux, build-web, build-server]", workflow)
+        self.assertIn("needs: [prepare, build-web, build-macos, build-windows, build-linux]", workflow)
 
     def test_nsis_checks_running_process_before_prompt_and_respects_silent(self):
         nsi = (SCRIPTS / "windows" / "githunk.nsi").read_text(encoding="utf-8")
