@@ -26,10 +26,14 @@ impl DetachedRepoDiffWindowView {
         let view_weak = cx.weak_entity();
         let app_weak = self.app.clone();
         let window_id = self.window_id;
+        let scope_count = self.multi_file_scope_count();
+        let can_toggle_multi_file = scope_count > 1;
+        let multi_file_active = self.multi_file && can_toggle_multi_file;
 
         // Build JSON transform controls to inject into the reused DiffViewer toolbar
+        // (single-file JSON mode only; disabled while viewing multi-file diff).
         let mut toolbar_extras: Vec<AnyElement> = Vec::new();
-        if self.snapshot.is_json_candidate() {
+        if !multi_file_active && self.snapshot.is_json_candidate() {
             let format_on = self.json_format;
             let sort_on = self.json_sort_keys;
             toolbar_extras.push(
@@ -84,28 +88,47 @@ impl DetachedRepoDiffWindowView {
             .into_iter()
             .collect();
 
-        let has_diff = !self.snapshot.loading
-            && self.snapshot.error.is_none()
-            && self.snapshot.path.is_some();
+        let has_diff = if multi_file_active {
+            !self.diff_state.read(cx).files().is_empty() || self.multi_file_loading.is_some()
+        } else {
+            !self.snapshot.loading
+                && self.snapshot.error.is_none()
+                && self.snapshot.path.is_some()
+        };
 
-        let patch_for_hunks = if self.json_format || self.json_sort_keys {
-            // Hunk actions only apply cleanly to the untransformed Git patch.
+        let patch_for_hunks = if multi_file_active || self.json_format || self.json_sort_keys {
+            // Hunk actions only apply cleanly to a single untransformed Git patch.
             None
         } else {
             Some(Arc::clone(&self.snapshot.patch))
         };
 
+        let overview_patch = if multi_file_active {
+            Some(Arc::clone(&self.multi_file_patch))
+        } else {
+            Some(Arc::clone(&self.rendered_patch))
+        };
+        let (added, removed) = if multi_file_active {
+            (self.multi_file_added, self.multi_file_removed)
+        } else {
+            (self.snapshot.added, self.snapshot.removed)
+        };
+
         let props = DiffViewerProps {
             selected_path: self.snapshot.path.clone(),
-            old_path: self.snapshot.old_path.clone(),
+            old_path: if multi_file_active {
+                None
+            } else {
+                self.snapshot.old_path.clone()
+            },
             has_diff,
             error: self.snapshot.error.clone(),
             is_working_tree: self.snapshot.is_working_tree,
             has_change: self.snapshot.has_change,
             change_is_staged: self.snapshot.change_is_staged,
             change_is_conflict: false,
-            added: self.snapshot.added,
-            removed: self.snapshot.removed,
+            added,
+            removed,
             diff_state: self.diff_state.clone(),
             busy: self.snapshot.busy,
             staging_selected: false,
@@ -118,14 +141,14 @@ impl DetachedRepoDiffWindowView {
             custom_renderer_active: false,
             custom_renderer_toolbar_extras: toolbar_extras,
             patch: patch_for_hunks,
-            overview_patch: Some(Arc::clone(&self.rendered_patch)),
+            overview_patch,
             active_hunk_index: self.active_hunk_index,
             split_ratio: self.split_ratio,
             full_context: self.full_context,
-            multi_file: false,
-            can_toggle_multi_file: false,
-            multi_file_count: self.snapshot.files.len(),
-            multi_file_loading: None,
+            multi_file: multi_file_active,
+            can_toggle_multi_file,
+            multi_file_count: scope_count,
+            multi_file_loading: self.multi_file_loading,
             inline_mode: self.inline_mode,
             search_open: self.search.open,
             span_highlights,
@@ -200,7 +223,12 @@ impl DetachedRepoDiffWindowView {
                     view.update(cx, |v, cx| v.toggle_search(window, cx)).ok();
                 }
             }),
-            on_toggle_multi_file: Rc::new(|_, _, _| {}),
+            on_toggle_multi_file: Rc::new({
+                let view = view_weak.clone();
+                move |_, _, cx| {
+                    view.update(cx, |v, cx| v.toggle_multi_file(cx)).ok();
+                }
+            }),
             on_text_hover: Rc::new(|_, _, _| {}),
             on_line_click: Rc::new(|_, _, _| {}),
             pointer,
@@ -306,12 +334,12 @@ fn build_detached_diff_context_menu(
     };
     let (patch, path, mode, full_context) = {
         let v = view_entity.read(cx);
-        (
-            v.rendered_patch.as_ref().clone(),
-            v.snapshot.path.clone(),
-            v.diff_mode,
-            v.full_context,
-        )
+        let patch = if v.multi_file_active() {
+            v.multi_file_patch.as_ref().clone()
+        } else {
+            v.rendered_patch.as_ref().clone()
+        };
+        (patch, v.snapshot.path.clone(), v.diff_mode, v.full_context)
     };
 
     if !patch.is_empty() {

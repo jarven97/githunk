@@ -1,6 +1,8 @@
 mod local_search;
 mod model;
 mod repo_diff_pane;
+mod repo_loader;
+mod repo_multi_file;
 mod repo_tree;
 mod repo_window;
 mod scratch_actions;
@@ -19,9 +21,6 @@ use std::rc::Rc;
 use gpui_kit::component::TitleBar;
 
 use super::*;
-use super::diff_trees::{
-    load_commit_changes_diff, load_comparison_changes_diff, load_worktree_changes_diff,
-};
 
 const DETACHED_WINDOW_MIN_WIDTH: f32 = 900.0;
 const DETACHED_WINDOW_MIN_HEIGHT: f32 = 600.0;
@@ -220,6 +219,7 @@ impl AppShell {
         let full_context = self.file_tree_diff.diff_full_context;
         let inline_mode = self.file_tree_diff.diff_inline_mode;
         let split_ratio = self.file_tree_diff.diff_split_ratio;
+        let initial_multi_file = self.file_tree_diff.diff_multi_file;
         let captured: Rc<RefCell<Option<Entity<DetachedRepoDiffWindowView>>>> =
             Rc::new(RefCell::new(None));
         let captured_for_build = Rc::clone(&captured);
@@ -243,6 +243,7 @@ impl AppShell {
                     full_context,
                     inline_mode,
                     split_ratio,
+                    initial_multi_file,
                     true,
                     win,
                     cx,
@@ -258,12 +259,19 @@ impl AppShell {
             Ok(handle) => {
                 if let Some(view) = captured.borrow_mut().take() {
                     let _ = app_after.update(cx, |app, cx| {
+                        let start_multi = {
+                            let v = view.read(cx);
+                            v.multi_file_active().then(|| v.multi_file_gen())
+                        };
                         app.detached_diff.repo_windows.push(DetachedRepoWindowSlot {
                             id: window_id,
                             tab_id,
                             handle,
                             view,
                         });
+                        if let Some(req_gen) = start_multi {
+                            app.load_detached_repo_window_multi_file_diff(window_id, req_gen, cx);
+                        }
                         cx.notify();
                     });
                 }
@@ -374,289 +382,6 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Loads a file's diff asynchronously directly into the specified detached
-    /// Repository Diff window without mutating the main window's `RepoTab`.
-    pub fn load_detached_repo_window_diff(
-        &mut self,
-        window_id: u64,
-        entry: DetachedRepoFileEntry,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(slot) = self.detached_diff.repo_window(window_id) else {
-            return;
-        };
-        let tab_id = slot.tab_id;
-        let view = slot.view.clone();
-        let snapshot_context = view.read(cx).snapshot().context.clone();
-        let raw_changes = view.read(cx).snapshot().raw_changes.clone();
-
-        let Some(tab) = self.repository_tab(tab_id, cx) else {
-            return;
-        };
-        let Some(repo_context) = tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()) else {
-            return;
-        };
-        let Some(read_service) = self.bundle_for_tab(&tab, cx).map(|b| Rc::clone(&b.read)) else {
-            return;
-        };
-
-        let matching_change = raw_changes
-            .iter()
-            .find(|c| c.path == entry.path)
-            .cloned()
-            .unwrap_or_else(|| FileChange {
-                path: entry.path.clone(),
-                old_path: entry.old_path.clone(),
-                staged: (entry.kind == DetachedRepoFileKind::WorkingTreeStaged)
-                    .then_some(entry.status),
-                unstaged: (entry.kind == DetachedRepoFileKind::WorkingTreeUnstaged)
-                    .then_some(entry.status),
-            });
-
-        let target = match &snapshot_context {
-            DetachedRepoContext::WorkingTree => ActiveDiff::WorkingTree {
-                path: entry.path.clone(),
-            },
-            DetachedRepoContext::Commit { oid, .. } => ActiveDiff::Commit {
-                oid: *oid,
-                path: entry.path.clone(),
-            },
-            DetachedRepoContext::Comparison { comparison, .. } => ActiveDiff::Comparison {
-                comparison: *comparison,
-                path: entry.path.clone(),
-            },
-        };
-        let staged = entry.kind == DetachedRepoFileKind::WorkingTreeStaged;
-
-        cx.spawn(async move |_, cx| {
-            let result = match snapshot_context {
-                DetachedRepoContext::WorkingTree => {
-                    load_worktree_changes_diff(
-                        read_service,
-                        &repo_context,
-                        &target,
-                        &[matching_change],
-                        staged,
-                    )
-                    .await
-                }
-                DetachedRepoContext::Commit { oid, .. } => {
-                    load_commit_changes_diff(
-                        read_service,
-                        &repo_context,
-                        &oid,
-                        &target,
-                        &[matching_change],
-                    )
-                    .await
-                }
-                DetachedRepoContext::Comparison { comparison, .. } => {
-                    load_comparison_changes_diff(
-                        read_service,
-                        &repo_context,
-                        comparison,
-                        &entry.path,
-                        &[matching_change],
-                    )
-                    .await
-                }
-            };
-            let _ = view.update(cx, |v, cx| {
-                v.apply_loaded_file_diff(&entry, target, result, cx);
-            });
-        })
-        .detach();
-    }
-
-    pub fn detached_repo_stage_file(
-        &mut self,
-        window_id: u64,
-        path: PathBuf,
-        unstage: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab_id) = self.detached_diff.repo_window(window_id).map(|s| s.tab_id) else {
-            return;
-        };
-        if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id))
-            && self.active_tab().map(|t| t.read(cx).id) != Some(tab_id)
-        {
-            self.activate_app_tab(index, cx);
-        }
-        self.stage_path(path, unstage, cx);
-    }
-
-    pub fn detached_repo_discard_file(
-        &mut self,
-        window_id: u64,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab_id) = self.detached_diff.repo_window(window_id).map(|s| s.tab_id) else {
-            return;
-        };
-        if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id))
-            && self.active_tab().map(|t| t.read(cx).id) != Some(tab_id)
-        {
-            self.activate_app_tab(index, cx);
-        }
-        self.confirm_discard_path(path, window, cx);
-    }
-
-    pub fn detached_repo_apply_hunk_patch(
-        &mut self,
-        window_id: u64,
-        patch: String,
-        kind: PartialPatchKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab_id) = self.detached_diff.repo_window(window_id).map(|s| s.tab_id) else {
-            return;
-        };
-        let Some(tab) = self.repository_tab(tab_id, cx) else {
-            return;
-        };
-        match kind {
-            PartialPatchKind::Stage | PartialPatchKind::Unstage => {
-                self.apply_partial_patch_on_tab(tab, patch, kind, cx);
-            }
-            PartialPatchKind::Discard => {
-                if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
-                    self.activate_app_tab(index, cx);
-                }
-                self.confirm_discard_patch(patch, window, cx);
-            }
-        }
-    }
-
-    pub fn detached_repo_copy_path(
-        &mut self,
-        window_id: u64,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(slot) = self.detached_diff.repo_window(window_id) else {
-            return;
-        };
-        let full = slot.view.read(cx).snapshot().worktree.join(path);
-        cx.write_to_clipboard(ClipboardItem::new_string(full.display().to_string()));
-    }
-
-    pub fn detached_repo_open_default(
-        &mut self,
-        window_id: u64,
-        path: PathBuf,
-        reveal: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab_id) = self.detached_diff.repo_window(window_id).map(|s| s.tab_id) else {
-            return;
-        };
-        if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id))
-            && self.active_tab().map(|t| t.read(cx).id) != Some(tab_id)
-        {
-            self.activate_app_tab(index, cx);
-        }
-        self.open_worktree_path_default(path, reveal, cx);
-    }
-
-    pub fn build_detached_repo_snapshot(
-        &self,
-        tab: &Entity<RepoTab>,
-        cx: &App,
-    ) -> DetachedRepoSnapshot {
-        let tab_ref = tab.read(cx);
-        let (root_path, alias) = self.resolve_repo_tab_identity(tab_ref);
-        let repo_name = alias.map(str::to_owned).unwrap_or_else(|| {
-            root_path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| root_path.display().to_string())
-        });
-        let target = tab_ref.active_diff_target();
-        let path = target.as_ref().map(|t| t.path().to_path_buf());
-        let is_working_tree = matches!(target, Some(ActiveDiff::WorkingTree { .. }));
-        let active_diff = match target.as_ref() {
-            Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
-            _ => tab_ref.diff().cloned(),
-        };
-        let change = is_working_tree
-            .then(|| tab_ref.selected_change().cloned())
-            .flatten();
-
-        let (context, raw_changes) = match target.as_ref() {
-            Some(ActiveDiff::Commit { oid, .. }) => {
-                let short_sha = oid
-                    .iter()
-                    .take(4)
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>();
-                let raw = tab_ref
-                    .commit_files(*oid)
-                    .map(|s| s.to_vec())
-                    .unwrap_or_default();
-                (
-                    DetachedRepoContext::Commit {
-                        oid: *oid,
-                        short_sha,
-                    },
-                    raw,
-                )
-            }
-            Some(ActiveDiff::Comparison { comparison, .. }) => {
-                let label = t!("diff.context_compare").to_string();
-                let raw = tab_ref
-                    .comparison_files(*comparison)
-                    .map(|s| s.to_vec())
-                    .unwrap_or_default();
-                (
-                    DetachedRepoContext::Comparison {
-                        comparison: *comparison,
-                        label,
-                    },
-                    raw,
-                )
-            }
-            _ => (DetachedRepoContext::WorkingTree, tab_ref.changes().to_vec()),
-        };
-
-        let files = collect_repo_file_entries(tab_ref, target.as_ref());
-        let active_file_index = files.iter().position(|entry| entry.is_selected);
-
-        DetachedRepoSnapshot {
-            tab_id: tab_ref.id,
-            repo_name,
-            worktree: tab_ref.active_worktree.clone(),
-            context,
-            target,
-            path,
-            old_path: active_diff.as_ref().and_then(|d| d.old_path.clone()),
-            is_working_tree,
-            has_change: change.is_some(),
-            change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
-            added: active_diff.as_ref().map_or(0, |d| d.added),
-            removed: active_diff.as_ref().map_or(0, |d| d.removed),
-            patch: active_diff
-                .as_ref()
-                .map(|d| Arc::clone(&d.patch))
-                .unwrap_or_else(|| Arc::new(String::new())),
-            full_patch: active_diff
-                .as_ref()
-                .map(|d| Arc::clone(&d.full_patch))
-                .unwrap_or_else(|| Arc::new(String::new())),
-            raw_changes,
-            files,
-            active_file_index,
-            busy: tab_ref.busy.is_some(),
-            error: tab_ref.error.clone(),
-            loading: active_diff.is_none()
-                && tab_ref.error.is_none()
-                && tab_ref.active_diff_target().is_some(),
-        }
-    }
-
     pub fn render_compare_fallback_tab(
         &mut self,
         window: &mut Window,
@@ -677,74 +402,4 @@ impl AppShell {
         };
         div().size_full().child(view).into_any_element()
     }
-}
-
-fn collect_repo_file_entries(
-    tab: &RepoTab,
-    target: Option<&ActiveDiff>,
-) -> Vec<DetachedRepoFileEntry> {
-    let mut entries = Vec::new();
-    match target {
-        Some(ActiveDiff::Comparison { comparison, path }) => {
-            if let Some(files) = tab.comparison_files(*comparison) {
-                for file in files {
-                    let status = file
-                        .staged
-                        .or(file.unstaged)
-                        .unwrap_or(githunk_core::ChangeKind::Modified);
-                    entries.push(DetachedRepoFileEntry {
-                        path: file.path.clone(),
-                        old_path: file.old_path.clone(),
-                        kind: DetachedRepoFileKind::Comparison,
-                        status,
-                        is_selected: file.path == *path,
-                    });
-                }
-            }
-        }
-        Some(ActiveDiff::Commit { oid, path }) => {
-            if let Some(files) = tab.commit_files(*oid) {
-                for file in files {
-                    let status = file
-                        .staged
-                        .or(file.unstaged)
-                        .unwrap_or(githunk_core::ChangeKind::Modified);
-                    entries.push(DetachedRepoFileEntry {
-                        path: file.path.clone(),
-                        old_path: file.old_path.clone(),
-                        kind: DetachedRepoFileKind::Commit,
-                        status,
-                        is_selected: file.path == *path,
-                    });
-                }
-            }
-        }
-        _ => {
-            let selected_path = tab.selected_path();
-            let selected_staged = tab.selected_change_is_staged();
-            for change in tab.changes() {
-                if let Some(status) = change.unstaged {
-                    entries.push(DetachedRepoFileEntry {
-                        path: change.path.clone(),
-                        old_path: change.old_path.clone(),
-                        kind: DetachedRepoFileKind::WorkingTreeUnstaged,
-                        status,
-                        is_selected: !selected_staged
-                            && selected_path == Some(change.path.as_path()),
-                    });
-                }
-                if let Some(status) = change.staged {
-                    entries.push(DetachedRepoFileEntry {
-                        path: change.path.clone(),
-                        old_path: change.old_path.clone(),
-                        kind: DetachedRepoFileKind::WorkingTreeStaged,
-                        status,
-                        is_selected: selected_staged
-                            && selected_path == Some(change.path.as_path()),
-                    });
-                }
-            }
-        }
-    }
-    entries
 }

@@ -4,12 +4,14 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_core::{CompareTransformOptions, FileDiff, JsonErrorLocation, transform_full_patch};
+use githunk_core::{
+    ChangeKind, CompareTransformOptions, FileDiff, JsonErrorLocation, transform_full_patch,
+};
 use githunk_diff::{
     DiffDocumentFile as DiffFile, DiffLinePosition, DiffMode, NativeDiffEvent as DiffEvent,
     NativeDiffState as DiffState, parse_unified_patch,
 };
-use githunk_file_tree::FileTreeView;
+use githunk_file_tree::{FileTreeView, normalize_tree_path_id};
 use githunk_ui::settings::DiffInlineMode;
 use githunk_ui::state::repo_tab::ActiveDiff;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -22,7 +24,9 @@ use gpui_kit::*;
 use crate::shell::AppShell;
 
 use super::local_search::LocalDiffSearch;
-use super::model::{DetachedRepoFileEntry, DetachedRepoSnapshot};
+use super::model::{
+    DetachedRepoContext, DetachedRepoFileEntry, DetachedRepoFileKind, DetachedRepoSnapshot,
+};
 
 pub struct DetachedRepoDiffWindowView {
     pub(super) window_id: u64,
@@ -45,13 +49,22 @@ pub struct DetachedRepoDiffWindowView {
     pub(super) inline_mode: DiffInlineMode,
     pub(super) split_ratio: f32,
 
-    // Non-destructive JSON view transforms
+    // Multi-file diff view state (isolated to this detached window)
+    pub(super) multi_file: bool,
+    pub(super) multi_file_loading: Option<(usize, usize)>,
+    pub(super) multi_file_gen: u64,
+    pub(super) multi_file_pending_scroll: Option<String>,
+    pub(super) multi_file_patch: Arc<String>,
+    pub(super) multi_file_added: u32,
+    pub(super) multi_file_removed: u32,
+
+    // Non-destructive JSON view transforms (single-file mode)
     pub(super) json_format: bool,
     pub(super) json_sort_keys: bool,
     pub(super) json_error_before: Option<JsonErrorLocation>,
     pub(super) json_error_after: Option<JsonErrorLocation>,
     pub(super) rendered_patch: Arc<String>,
-    last_content_key: Option<(Option<PathBuf>, u64, bool, bool, bool)>,
+    pub(super) last_content_key: Option<(Option<PathBuf>, u64, bool, bool, bool)>,
 
     // Pointer hover & isolated Cmd+F search
     pub(super) hovered_line: Option<DiffLinePosition>,
@@ -70,6 +83,7 @@ impl DetachedRepoDiffWindowView {
         initial_full_context: bool,
         initial_inline_mode: DiffInlineMode,
         initial_split_ratio: f32,
+        initial_multi_file: bool,
         is_native_window: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -84,7 +98,7 @@ impl DetachedRepoDiffWindowView {
         subscriptions.push(search.subscribe(
             cx,
             |view, query, cx| {
-                let patch = view.rendered_patch.clone();
+                let patch = view.active_search_patch();
                 view.search.set_query(query, &view.diff_state, &patch, cx);
                 cx.notify();
             },
@@ -118,6 +132,13 @@ impl DetachedRepoDiffWindowView {
             full_context: initial_full_context,
             inline_mode: initial_inline_mode,
             split_ratio: initial_split_ratio,
+            multi_file: false,
+            multi_file_loading: None,
+            multi_file_gen: 0,
+            multi_file_pending_scroll: None,
+            multi_file_patch: Arc::new(String::new()),
+            multi_file_added: 0,
+            multi_file_removed: 0,
             json_format: false,
             json_sort_keys: false,
             json_error_before: None,
@@ -131,6 +152,17 @@ impl DetachedRepoDiffWindowView {
         view.expand_all_tree_items_initial();
         view.sync_tree_state(cx);
         view.refresh_diff_state(false, cx);
+        if initial_multi_file && view.can_toggle_multi_file() {
+            view.multi_file = true;
+            view.multi_file_gen = view.multi_file_gen.wrapping_add(1);
+            let total = view.multi_file_scope_count();
+            view.multi_file_loading = Some((0, total));
+            view.multi_file_pending_scroll = view
+                .snapshot
+                .path
+                .as_deref()
+                .map(normalize_tree_path_id);
+        }
         view
     }
 
@@ -142,28 +174,10 @@ impl DetachedRepoDiffWindowView {
         &self.snapshot
     }
 
-    pub fn apply_snapshot(
-        &mut self,
-        snapshot: DetachedRepoSnapshot,
-        preserve_scroll: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let path_changed = self.snapshot.path != snapshot.path;
-        if path_changed {
-            self.active_hunk_index = 0;
-            if !snapshot.is_json_candidate() {
-                self.json_format = false;
-                self.json_sort_keys = false;
-            }
-        }
-        self.snapshot = snapshot;
-        self.sync_tree_state(cx);
-        self.refresh_diff_state(preserve_scroll && !path_changed, cx);
-        cx.notify();
-    }
 
-    /// Applies an independently loaded diff for a file selected inside this
-    /// detached window without affecting the main window's `RepoTab`.
+
+    /// Applies an independently loaded single-file diff for a file selected
+    /// inside this detached window without affecting the main window's `RepoTab`.
     pub fn apply_loaded_file_diff(
         &mut self,
         entry: &DetachedRepoFileEntry,
@@ -175,19 +189,11 @@ impl DetachedRepoDiffWindowView {
         self.snapshot.path = Some(entry.path.clone());
         self.snapshot.is_working_tree = matches!(
             entry.kind,
-            super::model::DetachedRepoFileKind::WorkingTreeUnstaged
-                | super::model::DetachedRepoFileKind::WorkingTreeStaged
+            DetachedRepoFileKind::WorkingTreeUnstaged | DetachedRepoFileKind::WorkingTreeStaged
         );
         self.snapshot.has_change = self.snapshot.is_working_tree;
-        self.snapshot.change_is_staged =
-            entry.kind == super::model::DetachedRepoFileKind::WorkingTreeStaged;
-        for (ix, item) in self.snapshot.files.iter_mut().enumerate() {
-            let selected = item.path == entry.path && item.kind == entry.kind;
-            item.is_selected = selected;
-            if selected {
-                self.snapshot.active_file_index = Some(ix);
-            }
-        }
+        self.snapshot.change_is_staged = entry.kind == DetachedRepoFileKind::WorkingTreeStaged;
+        self.update_selected_file_markers(&entry.path, entry.kind);
         if !self.snapshot.is_json_candidate() {
             self.json_format = false;
             self.json_sort_keys = false;
@@ -214,30 +220,152 @@ impl DetachedRepoDiffWindowView {
         }
         self.last_content_key = None;
         self.sync_tree_state(cx);
-        self.refresh_diff_state(false, cx);
+        if !self.multi_file_active() {
+            self.refresh_diff_state(false, cx);
+        }
         cx.notify();
     }
 
-    pub fn set_loading_file(
-        &mut self,
-        entry: &DetachedRepoFileEntry,
-        cx: &mut Context<Self>,
-    ) {
-        self.snapshot.path = Some(entry.path.clone());
-        self.snapshot.loading = true;
-        self.snapshot.error = None;
+    fn update_selected_file_markers(&mut self, path: &Path, kind: DetachedRepoFileKind) {
+        self.snapshot.active_file_index = None;
         for (ix, item) in self.snapshot.files.iter_mut().enumerate() {
-            let selected = item.path == entry.path && item.kind == entry.kind;
+            let selected = item.path == path && item.kind == kind;
             item.is_selected = selected;
             if selected {
                 self.snapshot.active_file_index = Some(ix);
             }
         }
+    }
+
+    pub(super) fn active_file_entry(&self) -> Option<DetachedRepoFileEntry> {
+        self.snapshot
+            .active_file_index
+            .and_then(|idx| self.snapshot.files.get(idx))
+            .or_else(|| self.snapshot.files.iter().find(|f| f.is_selected))
+            .cloned()
+    }
+
+    pub fn set_loading_file(&mut self, entry: &DetachedRepoFileEntry, cx: &mut Context<Self>) {
+        self.snapshot.path = Some(entry.path.clone());
+        self.snapshot.loading = true;
+        self.snapshot.error = None;
+        self.update_selected_file_markers(&entry.path, entry.kind);
         self.sync_tree_state(cx);
         cx.notify();
     }
 
+    pub fn select_working_tree_file(
+        &mut self,
+        path: PathBuf,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = if staged {
+            DetachedRepoFileKind::WorkingTreeStaged
+        } else {
+            DetachedRepoFileKind::WorkingTreeUnstaged
+        };
+        let entry = self
+            .snapshot
+            .files
+            .iter()
+            .find(|f| f.path == path && f.kind == kind)
+            .cloned()
+            .unwrap_or_else(|| DetachedRepoFileEntry {
+                path: path.clone(),
+                old_path: None,
+                kind,
+                status: ChangeKind::Modified,
+                is_selected: true,
+            });
+        let section_changed = staged != self.snapshot.change_is_staged;
+        self.snapshot.path = Some(path.clone());
+        self.snapshot.change_is_staged = staged;
+        self.snapshot.is_working_tree = true;
+        self.snapshot.has_change = true;
+        self.update_selected_file_markers(&path, kind);
+        self.sync_tree_state(cx);
+
+        if self.multi_file {
+            if section_changed {
+                if self.can_toggle_multi_file() {
+                    self.start_multi_file_load(cx);
+                } else {
+                    self.select_file_entry(entry, cx);
+                }
+            } else if self.can_toggle_multi_file() {
+                let norm = normalize_tree_path_id(&path);
+                if !self.diff_state.update(cx, |s, cx| s.scroll_to_file(&norm, cx)) {
+                    self.multi_file_pending_scroll = Some(norm);
+                    if self.multi_file_loading.is_none() {
+                        self.start_multi_file_load(cx);
+                    }
+                }
+            } else {
+                self.select_file_entry(entry, cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.select_file_entry(entry, cx);
+    }
+
+    pub fn select_commit_or_comparison_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let kind = match self.snapshot.context {
+            DetachedRepoContext::Comparison { .. } => DetachedRepoFileKind::Comparison,
+            _ => DetachedRepoFileKind::Commit,
+        };
+        let entry = self
+            .snapshot
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .cloned()
+            .unwrap_or_else(|| DetachedRepoFileEntry {
+                path: path.clone(),
+                old_path: None,
+                kind,
+                status: ChangeKind::Modified,
+                is_selected: true,
+            });
+        self.snapshot.path = Some(path.clone());
+        self.update_selected_file_markers(&path, entry.kind);
+        self.sync_tree_state(cx);
+
+        if self.multi_file_active() {
+            let norm = normalize_tree_path_id(&path);
+            if !self.diff_state.update(cx, |s, cx| s.scroll_to_file(&norm, cx)) {
+                self.multi_file_pending_scroll = Some(norm);
+                if self.multi_file_loading.is_none() {
+                    self.start_multi_file_load(cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        self.select_file_entry(entry, cx);
+    }
+
     pub fn refresh_diff_state(&mut self, preserve_scroll: bool, cx: &mut Context<Self>) {
+        if self.multi_file_active() {
+            let mode = self.diff_mode;
+            let expand_all = self.full_context;
+            let ctx_lines = if expand_all { None } else { Some(3) };
+            let inline_unit = self.inline_mode.to_inline_unit();
+            self.diff_state.update(cx, |state, cx| {
+                let files = state.files().to_vec();
+                state.replace_files_preserving_scroll_with_options(
+                    files,
+                    mode,
+                    inline_unit,
+                    ctx_lines,
+                    expand_all,
+                    cx,
+                );
+            });
+            return;
+        }
+
         let raw_patch = self.snapshot.preferred_patch();
         let mut hasher = DefaultHasher::new();
         raw_patch.hash(&mut hasher);
@@ -275,7 +403,11 @@ impl DetachedRepoDiffWindowView {
                             && res.file_diff.removed == 0
                             && !patch.contains("@@");
                         if patch.is_empty() && raw_patch.contains("@@") && !identical {
-                            (raw_patch.to_owned(), res.left_json_error, res.right_json_error)
+                            (
+                                raw_patch.to_owned(),
+                                res.left_json_error,
+                                res.right_json_error,
+                            )
                         } else {
                             (patch, res.left_json_error, res.right_json_error)
                         }
@@ -319,7 +451,7 @@ impl DetachedRepoDiffWindowView {
             state.clear_syntax_highlighter(cx);
         });
         if self.search.open {
-            let patch = self.rendered_patch.clone();
+            let patch = self.active_search_patch();
             self.search.recompute(&self.diff_state, &patch, cx);
         }
     }
@@ -388,7 +520,17 @@ impl DetachedRepoDiffWindowView {
         let current = self.snapshot.active_file_index.unwrap_or(0) as isize;
         let next = (current + delta).rem_euclid(len) as usize;
         if let Some(entry) = self.snapshot.files.get(next).cloned() {
-            self.select_file_entry(entry, cx);
+            match entry.kind {
+                DetachedRepoFileKind::WorkingTreeUnstaged => {
+                    self.select_working_tree_file(entry.path, false, cx);
+                }
+                DetachedRepoFileKind::WorkingTreeStaged => {
+                    self.select_working_tree_file(entry.path, true, cx);
+                }
+                DetachedRepoFileKind::Commit | DetachedRepoFileKind::Comparison => {
+                    self.select_commit_or_comparison_file(entry.path, cx);
+                }
+            }
         }
     }
 
@@ -405,7 +547,7 @@ impl DetachedRepoDiffWindowView {
     }
 
     pub fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let patch = self.rendered_patch.clone();
+        let patch = self.active_search_patch();
         self.search
             .toggle(&self.diff_state, &patch, &self.focus_handle, window, cx);
         cx.notify();

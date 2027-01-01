@@ -213,6 +213,8 @@ pub struct DetachedRepoSnapshot {
     pub patch: Arc<String>,
     pub full_patch: Arc<String>,
     pub raw_changes: Vec<FileChange>,
+    pub submodules: Vec<String>,
+    pub in_conflict: bool,
     pub files: Vec<DetachedRepoFileEntry>,
     pub active_file_index: Option<usize>,
     pub busy: bool,

@@ -334,6 +334,7 @@ fn render_single_commit_panes(
 
 use comparison::*;
 use files_section::*;
+pub use files_section::render_standalone_files_panel;
 
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()

@@ -317,3 +317,123 @@ pub(super) fn file_tree_section_body(
         .into_any_element()
     }
 }
+
+/// Renders a standalone changed-files panel reusing the exact same header
+/// typography, `.h_9()` bar, `.small()` buttons, and `file_tree_section_body`
+/// tree rows/context menu as the main window's Commit Detail inspector.
+#[allow(clippy::too_many_arguments)]
+pub fn render_standalone_files_panel(
+    tree: Entity<TreeState>,
+    files: &[githunk_core::FileChange],
+    statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
+    loading: bool,
+    view: FileTreeView,
+    all_expanded: bool,
+    on_set_view: CommitFileTreeViewCallback,
+    on_set_all_expanded: CommitBoolCallback,
+    on_append_open_with: CommitOpenWithMenuCallback,
+    on_copy_path: CommitFilePathCallback,
+    on_file_click: CommitPathCallback,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let (view_icon, view_label) = match view {
+        FileTreeView::Tree => (
+            AssetIconName::FolderTree,
+            crate::t!("files.list_view").to_string(),
+        ),
+        FileTreeView::List => (
+            AssetIconName::List,
+            crate::t!("files.tree_view").to_string(),
+        ),
+    };
+    let (expansion_icon, expansion_label) = if all_expanded {
+        (
+            AssetIconName::ChevronsUp,
+            crate::t!("files.collapse_all").to_string(),
+        )
+    } else {
+        (
+            AssetIconName::ChevronsDown,
+            crate::t!("files.expand_all").to_string(),
+        )
+    };
+    let next_view = view.toggled();
+
+    let header = div()
+        .h_9()
+        .w_full()
+        .flex_shrink_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .border_b_1()
+        .border_color(colors.sidebar_border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(crate::t!("commit_detail.changed_files").to_string()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_color(colors.muted_foreground)
+                        .child(files.len().to_string()),
+                )
+                .child(
+                    Button::new("standalone-toggle-commit-files-view")
+                        .icon(Icon::new(view_icon))
+                        .small()
+                        .ghost()
+                        .accessibility_label(view_label.clone())
+                        .tooltip(view_label)
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            on_set_view(next_view, cx);
+                        }),
+                )
+                .child(
+                    Button::new("standalone-toggle-all-commit-file-items")
+                        .icon(Icon::new(expansion_icon))
+                        .small()
+                        .ghost()
+                        .disabled(files.is_empty())
+                        .accessibility_label(expansion_label.clone())
+                        .tooltip(expansion_label)
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            on_set_all_expanded(!all_expanded, cx);
+                        }),
+                ),
+        );
+
+    let body = file_tree_section_body(
+        tree,
+        files,
+        statuses,
+        loading,
+        on_append_open_with,
+        on_copy_path,
+        colors,
+        on_file_click,
+    );
+
+    div()
+        .size_full()
+        .bg(colors.sidebar)
+        .text_color(colors.sidebar_foreground)
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(div().flex_1().min_h_0().min_w_0().child(body))
+        .into_any_element()
+}

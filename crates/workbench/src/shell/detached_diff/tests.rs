@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use githunk_core::{ChangeKind, FileChange};
-use githunk_diff::DiffMode;
+use githunk_diff::{DiffMode, parse_unified_patch};
 use githunk_file_tree::FileTreeView;
 use githunk_ui::settings::DiffInlineMode;
 use gpui_kit::{Bounds, WeakEntity, point, px, size};
@@ -67,6 +67,8 @@ fn repo_snapshot_identifies_json_candidates() {
         patch: Arc::new(String::new()),
         full_patch: Arc::new(String::new()),
         raw_changes: Vec::new(),
+        submodules: Vec::new(),
+        in_conflict: false,
         files: Vec::new(),
         active_file_index: None,
         busy: false,
@@ -188,6 +190,8 @@ fn detached_repo_window_tree_panel_and_json_format_work_independently(
             staged: None,
             unstaged: Some(ChangeKind::Modified),
         }],
+        submodules: Vec::new(),
+        in_conflict: false,
         files: vec![DetachedRepoFileEntry {
             path: PathBuf::from("config/data.json"),
             old_path: None,
@@ -212,6 +216,7 @@ fn detached_repo_window_tree_panel_and_json_format_work_independently(
             DiffInlineMode::Words,
             0.5,
             false,
+            false,
             window,
             cx,
         )
@@ -222,6 +227,7 @@ fn detached_repo_window_tree_panel_and_json_format_work_independently(
             // File tree starts open by default in Tree view
             assert!(v.tree_open);
             assert_eq!(v.tree_view, FileTreeView::Tree);
+            assert!(!v.can_toggle_multi_file());
             v.toggle_tree_view(cx);
             assert_eq!(v.tree_view, FileTreeView::List);
             v.toggle_tree_panel(cx);
@@ -235,6 +241,155 @@ fn detached_repo_window_tree_panel_and_json_format_work_independently(
             assert!(v.json_error_after.is_none());
             assert!(v.rendered_patch.contains("\"a\": 2"));
             assert!(v.rendered_patch.contains("\"b\": 3"));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn detached_repo_window_multi_file_scope_toggle_and_batch_apply(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let patch_a = concat!(
+        "diff --git a/src/a.rs b/src/a.rs\n",
+        "--- a/src/a.rs\n",
+        "+++ b/src/a.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-let a = 1;\n",
+        "+let a = 2;\n",
+    );
+    let patch_b = concat!(
+        "diff --git a/z.rs b/z.rs\n",
+        "--- a/z.rs\n",
+        "+++ b/z.rs\n",
+        "@@ -1,1 +1,1 @@\n",
+        "-let z = 1;\n",
+        "+let z = 2;\n",
+    );
+    let snapshot = DetachedRepoSnapshot {
+        tab_id: 9,
+        repo_name: "demo".into(),
+        worktree: PathBuf::from("/tmp/demo"),
+        context: DetachedRepoContext::WorkingTree,
+        target: None,
+        path: Some(PathBuf::from("src/a.rs")),
+        old_path: None,
+        is_working_tree: true,
+        has_change: true,
+        change_is_staged: false,
+        added: 1,
+        removed: 1,
+        patch: Arc::new(patch_a.to_owned()),
+        full_patch: Arc::new(patch_a.to_owned()),
+        raw_changes: vec![
+            FileChange {
+                path: PathBuf::from("z.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            },
+            FileChange {
+                path: PathBuf::from("src/a.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            },
+            FileChange {
+                path: PathBuf::from("staged_only.rs"),
+                old_path: None,
+                staged: Some(ChangeKind::Added),
+                unstaged: None,
+            },
+        ],
+        submodules: Vec::new(),
+        in_conflict: false,
+        files: vec![
+            DetachedRepoFileEntry {
+                path: PathBuf::from("z.rs"),
+                old_path: None,
+                kind: DetachedRepoFileKind::WorkingTreeUnstaged,
+                status: ChangeKind::Modified,
+                is_selected: false,
+            },
+            DetachedRepoFileEntry {
+                path: PathBuf::from("src/a.rs"),
+                old_path: None,
+                kind: DetachedRepoFileKind::WorkingTreeUnstaged,
+                status: ChangeKind::Modified,
+                is_selected: true,
+            },
+            DetachedRepoFileEntry {
+                path: PathBuf::from("staged_only.rs"),
+                old_path: None,
+                kind: DetachedRepoFileKind::WorkingTreeStaged,
+                status: ChangeKind::Added,
+                is_selected: false,
+            },
+        ],
+        active_file_index: Some(1),
+        busy: false,
+        error: None,
+        loading: false,
+    };
+
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
+        DetachedRepoDiffWindowView::new(
+            2,
+            weak_app,
+            snapshot.clone(),
+            DiffMode::Split,
+            false,
+            DiffInlineMode::Words,
+            0.5,
+            true,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    vcx.update(|_window, cx| {
+        view.update(cx, |v, cx| {
+            // Inherits initial_multi_file = true because unstaged scope has 2 files
+            assert!(v.can_toggle_multi_file());
+            assert!(v.multi_file_active());
+            assert_eq!(v.multi_file_scope_count(), 2);
+
+            // Tree view orders directories ("src/a.rs") before root files ("z.rs")
+            let order = v.multi_file_canonical_order();
+            assert_eq!(order, vec!["src/a.rs".to_string(), "z.rs".to_string()]);
+
+            // Apply a multi-file batch into diff_state
+            let req_gen = v.multi_file_gen();
+            let combined = format!("{patch_a}\n{patch_b}");
+            let parsed = parse_unified_patch(&combined);
+            assert_eq!(parsed.len(), 2);
+            v.apply_multi_file_batch(
+                req_gen,
+                true,
+                parsed,
+                &order,
+                Arc::new(combined),
+                2,
+                2,
+                2,
+                2,
+                cx,
+            );
+            assert_eq!(v.diff_state.read(cx).files().len(), 2);
+            assert_eq!(v.multi_file_added, 2);
+            assert_eq!(v.multi_file_removed, 2);
+            assert!(v.multi_file_loading.is_none());
+
+            // Switching back to single-file mode restores the single selected file
+            v.toggle_multi_file(cx);
+            assert!(!v.multi_file_active());
+            assert_eq!(v.diff_state.read(cx).files().len(), 1);
+            assert_eq!(v.diff_state.read(cx).files()[0].path, "src/a.rs");
         });
     });
 }
