@@ -223,6 +223,9 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.detached_diff_host.is_some() {
+            return self.render_detached_diff_window(window, cx);
+        }
         let _diff_host_lease = self.lease_diff_host(cx);
         if self.has_pending_dialog() && !self.pending_dialog_drain_scheduled {
             self.pending_dialog_drain_scheduled = true;

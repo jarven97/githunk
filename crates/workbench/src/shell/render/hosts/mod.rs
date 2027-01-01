@@ -769,8 +769,16 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         workspace_actions::save_resolved_conflict(&self.app, path, content, cx);
     }
 
-    fn close_diff(&self, _event: &ClickEvent, _window: &mut Window, cx: &mut App) {
-        self.app.update(cx, |app, cx| app.show_graph(cx)).ok();
+    fn close_diff(&self, _event: &ClickEvent, window: &mut Window, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| {
+                if app.detached_diff_host.is_some() {
+                    app.close_detached_diff_window(window, cx);
+                } else {
+                    app.show_graph(cx);
+                }
+            })
+            .ok();
     }
 
     fn pop_out_diff(&self, _event: &ClickEvent, window: &mut Window, cx: &mut App) {

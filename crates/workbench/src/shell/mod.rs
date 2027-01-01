@@ -693,6 +693,7 @@ pub struct AppShell {
     pub git_slots: GitTaskSlots,
     pub sync_registry: sync_registry::RepoSyncRegistry,
     pub detached_diff: detached_diff::DetachedDiffState,
+    pub detached_diff_host: Option<detached_diff::DetachedDiffHostContext>,
 }
 
 pub struct NavPopoverState {

@@ -16,6 +16,25 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<ui::DiffOverlayLayer> {
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let tab = self.active_tab();
+            let diff_state = self.peek_active_diff_state(cx);
+            let blame_file = self.active_loaded_blame_file(cx);
+            let code_path = self.active_code_file_path(cx);
+            return parent.update(cx, |parent, cx| {
+                let _lease = parent.diff_host.enter_detached_lease_for_tab(
+                    parent,
+                    tab.as_ref(),
+                    diff_state,
+                    blame_file,
+                    code_path,
+                    cx,
+                );
+                parent.plugins.collect_diff_overlay(window, cx)
+            });
+        }
         let _diff_host_lease = self.lease_diff_host(cx);
         self.plugins.collect_diff_overlay(window, cx)
     }

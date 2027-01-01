@@ -318,31 +318,57 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        githunk_ui::themes::register_builtin_themes(cx);
-        // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
-        cx.bind_keys([
-            KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
-            KeyBinding::new(
-                "shift-enter",
-                PreviousCommitSearchMatch,
-                Some("CommitSearch"),
-            ),
-            KeyBinding::new("escape", ClearCommitSearch, Some("CommitSearch")),
-            KeyBinding::new("enter", NextDiffSearchMatch, Some("DiffSearch")),
-            KeyBinding::new("shift-enter", PreviousDiffSearchMatch, Some("DiffSearch")),
-            KeyBinding::new("escape", CloseDiffSearch, Some("DiffSearch")),
-            KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
-            KeyBinding::new("up", CodeCursorUp, Some("Diff")),
-            KeyBinding::new("down", CodeCursorDown, Some("Diff")),
-            KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
-            KeyBinding::new("down", CodeCursorDown, Some("CodeCursorView")),
-            KeyBinding::new(
-                "ctrl-space",
-                ShowCompletions,
-                Some("Input && mode == editor"),
-            ),
-            KeyBinding::new("alt-space", ShowHover, Some("Input && mode == editor")),
-        ]);
+        Self::build_shell_core(
+            startup,
+            paths,
+            services,
+            host,
+            platform_callbacks,
+            None,
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_shell_core(
+        startup: StartupConfig,
+        paths: AppBootstrapPaths,
+        services: githunk_backend::AppServices,
+        host: Arc<dyn githunk_platform::AppHost>,
+        platform_callbacks: githunk_ui::ShellPlatformCallbacks,
+        detached_diff_host: Option<detached_diff::DetachedDiffHostContext>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let is_detached = detached_diff_host.is_some();
+        if !is_detached {
+            githunk_ui::themes::register_builtin_themes(cx);
+            // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
+            cx.bind_keys([
+                KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
+                KeyBinding::new(
+                    "shift-enter",
+                    PreviousCommitSearchMatch,
+                    Some("CommitSearch"),
+                ),
+                KeyBinding::new("escape", ClearCommitSearch, Some("CommitSearch")),
+                KeyBinding::new("enter", NextDiffSearchMatch, Some("DiffSearch")),
+                KeyBinding::new("shift-enter", PreviousDiffSearchMatch, Some("DiffSearch")),
+                KeyBinding::new("escape", CloseDiffSearch, Some("DiffSearch")),
+                KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
+                KeyBinding::new("up", CodeCursorUp, Some("Diff")),
+                KeyBinding::new("down", CodeCursorDown, Some("Diff")),
+                KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
+                KeyBinding::new("down", CodeCursorDown, Some("CodeCursorView")),
+                KeyBinding::new(
+                    "ctrl-space",
+                    ShowCompletions,
+                    Some("Input && mode == editor"),
+                ),
+                KeyBinding::new("alt-space", ShowHover, Some("Input && mode == editor")),
+            ]);
+        }
 
         let StartupConfig {
             settings,
@@ -354,24 +380,26 @@ impl AppShell {
             keymap_path,
             workspaces_path,
         } = paths;
-        githunk_ui::keymap::apply_keybindings(&keymap, cx);
         let on_theme_change = platform_callbacks.on_theme_change.clone();
-        let initial_code_font_size =
-            settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
-        cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
-        let initial_code_font_family =
-            settings::sanitize_code_font_family(&settings.code_font_family);
-        cx.set_global(githunk_ui::CurrentCodeFontFamily(
-            initial_code_font_family.into(),
-        ));
-        let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
-        if let Some(on_ui_zoom_change) = platform_callbacks.on_ui_zoom_change.as_ref() {
-            cx.set_global(CurrentUiZoom(initial_zoom));
-            if (initial_zoom - settings::UI_ZOOM_DEFAULT).abs() >= 0.001 {
-                on_ui_zoom_change(initial_zoom, cx);
+        if !is_detached {
+            githunk_ui::keymap::apply_keybindings(&keymap, cx);
+            let initial_code_font_size =
+                settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
+            cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
+            let initial_code_font_family =
+                settings::sanitize_code_font_family(&settings.code_font_family);
+            cx.set_global(githunk_ui::CurrentCodeFontFamily(
+                initial_code_font_family.into(),
+            ));
+            let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
+            if let Some(on_ui_zoom_change) = platform_callbacks.on_ui_zoom_change.as_ref() {
+                cx.set_global(CurrentUiZoom(initial_zoom));
+                if (initial_zoom - settings::UI_ZOOM_DEFAULT).abs() >= 0.001 {
+                    on_ui_zoom_change(initial_zoom, cx);
+                }
+            } else {
+                apply_ui_zoom_to_window(initial_zoom, window, cx);
             }
-        } else {
-            apply_ui_zoom_to_window(initial_zoom, window, cx);
         }
         let settings_form =
             SettingsFormState::new_with(settings, keymap, settings_path, keymap_path);
@@ -425,6 +453,20 @@ impl AppShell {
         });
         let _activation_subscription = cx.observe_window_activation(window, |app, window, cx| {
             let focused = window.is_window_active();
+            if let Some(detached) = app.detached_diff_host.as_ref() {
+                let window_id = detached.window_id;
+                let parent = detached.parent.clone();
+                parent
+                    .update(cx, |parent, _| {
+                        if focused {
+                            parent.diff_host.set_active_detached_window(Some(window_id));
+                        } else {
+                            parent.diff_host.clear_active_detached_window_if(window_id);
+                        }
+                    })
+                    .ok();
+                return;
+            }
             if !focused {
                 app.cancel_nav_popover_hover_tasks();
                 app.dismiss_vertical_tab_hover(cx);
@@ -628,16 +670,19 @@ impl AppShell {
             git_slots: GitTaskSlots::default(),
             sync_registry: sync_registry::RepoSyncRegistry::default(),
             detached_diff: detached_diff::DetachedDiffState::new(),
+            detached_diff_host,
         };
-        app.restart_auto_refresh_timer(cx);
-        app.start_idle_repo_park_timer(cx);
-        app.start_remote_state_watcher(cx);
-        if app
-            .active_app_tab()
-            .is_none_or(|tab| tab.id == AppTabId::Hub)
-            && app.tab_state.hub_section == HubSection::Workspaces
-        {
-            app.ensure_hub_repo_statuses(false, cx);
+        if !is_detached {
+            app.restart_auto_refresh_timer(cx);
+            app.start_idle_repo_park_timer(cx);
+            app.start_remote_state_watcher(cx);
+            if app
+                .active_app_tab()
+                .is_none_or(|tab| tab.id == AppTabId::Hub)
+                && app.tab_state.hub_section == HubSection::Workspaces
+            {
+                app.ensure_hub_repo_statuses(false, cx);
+            }
         }
         app
     }

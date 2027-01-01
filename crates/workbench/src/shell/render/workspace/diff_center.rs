@@ -464,6 +464,9 @@ impl AppShell {
                     }),
                 );
                 diff_cb.on_request_redraw = Some(self.diff_center_redraw_callback());
+                if self.detached_diff_host.is_some() {
+                    diff_cb.on_pop_out = None;
+                }
                 diff_cb
             },
             cx,
@@ -679,8 +682,15 @@ impl AppShell {
                 }),
                 on_close: std::rc::Rc::new({
                     let app = app_weak;
-                    move |_, _, cx| {
-                        app.update(cx, |app, cx| app.show_graph(cx)).ok();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            if app.detached_diff_host.is_some() {
+                                app.close_detached_diff_window(window, cx);
+                            } else {
+                                app.show_graph(cx);
+                            }
+                        })
+                        .ok();
                     }
                 }),
                 on_request_redraw: Some(self.diff_center_redraw_callback()),

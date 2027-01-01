@@ -1,13 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use githunk_core::{
-    ChangeKind, CompareTransformOptions, FileChange, JsonErrorLocation, looks_like_json,
-};
-use githunk_ui::state::{Comparison, repo_tab::ActiveDiff};
+use githunk_core::{CompareTransformOptions, JsonErrorLocation, looks_like_json};
 use gpui_kit::{App, Entity, WindowHandle};
 
-use super::{DetachedRepoDiffWindowView, ScratchCompareWindowView};
+use super::ScratchCompareWindowView;
+use crate::shell::AppShell;
 
 /// Plugin tab identifier used on non-desktop (WASM/Web) hosts where native
 /// secondary OS windows are unavailable.
@@ -172,98 +170,16 @@ impl ScratchSession {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DetachedRepoFileKind {
-    WorkingTreeUnstaged,
-    WorkingTreeStaged,
-    Commit,
-    Comparison,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DetachedRepoContext {
-    WorkingTree,
-    Commit { oid: [u8; 20], short_sha: String },
-    Comparison { comparison: Comparison, label: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DetachedRepoFileEntry {
-    pub path: PathBuf,
-    pub old_path: Option<PathBuf>,
-    pub kind: DetachedRepoFileKind,
-    pub status: ChangeKind,
-    pub is_selected: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct DetachedRepoSnapshot {
-    pub tab_id: u64,
-    pub repo_name: String,
-    pub worktree: PathBuf,
-    pub context: DetachedRepoContext,
-    pub target: Option<ActiveDiff>,
-    pub path: Option<PathBuf>,
-    pub old_path: Option<PathBuf>,
-    pub is_working_tree: bool,
-    pub has_change: bool,
-    pub change_is_staged: bool,
-    pub added: u32,
-    pub removed: u32,
-    pub patch: Arc<String>,
-    pub full_patch: Arc<String>,
-    pub raw_changes: Vec<FileChange>,
-    pub submodules: Vec<String>,
-    pub in_conflict: bool,
-    pub files: Vec<DetachedRepoFileEntry>,
-    pub active_file_index: Option<usize>,
-    pub busy: bool,
-    pub error: Option<String>,
-    pub loading: bool,
-}
-
-impl DetachedRepoSnapshot {
-    pub fn is_json_candidate(&self) -> bool {
-        let Some(path) = self.path.as_deref() else {
-            return false;
-        };
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase());
-        matches!(
-            ext.as_deref(),
-            Some("json" | "jsonc" | "geojson" | "ipynb" | "webmanifest")
-        )
-    }
-
-    pub fn preferred_patch(&self) -> &str {
-        if !self.full_patch.is_empty() {
-            self.full_patch.as_str()
-        } else {
-            self.patch.as_str()
-        }
-    }
-
-    pub fn context_badge(&self) -> String {
-        match &self.context {
-            DetachedRepoContext::WorkingTree => t!("diff.context_working_tree").to_string(),
-            DetachedRepoContext::Commit { short_sha, .. } => short_sha.clone(),
-            DetachedRepoContext::Comparison { label, .. } => label.clone(),
-        }
-    }
-}
-
 pub struct DetachedRepoWindowSlot {
     pub id: u64,
     pub tab_id: u64,
     pub handle: WindowHandle<gpui_kit::base::Root>,
-    pub view: Entity<DetachedRepoDiffWindowView>,
+    pub view: Entity<AppShell>,
 }
 
 /// Manages all independent secondary windows:
 /// - **Scratch Compare**: strictly single-instance (launched from Status Bar or Command Palette).
-/// - **Repository Diff**: multi-instance, fully isolated snapshots (launched from DiffViewer Pop-Out).
+/// - **Repository Diff**: multi-instance, isolated [`AppShell`] windows (launched from DiffViewer Pop-Out).
 pub struct DetachedDiffState {
     pub scratch_window: Option<WindowHandle<gpui_kit::base::Root>>,
     pub scratch_view: Option<Entity<ScratchCompareWindowView>>,

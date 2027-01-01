@@ -1,18 +1,20 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_core::{ChangeKind, FileChange};
-use githunk_diff::{DiffMode, parse_unified_patch};
-use githunk_file_tree::FileTreeView;
-use githunk_ui::settings::DiffInlineMode;
+use githunk_core::workspace::WorkspaceStore;
+use githunk_core::{ChangeKind, FileChange, RepoContext, RepoSnapshot};
+use githunk_diff::DiffMode;
+use githunk_ui::settings::{AppSettings, DiffInlineMode};
+use githunk_ui::state::repo_tab::{CenterView, RepoTab};
 use gpui_kit::{Bounds, WeakEntity, point, px, size};
 
-use super::model::{
-    CompareLanguage, DetachedDiffState, DetachedRepoContext, DetachedRepoFileEntry,
-    DetachedRepoFileKind, DetachedRepoSnapshot, ScratchSession, ScratchViewState,
+use super::model::{CompareLanguage, DetachedDiffState, ScratchSession, ScratchViewState};
+use super::{
+    DetachedDiffInit, ScratchCompareWindowView, SharedParentServices,
+    resolve_detached_window_bounds,
 };
-use super::{DetachedRepoDiffWindowView, ScratchCompareWindowView, resolve_detached_window_bounds};
-use crate::shell::AppShell;
+use crate::shell::{AppShell, ui};
 
 #[test]
 fn scratch_session_auto_detects_json_and_filename() {
@@ -40,46 +42,12 @@ fn detached_window_bounds_scales_to_display_and_cascades_safely() {
     assert_eq!(f32::from(b1.origin.x) - f32::from(b0.origin.x), 28.0);
     assert_eq!(f32::from(b1.origin.y) - f32::from(b0.origin.y), 28.0);
 
-    // Small display clamps cleanly inside visible bounds
     let small = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)));
     let bs = resolve_detached_window_bounds(Some(small), 5);
     assert!(f32::from(bs.size.width) <= 1280.0);
     assert!(f32::from(bs.size.height) <= 720.0);
     assert!(f32::from(bs.origin.x) + f32::from(bs.size.width) <= 1280.0);
     assert!(f32::from(bs.origin.y) + f32::from(bs.size.height) <= 720.0);
-}
-
-#[test]
-fn repo_snapshot_identifies_json_candidates() {
-    let make = |path: &str| DetachedRepoSnapshot {
-        tab_id: 1,
-        repo_name: "demo".into(),
-        worktree: PathBuf::from("/tmp/demo"),
-        context: DetachedRepoContext::WorkingTree,
-        target: None,
-        path: Some(PathBuf::from(path)),
-        old_path: None,
-        is_working_tree: true,
-        has_change: true,
-        change_is_staged: false,
-        added: 1,
-        removed: 1,
-        patch: Arc::new(String::new()),
-        full_patch: Arc::new(String::new()),
-        raw_changes: Vec::new(),
-        submodules: Vec::new(),
-        in_conflict: false,
-        files: Vec::new(),
-        active_file_index: None,
-        busy: false,
-        error: None,
-        loading: false,
-    };
-
-    assert!(make("package.json").is_json_candidate());
-    assert!(make("config/settings.JSONC").is_json_candidate());
-    assert!(make("geo/map.geojson").is_json_candidate());
-    assert!(!make("src/main.rs").is_json_candidate());
 }
 
 #[gpui_kit::test]
@@ -154,143 +122,43 @@ fn scratch_compare_window_sessions_json_format_and_error_pills(cx: &mut gpui_kit
 }
 
 #[gpui_kit::test]
-fn detached_repo_window_tree_panel_and_json_format_work_independently(
+fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let full_patch = concat!(
-        "diff --git a/config/data.json b/config/data.json\n",
-        "--- a/config/data.json\n",
-        "+++ b/config/data.json\n",
-        "@@ -1,1 +1,1 @@\n",
-        "-{\"b\":1,\"a\":2}\n",
-        "+{\"a\":2,\"b\":3}\n",
-    );
-    let snapshot = DetachedRepoSnapshot {
-        tab_id: 7,
-        repo_name: "demo".into(),
-        worktree: PathBuf::from("/tmp/demo"),
-        context: DetachedRepoContext::WorkingTree,
-        target: None,
-        path: Some(PathBuf::from("config/data.json")),
-        old_path: None,
-        is_working_tree: true,
-        has_change: true,
-        change_is_staged: false,
-        added: 1,
-        removed: 1,
-        patch: Arc::new(full_patch.to_owned()),
-        full_patch: Arc::new(full_patch.to_owned()),
-        raw_changes: vec![FileChange {
-            path: PathBuf::from("config/data.json"),
-            old_path: None,
-            staged: None,
-            unstaged: Some(ChangeKind::Modified),
-        }],
-        submodules: Vec::new(),
-        in_conflict: false,
-        files: vec![DetachedRepoFileEntry {
-            path: PathBuf::from("config/data.json"),
-            old_path: None,
-            kind: DetachedRepoFileKind::WorkingTreeUnstaged,
-            status: ChangeKind::Modified,
-            is_selected: true,
-        }],
-        active_file_index: Some(0),
-        busy: false,
-        error: None,
-        loading: false,
-    };
 
-    let (view, vcx) = cx.add_window_view(move |window, cx| {
-        let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
-        DetachedRepoDiffWindowView::new(
-            1,
-            weak_app,
-            snapshot.clone(),
-            DiffMode::Split,
-            false,
-            DiffInlineMode::Words,
-            0.5,
-            false,
-            false,
-            window,
-            cx,
-        )
-    });
+    let (parent_shell, vcx) =
+        cx.add_window_view(crate::tests::platform_host::new_test_desktop_app);
 
-    vcx.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            // File tree starts open by default in Tree view
-            assert!(v.tree_open);
-            assert_eq!(v.tree_view, FileTreeView::Tree);
-            assert!(!v.can_toggle_multi_file());
-            v.toggle_tree_view(cx);
-            assert_eq!(v.tree_view, FileTreeView::List);
-            v.toggle_tree_panel(cx);
-            assert!(!v.tree_open);
-
-            // Format + Sort keys on Repo JSON patch
-            v.toggle_json_sort_keys(cx);
-            assert!(v.json_format);
-            assert!(v.json_sort_keys);
-            assert!(v.json_error_before.is_none());
-            assert!(v.json_error_after.is_none());
-            assert!(v.rendered_patch.contains("\"a\": 2"));
-            assert!(v.rendered_patch.contains("\"b\": 3"));
-        });
-    });
-}
-
-#[gpui_kit::test]
-fn detached_repo_window_multi_file_scope_toggle_and_batch_apply(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-    });
-    let patch_a = concat!(
-        "diff --git a/src/a.rs b/src/a.rs\n",
-        "--- a/src/a.rs\n",
-        "+++ b/src/a.rs\n",
-        "@@ -1,1 +1,1 @@\n",
-        "-let a = 1;\n",
-        "+let a = 2;\n",
-    );
-    let patch_b = concat!(
-        "diff --git a/z.rs b/z.rs\n",
-        "--- a/z.rs\n",
-        "+++ b/z.rs\n",
-        "@@ -1,1 +1,1 @@\n",
-        "-let z = 1;\n",
-        "+let z = 2;\n",
-    );
-    let snapshot = DetachedRepoSnapshot {
-        tab_id: 9,
-        repo_name: "demo".into(),
-        worktree: PathBuf::from("/tmp/demo"),
-        context: DetachedRepoContext::WorkingTree,
-        target: None,
-        path: Some(PathBuf::from("src/a.rs")),
-        old_path: None,
-        is_working_tree: true,
-        has_change: true,
-        change_is_staged: false,
-        added: 1,
-        removed: 1,
-        patch: Arc::new(patch_a.to_owned()),
-        full_patch: Arc::new(patch_a.to_owned()),
-        raw_changes: vec![
-            FileChange {
-                path: PathBuf::from("z.rs"),
-                old_path: None,
-                staged: None,
-                unstaged: Some(ChangeKind::Modified),
-            },
+    let repo_dir = PathBuf::from("/tmp/githunk-detached-test-repo");
+    let mut tab_snapshot = RepoTab::new(42, repo_dir.clone());
+    let snapshot = RepoSnapshot {
+        context: RepoContext {
+            work_dir: repo_dir.clone(),
+            git_dir: repo_dir.join(".git"),
+            common_dir: repo_dir.join(".git"),
+            parent_stack: Vec::new(),
+        },
+        branch: "main".to_owned(),
+        head: None,
+        branches: vec!["main".into()],
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        branch_tips: vec![("main".into(), [0u8; 20])],
+        branch_tip_times: Vec::new(),
+        branch_upstreams: Vec::new(),
+        tag_tips: Vec::new(),
+        merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
+        changes: vec![
             FileChange {
                 path: PathBuf::from("src/a.rs"),
                 old_path: None,
@@ -298,156 +166,91 @@ fn detached_repo_window_multi_file_scope_toggle_and_batch_apply(
                 unstaged: Some(ChangeKind::Modified),
             },
             FileChange {
-                path: PathBuf::from("staged_only.rs"),
+                path: PathBuf::from("src/b.rs"),
                 old_path: None,
-                staged: Some(ChangeKind::Added),
-                unstaged: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
             },
         ],
+        stashes: Vec::new(),
+        worktrees: Vec::new(),
         submodules: Vec::new(),
-        in_conflict: false,
-        files: vec![
-            DetachedRepoFileEntry {
-                path: PathBuf::from("z.rs"),
-                old_path: None,
-                kind: DetachedRepoFileKind::WorkingTreeUnstaged,
-                status: ChangeKind::Modified,
-                is_selected: false,
-            },
-            DetachedRepoFileEntry {
-                path: PathBuf::from("src/a.rs"),
-                old_path: None,
-                kind: DetachedRepoFileKind::WorkingTreeUnstaged,
-                status: ChangeKind::Modified,
-                is_selected: true,
-            },
-            DetachedRepoFileEntry {
-                path: PathBuf::from("staged_only.rs"),
-                old_path: None,
-                kind: DetachedRepoFileKind::WorkingTreeStaged,
-                status: ChangeKind::Added,
-                is_selected: false,
-            },
-        ],
-        active_file_index: Some(1),
-        busy: false,
-        error: None,
-        loading: false,
+        initialized_submodules: Vec::new(),
+        refs_fingerprint: 0,
+        sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp: None,
     };
+    tab_snapshot.apply_snapshot(snapshot);
+    tab_snapshot.select(PathBuf::from("src/a.rs"));
 
-    let (view, vcx) = cx.add_window_view(move |window, cx| {
-        let weak_app: WeakEntity<AppShell> = WeakEntity::new_invalid();
-        DetachedRepoDiffWindowView::new(
-            2,
-            weak_app,
-            snapshot.clone(),
-            DiffMode::Split,
-            false,
-            DiffInlineMode::Words,
-            0.5,
-            true,
-            false,
-            window,
-            cx,
+    let (services, host, parent_weak) = vcx.update(|_window, cx| {
+        let p = parent_shell.read(cx);
+        (
+            p.services.clone(),
+            Arc::clone(&p.host),
+            parent_shell.downgrade(),
         )
     });
 
-    vcx.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            // Inherits initial_multi_file = true because unstaged scope has 2 files
-            assert!(v.can_toggle_multi_file());
-            assert!(v.multi_file_active());
-            assert_eq!(v.multi_file_scope_count(), 2);
+    let init = DetachedDiffInit {
+        window_id: 1,
+        source_tab_id: 42,
+        repo_name: "githunk-detached-test-repo".into(),
+        parent: parent_weak,
+        tab_snapshot,
+        settings: AppSettings::default(),
+        keymap: githunk_ui::keymap::KeymapStore::default(),
+        workspaces: WorkspaceStore::default(),
+        services,
+        host,
+        diff_mode: DiffMode::Split,
+        diff_split_ratio: 0.5,
+        diff_full_context: false,
+        diff_inline_mode: DiffInlineMode::Words,
+        diff_multi_file: false,
+        diff_markdown_preview: false,
+        file_tree_view: ui::FileTreeView::Tree,
+        commit_file_tree_view: ui::FileTreeView::Tree,
+        expanded_tree_items: HashSet::new(),
+        shared_services: SharedParentServices {
+            diff_renderer_registry: None,
+            mailmap_preference: None,
+            author_identity: None,
+        },
+        is_native_window: false,
+    };
 
-            // Tree view orders directories ("src/a.rs") before root files ("z.rs")
-            let order = v.multi_file_canonical_order();
-            assert_eq!(order, vec!["src/a.rs".to_string(), "z.rs".to_string()]);
+    let (detached_shell, detached_vcx) =
+        cx.add_window_view(move |window, cx| AppShell::new_detached_diff(init, window, cx));
 
-            // Apply a multi-file batch into diff_state
-            let req_gen = v.multi_file_gen();
-            let combined = format!("{patch_a}\n{patch_b}");
-            let parsed = parse_unified_patch(&combined);
-            assert_eq!(parsed.len(), 2);
-            v.apply_multi_file_batch(
-                req_gen,
-                true,
-                parsed,
-                &order,
-                Arc::new(combined),
-                2,
-                2,
-                2,
-                2,
-                cx,
+    detached_vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    detached_vcx.update(|_window, cx| {
+        detached_shell.update(cx, |app, cx| {
+            assert!(app.detached_diff_host.is_some());
+            assert!(app.detached_diff_host.as_ref().unwrap().tree_open);
+            assert_eq!(app.tab_state.tabs.len(), 1);
+            assert_eq!(
+                app.active_tab().unwrap().read(cx).center_view(),
+                CenterView::Diff
             );
-            assert_eq!(v.diff_state.read(cx).files().len(), 2);
-            assert_eq!(v.multi_file_added, 2);
-            assert_eq!(v.multi_file_removed, 2);
-            assert!(v.multi_file_loading.is_none());
 
-            // Switching back to single-file mode restores the single selected file
-            v.toggle_multi_file(cx);
-            assert!(!v.multi_file_active());
-            assert_eq!(v.diff_state.read(cx).files().len(), 1);
-            assert_eq!(v.diff_state.read(cx).files()[0].path, "src/a.rs");
+            let (files, active_idx) = app.detached_file_list(cx);
+            assert_eq!(files.len(), 2);
+            assert_eq!(active_idx, Some(0));
 
-            // diff_state_entity exposes the same underlying DiffState for plugin annotation leases
-            assert_eq!(v.diff_state_entity(), v.diff_state);
+            app.toggle_detached_tree(cx);
+            assert!(!app.detached_diff_host.as_ref().unwrap().tree_open);
+
+            app.step_detached_file(1, cx);
+            let (_, next_idx) = app.detached_file_list(cx);
+            assert_eq!(next_idx, Some(1));
         });
     });
-}
 
-#[test]
-fn detached_repo_snapshot_commit_and_comparison_support_annotations() {
-    let oid = [0xab; 20];
-    let base_oid = [0x11; 20];
-    let commit_snap = DetachedRepoSnapshot {
-        tab_id: 1,
-        repo_name: "demo".into(),
-        worktree: PathBuf::from("/tmp/demo"),
-        context: DetachedRepoContext::Commit {
-            oid,
-            short_sha: "abababab".into(),
-        },
-        target: None,
-        path: Some(PathBuf::from("src/lib.rs")),
-        old_path: None,
-        is_working_tree: false,
-        has_change: false,
-        change_is_staged: false,
-        added: 1,
-        removed: 0,
-        patch: Arc::new(String::new()),
-        full_patch: Arc::new(String::new()),
-        raw_changes: Vec::new(),
-        submodules: Vec::new(),
-        in_conflict: false,
-        files: Vec::new(),
-        active_file_index: None,
-        busy: false,
-        error: None,
-        loading: false,
-    };
-    assert!(!commit_snap.is_working_tree);
-    assert!(matches!(
-        commit_snap.context,
-        DetachedRepoContext::Commit { oid: got, .. } if got == oid
-    ));
-
-    let pair = githunk_core::CommitPair::new(base_oid, oid);
-    let compare_snap = DetachedRepoSnapshot {
-        context: DetachedRepoContext::Comparison {
-            comparison: githunk_ui::state::repo_tab::Comparison::Commits(pair),
-            label: "Compare".into(),
-        },
-        ..commit_snap
-    };
-    assert!(!compare_snap.is_working_tree);
-    assert!(matches!(
-        compare_snap.context,
-        DetachedRepoContext::Comparison {
-            comparison: githunk_ui::state::repo_tab::Comparison::Commits(p),
-            ..
-        } if p.base == base_oid && p.target == oid
-    ));
+    detached_vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
 }

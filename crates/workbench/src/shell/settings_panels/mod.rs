@@ -857,6 +857,9 @@ impl AppShell {
     }
 
     pub fn save_settings(&self) {
+        if self.detached_diff_host.is_some() {
+            return;
+        }
         let Some(json) = self.serialize_settings_json() else {
             return;
         };
@@ -872,6 +875,9 @@ impl AppShell {
     /// Debounces high-frequency settings updates (such as window bounds changes,
     /// dock/sidebar resize drags, or text inputs) and writes them off the UI thread.
     pub fn schedule_save_settings_debounced(&mut self, cx: &mut Context<Self>) {
+        if self.detached_diff_host.is_some() {
+            return;
+        }
         if cfg!(any(test, feature = "test-support")) {
             self.save_settings();
             return;

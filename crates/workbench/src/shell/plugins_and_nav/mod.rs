@@ -418,6 +418,27 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let tab = self.active_tab();
+            let diff_state = self.peek_active_diff_state(cx);
+            let blame_file = self.active_loaded_blame_file(cx);
+            let code_path = self.active_code_file_path(cx);
+            parent.update(cx, |parent, cx| {
+                let _lease = parent.diff_host.enter_detached_lease_for_tab(
+                    parent,
+                    tab.as_ref(),
+                    diff_state,
+                    blame_file,
+                    code_path,
+                    cx,
+                );
+                let ctx = parent.build_plugin_context(cx);
+                parent.plugins.dispatch_command(command_id, ctx, window, cx);
+            });
+            return;
+        }
         let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
         self.plugins.dispatch_command(command_id, ctx, window, cx);
@@ -535,6 +556,26 @@ impl AppShell {
         menu_context: &crate::plugin::CodeMenuContext,
         cx: &App,
     ) -> Vec<crate::plugin::UiItemContribution> {
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let tab = self.active_tab();
+            let diff_state = self.peek_active_diff_state(cx);
+            let blame_file = self.active_loaded_blame_file(cx);
+            let code_path = self.active_code_file_path(cx);
+            let parent_ref = parent.read(cx);
+            let _lease = parent_ref.diff_host.enter_detached_lease_for_tab(
+                parent_ref,
+                tab.as_ref(),
+                diff_state,
+                blame_file,
+                code_path,
+                cx,
+            );
+            return parent_ref
+                .plugins
+                .collect_code_menu_items(menu_context, &parent_ref.plugin_read_context(cx));
+        }
         self.plugins
             .collect_code_menu_items(menu_context, &self.plugin_read_context(cx))
     }
@@ -555,6 +596,33 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let tab = self.active_tab();
+            let diff_state = self.peek_active_diff_state(cx);
+            let blame_file = self.active_loaded_blame_file(cx);
+            let code_path = self.active_code_file_path(cx);
+            return parent.update(cx, |parent, cx| {
+                let _lease = parent.diff_host.enter_detached_lease_for_tab(
+                    parent,
+                    tab.as_ref(),
+                    diff_state,
+                    blame_file,
+                    code_path,
+                    cx,
+                );
+                let ctx = parent.build_plugin_context(cx);
+                parent.plugins.dispatch_diff_selection_action(
+                    action_id,
+                    anchor,
+                    code_excerpt,
+                    ctx,
+                    window,
+                    cx,
+                )
+            });
+        }
         let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
         self.plugins.dispatch_diff_selection_action(
@@ -570,6 +638,14 @@ impl AppShell {
     /// Collects read-only [`crate::plugin::TextDecoration`] items (e.g. `#123`
     /// or `!45` autolinks) from active plugins for the given text.
     pub fn decorate_text(&self, text: &str, cx: &App) -> Vec<crate::plugin::TextDecoration> {
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let parent_ref = parent.read(cx);
+            return parent_ref
+                .plugins
+                .decorate_text(text, &parent_ref.plugin_read_context(cx));
+        }
         self.plugins
             .decorate_text(text, &self.plugin_read_context(cx))
     }

@@ -1,10 +1,6 @@
 mod local_search;
 mod model;
-mod repo_diff_pane;
-mod repo_loader;
-mod repo_multi_file;
-mod repo_tree;
-mod repo_window;
+mod repo_shell;
 mod scratch_actions;
 mod scratch_render;
 mod scratch_window;
@@ -12,7 +8,7 @@ mod scratch_window;
 mod tests;
 
 pub use model::*;
-pub use repo_window::DetachedRepoDiffWindowView;
+pub use repo_shell::{DetachedDiffHostContext, DetachedDiffInit, SharedParentServices};
 pub use scratch_window::ScratchCompareWindowView;
 
 use std::cell::RefCell;
@@ -175,21 +171,71 @@ impl AppShell {
     }
 
     /// Pops the active repository's Diff view out into a **new**, fully
-    /// isolated Repository Diff window (multi-window capable) and restores the
+    /// isolated Repository Diff window backed by a detached [`AppShell`]
+    /// (1:1 feature parity with the main window's Diff view) and restores the
     /// main window to `CenterView::Graph`.
     pub fn pop_out_active_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
         if !self.host.capabilities().is_desktop {
-            // Non-desktop/WASM hosts do not support native OS secondary windows.
             return;
         }
         self.detached_diff.prune_dead_repo_windows(cx);
-        let tab_id = tab.read(cx).id;
-        let snapshot = self.build_detached_repo_snapshot(&tab, cx);
+
+        // Clone the tab BEFORE calling `self.show_graph(cx)` so the detached
+        // window starts with the exact Diff/FilePreview target and loaded diff.
+        let tab_snapshot = tab.read(cx).clone();
+        let tab_id = tab_snapshot.id;
+        let repo_name = tab_snapshot
+            .active_worktree
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tab_snapshot.active_worktree.display().to_string());
+        let active_path = tab_snapshot
+            .active_diff_target()
+            .map(|t| t.path().to_path_buf());
         let window_id = self.detached_diff.allocate_repo_window_id();
         let cascade_index = self.detached_diff.repo_windows.len();
+
+        let shared_services = SharedParentServices {
+            diff_renderer_registry: self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::DiffRendererRegistryServiceKey>(),
+            mailmap_preference: self
+                .plugins
+                .services()
+                .get::<githunk_shell_services::MailmapPreferenceKey>(),
+            author_identity: self
+                .plugins
+                .services()
+                .get::<githunk_plugin_api::AuthorIdentityServiceKey>(),
+        };
+
+        let init = DetachedDiffInit {
+            window_id,
+            source_tab_id: tab_id,
+            repo_name: repo_name.clone(),
+            parent: cx.weak_entity(),
+            tab_snapshot,
+            settings: self.settings_form.settings.clone(),
+            keymap: self.settings_form.keymap.clone(),
+            workspaces: self.tab_state.workspaces.clone(),
+            services: self.services.clone(),
+            host: Arc::clone(&self.host),
+            diff_mode: self.file_tree_diff.diff_mode,
+            diff_split_ratio: self.file_tree_diff.diff_split_ratio,
+            diff_full_context: self.file_tree_diff.diff_full_context,
+            diff_inline_mode: self.file_tree_diff.diff_inline_mode,
+            diff_multi_file: self.file_tree_diff.diff_multi_file,
+            diff_markdown_preview: self.file_tree_diff.diff_markdown_preview,
+            file_tree_view: self.file_tree_diff.file_tree_view,
+            commit_file_tree_view: self.file_tree_diff.commit_file_tree_view,
+            expanded_tree_items: self.file_tree_diff.expanded_tree_items.clone(),
+            shared_services,
+            is_native_window: true,
+        };
 
         // Restore Commit Graph in the main window immediately so the user can
         // browse history/files freely while this detached window stays isolated.
@@ -201,27 +247,14 @@ impl AppShell {
             .map(|d| d.visible_bounds());
         let bounds = resolve_detached_window_bounds(visible, cascade_index);
         let zoom = current_ui_zoom(cx);
-        let title = snapshot
-            .path
+        let title = active_path
             .as_ref()
-            .map(|p| format!("{} — {}", p.display(), snapshot.repo_name))
-            .unwrap_or_else(|| {
-                format!(
-                    "{} — {}",
-                    snapshot.repo_name,
-                    t!("compare.window_title_diff")
-                )
-            });
+            .map(|p| format!("{} — {}", p.display(), repo_name))
+            .unwrap_or_else(|| format!("{} — {}", repo_name, t!("compare.window_title_diff")));
         let options = detached_window_options(title, bounds, zoom);
 
         let app_weak = cx.weak_entity();
-        let diff_mode = self.file_tree_diff.diff_mode;
-        let full_context = self.file_tree_diff.diff_full_context;
-        let inline_mode = self.file_tree_diff.diff_inline_mode;
-        let split_ratio = self.file_tree_diff.diff_split_ratio;
-        let initial_multi_file = self.file_tree_diff.diff_multi_file;
-        let captured: Rc<RefCell<Option<Entity<DetachedRepoDiffWindowView>>>> =
-            Rc::new(RefCell::new(None));
+        let captured: Rc<RefCell<Option<Entity<AppShell>>>> = Rc::new(RefCell::new(None));
         let captured_for_build = Rc::clone(&captured);
 
         let open_task = cx.open_window(options, move |win, cx| {
@@ -234,21 +267,7 @@ impl AppShell {
                     .ok();
                 true
             });
-            let view = cx.new(|cx| {
-                DetachedRepoDiffWindowView::new(
-                    window_id,
-                    app_weak,
-                    snapshot,
-                    diff_mode,
-                    full_context,
-                    inline_mode,
-                    split_ratio,
-                    initial_multi_file,
-                    true,
-                    win,
-                    cx,
-                )
-            });
+            let view = cx.new(|cx| AppShell::new_detached_diff(init, win, cx));
             *captured_for_build.borrow_mut() = Some(view.clone());
             win.activate_window();
             cx.new(|cx| gpui_kit::base::Root::new(view, win, cx))
@@ -259,19 +278,13 @@ impl AppShell {
             Ok(handle) => {
                 if let Some(view) = captured.borrow_mut().take() {
                     let _ = app_after.update(cx, |app, cx| {
-                        let start_multi = {
-                            let v = view.read(cx);
-                            v.multi_file_active().then(|| v.multi_file_gen())
-                        };
                         app.detached_diff.repo_windows.push(DetachedRepoWindowSlot {
                             id: window_id,
                             tab_id,
                             handle,
                             view,
                         });
-                        if let Some(req_gen) = start_multi {
-                            app.load_detached_repo_window_multi_file_diff(window_id, req_gen, cx);
-                        }
+                        app.diff_host.set_active_detached_window(Some(window_id));
                         cx.notify();
                     });
                 }
@@ -290,7 +303,17 @@ impl AppShell {
         let Some(slot) = self.detached_diff.remove_repo_window(window_id) else {
             return;
         };
-        let restore_snapshot = slot.view.read(cx).snapshot().clone();
+        let (restore_target, restore_staged) = slot
+            .view
+            .read(cx)
+            .active_tab()
+            .map(|detached_tab| {
+                let t = detached_tab.read(cx);
+                let target = t.active_diff_target();
+                let staged = t.selected_change().is_some_and(|c| c.is_staged());
+                (target, staged)
+            })
+            .unwrap_or((None, false));
         let handle = slot.handle;
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -299,11 +322,10 @@ impl AppShell {
             self.activate_app_tab(index, cx);
         }
         if let Some(tab) = self.repository_tab(slot.tab_id, cx) {
-            match restore_snapshot.target {
+            match restore_target {
                 Some(ActiveDiff::WorkingTree { path }) => {
-                    let staged = restore_snapshot.change_is_staged;
                     tab.update(cx, |tab, cx| {
-                        if staged {
+                        if restore_staged {
                             tab.select_staged(path);
                         } else {
                             tab.select(path);
