@@ -266,13 +266,17 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return false;
         };
-        let Some((id, origin, context, worktree, path)) = ({
+        let Some((id, origin, context, worktree, path, encoding)) = ({
             let tab_ref = tab.read(cx);
             if tab_ref.center_view() != CenterView::FilePreview {
                 None
             } else {
                 let context = tab_ref.snapshot.as_ref().map(|s| s.context.clone());
                 let path = tab_ref.file_preview_path().map(Path::to_path_buf);
+                let encoding = tab_ref
+                    .file_preview()
+                    .map(|p| p.encoding)
+                    .unwrap_or(githunk_core::TextEncoding::Utf8);
                 context.zip(path).map(|(context, path)| {
                     (
                         tab_ref.id,
@@ -280,6 +284,7 @@ impl AppShell {
                         context,
                         tab_ref.active_worktree.clone(),
                         path,
+                        encoding,
                     )
                 })
             }
@@ -314,10 +319,21 @@ impl AppShell {
         let write_path = path.clone();
         let write_content = content.clone();
         cx.spawn(async move |_, cx| {
-            let result = bundle
-                .write
-                .write_worktree_file(context, write_path, write_content)
-                .await;
+            let result = if matches!(
+                encoding,
+                githunk_core::TextEncoding::Auto | githunk_core::TextEncoding::Utf8
+            ) {
+                bundle
+                    .write
+                    .write_worktree_file(context, write_path, write_content)
+                    .await
+            } else {
+                let encoded = githunk_core::encode_text(&write_content, encoding);
+                bundle
+                    .write
+                    .write_worktree_file_bytes(context, write_path, encoded)
+                    .await
+            };
             let _ = app.update(cx, |app, cx| {
                 let still_same_target = is_same_preview_target(
                     app.file_tree_diff.file_preview_editor_key.as_ref(),

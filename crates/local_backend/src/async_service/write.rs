@@ -189,6 +189,22 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         )
     }
 
+    fn write_worktree_file_bytes(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.spawn_git_write(
+            GitExecutorPool::Interactive,
+            context.common_dir.clone(),
+            move || {
+                githunk_git_core::write_worktree_file_bytes(&context, &path, &bytes)
+                    .map_err(map_cli_err)
+            },
+        )
+    }
+
     fn write_resolved_file(
         &self,
         context: RepoContext,

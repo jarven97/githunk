@@ -121,6 +121,7 @@ impl BranchOwnersCache {
 const SNAPSHOT_CACHE_CAPACITY: usize = 2;
 const COMMIT_FILES_CACHE_CAPACITY: usize = 32;
 const COMPARISON_FILES_CACHE_CAPACITY: usize = 8;
+const ENCODING_OVERRIDES_CACHE_CAPACITY: usize = 256;
 const UNDO_STACK_CAPACITY: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,7 +209,7 @@ struct WorktreeReview {
     file_preview_path: Option<PathBuf>,
     file_preview: Option<githunk_core::RepoFilePreview>,
     file_preview_generation: u64,
-    encoding_overrides: HashMap<PathBuf, githunk_core::TextEncoding>,
+    encoding_overrides: LruCache<PathBuf, githunk_core::TextEncoding>,
     undo_stack: Vec<RepoUndoEntry>,
     redo_stack: Vec<RepoUndoEntry>,
 }
@@ -278,7 +279,10 @@ impl Default for WorktreeReview {
             file_preview_path: None,
             file_preview: None,
             file_preview_generation: 0,
-            encoding_overrides: HashMap::new(),
+            encoding_overrides: LruCache::new(
+                NonZeroUsize::new(ENCODING_OVERRIDES_CACHE_CAPACITY)
+                    .expect("nonzero cache capacity"),
+            ),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -426,15 +430,15 @@ impl RepoTab {
     pub fn file_encoding_override(&self, path: &Path) -> Option<githunk_core::TextEncoding> {
         self.reviews
             .get(&self.active_worktree)
-            .and_then(|review| review.encoding_overrides.get(path).copied())
+            .and_then(|review| review.encoding_overrides.peek(path).copied())
     }
 
     pub fn set_file_encoding(&mut self, path: &Path, encoding: githunk_core::TextEncoding) -> bool {
         let review = self.review_mut();
         if encoding == githunk_core::TextEncoding::Auto {
-            review.encoding_overrides.remove(path);
+            review.encoding_overrides.pop(path);
         } else {
-            review.encoding_overrides.insert(path.to_path_buf(), encoding);
+            review.encoding_overrides.put(path.to_path_buf(), encoding);
         }
         let mut updated = false;
         if let Some(current_diff) = review.diff.as_ref()
@@ -473,7 +477,9 @@ impl RepoTab {
         } else {
             text.lines().count().max(1)
         };
-        preview.size_bytes = text.len() as u64;
+        let encoded = githunk_core::encode_text(&text, preview.encoding);
+        preview.size_bytes = encoded.len() as u64;
+        preview.raw_bytes = Some(Arc::new(encoded));
         preview.content = githunk_core::RepoFilePreviewContent::Text {
             text: Arc::new(text),
             line_count,

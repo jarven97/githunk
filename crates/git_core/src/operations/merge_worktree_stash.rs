@@ -181,12 +181,12 @@ pub fn abort_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError>
     cli.run(&context.work_dir, &["revert", "--abort"])
 }
 
-/// Safely writes UTF-8 text content back to a worktree file (refusing path
-/// traversal, symlink escapes, or directories) without staging it in Git.
-pub fn write_worktree_file(
+/// Safely writes raw bytes back to a worktree file (refusing path traversal,
+/// symlink escapes, or directories) without staging it in Git.
+pub fn write_worktree_file_bytes(
     context: &RepoContext,
     path: &Path,
-    content: &str,
+    bytes: &[u8],
 ) -> Result<(), CliError> {
     let target =
         crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
@@ -213,10 +213,20 @@ pub fn write_worktree_file(
             });
         }
     }
-    std::fs::write(&target, content).map_err(|err| CliError::Output {
+    std::fs::write(&target, bytes).map_err(|err| CliError::Output {
         program: format!("write {}", path.display()),
         source: err,
     })
+}
+
+/// Safely writes UTF-8 text content back to a worktree file (refusing path
+/// traversal, symlink escapes, or directories) without staging it in Git.
+pub fn write_worktree_file(
+    context: &RepoContext,
+    path: &Path,
+    content: &str,
+) -> Result<(), CliError> {
+    write_worktree_file_bytes(context, path, content.as_bytes())
 }
 
 /// Safely writes resolved conflict content back to a worktree file (refusing
@@ -552,7 +562,7 @@ pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<
 
 #[cfg(test)]
 mod write_worktree_file_tests {
-    use super::write_worktree_file;
+    use super::{write_worktree_file, write_worktree_file_bytes};
     use crate::context::RepoContext;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -626,5 +636,22 @@ mod write_worktree_file_tests {
         std::os::unix::fs::symlink(&target, dir.path().join("link.txt")).expect("symlink");
         assert!(write_worktree_file(&ctx, Path::new("link.txt"), "pwn").is_err());
         assert_eq!(std::fs::read_to_string(&target).expect("read"), "keep");
+    }
+
+    #[test]
+    fn write_worktree_file_bytes_roundtrips_non_utf8_encoding() {
+        let (dir, ctx) = temp_repo_context("gbk");
+        let rel = Path::new("legacy.txt");
+        let text = "你好，世界\n第二行";
+        let gbk_bytes = githunk_core::encode_text(text, githunk_core::TextEncoding::Gb18030);
+        assert!(std::str::from_utf8(&gbk_bytes).is_err());
+
+        write_worktree_file_bytes(&ctx, rel, &gbk_bytes).expect("write gbk bytes");
+        let disk_bytes = std::fs::read(dir.path().join(rel)).expect("read disk bytes");
+        assert_eq!(disk_bytes, gbk_bytes);
+
+        let decoded = githunk_core::decode_bytes(&disk_bytes, githunk_core::TextEncoding::Gb18030)
+            .expect("decode gbk");
+        assert_eq!(decoded.text, text);
     }
 }

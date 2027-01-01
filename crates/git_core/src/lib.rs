@@ -305,6 +305,7 @@ pub use operations::{
     stage_file, stage_patch, stash_apply, stash_directory, stash_drop, stash_file, stash_pop,
     stash_push, tag_annotation, unstage_all_changes, unstage_directory, unstage_file,
     unstage_patch, update_submodule, write_resolved_file, write_worktree_file,
+    write_worktree_file_bytes,
 };
 
 #[cfg(test)]

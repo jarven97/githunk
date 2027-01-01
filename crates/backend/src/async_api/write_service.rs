@@ -130,6 +130,18 @@ pub trait AsyncRepoWriteService {
         unsupported_fut("write_worktree_file")
     }
 
+    fn write_worktree_file_bytes(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        bytes: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        match String::from_utf8(bytes) {
+            Ok(content) => self.write_worktree_file(context, path, content),
+            Err(_) => unsupported_fut("write_worktree_file_bytes"),
+        }
+    }
+
     fn write_resolved_file(
         &self,
         context: RepoContext,
