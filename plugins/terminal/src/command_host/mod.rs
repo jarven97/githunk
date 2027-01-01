@@ -558,6 +558,7 @@ impl TerminalBackend for CommandTerminalBackend {
         }
 
         match key {
+            "tab" if !ctrl && !cmd && !alt => true,
             "enter" => {
                 self.submit_command(cx);
                 true

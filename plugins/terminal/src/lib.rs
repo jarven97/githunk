@@ -53,12 +53,31 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, Edges, Element, ElementId, ElementInputHandler,
-    Entity, FocusHandle, Focusable, Font, FontStyle, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollEvent, SharedString, Size, StrikethroughStyle, Style, Styled as _, TextAlign, TextRun,
-    UnderlineStyle, Window, div, fill, point, px, quad, size,
+    Entity, FocusHandle, Focusable, Font, FontStyle, FontWeight, Global, GlobalElementId, Hsla,
+    InspectorElementId, InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Keystroke,
+    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollEvent, SharedString, Size, StrikethroughStyle,
+    Style, Styled as _, TextAlign, TextRun, UnderlineStyle, Window, actions, div, fill, point, px,
+    quad, size,
 };
+
+actions!(terminal, [SendTab, SendShiftTab]);
+
+const TERMINAL_KEY_CONTEXT: &str = "Terminal";
+
+struct TerminalKeyBindingsRegistered;
+impl Global for TerminalKeyBindingsRegistered {}
+
+fn ensure_terminal_key_bindings(cx: &mut App) {
+    if cx.has_global::<TerminalKeyBindingsRegistered>() {
+        return;
+    }
+    cx.set_global(TerminalKeyBindingsRegistered);
+    cx.bind_keys([
+        KeyBinding::new("tab", SendTab, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", SendShiftTab, Some(TERMINAL_KEY_CONTEXT)),
+    ]);
+}
 
 use backend::UnavailableTerminalBackend;
 use element::TerminalElement;
@@ -237,6 +256,7 @@ pub struct TerminalView {
 
 impl TerminalView {
     pub fn new_with_backend(backend: Box<dyn TerminalBackend>, cx: &mut Context<Self>) -> Self {
+        ensure_terminal_key_bindings(cx);
         Self {
             backend,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -555,12 +575,50 @@ impl TerminalView {
         self.drag_scroll_task = None;
     }
 
-    fn handle_key_down(
+    fn forward_tab_action(&mut self, shift: bool, cx: &mut Context<Self>) {
+        if self.marked_text.is_some() {
+            return;
+        }
+        let keystroke = Keystroke {
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+            key: "tab".to_owned(),
+            key_char: None,
+        };
+        if self.backend.handle_key_down(&keystroke, cx) {
+            cx.notify();
+        }
+    }
+
+    fn on_action_send_tab(
         &mut self,
-        event: &KeyDownEvent,
+        _: &SendTab,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forward_tab_action(false, cx);
+    }
+
+    fn on_action_send_shift_tab(
+        &mut self,
+        _: &SendShiftTab,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.forward_tab_action(true, cx);
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
         if self.marked_text.is_some() {
             cx.stop_propagation();
             return;
@@ -778,7 +836,10 @@ impl Render for TerminalView {
             .min_w_0()
             .min_h_0()
             .bg(colors.background)
+            .key_context(TERMINAL_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_action_send_tab))
+            .on_action(cx.listener(Self::on_action_send_shift_tab))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))

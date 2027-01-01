@@ -188,3 +188,178 @@ fn terminal_scales_cell_size_with_window_rem_size(cx: &mut gpui_kit::TestAppCont
         "expected cell height to grow with rem_size: {base_cell:?} -> {zoomed_cell:?}"
     );
 }
+
+#[gpui_kit::test]
+fn terminal_tab_and_shift_tab_stay_focused_inside_root(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    use std::cell::RefCell;
+
+    struct RecordingBackend {
+        dir: PathBuf,
+        keys: Rc<RefCell<Vec<(String, bool)>>>,
+    }
+
+    impl TerminalBackend for RecordingBackend {
+        fn working_dir(&self) -> &Path {
+            &self.dir
+        }
+        fn shell_name(&self) -> &str {
+            "sh"
+        }
+        fn title(&self) -> Option<&str> {
+            None
+        }
+        fn render_snapshot(
+            &mut self,
+            _cols: u16,
+            _rows: u16,
+            _cell_size: Size<Pixels>,
+            _colors: ThemeColor,
+        ) -> Option<TerminalRenderSnapshot> {
+            None
+        }
+        fn cursor_viewport_position(&self) -> (usize, usize) {
+            (0, 0)
+        }
+        fn history_size(&self) -> usize {
+            0
+        }
+        fn screen_lines(&self) -> usize {
+            DEFAULT_ROWS
+        }
+        fn screen_cols(&self) -> usize {
+            DEFAULT_COLUMNS
+        }
+        fn display_offset(&self) -> usize {
+            0
+        }
+        fn scroll(&mut self, _cmd: TerminalScrollCommand) -> bool {
+            false
+        }
+        fn has_selection(&self) -> bool {
+            false
+        }
+        fn clear_selection(&mut self) {}
+        fn start_selection(
+            &mut self,
+            _viewport_row: usize,
+            _col: usize,
+            _right_half: bool,
+            _mode: TerminalSelectionMode,
+        ) {
+        }
+        fn update_selection(&mut self, _viewport_row: usize, _col: usize, _right_half: bool) -> bool {
+            false
+        }
+        fn select_all(&mut self) -> bool {
+            false
+        }
+        fn selected_text(&self) -> Option<String> {
+            None
+        }
+        fn handle_key_down(
+            &mut self,
+            keystroke: &gpui_kit::Keystroke,
+            _cx: &mut Context<TerminalView>,
+        ) -> bool {
+            if keystroke.key == "tab" && !keystroke.modifiers.platform {
+                self.keys
+                    .borrow_mut()
+                    .push((keystroke.key.clone(), keystroke.modifiers.shift));
+                return true;
+            }
+            false
+        }
+        fn commit_text(&mut self, _text: &str, _cx: &mut Context<TerminalView>) {}
+        fn paste_text(&mut self, _text: &str, _cx: &mut Context<TerminalView>) {}
+        fn write_bytes(&mut self, _bytes: Vec<u8>) {}
+        fn clear(&mut self, _cx: &mut Context<TerminalView>) {}
+        fn restart(&mut self, _cx: &mut Context<TerminalView>) {}
+    }
+
+    struct HostWithSibling {
+        terminal: Entity<TerminalView>,
+        sibling_focus: FocusHandle,
+    }
+
+    impl Render for HostWithSibling {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().child(self.terminal.clone()))
+                .child(
+                    div()
+                        .id("sibling-close-icon")
+                        .track_focus(&self.sibling_focus)
+                        .tab_index(0)
+                        .size(px(24.0)),
+                )
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let recorded_for_backend = Rc::clone(&recorded);
+    let dir = std::env::temp_dir();
+
+    let mut terminal_slot: Option<Entity<TerminalView>> = None;
+    let mut sibling_slot: Option<FocusHandle> = None;
+    let (_root, cx) = cx.add_window_view(|window, cx| {
+        let terminal = cx.new(|cx| {
+            TerminalView::new_with_backend(
+                Box::new(RecordingBackend {
+                    dir,
+                    keys: recorded_for_backend,
+                }),
+                cx,
+            )
+        });
+        let sibling_focus = cx.focus_handle().tab_stop(true);
+        terminal_slot = Some(terminal.clone());
+        sibling_slot = Some(sibling_focus.clone());
+        let host = cx.new(|_| HostWithSibling {
+            terminal,
+            sibling_focus,
+        });
+        gpui_kit::base::Root::new(host, window, cx)
+    });
+
+    let terminal = terminal_slot.expect("terminal");
+    let sibling_focus = sibling_slot.expect("sibling_focus");
+    let terminal_focus = terminal.read_with(cx, |v, cx| v.focus_handle(cx));
+
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&terminal_focus, cx);
+        window.draw(cx).clear(cx);
+        assert!(terminal_focus.is_focused(window));
+    });
+
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            terminal_focus.is_focused(window),
+            "Tab inside terminal must not jump focus to sibling control"
+        );
+        assert!(!sibling_focus.is_focused(window));
+    });
+
+    cx.simulate_keystrokes("shift-tab");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            terminal_focus.is_focused(window),
+            "Shift-Tab inside terminal must not jump focus to sibling control"
+        );
+        assert!(!sibling_focus.is_focused(window));
+    });
+
+    assert_eq!(
+        *recorded.borrow(),
+        vec![("tab".to_owned(), false), ("tab".to_owned(), true)]
+    );
+}
+
