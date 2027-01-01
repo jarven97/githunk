@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
-use gpui_kit::{App, Entity, EntityId, Window};
+use gpui_kit::{App, Entity, EntityId, Focusable as _, Window};
 
 use crate::TerminalView;
 use crate::backend::TerminalPidInspector;
@@ -158,6 +158,29 @@ impl TerminalRuntimeController {
         }
         self.request_close_session_in_last_scope(active_index, window, cx);
         true
+    }
+
+    pub(crate) fn send_text_to_active_in_last_scope(
+        &self,
+        text: String,
+        execute: bool,
+        fallback_dir: PathBuf,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scope = self.state.borrow().last_scope.clone();
+        let view = self.ensure_group_active(&scope, fallback_dir, cx);
+        let focus = view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        view.update(cx, |view, cx| {
+            let mut payload = text;
+            if execute && !payload.ends_with('\r') && !payload.ends_with('\n') {
+                payload.push('\r');
+            }
+            view.write_bytes(payload.into_bytes());
+            view.scroll_to_bottom();
+            cx.notify();
+        });
     }
 
     pub(crate) fn clear_all(&self) {

@@ -39,3 +39,7 @@ command_palette.action.new_terminal: 新建终端
 command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.prev_terminal: 上一个终端
 command_palette.action.next_terminal: 下一个终端
+command_palette.action.split_terminal_right: 向右分屏终端
+command_palette.action.split_terminal_down: 向下分屏终端
+command_palette.action.open_repo_in_terminal: 在当前仓库打开终端
+command_palette.action.send_active_file_to_terminal: 发送当前文件路径到终端

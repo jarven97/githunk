@@ -15,8 +15,8 @@ use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CloseBlocker, CloseGuard, CloseGuardBackgroundTask,
     CloseGuardScope, CommandMarker, CommandProvider, CommandSpec, KeybindingContext,
     KeybindingSpec, LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    PluginRegistrar, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin,
+    PluginRegistrar, PluginShortcutSpec, ViewContribution, ViewSlot, WorkbenchDiffHostKey,
+    WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_shell_services::HostTerminalExecutorKey;
 use gpui_kit::assets::IconName;
@@ -48,6 +48,35 @@ impl CommandMarker for TerminalPrevSessionCommand {
 pub struct TerminalNextSessionCommand;
 impl CommandMarker for TerminalNextSessionCommand {
     const ID: &'static str = "terminal.next_session";
+}
+
+pub struct TerminalSplitRightCommand;
+impl CommandMarker for TerminalSplitRightCommand {
+    const ID: &'static str = "terminal.split_right";
+}
+
+pub struct TerminalSplitDownCommand;
+impl CommandMarker for TerminalSplitDownCommand {
+    const ID: &'static str = "terminal.split_down";
+}
+
+pub struct TerminalOpenInRepoCommand;
+impl CommandMarker for TerminalOpenInRepoCommand {
+    const ID: &'static str = "terminal.open_in_repo";
+}
+
+pub struct TerminalSendActiveFileCommand;
+impl CommandMarker for TerminalSendActiveFileCommand {
+    const ID: &'static str = "terminal.send_active_file_path";
+}
+
+fn resolve_terminal_dir(ctx: &PluginContext) -> PathBuf {
+    ctx.active_repo
+        .as_ref()
+        .map(|repo| repo.worktree_path.clone())
+        .or_else(|| ctx.host.home_dir())
+        .or_else(|| ctx.host.default_export_dir())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 struct TerminalCommandProvider {
@@ -127,7 +156,7 @@ impl CommandProvider for TerminalCommandProvider {
                 "终端".into(),
             ]),
             CommandSpec::for_marker::<TerminalNextSessionCommand>(
-                cat_terminal,
+                cat_terminal.clone(),
                 rust_i18n::t!("command_palette.action.next_terminal").into_owned(),
                 IconName::ChevronRight,
             )
@@ -139,6 +168,58 @@ impl CommandProvider for TerminalCommandProvider {
                 "tab".into(),
                 "下一个".into(),
                 "终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalSplitRightCommand>(
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.split_terminal_right").into_owned(),
+                IconName::Columns2,
+            )
+            .with_keywords(vec![
+                "split".into(),
+                "right".into(),
+                "pane".into(),
+                "terminal".into(),
+                "分屏".into(),
+                "向右".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalSplitDownCommand>(
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.split_terminal_down").into_owned(),
+                IconName::Rows2,
+            )
+            .with_keywords(vec![
+                "split".into(),
+                "down".into(),
+                "pane".into(),
+                "terminal".into(),
+                "分屏".into(),
+                "向下".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalOpenInRepoCommand>(
+                cat_terminal.clone(),
+                rust_i18n::t!("command_palette.action.open_repo_in_terminal").into_owned(),
+                IconName::FolderOpen,
+            )
+            .with_keywords(vec![
+                "repo".into(),
+                "repository".into(),
+                "open".into(),
+                "terminal".into(),
+                "仓库".into(),
+                "终端".into(),
+            ]),
+            CommandSpec::for_marker::<TerminalSendActiveFileCommand>(
+                cat_terminal,
+                rust_i18n::t!("command_palette.action.send_active_file_to_terminal").into_owned(),
+                IconName::FileCode,
+            )
+            .with_keywords(vec![
+                "send".into(),
+                "file".into(),
+                "path".into(),
+                "terminal".into(),
+                "发送".into(),
+                "路径".into(),
             ]),
         ]
     }
@@ -198,6 +279,70 @@ impl CommandProvider for TerminalCommandProvider {
             TerminalNextSessionCommand::ID => {
                 self.runtime
                     .select_adjacent_session_in_last_scope(1, window, cx)
+            }
+            TerminalSplitRightCommand::ID => {
+                let dir = resolve_terminal_dir(&ctx);
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
+                let runtime = Rc::clone(&self.runtime);
+                let win_handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        runtime.split_active_in_last_scope(
+                            crate::split_layout::SplitAxis::Horizontal,
+                            dir,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                true
+            }
+            TerminalSplitDownCommand::ID => {
+                let dir = resolve_terminal_dir(&ctx);
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
+                let runtime = Rc::clone(&self.runtime);
+                let win_handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        runtime.split_active_in_last_scope(
+                            crate::split_layout::SplitAxis::Vertical,
+                            dir,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                true
+            }
+            TerminalOpenInRepoCommand::ID => {
+                let dir = resolve_terminal_dir(&ctx);
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
+                let runtime = Rc::clone(&self.runtime);
+                let win_handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        runtime.add_session_in_last_scope(dir, window, cx);
+                    });
+                });
+                true
+            }
+            TerminalSendActiveFileCommand::ID => {
+                let dir = resolve_terminal_dir(&ctx);
+                let active_path = ctx
+                    .service::<WorkbenchDiffHostKey>()
+                    .and_then(|diff| diff.active_code_file_path(cx))
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| dir.clone());
+                let escaped = format!("{} ", crate::settings::shell_escape_path(&active_path));
+                panel_nav.0.open_bottom_panel_tab(TerminalPlugin::ID, cx);
+                let runtime = Rc::clone(&self.runtime);
+                let win_handle = window.window_handle();
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        runtime.send_text_to_active_in_last_scope(escaped, false, dir, window, cx);
+                    });
+                });
+                true
             }
             _ => false,
         }

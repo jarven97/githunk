@@ -39,3 +39,7 @@ command_palette.action.new_terminal: New terminal
 command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.prev_terminal: Previous Terminal
 command_palette.action.next_terminal: Next Terminal
+command_palette.action.split_terminal_right: Split Terminal Right
+command_palette.action.split_terminal_down: Split Terminal Down
+command_palette.action.open_repo_in_terminal: Open Active Repository in Terminal
+command_palette.action.send_active_file_to_terminal: Send Active File Path to Terminal
