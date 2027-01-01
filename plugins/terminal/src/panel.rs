@@ -207,11 +207,17 @@ fn render_split_node(
             let rt_focus = Rc::clone(runtime);
             let pid = *pane_id;
             let Some(view) = views.get(pane_id).cloned() else {
-                return div().flex_1().min_w_0().min_h_0().into_any_element();
+                return div()
+                    .flex_1()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .into_any_element();
             };
             div()
                 .id(("terminal-split-pane", pid))
                 .flex_1()
+                .size_full()
                 .min_w_0()
                 .min_h_0()
                 .relative()
@@ -240,8 +246,8 @@ fn render_split_node(
             let right_or_bottom =
                 render_split_node(second, active_pane_id, multi_pane, views, runtime, cx);
             let container = match axis {
-                SplitAxis::Horizontal => div().flex().flex_row().gap(px(2.0)),
-                SplitAxis::Vertical => div().flex().flex_col().gap(px(2.0)),
+                SplitAxis::Horizontal => div().flex().flex_row().items_stretch().gap(px(2.0)),
+                SplitAxis::Vertical => div().flex().flex_col().items_stretch().gap(px(2.0)),
             };
             container
                 .flex_1()
@@ -763,7 +769,16 @@ pub(crate) fn render_terminal_panel(
         .flex_col()
         .min_h_0()
         .child(toolbar)
-        .child(div().flex_1().min_h_0().relative().child(body))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .relative()
+                .child(body),
+        )
         .into_any_element()
 }
 

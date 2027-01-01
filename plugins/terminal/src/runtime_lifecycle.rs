@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
-use gpui_kit::{App, Entity, EntityId, Focusable as _, Window};
+use gpui_kit::{App, EntityId, Focusable as _, Window};
+#[cfg(any(test, feature = "test-support"))]
+use gpui_kit::Entity;
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::TerminalView;
 use crate::backend::TerminalPidInspector;
 use crate::runtime::{TerminalRuntimeController, TerminalScope, TerminalSessionGroup};

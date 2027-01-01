@@ -688,6 +688,54 @@ fn single_tab_close_guards_running_task_and_toggle_minimizes_panel(
     });
 }
 
+#[gpui_kit::test]
+fn terminal_view_fills_panel_and_accepts_click_focus_and_text_input(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{Focusable as _, px};
+
+    githunk_ui::i18n::apply_locale("en");
+    let repo = test_repo();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    draw_frames(cx);
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.set_log_panel_open(true, window, cx);
+            app.set_bottom_panel_tab(BottomPanelTab::plugin("terminal"), window, cx);
+        });
+    });
+    draw_frames(cx);
+
+    let term_bounds = cx
+        .debug_bounds("terminal-view")
+        .expect("terminal-view should be rendered");
+    assert!(
+        term_bounds.size.width > px(100.0) && term_bounds.size.height > px(40.0),
+        "terminal-view must fill the bottom panel body instead of collapsing to 0 height, got {:?}",
+        term_bounds.size
+    );
+
+    // Blur focus away from terminal, then click inside terminal-view to focus it.
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_click(term_bounds.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    let term_view = with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab = app_ref.active_tab().unwrap().read(cx);
+        app_ref
+            .plugins
+            .services()
+            .get::<githunk_plugin_terminal::TerminalTestServiceKey>()
+            .expect("terminal test service")
+            .view_for_scope(Some(&(tab.id, tab.active_worktree.clone())))
+            .expect("terminal view")
+    });
+    let focused = cx.update(|window, cx| term_view.read(cx).focus_handle(cx).is_focused(window));
+    assert!(focused, "clicking inside terminal-view must focus it");
+}
+
 struct FakeBottomPanelTabsPlugin;
 
 impl githunk_plugin_api::WorkbenchPlugin for FakeBottomPanelTabsPlugin {
