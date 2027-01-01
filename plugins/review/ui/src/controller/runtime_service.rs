@@ -35,12 +35,14 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
     }
 
     fn is_panel_collapsed(&self, cx: &App) -> bool {
-        self.controller.read(cx).panel_collapsed
+        let win_id = cx.active_window().map(|w| w.window_id());
+        self.controller.read(cx).is_panel_collapsed_for_window(win_id)
     }
 
     fn toggle_panel_collapsed(&self, cx: &mut App) {
+        let win_id = cx.active_window().map(|w| w.window_id());
         self.controller
-            .update(cx, |ctrl, cx| ctrl.toggle_panel_collapsed(cx));
+            .update(cx, |ctrl, cx| ctrl.toggle_panel_collapsed_for_window(win_id, cx));
     }
 
     fn active_review_total_files(&self, cx: &App) -> Option<u32> {

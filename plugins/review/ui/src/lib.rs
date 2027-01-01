@@ -408,7 +408,10 @@ impl WorkbenchPlugin for ReviewPlugin {
             )
             .with_localized_title(localized("page.title"))
             .with_pane_render(Rc::new(move |_ctx, window, cx| {
-                let expanded = !inspector_ctrl.read(cx).panel_collapsed;
+                let win_id = window.window_handle().window_id();
+                let expanded = !inspector_ctrl
+                    .read(cx)
+                    .is_panel_collapsed_for_window(Some(win_id));
                 let (header, body) = inspector_ctrl
                     .update(cx, |ctrl, cx| ctrl.render_inspector_pane_parts(window, cx))?;
                 Some(ViewPaneParts {

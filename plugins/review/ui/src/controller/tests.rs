@@ -554,6 +554,27 @@ fn finish_tab_state_is_isolated_per_window(cx: &mut gpui_kit::TestAppContext) {
                 c.is_finish_tab_open(main_win_id),
                 "closing Finish tab in detached window must not close it in main window"
             );
+
+            // Panel collapse and comment filter must also be isolated per window.
+            assert!(!c.is_panel_collapsed_for_window(Some(main_win_id)));
+            assert!(!c.is_panel_collapsed_for_window(Some(detached_win_id)));
+            c.toggle_panel_collapsed_for_window(Some(detached_win_id), cx);
+            assert!(c.is_panel_collapsed_for_window(Some(detached_win_id)));
+            assert!(!c.is_panel_collapsed_for_window(Some(main_win_id)));
+
+            c.set_comment_filter_for_window(
+                Some(detached_win_id),
+                crate::ReviewCommentFilter::Unresolved,
+                cx,
+            );
+            assert_eq!(
+                c.comment_filter_for_window(Some(detached_win_id)),
+                crate::ReviewCommentFilter::Unresolved
+            );
+            assert_eq!(
+                c.comment_filter_for_window(Some(main_win_id)),
+                crate::ReviewCommentFilter::All
+            );
         });
     });
 }

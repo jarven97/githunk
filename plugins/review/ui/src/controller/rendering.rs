@@ -381,7 +381,7 @@ impl ReviewController {
         let state = self.panel_state(window_id, cx)?;
         let ctrl_weak = cx.weak_entity();
         let props = ReviewBarProps {
-            collapsed: self.panel_collapsed,
+            collapsed: state.panel_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
             total_comments: state.total_comments,
@@ -400,8 +400,10 @@ impl ReviewController {
             on_toggle_collapsed: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |cx| {
-                    ctrl.update(cx, |this, cx| this.toggle_panel_collapsed(cx))
-                        .ok();
+                    ctrl.update(cx, |this, cx| {
+                        this.toggle_panel_collapsed_for_window(Some(window_id), cx)
+                    })
+                    .ok();
                 }
             }),
             on_set_finish_tab: Rc::new({
@@ -416,8 +418,10 @@ impl ReviewController {
             on_set_filter: Rc::new({
                 let ctrl = ctrl_weak.clone();
                 move |filter, cx| {
-                    ctrl.update(cx, |this, cx| this.set_comment_filter(filter, cx))
-                        .ok();
+                    ctrl.update(cx, |this, cx| {
+                        this.set_comment_filter_for_window(Some(window_id), filter, cx)
+                    })
+                    .ok();
                 }
             }),
             on_set_verdict: Rc::new({

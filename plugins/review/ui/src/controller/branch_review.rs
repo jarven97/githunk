@@ -88,7 +88,11 @@ impl ReviewController {
         self.active_summary_key = None;
         self.pending = None;
         self.editing_comment_id = None;
-        self.panel_collapsed = false;
+        let active_win = cx.active_window().map(|w| w.window_id());
+        self.window_ui_states
+            .entry(active_win)
+            .or_default()
+            .panel_collapsed = false;
 
         let target_file = first_path.or_else(|| {
             record

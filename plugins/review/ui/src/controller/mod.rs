@@ -71,6 +71,15 @@ pub struct BranchReviewContext {
     pub target_oid: [u8; 20],
 }
 
+/// Per-window UI state for the review inspector panel so detached diff windows
+/// and the main window never cross-talk on tab, collapse, or filter toggles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WindowReviewUiState {
+    pub finish_popover_open: bool,
+    pub panel_collapsed: bool,
+    pub comment_filter: ReviewCommentFilter,
+}
+
 /// Snapshot the inspector review bar renders from.
 pub struct ReviewPanelState {
     pub verdict: ReviewVerdict,
@@ -83,6 +92,7 @@ pub struct ReviewPanelState {
     pub context_label: Option<String>,
     pub has_content: bool,
     pub finish_popover_open: bool,
+    pub panel_collapsed: bool,
     pub comment_filter: ReviewCommentFilter,
     pub annotations_visible: bool,
     pub comments: Vec<ReviewComment>,
@@ -116,11 +126,9 @@ pub struct ReviewController {
     pub(crate) editing_comment_id: Option<String>,
     pub(crate) editing_record_id: Option<String>,
     pub(crate) editing_record_created_at: Option<i64>,
-    pub(crate) finish_tab_open_windows: HashSet<gpui_kit::WindowId>,
-    pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) window_ui_states: HashMap<Option<gpui_kit::WindowId>, WindowReviewUiState>,
     pub(crate) annotations_visible: bool,
     pub(crate) bookmark_advance: bool,
-    pub(crate) panel_collapsed: bool,
     pub(crate) saving_review: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
     pub(crate) pending_restore: Option<(
@@ -206,11 +214,9 @@ impl ReviewController {
             editing_comment_id: None,
             editing_record_id: None,
             editing_record_created_at: None,
-            finish_tab_open_windows: HashSet::new(),
-            comment_filter: ReviewCommentFilter::All,
+            window_ui_states: HashMap::new(),
             annotations_visible,
             bookmark_advance,
-            panel_collapsed: false,
             saving_review: false,
             branch_context: None,
             pending_restore: None,
@@ -377,7 +383,9 @@ impl ReviewController {
         self.active_popover = None;
         self.pending = None;
         self.editing_comment_id = None;
-        self.finish_tab_open_windows.clear();
+        for ui in self.window_ui_states.values_mut() {
+            ui.finish_popover_open = false;
+        }
         self.pending_jump_popover = None;
         self.pending_focus_inline_card = false;
         self.pending_clear_comment_input = false;
@@ -574,7 +582,8 @@ impl ReviewController {
                 !draft.comments.is_empty() || !draft.summary.trim().is_empty()
             }),
             finish_popover_open: self.is_finish_tab_open(window_id),
-            comment_filter: self.comment_filter,
+            panel_collapsed: self.is_panel_collapsed_for_window(Some(window_id)),
+            comment_filter: self.comment_filter_for_window(Some(window_id)),
             annotations_visible: self.annotations_visible,
             comments,
         })
@@ -739,8 +748,15 @@ impl ReviewController {
         self.notify_all(cx);
     }
 
+    fn window_ui_state(&self, window_id: Option<gpui_kit::WindowId>) -> WindowReviewUiState {
+        self.window_ui_states
+            .get(&window_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn is_finish_tab_open(&self, window_id: gpui_kit::WindowId) -> bool {
-        self.finish_tab_open_windows.contains(&window_id)
+        self.window_ui_state(Some(window_id)).finish_popover_open
     }
 
     pub fn set_finish_popover_open(
@@ -749,19 +765,31 @@ impl ReviewController {
         open: bool,
         cx: &mut Context<Self>,
     ) {
-        let changed = if open {
-            self.finish_tab_open_windows.insert(window_id)
-        } else {
-            self.finish_tab_open_windows.remove(&window_id)
-        };
-        if changed {
+        let entry = self.window_ui_states.entry(Some(window_id)).or_default();
+        if entry.finish_popover_open != open {
+            entry.finish_popover_open = open;
             self.notify_all(cx);
         }
     }
 
-    pub fn set_comment_filter(&mut self, filter: ReviewCommentFilter, cx: &mut Context<Self>) {
-        self.comment_filter = filter;
-        self.notify_all(cx);
+    pub fn comment_filter_for_window(
+        &self,
+        window_id: Option<gpui_kit::WindowId>,
+    ) -> ReviewCommentFilter {
+        self.window_ui_state(window_id).comment_filter
+    }
+
+    pub fn set_comment_filter_for_window(
+        &mut self,
+        window_id: Option<gpui_kit::WindowId>,
+        filter: ReviewCommentFilter,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = self.window_ui_states.entry(window_id).or_default();
+        if entry.comment_filter != filter {
+            entry.comment_filter = filter;
+            self.notify_all(cx);
+        }
     }
 
     pub fn toggle_annotations_visible(&mut self, cx: &mut Context<Self>) {
@@ -776,8 +804,17 @@ impl ReviewController {
         self.notify_all(cx);
     }
 
-    pub fn toggle_panel_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.panel_collapsed = !self.panel_collapsed;
+    pub fn is_panel_collapsed_for_window(&self, window_id: Option<gpui_kit::WindowId>) -> bool {
+        self.window_ui_state(window_id).panel_collapsed
+    }
+
+    pub fn toggle_panel_collapsed_for_window(
+        &mut self,
+        window_id: Option<gpui_kit::WindowId>,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = self.window_ui_states.entry(window_id).or_default();
+        entry.panel_collapsed = !entry.panel_collapsed;
         self.notify_all(cx);
     }
 }
