@@ -389,7 +389,7 @@ impl AppShell {
         }
     }
 
-    fn render_detached_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_detached_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let Some(ctx) = self.detached_diff_host.as_ref() else {
             return div().into_any_element();
@@ -485,7 +485,13 @@ impl AppShell {
             );
 
         if is_native {
+            let leading_inset = githunk_ui::ui::titlebar::effective_titlebar_leading_inset(
+                cfg!(target_os = "macos"),
+                window.is_fullscreen(),
+            );
             TitleBar::new()
+                .h_10()
+                .when_some(leading_inset, |bar, inset| bar.pl(inset))
                 .child(
                     div()
                         .size_full()
@@ -527,9 +533,9 @@ impl AppShell {
             .as_ref()
             .map(|ctx| ctx.inspector_open)
             .unwrap_or(false);
-        let titlebar = self.render_detached_titlebar(cx);
+        let titlebar = self.render_detached_titlebar(window, cx);
         let compare_bar = self.render_detached_compare_bar(cx);
-        let compare_dropdown = self.render_detached_compare_dropdown(cx);
+        let compare_dropdown = self.render_detached_compare_dropdown(window, cx);
         let center = if self.active_tab().is_some_and(|t| {
             t.read(cx).center_view() == githunk_ui::state::repo_tab::CenterView::Graph
         }) {

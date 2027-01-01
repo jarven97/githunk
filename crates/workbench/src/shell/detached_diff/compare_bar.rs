@@ -288,6 +288,7 @@ impl AppShell {
     /// virtualization so large repositories remain instant.
     pub(super) fn render_detached_compare_dropdown(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let side = self
@@ -295,13 +296,12 @@ impl AppShell {
             .as_ref()
             .and_then(|ctx| ctx.open_select)?;
         let rows = self.cached_compare_select_rows(side, cx);
-        let (search_input, scroll_handle, highlight_idx, is_native) = {
+        let (search_input, scroll_handle, highlight_idx) = {
             let ctx = self.detached_diff_host.as_ref()?;
             (
                 ctx.picker_search_input.clone(),
                 ctx.select_scroll.clone(),
                 ctx.select_highlight,
-                ctx.is_native_window,
             )
         };
         let colors = cx.theme().colors;
@@ -309,7 +309,7 @@ impl AppShell {
         let row_count = rows.len();
         let list_height = ((row_count as f32) * DROPDOWN_ROW_HEIGHT_PX)
             .clamp(DROPDOWN_ROW_HEIGHT_PX, DROPDOWN_MAX_LIST_HEIGHT_PX);
-        let top_offset = if is_native { px(74.0) } else { px(80.0) };
+        let top_offset = window.rem_size() * 2.5 + px(40.0);
 
         let list_body: AnyElement = if rows.is_empty() {
             div()
