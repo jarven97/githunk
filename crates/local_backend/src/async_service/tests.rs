@@ -249,7 +249,7 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
         let started_tx = started_tx.clone();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         release_txs.push(release_tx);
-        GitExecutor::global().spawn(GitExecutorPool::RepoLoad, move || {
+        GithunkExecutor::global().spawn(GithunkExecutorPool::RepoLoad, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
         });
@@ -295,15 +295,15 @@ fn refresh_snapshot_smart_reports_real_queue_wait_time() {
 fn history_page_pool_isolates_large_windows_to_background_pool() {
     assert_eq!(
         history_page_pool(githunk_core::HISTORY_FIRST_PAGE_SIZE),
-        GitExecutorPool::RepoLoad
+        GithunkExecutorPool::RepoLoad
     );
     assert_eq!(
         history_page_pool(githunk_core::HISTORY_FIRST_PAGE_SIZE + 1),
-        GitExecutorPool::BackgroundHistory
+        GithunkExecutorPool::BackgroundHistory
     );
     assert_eq!(
         history_page_pool(githunk_core::HISTORY_INITIAL_WINDOW),
-        GitExecutorPool::BackgroundHistory
+        GithunkExecutorPool::BackgroundHistory
     );
 }
 
@@ -336,7 +336,7 @@ fn refresh_snapshot_smart_coalesces_superseded_queued_requests_for_same_repo() {
         let started_tx = started_tx.clone();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         release_txs.push(release_tx);
-        GitExecutor::global().spawn(GitExecutorPool::RepoLoad, move || {
+        GithunkExecutor::global().spawn(GithunkExecutorPool::RepoLoad, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
         });
@@ -396,7 +396,7 @@ fn load_history_first_page_fast_reports_real_queue_and_walk_timings() {
         let started_tx = started_tx.clone();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         release_txs.push(release_tx);
-        GitExecutor::global().spawn(GitExecutorPool::RepoLoad, move || {
+        GithunkExecutor::global().spawn(GithunkExecutorPool::RepoLoad, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
         });

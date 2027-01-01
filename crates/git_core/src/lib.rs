@@ -276,8 +276,8 @@ pub use fuzzy::{
     substring_match_ranges,
 };
 pub use githunk_executor::{
-    CancelOnDrop, CancellationToken, GitExecutor, GitExecutorMetrics, GitExecutorPool,
-    LatestTaskSlot, MutationGate, MutationGateMetrics, diff_worker_threads, init_git_executor,
+    CancelOnDrop, CancellationToken, GithunkExecutor, GithunkExecutorMetrics, GithunkExecutorPool,
+    LatestTaskSlot, MutationGate, MutationGateMetrics, diff_worker_threads, init_githunk_executor,
     interactive_worker_threads, repo_load_worker_threads,
 };
 pub use operations::{

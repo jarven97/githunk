@@ -2,7 +2,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use githunk_executor::{GitExecutor, GitExecutorPool};
+use githunk_executor::{GithunkExecutor, GithunkExecutorPool};
 
 use githunk_backend::BackendError;
 use githunk_backend::async_api::AsyncPersistenceStore;
@@ -12,7 +12,7 @@ fn spawn_io<T: Send + 'static>(
     runner: Option<&AsyncDeliveryRunner>,
     task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, BackendError>> {
-    let inner_rx = GitExecutor::global().spawn_oneshot(GitExecutorPool::DiffAndMetadata, task);
+    let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
     if let Some(deliver) = runner {
         let (tx, rx) = futures::channel::oneshot::channel();
         deliver(Box::new(move || {

@@ -76,7 +76,7 @@ pub fn submodule_sync_key_from_normalized(canonical_git_dir: &Path) -> String {
 /// ephemeral `sub:<canonical_git_dir>` keys for manual submodule refreshes.
 ///
 /// Priority model:
-/// - `Manual`: runs immediately on `GitExecutorPool::Interactive`; if the repo
+/// - `Manual`: runs immediately on `GithunkExecutorPool::Interactive`; if the repo
 ///   is running in background, promotes it in place (`Auto/HubBatch -> Manual`);
 ///   if queued in `pending_queue`, dequeues it immediately so it starts right away.
 /// - `HubBatch`: inserted ahead of all `Auto` requests in `pending_queue`

@@ -11,7 +11,7 @@ use githunk_backend::{
     OriginConnectionState, RepoServiceBundle,
 };
 use githunk_core::RepoOrigin;
-use githunk_executor::{GitExecutor, GitExecutorPool};
+use githunk_executor::{GithunkExecutor, GithunkExecutorPool};
 use githunk_plugin_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
 use githunk_remote_client::{
     RemoteAsyncGitService, RemoteClient, ServerCapabilities, WebSocketConnectConfig,
@@ -104,7 +104,7 @@ fn default_ws_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> WsConne
             let handshake_token = cfg.auth_token.clone();
 
             let inner_rx =
-                GitExecutor::global().spawn_oneshot(GitExecutorPool::Interactive, move || {
+                GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::Interactive, move || {
                     let transport = WebSocketTransport::connect_with_on_close(&cfg, on_close)?;
                     let client = RemoteClient::new(Arc::new(transport));
                     let caps = client.handshake("githunk-desktop", handshake_token)?;

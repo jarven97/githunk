@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
-pub use crate::cancellation::GitExecutorPool;
+pub use crate::cancellation::GithunkExecutorPool;
 
 /// One replaceable queue slot for coalescing rapid superseded requests (such as
 /// clicking through commits or files quickly).
@@ -28,11 +28,12 @@ impl LatestTaskSlot {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GitExecutorMetrics {
+pub struct GithunkExecutorMetrics {
     pub worker_task_panics: u64,
     pub superseded_tasks: u64,
     pub completed_tasks: u64,
 }
+
 
 struct PoolCounters {
     panics: AtomicU64,
@@ -49,8 +50,8 @@ impl PoolCounters {
         }
     }
 
-    fn snapshot(&self) -> GitExecutorMetrics {
-        GitExecutorMetrics {
+    fn snapshot(&self) -> GithunkExecutorMetrics {
+        GithunkExecutorMetrics {
             worker_task_panics: self.panics.load(Ordering::Relaxed),
             superseded_tasks: self.superseded.load(Ordering::Relaxed),
             completed_tasks: self.completed.load(Ordering::Relaxed),
@@ -216,33 +217,44 @@ pub fn background_history_worker_threads() -> usize {
         .unwrap_or(1)
 }
 
-/// Process-wide isolated thread pools for Git CLI and `gix` work.
+/// Bounded worker count for CPU-bound diff/syntax compute tasks, capped at 4
+/// threads so background highlighting never saturates all CPU cores.
+pub fn compute_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2)
+}
+
+/// Process-wide isolated thread pools for Git CLI, `gix`, and CPU-bound compute.
 ///
-/// Initialize via [`init_git_executor`] on the `main()` thread before GPUI
+/// Initialize via [`init_githunk_executor`] on the `main()` thread before GPUI
 /// dispatches work onto macOS GCD queues so all worker threads inherit an
 /// unmasked signal mask (`SIGCHLD` unblocked).
-pub struct GitExecutor {
+pub struct GithunkExecutor {
     interactive: WorkerPool,
     repo_load: WorkerPool,
     diff_and_metadata: WorkerPool,
     background_fetch: WorkerPool,
     background_history: WorkerPool,
+    compute: WorkerPool,
     counters: Arc<PoolCounters>,
 }
 
-static GLOBAL_EXECUTOR: OnceLock<GitExecutor> = OnceLock::new();
 
-/// Explicitly initializes the global [`GitExecutor`] on the calling thread.
+static GLOBAL_EXECUTOR: OnceLock<GithunkExecutor> = OnceLock::new();
+
+/// Explicitly initializes the global [`GithunkExecutor`] on the calling thread.
 ///
 /// Must be called from `main()` so every worker thread inherits a clean
 /// unmasked signal mask on macOS. Calling it multiple times is a safe no-op.
-pub fn init_git_executor() -> &'static GitExecutor {
-    GLOBAL_EXECUTOR.get_or_init(GitExecutor::new_default)
+pub fn init_githunk_executor() -> &'static GithunkExecutor {
+    GLOBAL_EXECUTOR.get_or_init(GithunkExecutor::new_default)
 }
 
-impl GitExecutor {
+
+impl GithunkExecutor {
     pub fn global() -> &'static Self {
-        init_git_executor()
+        init_githunk_executor()
     }
 
     fn new_default() -> Self {
@@ -251,11 +263,12 @@ impl GitExecutor {
         let diff_n = diff_worker_threads();
         let bg_fetch_n = background_fetch_worker_threads();
         let bg_history_n = background_history_worker_threads();
+        let compute_n = compute_worker_threads();
         githunk_logger::app_log::info(
             "executor",
             "init",
             format!(
-                "interactive={interactive_n} repo_load={repo_load_n} diff={diff_n} bg_fetch={bg_fetch_n} bg_history={bg_history_n}"
+                "interactive={interactive_n} repo_load={repo_load_n} diff={diff_n} bg_fetch={bg_fetch_n} bg_history={bg_history_n} compute={compute_n}"
             ),
         );
         Self::with_all_thread_counts(interactive_n, repo_load_n, diff_n, bg_fetch_n, bg_history_n)
@@ -285,55 +298,61 @@ impl GitExecutor {
         let counters = Arc::new(PoolCounters::new());
         Self {
             interactive: WorkerPool::new(
-                GitExecutorPool::Interactive.name(),
+                GithunkExecutorPool::Interactive.name(),
                 interactive,
                 Arc::clone(&counters),
             ),
             repo_load: WorkerPool::new(
-                GitExecutorPool::RepoLoad.name(),
+                GithunkExecutorPool::RepoLoad.name(),
                 repo_load,
                 Arc::clone(&counters),
             ),
             diff_and_metadata: WorkerPool::new(
-                GitExecutorPool::DiffAndMetadata.name(),
+                GithunkExecutorPool::DiffAndMetadata.name(),
                 diff_and_metadata,
                 Arc::clone(&counters),
             ),
             background_fetch: WorkerPool::new(
-                GitExecutorPool::BackgroundFetch.name(),
+                GithunkExecutorPool::BackgroundFetch.name(),
                 background_fetch,
                 Arc::clone(&counters),
             ),
             background_history: WorkerPool::new(
-                GitExecutorPool::BackgroundHistory.name(),
+                GithunkExecutorPool::BackgroundHistory.name(),
                 background_history,
+                Arc::clone(&counters),
+            ),
+            compute: WorkerPool::new(
+                GithunkExecutorPool::Compute.name(),
+                compute_worker_threads(),
                 Arc::clone(&counters),
             ),
             counters,
         }
     }
 
-    fn pool(&self, pool: GitExecutorPool) -> &WorkerPool {
+    fn pool(&self, pool: GithunkExecutorPool) -> &WorkerPool {
         match pool {
-            GitExecutorPool::Interactive => &self.interactive,
-            GitExecutorPool::RepoLoad => &self.repo_load,
-            GitExecutorPool::DiffAndMetadata => &self.diff_and_metadata,
-            GitExecutorPool::BackgroundFetch => &self.background_fetch,
-            GitExecutorPool::BackgroundHistory => &self.background_history,
+            GithunkExecutorPool::Interactive => &self.interactive,
+            GithunkExecutorPool::RepoLoad => &self.repo_load,
+            GithunkExecutorPool::DiffAndMetadata => &self.diff_and_metadata,
+            GithunkExecutorPool::BackgroundFetch => &self.background_fetch,
+            GithunkExecutorPool::BackgroundHistory => &self.background_history,
+            GithunkExecutorPool::Compute => &self.compute,
         }
     }
 
-    pub fn metrics(&self) -> GitExecutorMetrics {
+    pub fn metrics(&self) -> GithunkExecutorMetrics {
         self.counters.snapshot()
     }
 
-    pub fn spawn(&self, pool: GitExecutorPool, task: impl FnOnce() + Send + 'static) -> bool {
+    pub fn spawn(&self, pool: GithunkExecutorPool, task: impl FnOnce() + Send + 'static) -> bool {
         self.pool(pool).try_spawn(Box::new(task))
     }
 
     pub fn spawn_oneshot<T: Send + 'static>(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         task: impl FnOnce() -> T + Send + 'static,
     ) -> oneshot::Receiver<T> {
         let (tx, rx) = oneshot::channel();
@@ -355,7 +374,7 @@ impl GitExecutor {
     /// the same slot. Returns `true` if a queued task was superseded.
     pub fn spawn_latest(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         slot: &LatestTaskSlot,
         task: impl FnOnce() + Send + 'static,
     ) -> bool {
@@ -367,7 +386,7 @@ impl GitExecutor {
     /// resolves to `Err(oneshot::Canceled)`.
     pub fn spawn_latest_oneshot<T: Send + 'static>(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         slot: &LatestTaskSlot,
         task: impl FnOnce() -> T + Send + 'static,
     ) -> oneshot::Receiver<T> {
@@ -389,6 +408,7 @@ impl GitExecutor {
         self.diff_and_metadata.join();
         self.background_fetch.join();
         self.background_history.join();
+        self.compute.join();
     }
 }
 
@@ -400,10 +420,10 @@ mod tests {
 
     #[test]
     fn latest_slot_coalesces_rapid_submissions_without_blocking_other_slots() {
-        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
         let (release_tx, release_rx) = mpsc::channel();
         let (started_tx, started_rx) = mpsc::channel();
-        executor.spawn(GitExecutorPool::DiffAndMetadata, move || {
+        executor.spawn(GithunkExecutorPool::DiffAndMetadata, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv();
         });
@@ -415,7 +435,7 @@ mod tests {
         for value in 0..50usize {
             let tx = done_tx.clone();
             let executed = Arc::clone(&executed);
-            executor.spawn_latest(GitExecutorPool::DiffAndMetadata, &slot, move || {
+            executor.spawn_latest(GithunkExecutorPool::DiffAndMetadata, &slot, move || {
                 executed.fetch_add(1, Ordering::Relaxed);
                 let _ = tx.send(value);
             });
@@ -423,7 +443,7 @@ mod tests {
 
         let other_slot = LatestTaskSlot::new();
         let other_tx = done_tx.clone();
-        executor.spawn_latest(GitExecutorPool::DiffAndMetadata, &other_slot, move || {
+        executor.spawn_latest(GithunkExecutorPool::DiffAndMetadata, &other_slot, move || {
             let _ = other_tx.send(999);
         });
 
@@ -439,18 +459,18 @@ mod tests {
 
     #[test]
     fn latest_slot_oneshot_cancels_superseded_receivers_and_returns_latest() {
-        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
         let (release_tx, release_rx) = mpsc::channel();
         let (started_tx, started_rx) = mpsc::channel();
-        executor.spawn(GitExecutorPool::DiffAndMetadata, move || {
+        executor.spawn(GithunkExecutorPool::DiffAndMetadata, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv();
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let slot = LatestTaskSlot::new();
-        let rx_old = executor.spawn_latest_oneshot(GitExecutorPool::DiffAndMetadata, &slot, || 1);
-        let rx_new = executor.spawn_latest_oneshot(GitExecutorPool::DiffAndMetadata, &slot, || 2);
+        let rx_old = executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 1);
+        let rx_new = executor.spawn_latest_oneshot(GithunkExecutorPool::DiffAndMetadata, &slot, || 2);
         let _ = release_tx.send(());
 
         assert!(futures::executor::block_on(rx_old).is_err());
@@ -460,11 +480,11 @@ mod tests {
 
     #[test]
     fn worker_recovers_from_panic_and_keeps_serving_subsequent_tasks() {
-        let executor = GitExecutor::with_thread_counts(1, 1, 1);
-        executor.spawn(GitExecutorPool::Interactive, || {
+        let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
+        executor.spawn(GithunkExecutorPool::Interactive, || {
             panic!("deliberate executor worker panic test");
         });
-        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || 42usize);
+        let rx = executor.spawn_oneshot(GithunkExecutorPool::Interactive, || 42usize);
         assert_eq!(futures::executor::block_on(rx), Ok(42));
         assert_eq!(executor.metrics().worker_task_panics, 1);
         assert!(executor.metrics().completed_tasks >= 1);
@@ -473,16 +493,16 @@ mod tests {
 
     #[test]
     fn interactive_pool_is_isolated_from_blocked_repo_load_pool() {
-        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
         let (release_tx, release_rx) = mpsc::channel();
         let (started_tx, started_rx) = mpsc::channel();
-        executor.spawn(GitExecutorPool::RepoLoad, move || {
+        executor.spawn(GithunkExecutorPool::RepoLoad, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv();
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || "interactive-ok");
+        let rx = executor.spawn_oneshot(GithunkExecutorPool::Interactive, || "interactive-ok");
         assert_eq!(futures::executor::block_on(rx), Ok("interactive-ok"));
         let _ = release_tx.send(());
         executor.join();
@@ -490,16 +510,16 @@ mod tests {
 
     #[test]
     fn repo_load_pool_is_isolated_from_blocked_background_history_pool() {
-        let executor = GitExecutor::with_all_thread_counts(1, 1, 1, 1, 1);
+        let executor = GithunkExecutor::with_all_thread_counts(1, 1, 1, 1, 1);
         let (release_tx, release_rx) = mpsc::channel();
         let (started_tx, started_rx) = mpsc::channel();
-        executor.spawn(GitExecutorPool::BackgroundHistory, move || {
+        executor.spawn(GithunkExecutorPool::BackgroundHistory, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv();
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        let rx = executor.spawn_oneshot(GitExecutorPool::RepoLoad, || "repo-load-ok");
+        let rx = executor.spawn_oneshot(GithunkExecutorPool::RepoLoad, || "repo-load-ok");
         assert_eq!(futures::executor::block_on(rx), Ok("repo-load-ok"));
         let _ = release_tx.send(());
         executor.join();
@@ -512,7 +532,7 @@ mod tests {
         use std::sync::Barrier;
 
         assert!(repo_load_worker_threads() >= 2);
-        let executor = GitExecutor::with_thread_counts(1, repo_load_worker_threads(), 1);
+        let executor = GithunkExecutor::with_thread_counts(1, repo_load_worker_threads(), 1);
         let gate = Arc::new(MutationGate::new());
         let main_repo = PathBuf::from("/tmp/githunk-pool-main-repo");
         let submodule_repo = PathBuf::from("/tmp/githunk-pool-main-repo/.git/modules/sub");
@@ -536,7 +556,7 @@ mod tests {
         let (main_started_tx, main_started_rx) = mpsc::channel();
         let g_main = Arc::clone(&gate);
         let m_read = main_repo.clone();
-        let main_rx = executor.spawn_oneshot(GitExecutorPool::RepoLoad, move || {
+        let main_rx = executor.spawn_oneshot(GithunkExecutorPool::RepoLoad, move || {
             let _ = main_started_tx.send(());
             g_main.with_read_cancellable(&m_read, &main_cancel_worker, || "main-loaded")
         });
@@ -548,7 +568,7 @@ mod tests {
         let g_sub = Arc::clone(&gate);
         let s_read = submodule_repo.clone();
         let (sub_done_tx, sub_done_rx) = mpsc::channel();
-        executor.spawn(GitExecutorPool::RepoLoad, move || {
+        executor.spawn(GithunkExecutorPool::RepoLoad, move || {
             let result = g_sub.with_read_cancellable(&s_read, &sub_cancel, || "submodule-loaded");
             let _ = sub_done_tx.send(result);
         });
@@ -566,9 +586,26 @@ mod tests {
     }
 
     #[test]
+    fn compute_pool_is_isolated_from_blocked_diff_pool() {
+        let executor = GithunkExecutor::with_thread_counts(1, 1, 1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        executor.spawn(GithunkExecutorPool::DiffAndMetadata, move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let rx = executor.spawn_oneshot(GithunkExecutorPool::Compute, || "compute-ok");
+        assert_eq!(futures::executor::block_on(rx), Ok("compute-ok"));
+        let _ = release_tx.send(());
+        executor.join();
+    }
+
+    #[test]
     fn global_executor_worker_can_run_git_subprocess() {
-        let executor = init_git_executor();
-        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || {
+        let executor = init_githunk_executor();
+        let rx = executor.spawn_oneshot(GithunkExecutorPool::Interactive, || {
             std::process::Command::new("git")
                 .arg("--version")
                 .output()

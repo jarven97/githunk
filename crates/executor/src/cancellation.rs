@@ -9,10 +9,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// Dedicated execution pools for isolating Git/gix work from GPUI's background
-/// executor and from each other.
+/// Dedicated execution pools for isolating Git/gix and CPU-bound compute work
+/// from GPUI's UI thread and from each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GitExecutorPool {
+pub enum GithunkExecutorPool {
     /// User-initiated mutations and commands (Pull, Push, Commit, Stage, Checkout, Rebase).
     Interactive,
     /// Repository open, full snapshot refresh, and history loading.
@@ -26,9 +26,14 @@ pub enum GitExecutorPool {
     /// interactive snapshot refreshes and first-page history loads never queue
     /// behind multi-second full-history scans.
     BackgroundHistory,
+    /// Bounded CPU-bound compute pool for patch parsing, inline word-diff, and
+    /// syntax highlighting, isolated from Git I/O pools and capped to avoid
+    /// saturating all CPU cores.
+    Compute,
 }
 
-impl GitExecutorPool {
+
+impl GithunkExecutorPool {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Interactive => "githunk-git-interactive",
@@ -36,6 +41,7 @@ impl GitExecutorPool {
             Self::DiffAndMetadata => "githunk-git-diff",
             Self::BackgroundFetch => "githunk-git-bg-fetch",
             Self::BackgroundHistory => "githunk-git-bg-history",
+            Self::Compute => "githunk-compute",
         }
     }
 }

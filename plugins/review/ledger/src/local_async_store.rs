@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_executor::{AsyncDeliveryRunner, BoxFuture, GitExecutor, GitExecutorPool};
+use githunk_executor::{AsyncDeliveryRunner, BoxFuture, GithunkExecutor, GithunkExecutorPool};
 
 use crate::async_store::{AsyncReviewStore, AsyncReviewStoreError, map_review_ledger_error};
 use crate::local_store::LocalReviewStore;
@@ -14,7 +14,7 @@ fn spawn_io<T: Send + 'static>(
     runner: Option<&AsyncDeliveryRunner>,
     task: impl FnOnce() -> Result<T, AsyncReviewStoreError> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, AsyncReviewStoreError>> {
-    let inner_rx = GitExecutor::global().spawn_oneshot(GitExecutorPool::DiffAndMetadata, task);
+    let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
     if let Some(deliver) = runner {
         let (tx, rx) = futures::channel::oneshot::channel();
         deliver(Box::new(move || {
@@ -40,7 +40,7 @@ fn spawn_io<T: Send + 'static>(
 }
 
 /// Asynchronous wrapper around [`LocalReviewStore`] dispatching file I/O onto
-/// [`GitExecutorPool::DiffAndMetadata`].
+/// [`GithunkExecutorPool::DiffAndMetadata`].
 #[derive(Clone)]
 pub struct LocalAsyncReviewStore {
     store: Arc<LocalReviewStore>,

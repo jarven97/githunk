@@ -19,7 +19,7 @@ use githunk_backend::{
     IncrementalHeaderScanOutcome, RepoServiceBundle, WatchSubscription,
 };
 use githunk_core::{RepoContext, RepoOrigin, ResolvedRepoTarget};
-use githunk_executor::{GitExecutor, GitExecutorPool, LatestTaskSlot, MutationGate};
+use githunk_executor::{GithunkExecutor, GithunkExecutorPool, LatestTaskSlot, MutationGate};
 use parking_lot::{Mutex, RwLock};
 
 use githunk_git_core::cli_runner::GitCli;
@@ -81,7 +81,7 @@ fn map_activity_err(err: ActivityError) -> BackendError {
 }
 
 /// Local filesystem + `gix` + [`GitCli`] implementation of all asynchronous
-/// repository traits, scheduled onto the dedicated [`GitExecutor`] pools.
+/// repository traits, scheduled onto the dedicated [`GithunkExecutor`] pools.
 #[derive(Clone, Default)]
 pub struct LocalAsyncGitService {
     cli: Arc<RwLock<GitCli>>,
@@ -159,10 +159,10 @@ impl LocalAsyncGitService {
 
     fn spawn_git<T: Send + 'static>(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
     ) -> BoxFuture<'static, Result<T, BackendError>> {
-        let inner_rx = GitExecutor::global().spawn_oneshot(pool, task);
+        let inner_rx = GithunkExecutor::global().spawn_oneshot(pool, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {
@@ -186,11 +186,11 @@ impl LocalAsyncGitService {
 
     fn spawn_git_latest<T: Send + 'static>(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         slot: &LatestTaskSlot,
         task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
     ) -> BoxFuture<'static, Result<T, BackendError>> {
-        let inner_rx = GitExecutor::global().spawn_latest_oneshot(pool, slot, task);
+        let inner_rx = GithunkExecutor::global().spawn_latest_oneshot(pool, slot, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {
@@ -207,7 +207,7 @@ impl LocalAsyncGitService {
 
     fn spawn_git_write<T: Send + 'static>(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         common_dir: PathBuf,
         task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
     ) -> BoxFuture<'static, Result<T, BackendError>> {
@@ -228,11 +228,11 @@ impl LocalAsyncGitService {
     }
 }
 
-fn history_page_pool(limit: usize) -> GitExecutorPool {
+fn history_page_pool(limit: usize) -> GithunkExecutorPool {
     if limit > githunk_core::HISTORY_FIRST_PAGE_SIZE {
-        GitExecutorPool::BackgroundHistory
+        GithunkExecutorPool::BackgroundHistory
     } else {
-        GitExecutorPool::RepoLoad
+        GithunkExecutorPool::RepoLoad
     }
 }
 
@@ -258,7 +258,7 @@ impl AsyncRepoWatchService for LocalAsyncGitService {
         &self,
         paths: Vec<PathBuf>,
     ) -> BoxFuture<'_, Result<WatchSubscription, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             let (tx, rx) = mpsc::unbounded();
             let watcher = githunk_git_core::spawn_watcher_with_callback(paths, move |event| {
                 tx.unbounded_send(event).is_ok()
@@ -307,7 +307,7 @@ impl LocalAsyncActivityBackend {
         &self,
         task: impl FnOnce() -> T + Send + 'static,
     ) -> BoxFuture<'static, Option<T>> {
-        let inner_rx = GitExecutor::global().spawn_oneshot(GitExecutorPool::DiffAndMetadata, task);
+        let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {
@@ -324,7 +324,7 @@ impl LocalAsyncActivityBackend {
         &self,
         task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
     ) -> BoxFuture<'static, Result<T, BackendError>> {
-        let inner_rx = GitExecutor::global().spawn_oneshot(GitExecutorPool::DiffAndMetadata, task);
+        let inner_rx = GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::DiffAndMetadata, task);
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {

@@ -69,8 +69,8 @@ pub(crate) fn desktop_platform_callbacks(
             let started = std::time::Instant::now();
             cx.spawn(async move |cx| {
                 let shell_for_capture = shell.clone();
-                let rx = githunk_executor::GitExecutor::global()
-                    .spawn_oneshot(githunk_executor::GitExecutorPool::RepoLoad, move || {
+                let rx = githunk_executor::GithunkExecutor::global()
+                    .spawn_oneshot(githunk_executor::GithunkExecutorPool::RepoLoad, move || {
                         githunk_git_core::capture_login_shell_environment(&shell_for_capture)
                     });
                 let Ok(environment) = rx.await else {

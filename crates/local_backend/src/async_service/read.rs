@@ -8,7 +8,7 @@ use githunk_core::{
     RepoBadgeStatus, RepoContext, RepoFilePreview, RepoSnapshot, ResolvedRepoTarget,
     SnapshotRefreshTimings, WatchScope,
 };
-use githunk_executor::{GitExecutorPool, MutationGate};
+use githunk_executor::{GithunkExecutorPool, MutationGate};
 use githunk_git_core::error::SnapshotError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         root: PathBuf,
     ) -> BoxFuture<'_, Result<Vec<PathBuf>, BackendError>> {
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             Ok(discover_workspace_repositories(&root))
         })
     }
@@ -36,14 +36,14 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<ResolvedRepoTarget, BackendError>> {
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             resolve_repository_target_sync_impl(&path)
         })
     }
 
     fn open_repo_context(&self, path: PathBuf) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
         use githunk_git_core::context::RepoContextExt as _;
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             RepoContext::open(&path).map_err(map_context_err)
         })
     }
@@ -52,7 +52,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::load_snapshot_head_only(&path).map_err(map_snapshot_err)
         })
     }
@@ -62,7 +62,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<LocalRefsSnapshot, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::load_local_refs(&context, &cli).map_err(map_snapshot_err)
         })
     }
@@ -72,7 +72,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<RemoteAndTagRefsSnapshot, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::load_remote_and_tag_refs(&context, &cli).map_err(map_snapshot_err)
         })
     }
@@ -83,7 +83,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::load_working_tree_snapshot_with_options(
                 snapshot,
                 &cli,
@@ -99,7 +99,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         parent_stack: Vec<PathBuf>,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::load_snapshot_with_parents_with_timings(&path, parent_stack, &cli)
                 .map_err(map_snapshot_err)
         })
@@ -112,7 +112,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             githunk_git_core::refresh_snapshot_scoped_with_timings(
                 &previous,
                 scope,
@@ -132,7 +132,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         let cli = self.cli();
         let slot = self.refresh_slot_for(&request.path);
         let enqueued_at = std::time::Instant::now();
-        self.spawn_git_latest(GitExecutorPool::RepoLoad, &slot, move || {
+        self.spawn_git_latest(GithunkExecutorPool::RepoLoad, &slot, move || {
             let queue_ms = enqueued_at.elapsed().as_millis() as u64;
             let cancel = request.cancel;
             if cancel.is_cancelled() {
@@ -256,7 +256,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<u64>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::git_metadata_stamp(&context))
         })
     }
@@ -265,7 +265,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<u64>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::git_index_and_metadata_stamp(&context))
         })
     }
@@ -274,7 +274,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<(Option<u64>, Option<u64>), BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::git_stamps(&context))
         })
     }
@@ -284,7 +284,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoBadgeStatus, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::inspect_repo_badge_status_with_cli(
                 &path, &cli,
             ))
@@ -300,7 +300,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
         let enqueued_at = std::time::Instant::now();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git(GithunkExecutorPool::RepoLoad, move || {
             let queue_ms = enqueued_at.elapsed().as_millis() as u64;
             let walk_started = std::time::Instant::now();
             let mut history = githunk_git_core::load_history_first_page_fast(
@@ -352,7 +352,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
         let enqueued_at = std::time::Instant::now();
-        self.spawn_git(GitExecutorPool::BackgroundHistory, move || {
+        self.spawn_git(GithunkExecutorPool::BackgroundHistory, move || {
             let queue_ms = enqueued_at.elapsed().as_millis() as u64;
             let walk_started = std::time::Instant::now();
             let mut history =
@@ -374,7 +374,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
         let enqueued_at = std::time::Instant::now();
-        self.spawn_git(GitExecutorPool::BackgroundHistory, move || {
+        self.spawn_git(GithunkExecutorPool::BackgroundHistory, move || {
             let queue_ms = enqueued_at.elapsed().as_millis() as u64;
             let walk_started = std::time::Instant::now();
             let mut history = githunk_git_core::load_history_at_head_with_visibility(
@@ -426,7 +426,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oid: [u8; 20],
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_files(&context, &cli, oid).map_err(map_history_err)
         })
     }
@@ -437,7 +437,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         pair: CommitPair,
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_pair_files(&context, &cli, pair).map_err(map_history_err)
         })
     }
@@ -448,7 +448,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oid: [u8; 20],
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::commit_worktree_files(&context, &cli, oid).map_err(map_history_err)
         })
     }
@@ -460,7 +460,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         kind: CommitPatchKind,
     ) -> BoxFuture<'_, Result<String, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_patch(&context, &cli, oid, kind)
                 .map_err(map_commit_action_err)
         })
@@ -471,7 +471,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
         oid: [u8; 20],
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::load_commit_body(&context, oid))
         })
     }
@@ -482,7 +482,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         changes: Vec<FileChange>,
         staged: bool,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_worktree_file_diffs(&context, &changes, staged)
                 .map_err(map_diff_err)
         })
@@ -494,7 +494,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oid: [u8; 20],
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_file_diffs(&context, &oid, &changes).map_err(map_diff_err)
         })
     }
@@ -505,7 +505,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         pair: CommitPair,
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_pair_file_diffs(&context, pair, &changes)
                 .map_err(map_diff_err)
         })
@@ -517,7 +517,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oid: [u8; 20],
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_worktree_file_diffs(&context, &oid, &changes)
                 .map_err(map_diff_err)
         })
@@ -528,7 +528,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<Option<FileDiff>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_submodule_conflict_diff(&context, &path).map_err(map_diff_err)
         })
     }
@@ -538,7 +538,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<ConflictStages, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_conflict_stages(&context, &path).map_err(map_diff_err)
         })
     }
@@ -548,7 +548,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoFilePreview, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_repo_file_content(&context, &path).map_err(map_diff_err)
         })
     }
@@ -559,7 +559,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oid: [u8; 20],
         max_bytes: u64,
     ) -> BoxFuture<'_, Result<std::sync::Arc<Vec<u8>>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_blob_bytes(&context.git_dir, oid, max_bytes)
                 .map_err(BackendError::Io)
         })
@@ -570,7 +570,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Vec<PathBuf>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::list_repository_files(&cli, &context).map_err(map_cli_err)
         })
     }
@@ -580,7 +580,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::head_commit_message(&cli, &context).map_err(map_cli_err)
         })
     }
@@ -590,7 +590,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_commit_template(&cli, &context).map_err(map_cli_err)
         })
     }
@@ -599,7 +599,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::operations::read_merge_message_bounded(
                 &context,
             ))
@@ -611,7 +611,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<GitUserIdentity, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::operations::read_git_user_identity(
                 &cli, &context,
             ))
@@ -623,7 +623,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             if let Some(hex) = githunk_git_core::operations::resolve_head_hex(&context) {
                 return Ok(Some(hex));
             }
@@ -644,7 +644,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         reference: String,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             let trimmed = reference.trim();
             if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
                 return Err(BackendError::InvalidInput(format!(
@@ -662,7 +662,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         tag: String,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::tag_annotation(&cli, &context, &tag).map_err(map_cli_err)
         })
     }
@@ -674,7 +674,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         right: String,
     ) -> BoxFuture<'_, Result<Option<[u8; 20]>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::merge_base_oid(&context, &cli, &left, &right)
                 .map_err(map_activity_err)
         })
@@ -687,7 +687,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         descendant: [u8; 20],
     ) -> BoxFuture<'_, Result<bool, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::is_ancestor_oid(&context, &cli, ancestor, descendant)
                 .map_err(map_activity_err)
         })
@@ -701,7 +701,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         use_mailmap: bool,
     ) -> BoxFuture<'_, Result<RangeAuthorSummary, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::load_range_author_summary(
                 &context,
                 &cli,
@@ -719,14 +719,14 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         oids: Vec<[u8; 20]>,
     ) -> BoxFuture<'_, Result<HashMap<[u8; 20], CommitLineStats>, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             githunk_git_core::scan_repo_line_stats_for_oids(&context, &cli, &oids)
                 .map_err(map_activity_err)
         })
     }
 
     fn repo_has_remotes(&self, context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::repo_has_remotes(&context))
         })
     }
@@ -735,13 +735,13 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<bool, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::repo_has_fetchable_submodules(&context))
         })
     }
 
     fn repo_uses_git_lfs(&self, context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::repo_uses_git_lfs(&context.work_dir))
         })
     }
@@ -751,7 +751,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<bool, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+        self.spawn_git(GithunkExecutorPool::DiffAndMetadata, move || {
             Ok(githunk_git_core::is_git_lfs_available(
                 &cli,
                 &context.work_dir,

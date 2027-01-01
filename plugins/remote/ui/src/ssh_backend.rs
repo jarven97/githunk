@@ -11,7 +11,7 @@ use githunk_backend::{
     OriginConnectionState, RepoServiceBundle,
 };
 use githunk_core::RepoOrigin;
-use githunk_executor::{GitExecutor, GitExecutorPool};
+use githunk_executor::{GithunkExecutor, GithunkExecutorPool};
 use githunk_plugin_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
 use githunk_remote_client::{
     DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities, SshProxyConfig,
@@ -93,7 +93,7 @@ fn default_ssh_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> SshCon
             cfg.strict_host_key_checking = true;
 
             let inner_rx =
-                GitExecutor::global().spawn_oneshot(GitExecutorPool::Interactive, move || {
+                GithunkExecutor::global().spawn_oneshot(GithunkExecutorPool::Interactive, move || {
                     let transport = SshProxyTransport::spawn_with_on_close(&cfg, true, on_close)?;
                     let client = RemoteClient::new(Arc::new(transport));
                     let caps = client.handshake("githunk-desktop", None)?;

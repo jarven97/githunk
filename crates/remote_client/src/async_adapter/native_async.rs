@@ -1,6 +1,6 @@
 use crate::RemoteClient;
 use githunk_backend::AsyncDeliveryRunner;
-use githunk_executor::{GitExecutor, GitExecutorPool};
+use githunk_executor::{GithunkExecutor, GithunkExecutorPool};
 
 use super::*;
 
@@ -17,11 +17,11 @@ impl NativeRpcCaller {
 
     fn call_on_pool(
         &self,
-        pool: GitExecutorPool,
+        pool: GithunkExecutorPool,
         request: RpcRequest,
     ) -> BoxFuture<'static, Result<RpcResponse, BackendError>> {
         let client = self.client.clone();
-        let inner_rx = GitExecutor::global().spawn_oneshot(pool, move || client.call(request));
+        let inner_rx = GithunkExecutor::global().spawn_oneshot(pool, move || client.call(request));
         if let Some(deliver) = &self.runner {
             let (tx, rx) = futures::channel::oneshot::channel();
             deliver(Box::new(move || {
@@ -49,14 +49,14 @@ impl NativeRpcCaller {
 
 impl AsyncRpcCaller for NativeRpcCaller {
     fn call(&self, request: RpcRequest) -> BoxFuture<'static, Result<RpcResponse, BackendError>> {
-        self.call_on_pool(GitExecutorPool::Interactive, request)
+        self.call_on_pool(GithunkExecutorPool::Interactive, request)
     }
 
     fn call_background(
         &self,
         request: RpcRequest,
     ) -> BoxFuture<'static, Result<RpcResponse, BackendError>> {
-        self.call_on_pool(GitExecutorPool::DiffAndMetadata, request)
+        self.call_on_pool(GithunkExecutorPool::DiffAndMetadata, request)
     }
 }
 

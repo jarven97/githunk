@@ -11,14 +11,17 @@ pub mod mutation_gate;
 #[cfg(not(target_family = "wasm"))]
 pub mod pool;
 
-pub use cancellation::{CancelOnDrop, CancellationToken, GitExecutorPool, LatestGenerationSlot};
+pub use cancellation::{
+    CancelOnDrop, CancellationToken, GithunkExecutorPool, LatestGenerationSlot,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use mutation_gate::{MutationGate, MutationGateMetrics};
 #[cfg(not(target_family = "wasm"))]
 pub use pool::{
-    GitExecutor, GitExecutorMetrics, LatestTaskSlot, background_fetch_worker_threads,
-    background_history_worker_threads, diff_worker_threads, init_git_executor,
-    interactive_worker_threads, repo_load_worker_threads,
+    GithunkExecutor, GithunkExecutorMetrics, LatestTaskSlot,
+    background_fetch_worker_threads, background_history_worker_threads, compute_worker_threads,
+    diff_worker_threads, init_githunk_executor, interactive_worker_threads,
+    repo_load_worker_threads,
 };
 
 use std::future::Future;

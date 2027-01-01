@@ -3,7 +3,7 @@ use githunk_core::{
     BatchPullOutcome, BatchPullStrategy, PullMode, RepoBadgeStatus, RepoContext,
     SubmoduleConflictResolution,
 };
-use githunk_executor::{CancellationToken, GitExecutorPool};
+use githunk_executor::{CancellationToken, GithunkExecutorPool};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stage_file(&cli, &context, &path).map_err(map_cli_err),
         )
@@ -30,7 +30,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stage_directory(&cli, &context, &dir).map_err(map_cli_err),
         )
@@ -39,7 +39,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     fn stage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stage_all_changes(&cli, &context).map_err(map_cli_err),
         )
@@ -52,7 +52,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stage_patch(&cli, &context, &patch).map_err(map_cli_err),
         )
@@ -65,7 +65,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::unstage_file(&cli, &context, &path).map_err(map_cli_err),
         )
@@ -78,7 +78,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::unstage_directory(&cli, &context, &dir).map_err(map_cli_err),
         )
@@ -87,7 +87,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     fn unstage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::unstage_all_changes(&cli, &context).map_err(map_cli_err),
         )
@@ -100,7 +100,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::unstage_patch(&cli, &context, &patch).map_err(map_cli_err),
         )
@@ -114,7 +114,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::discard_file_changes(&cli, &context, &path, is_untracked)
@@ -126,7 +126,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     fn discard_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::discard_all_changes(&cli, &context).map_err(map_cli_err),
         )
@@ -139,7 +139,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::discard_patch(&cli, &context, &patch).map_err(map_cli_err),
         )
@@ -152,7 +152,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::discard_submodule_changes(&cli, &context, &path)
@@ -167,7 +167,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         path: PathBuf,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::delete_worktree_file(&context, &path).map_err(map_cli_err),
         )
@@ -180,7 +180,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         content: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::write_worktree_file(&context, &path, &content)
@@ -196,7 +196,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         bytes: Vec<u8>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::write_worktree_file_bytes(&context, &path, &bytes)
@@ -213,7 +213,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::write_resolved_file(&cli, &context, &path, &content)
@@ -230,7 +230,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::resolve_submodule_conflict(&cli, &context, &path, resolution)
@@ -245,7 +245,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
         pattern: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::ignore_pattern(&context, &pattern).map_err(map_cli_err),
         )
@@ -260,7 +260,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::commit(&cli, &context, &message, no_verify, amend)
@@ -277,7 +277,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::commit_submodule(&cli, &context, &path, &message)
@@ -293,7 +293,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::checkout_branch(&cli, &context, &branch).map_err(map_cli_err),
         )
@@ -308,7 +308,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::checkout_remote_branch(
@@ -330,7 +330,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::checkout_commit(&cli, &context, &oid).map_err(map_cli_err),
         )
@@ -344,7 +344,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 let rev = revision.trim();
@@ -369,7 +369,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::checkout_tag(&cli, &context, &tag).map_err(map_cli_err),
         )
@@ -383,7 +383,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::create_branch(&cli, &context, &name, &oid).map_err(map_cli_err)
@@ -398,7 +398,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::delete_branch(&cli, &context, &name).map_err(map_cli_err),
         )
@@ -412,7 +412,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::delete_remote_branch(&cli, &context, &remote, &branch)
@@ -429,7 +429,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::rename_branch(&cli, &context, &from, &to).map_err(map_cli_err)
@@ -445,7 +445,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::set_upstream(&cli, &context, &tracking, &branch)
@@ -462,7 +462,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::reset_branch_to_remote(
@@ -485,7 +485,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::create_tag(&cli, &context, &name, &oid, message.as_deref())
@@ -502,7 +502,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::annotate_tag(&cli, &context, &tag, &message).map_err(map_cli_err)
@@ -517,7 +517,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::delete_tag(&cli, &context, &tag).map_err(map_cli_err),
         )
@@ -531,7 +531,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::delete_remote_tag(&cli, &context, &remote, &tag)
@@ -548,7 +548,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::push_tag(&cli, &context, &remote, &tag).map_err(map_cli_err),
         )
@@ -561,7 +561,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::stash_push(&cli, &context, message.as_deref())
@@ -577,7 +577,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stash_file(&cli, &context, &path).map_err(map_cli_err),
         )
@@ -592,7 +592,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::stash_directory(
@@ -614,7 +614,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
                 githunk_git_core::stash_pop(&cli, &context, reference.as_deref())
@@ -630,7 +630,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stash_apply(&cli, &context, &reference).map_err(map_cli_err),
         )
@@ -643,7 +643,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git_write(
-            GitExecutorPool::Interactive,
+            GithunkExecutorPool::Interactive,
             context.common_dir.clone(),
             move || githunk_git_core::stash_drop(&cli, &context, &reference).map_err(map_cli_err),
         )
