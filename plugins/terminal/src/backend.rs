@@ -37,18 +37,38 @@ pub struct RenderedCursor {
     pub shape: TerminalCursorShape,
 }
 
+/// Underline style rendered by `TerminalElement`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TerminalUnderlineStyle {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
 /// Single styled monospace cell emitted by a [`TerminalBackend`] for `TerminalElement`.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct RenderedCell {
     pub c: char,
+    pub zerowidth: Option<Box<[char]>>,
     pub fg: Hsla,
     pub bg: Option<Hsla>,
     pub bold: bool,
     pub italic: bool,
-    pub underline: bool,
+    pub underline_style: TerminalUnderlineStyle,
+    pub underline_color: Option<Hsla>,
     pub strikeout: bool,
     pub wide: bool,
     pub spacer: bool,
+}
+
+impl RenderedCell {
+    pub fn has_underline(&self) -> bool {
+        self.underline_style != TerminalUnderlineStyle::None
+    }
 }
 
 /// Complete viewport frame produced by a [`TerminalBackend`] during `TerminalElement::prepaint`.

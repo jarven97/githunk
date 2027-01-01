@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod command_host;
 mod element;
+mod glyph_draw;
 mod input;
 mod interaction;
 pub mod links;
@@ -18,7 +19,7 @@ mod tests;
 pub use backend::{
     RenderedCell, RenderedCursor, TerminalBackend, TerminalBackendFactory, TerminalBackendKey,
     TerminalCursorShape, TerminalMouseButton, TerminalMouseEventKind, TerminalPidInspector,
-    TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode,
+    TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode, TerminalUnderlineStyle,
 };
 pub use command_host::CommandTerminalFactory;
 pub use panel::DraggedTerminalTab;
@@ -257,6 +258,8 @@ pub struct TerminalView {
     search: search::TerminalSearchState,
     pub(crate) hovered_link: Option<links::TerminalLinkMatch>,
     pub(crate) link_opener: Option<links::TerminalLinkOpener>,
+    pub(crate) bell_flash_until: Option<web_time::Instant>,
+    pub(crate) has_unread_bell: bool,
     #[cfg(any(test, feature = "test-support"))]
     test_running_commands: Option<Vec<String>>,
 }
@@ -284,9 +287,35 @@ impl TerminalView {
             search: search::TerminalSearchState::default(),
             hovered_link: None,
             link_opener: None,
+            bell_flash_until: None,
+            has_unread_bell: false,
             #[cfg(any(test, feature = "test-support"))]
             test_running_commands: None,
         }
+    }
+
+    pub fn trigger_visual_bell(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            self.bell_flash_until = Some(web_time::Instant::now() + Duration::from_millis(160));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(170))
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.bell_flash_until = None;
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            self.has_unread_bell = true;
+            cx.notify();
+        }
+    }
+
+    pub fn has_unread_bell(&self) -> bool {
+        self.has_unread_bell
     }
 
     pub fn set_link_opener(&mut self, opener: links::TerminalLinkOpener) {
@@ -353,9 +382,12 @@ impl TerminalView {
             return;
         }
         self.visible = visible;
-        if visible && self.dirty_while_hidden {
-            self.dirty_while_hidden = false;
-            cx.notify();
+        if visible {
+            let cleared_bell = std::mem::take(&mut self.has_unread_bell);
+            if self.dirty_while_hidden || cleared_bell {
+                self.dirty_while_hidden = false;
+                cx.notify();
+            }
         }
     }
 
@@ -497,6 +529,17 @@ impl Render for TerminalView {
         let menu_view = view_entity.clone();
         let scroll_bottom_view = view_entity.clone();
 
+        let cursor_style = if self.hovered_link.is_some() {
+            gpui_kit::CursorStyle::PointingHand
+        } else if self.scrollbar_hovered
+            || self.scrollbar_drag.is_some()
+            || self.backend.mouse_reporting_active()
+        {
+            gpui_kit::CursorStyle::Arrow
+        } else {
+            gpui_kit::CursorStyle::IBeam
+        };
+
         div()
             .id(("terminal-view", cx.entity_id().as_u64()))
             .debug_selector(|| "terminal-view".into())
@@ -504,6 +547,7 @@ impl Render for TerminalView {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .cursor(cursor_style)
             .bg(colors.background)
             .key_context(TERMINAL_KEY_CONTEXT)
             .track_focus(&self.focus_handle)

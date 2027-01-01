@@ -10,7 +10,7 @@ use ansi::*;
 #[cfg(test)]
 mod tests;
 
-use crate::{RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot};
+use crate::{RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot, TerminalUnderlineStyle};
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{Hsla, Rgba};
 
@@ -436,11 +436,13 @@ impl CommandTerminalGrid {
 
         let default_cell = RenderedCell {
             c: ' ',
+            zerowidth: None,
             fg: colors.foreground,
             bg: None,
             bold: false,
             italic: false,
-            underline: false,
+            underline_style: TerminalUnderlineStyle::None,
+            underline_color: None,
             strikeout: false,
             wide: false,
             spacer: false,
@@ -472,14 +474,26 @@ impl CommandTerminalGrid {
                 }
                 if cell.style.hidden {
                     fg = bg.unwrap_or(colors.background);
+                } else if !selected && !matches!(cell.style.fg, GridColor::Rgb(..)) {
+                    fg = crate::glyph_draw::enforce_min_contrast(
+                        fg,
+                        bg.unwrap_or(colors.background),
+                        3.0,
+                    );
                 }
                 dst_row[col_idx] = RenderedCell {
                     c: cell.c,
+                    zerowidth: None,
                     fg,
                     bg,
                     bold: cell.style.bold,
                     italic: cell.style.italic,
-                    underline: cell.style.underline,
+                    underline_style: if cell.style.underline {
+                        TerminalUnderlineStyle::Single
+                    } else {
+                        TerminalUnderlineStyle::None
+                    },
+                    underline_color: None,
                     strikeout: cell.style.strikeout,
                     wide: cell.wide,
                     spacer: cell.spacer,

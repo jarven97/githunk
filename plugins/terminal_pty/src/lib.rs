@@ -154,15 +154,28 @@ pub enum PtyHostAction {
     Exited(Option<i32>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PtyUnderlineStyle {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PtyCell {
     pub c: char,
+    pub zerowidth: Option<Box<[char]>>,
     pub fg: PtyColor,
     pub bg: Option<PtyColor>,
     pub bold: bool,
     pub dim: bool,
     pub italic: bool,
-    pub underline: bool,
+    pub underline_style: PtyUnderlineStyle,
+    pub underline_color: Option<PtyColor>,
     pub strikeout: bool,
     pub inverse: bool,
     pub hidden: bool,
@@ -359,12 +372,14 @@ impl PtyEngine {
         let history_size = term.grid().history_size();
         let default_cell = PtyCell {
             c: ' ',
+            zerowidth: None,
             fg: PtyColor::Named(PtyNamedColor::Foreground),
             bg: None,
             bold: false,
             dim: false,
             italic: false,
-            underline: false,
+            underline_style: PtyUnderlineStyle::None,
+            underline_color: None,
             strikeout: false,
             inverse: false,
             hidden: false,
@@ -390,14 +405,38 @@ impl PtyEngine {
                 Color::Named(NamedColor::Background) => None,
                 other => Some(resolve_pty_color(other, content.colors, false)),
             };
+            let underline_style = if flags.contains(Flags::UNDERCURL) {
+                PtyUnderlineStyle::Curly
+            } else if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                PtyUnderlineStyle::Double
+            } else if flags.contains(Flags::DOTTED_UNDERLINE) {
+                PtyUnderlineStyle::Dotted
+            } else if flags.contains(Flags::DASHED_UNDERLINE) {
+                PtyUnderlineStyle::Dashed
+            } else if flags.contains(Flags::UNDERLINE) {
+                PtyUnderlineStyle::Single
+            } else {
+                PtyUnderlineStyle::None
+            };
+            let underline_color = indexed
+                .cell
+                .underline_color()
+                .map(|c| resolve_pty_color(c, content.colors, false));
+            let zerowidth = indexed
+                .cell
+                .zerowidth()
+                .filter(|zw| !zw.is_empty())
+                .map(|zw| zw.to_vec().into_boxed_slice());
             grid_rows[row as usize][col] = PtyCell {
                 c: indexed.cell.c,
+                zerowidth,
                 fg,
                 bg,
                 bold: flags.contains(Flags::BOLD),
                 dim: flags.contains(Flags::DIM),
                 italic: flags.contains(Flags::ITALIC),
-                underline: flags.intersects(Flags::ALL_UNDERLINES),
+                underline_style,
+                underline_color,
                 strikeout: flags.contains(Flags::STRIKEOUT),
                 inverse: flags.contains(Flags::INVERSE),
                 hidden: flags.contains(Flags::HIDDEN),

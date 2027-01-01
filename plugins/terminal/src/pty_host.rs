@@ -17,18 +17,19 @@ use githunk_plugin_terminal_pty::next_terminal_flush_delay;
 use githunk_plugin_terminal_pty::{
     PtyColor, PtyCursorShape, PtyEngine, PtyEvent, PtyEventReceiver, PtyHostAction, PtyKeystroke,
     PtyModifiers, PtyMouseButton, PtyMouseEventKind, PtyNamedColor, PtyRgb, PtyScrollCommand,
-    PtySelectionMode, running_child_commands_for_pids,
+    PtySelectionMode, PtyUnderlineStyle, running_child_commands_for_pids,
 };
 #[cfg(not(test))]
 use gpui_kit::Task;
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Modifiers, Pixels, Rgba, Size};
 
+use crate::glyph_draw::enforce_min_contrast;
 use crate::{
     RenderedCell, RenderedCursor, TerminalBackend, TerminalBackendFactory, TerminalCursorShape,
     TerminalMouseButton, TerminalMouseEventKind, TerminalPidInspector, TerminalRenderSnapshot,
-    TerminalScrollCommand, TerminalSelectionMode, TerminalView, TerminalViewEvent,
-    encode_paste_bytes, format_exited_banner, format_spawn_failed_banner,
+    TerminalScrollCommand, TerminalSelectionMode, TerminalUnderlineStyle, TerminalView,
+    TerminalViewEvent, encode_paste_bytes, format_exited_banner, format_spawn_failed_banner,
 };
 
 fn hsla_to_pty_rgb(color: Hsla) -> PtyRgb {
@@ -217,11 +218,13 @@ impl TerminalBackend for PtyTerminalBackend {
         )?;
         let default_cell = RenderedCell {
             c: ' ',
+            zerowidth: None,
             fg: colors.foreground,
             bg: None,
             bold: false,
             italic: false,
-            underline: false,
+            underline_style: TerminalUnderlineStyle::None,
+            underline_color: None,
             strikeout: false,
             wide: false,
             spacer: false,
@@ -230,10 +233,10 @@ impl TerminalBackend for PtyTerminalBackend {
         grid_rows.truncate(raw.screen_lines);
         for row in &mut grid_rows {
             row.clear();
-            row.resize(raw.screen_cols, default_cell);
+            row.resize(raw.screen_cols, default_cell.clone());
         }
         while grid_rows.len() < raw.screen_lines {
-            grid_rows.push(vec![default_cell; raw.screen_cols]);
+            grid_rows.push(vec![default_cell.clone(); raw.screen_cols]);
         }
         for (row_idx, raw_row) in raw.grid_rows.iter().enumerate() {
             for (col_idx, cell) in raw_row.iter().enumerate() {
@@ -249,14 +252,29 @@ impl TerminalBackend for PtyTerminalBackend {
                 }
                 if cell.hidden {
                     fg = bg.unwrap_or(colors.background);
+                } else if !cell.selected {
+                    fg = enforce_min_contrast(fg, bg.unwrap_or(colors.background), 3.0);
                 }
+                let underline_style = match cell.underline_style {
+                    PtyUnderlineStyle::None => TerminalUnderlineStyle::None,
+                    PtyUnderlineStyle::Single => TerminalUnderlineStyle::Single,
+                    PtyUnderlineStyle::Double => TerminalUnderlineStyle::Double,
+                    PtyUnderlineStyle::Curly => TerminalUnderlineStyle::Curly,
+                    PtyUnderlineStyle::Dotted => TerminalUnderlineStyle::Dotted,
+                    PtyUnderlineStyle::Dashed => TerminalUnderlineStyle::Dashed,
+                };
+                let underline_color = cell
+                    .underline_color
+                    .map(|c| pty_color_to_hsla(c, colors, false));
                 grid_rows[row_idx][col_idx] = RenderedCell {
                     c: cell.c,
+                    zerowidth: cell.zerowidth.clone(),
                     fg,
                     bg,
                     bold: cell.bold,
                     italic: cell.italic,
-                    underline: cell.underline,
+                    underline_style,
+                    underline_color,
                     strikeout: cell.strikeout,
                     wide: cell.wide,
                     spacer: cell.spacer,

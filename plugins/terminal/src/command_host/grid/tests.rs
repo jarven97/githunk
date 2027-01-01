@@ -24,7 +24,7 @@ fn parses_ansi_sgr_colors_and_styles_into_grid_cells() {
     assert_eq!(row[4].c, 'R');
     assert_eq!(row[4].fg, rgb_to_hsla(10, 20, 30));
     assert_eq!(row[8].c, 'U');
-    assert!(row[8].underline);
+    assert!(row[8].has_underline());
 }
 
 #[test]

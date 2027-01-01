@@ -1,5 +1,10 @@
 use super::*;
-use crate::backend::{RenderedCell, TerminalCursorShape, TerminalRenderSnapshot};
+use crate::backend::{
+    RenderedCell, TerminalCursorShape, TerminalRenderSnapshot, TerminalUnderlineStyle,
+};
+use crate::glyph_draw::{
+    DrawQuad, emit_custom_underline, emit_geometric_glyph, is_geometric_glyph,
+};
 
 pub(super) struct TerminalElement {
     pub(super) view: Entity<TerminalView>,
@@ -40,10 +45,12 @@ pub(super) struct ScrollbarPaint {
 pub(super) struct TerminalPrepaint {
     pub(super) bg_color: Hsla,
     pub(super) bg_quads: Vec<BgQuad>,
+    pub(super) fg_quads: Vec<DrawQuad>,
     pub(super) text_chunks: Vec<TextChunkPaint>,
     pub(super) cursor: Option<CursorPaint>,
     pub(super) marked: Option<MarkedTextPaint>,
     pub(super) scrollbar: Option<ScrollbarPaint>,
+    pub(super) bell_flash: Option<Hsla>,
     pub(super) line_height: Pixels,
 }
 
@@ -89,17 +96,21 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (snapshot, marked_text, focused, scrollbar_active, mut row_cache) =
+        let (snapshot, marked_text, focused, scrollbar_active, bell_flashing, mut row_cache) =
             self.view.update(cx, |view, _| {
                 view.last_bounds = Some(bounds);
                 view.last_cell_size = Some(cell_size);
                 let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
                 let cache = std::mem::take(&mut view.row_shape_cache);
+                let bell_flashing = view
+                    .bell_flash_until
+                    .is_some_and(|until| web_time::Instant::now() < until);
                 (
                     snapshot,
                     view.marked_text.clone(),
                     view.focus_handle.is_focused(window),
                     view.scrollbar_drag.is_some() || view.scrollbar_hovered,
+                    bell_flashing,
                     cache,
                 )
             });
@@ -119,10 +130,12 @@ impl Element for TerminalElement {
             return TerminalPrepaint {
                 bg_color: colors.background,
                 bg_quads: Vec::new(),
+                fg_quads: Vec::new(),
                 text_chunks: Vec::new(),
                 cursor: None,
                 marked: None,
                 scrollbar: None,
+                bell_flash: None,
                 line_height,
             };
         };
@@ -130,6 +143,7 @@ impl Element for TerminalElement {
         let origin_x = bounds.left() + px(TERMINAL_PADDING_X);
         let origin_y = bounds.top() + px(TERMINAL_PADDING_Y);
         let mut bg_quads = Vec::new();
+        let mut fg_quads = Vec::new();
         let mut text_chunks = Vec::new();
         row_cache.truncate(grid_rows.len());
 
@@ -155,6 +169,33 @@ impl Element for TerminalElement {
                 }
             }
 
+            for (col_idx, cell) in row.iter().enumerate().take(screen_cols) {
+                if cell.spacer {
+                    continue;
+                }
+                let cell_w = if cell.wide {
+                    cell_size.width * 2.0
+                } else {
+                    cell_size.width
+                };
+                let cell_bounds = Bounds::new(
+                    point(origin_x + cell_size.width * col_idx as f32, y),
+                    size(cell_w, cell_size.height),
+                );
+                if is_geometric_glyph(cell.c) {
+                    emit_geometric_glyph(cell.c, cell_bounds, cell.fg, &mut fg_quads);
+                }
+                if matches!(
+                    cell.underline_style,
+                    TerminalUnderlineStyle::Double
+                        | TerminalUnderlineStyle::Dotted
+                        | TerminalUnderlineStyle::Dashed
+                ) {
+                    let ul_color = cell.underline_color.unwrap_or(cell.fg);
+                    emit_custom_underline(cell.underline_style, cell_bounds, ul_color, &mut fg_quads);
+                }
+            }
+
             let cache_hit = row_cache.get(row_idx).is_some_and(|cached| {
                 cached.font_family == font_family
                     && cached.font_size == font_size
@@ -173,13 +214,15 @@ impl Element for TerminalElement {
             let mut shaped_row_chunks = Vec::new();
             let mut col = 0;
             while col < screen_cols {
-                let cell = row[col];
-                if cell.spacer {
+                let cell = &row[col];
+                if cell.spacer || is_geometric_glyph(cell.c) {
                     col += 1;
                     continue;
                 }
-                let is_blank_space =
-                    (cell.c == ' ' || cell.c == '\0') && !cell.underline && !cell.strikeout;
+                let is_blank_space = (cell.c == ' ' || cell.c == '\0')
+                    && cell.zerowidth.is_none()
+                    && !cell.has_underline()
+                    && !cell.strikeout;
                 if is_blank_space {
                     col += 1;
                     continue;
@@ -190,25 +233,33 @@ impl Element for TerminalElement {
                 let mut runs = Vec::<TextRun>::new();
 
                 if cell.wide {
-                    let ch = if cell.c == '\0' { ' ' } else { cell.c };
-                    let mut buf = [0u8; 4];
-                    let s = ch.encode_utf8(&mut buf);
-                    text.push_str(s);
-                    runs.push(text_run_for_cell(&font_family, s.len(), cell));
+                    let before_len = text.len();
+                    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+                    if let Some(zw) = &cell.zerowidth {
+                        for &zc in zw.iter() {
+                            text.push(zc);
+                        }
+                    }
+                    runs.push(text_run_for_cell(&font_family, text.len() - before_len, cell));
                     col += 1;
                 } else {
                     while col < screen_cols {
-                        let next = row[col];
-                        let next_blank =
-                            (next.c == ' ' || next.c == '\0') && !next.underline && !next.strikeout;
-                        if next.spacer || next.wide || next_blank {
+                        let next = &row[col];
+                        let next_blank = (next.c == ' ' || next.c == '\0')
+                            && next.zerowidth.is_none()
+                            && !next.has_underline()
+                            && !next.strikeout;
+                        if next.spacer || next.wide || next_blank || is_geometric_glyph(next.c) {
                             break;
                         }
-                        let ch = next.c;
-                        let mut buf = [0u8; 4];
-                        let s = ch.encode_utf8(&mut buf);
-                        text.push_str(s);
-                        let run = text_run_for_cell(&font_family, s.len(), next);
+                        let before_len = text.len();
+                        text.push(if next.c == '\0' { ' ' } else { next.c });
+                        if let Some(zw) = &next.zerowidth {
+                            for &zc in zw.iter() {
+                                text.push(zc);
+                            }
+                        }
+                        let run = text_run_for_cell(&font_family, text.len() - before_len, next);
                         if let Some(last) = runs.last_mut()
                             && last.font == run.font
                             && last.color == run.color
@@ -379,10 +430,12 @@ impl Element for TerminalElement {
         TerminalPrepaint {
             bg_color: colors.background,
             bg_quads,
+            fg_quads,
             text_chunks,
             cursor,
             marked,
             scrollbar,
+            bell_flash: bell_flashing.then_some(colors.primary.opacity(0.14)),
             line_height,
         }
     }
@@ -426,6 +479,10 @@ impl Element for TerminalElement {
             );
         }
 
+        for quad_item in &prepaint.fg_quads {
+            window.paint_quad(fill(quad_item.bounds, quad_item.color));
+        }
+
         if let Some(cursor) = &prepaint.cursor
             && (!cursor.focused || !matches!(cursor.shape, TerminalCursorShape::Block))
         {
@@ -457,6 +514,10 @@ impl Element for TerminalElement {
                 window,
                 cx,
             );
+        }
+
+        if let Some(flash) = prepaint.bell_flash {
+            window.paint_quad(fill(bounds, flash));
         }
 
         if let Some(scrollbar) = &prepaint.scrollbar {
@@ -492,17 +553,26 @@ pub(super) fn mono_font(family: &SharedString, bold: bool, italic: bool) -> Font
     }
 }
 
-pub(super) fn text_run_for_cell(family: &SharedString, len: usize, cell: RenderedCell) -> TextRun {
+pub(super) fn text_run_for_cell(family: &SharedString, len: usize, cell: &RenderedCell) -> TextRun {
+    let underline = match cell.underline_style {
+        TerminalUnderlineStyle::Single => Some(UnderlineStyle {
+            thickness: px(1.0),
+            color: Some(cell.underline_color.unwrap_or(cell.fg)),
+            wavy: false,
+        }),
+        TerminalUnderlineStyle::Curly => Some(UnderlineStyle {
+            thickness: px(1.0),
+            color: Some(cell.underline_color.unwrap_or(cell.fg)),
+            wavy: true,
+        }),
+        _ => None,
+    };
     TextRun {
         len,
         font: mono_font(family, cell.bold, cell.italic),
         color: cell.fg,
         background_color: None,
-        underline: cell.underline.then_some(UnderlineStyle {
-            thickness: px(1.0),
-            color: Some(cell.fg),
-            wavy: false,
-        }),
+        underline,
         strikethrough: cell.strikeout.then_some(StrikethroughStyle {
             thickness: px(1.0),
             color: Some(cell.fg),

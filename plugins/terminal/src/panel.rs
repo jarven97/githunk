@@ -29,6 +29,7 @@ pub(crate) enum TerminalDragSide {
 pub(crate) struct TerminalTabItem {
     pub(crate) id: u64,
     pub(crate) title: String,
+    pub(crate) has_unread_bell: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +429,16 @@ pub(crate) fn render_terminal_panel(
                     rt_select.select_session_in_last_scope(ix, window, cx);
                 })
                 .child(Icon::new(AssetIconName::Terminal).size_3().flex_shrink_0())
+                .when(item.has_unread_bell && !selected, |d| {
+                    d.child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(colors.primary),
+                    )
+                })
                 .child(if let Some(input) = renaming_input {
                     div()
                         .w(px(96.0))

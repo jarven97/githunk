@@ -277,7 +277,13 @@ impl TerminalRuntimeController {
         let services_for_alert = self.services.clone();
         let last_alert = Rc::clone(&self.last_command_alert);
         let _event_subscription =
-            cx.subscribe(&view, move |view, _event: &TerminalViewEvent, cx| {
+            cx.subscribe(&view, move |view, event: &TerminalViewEvent, cx| {
+                if matches!(event, TerminalViewEvent::Bell) {
+                    view.update(cx, |v, cx| v.trigger_visual_bell(cx));
+                    if let Some(diff_host) = services_for_alert.get::<WorkbenchDiffHostKey>() {
+                        diff_host.notify_shell(cx);
+                    }
+                }
                 let view_weak = view.downgrade();
                 let services = services_for_alert.clone();
                 let last_alert = Rc::clone(&last_alert);
@@ -383,6 +389,7 @@ impl TerminalRuntimeController {
             .map(|inst| TerminalTabItem {
                 id: inst.id,
                 title: inst.display_title(cx),
+                has_unread_bell: inst.all_views().any(|v| v.read(cx).has_unread_bell()),
             })
             .collect();
         let active_index = group
