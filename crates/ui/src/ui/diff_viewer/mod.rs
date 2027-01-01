@@ -3,7 +3,7 @@ mod blame_cache;
 mod conflict_bar;
 mod content;
 mod file_history;
-mod header;
+pub(crate) mod header;
 mod hunk_bar;
 pub mod inline_blame;
 mod submodule;
@@ -46,7 +46,8 @@ pub use self::types::{
     BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer, CodePointerCallbacks,
     ConflictApplyAllCallback, ConflictModeCallback, ConflictStepCallback, ConflictViewLayer,
     DiffClickCallback, DiffCodeContextMenuCallback, DiffCodeHoverExitCallback,
-    DiffCodeMouseDownCallback, DiffCodeMouseUpCallback, DiffInlineModeCallback,
+    DiffCodeMouseDownCallback, DiffCodeMouseUpCallback, DiffEncodingCallback,
+    DiffInlineModeCallback,
     DiffLineClickCallback, DiffLineHoverCallback, DiffModeCallback, DiffPatchCallback,
     DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback, DiffStateCallback,
     DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,

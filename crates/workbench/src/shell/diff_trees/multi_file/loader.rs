@@ -521,6 +521,9 @@ impl AppShell {
                                     markdown_preview: None,
                                     markdown_before: None,
                                     conflict_stages: None,
+                                    encoding: githunk_core::TextEncoding::Utf8,
+                                    raw_before: None,
+                                    raw_after: None,
                                 };
                                 app.file_tree_diff
                                     .multi_file_diffs
@@ -777,6 +780,9 @@ impl AppShell {
                     markdown_preview: None,
                     markdown_before: None,
                     conflict_stages: None,
+                    encoding: githunk_core::TextEncoding::Utf8,
+                    raw_before: None,
+                    raw_after: None,
                 };
                 let ov = if !combined_diff.full_patch.is_empty() {
                     combined_diff.full_patch.as_str()

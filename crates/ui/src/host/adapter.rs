@@ -421,6 +421,7 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |state, mode, window, cx| h.set_diff_inline_mode(state, mode, window, cx)
             }),
+            on_set_encoding: None,
             on_toggle_search: Rc::new({
                 let h = Rc::clone(h);
                 move |event, window, cx| h.toggle_diff_search(event, window, cx)

@@ -1,10 +1,50 @@
 use std::rc::Rc;
 
+use githunk_core::TextEncoding;
 use githunk_diff::{DiffInlineUnit, DiffToolbarCallbacks, DiffToolbarProps, render_diff_toolbar};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable, ThemeColor};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, div};
+use gpui_kit::{AnyElement, App, ClickEvent, Window, div};
+
+/// Renders a compact toolbar button with a popup menu for switching file text
+/// encoding (Auto Detect, UTF-8, UTF-16, GB18030/GBK, Big5, Shift_JIS, etc.).
+pub(crate) fn render_encoding_picker_button(
+    id: &'static str,
+    current: TextEncoding,
+    on_select: Rc<dyn Fn(TextEncoding, &mut Window, &mut App)>,
+) -> AnyElement {
+    let tooltip = crate::t!("diff.encoding_tooltip").to_string();
+    let auto_label = crate::t!("diff.encoding_auto").to_string();
+    Button::new(id)
+        .label(current.short_label())
+        .small()
+        .ghost()
+        .tooltip(tooltip.clone())
+        .accessibility_label(tooltip)
+        .debug_selector(move || id.into())
+        .dropdown_menu(move |mut menu, _, _| {
+            let on_auto = on_select.clone();
+            menu = menu
+                .item(PopupMenuItem::new(auto_label.clone()).on_click(move |_, w, cx| {
+                    on_auto(TextEncoding::Auto, w, cx);
+                }))
+                .separator();
+            for &enc in TextEncoding::ALL_EXPLICIT {
+                let cb = on_select.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(enc.display_label())
+                        .checked(enc == current)
+                        .on_click(move |_, w, cx| {
+                            cb(enc, w, cx);
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
 
 use super::DiffViewFlags;
 use super::types::{DiffViewerCallbacks, DiffViewerProps};
@@ -288,6 +328,19 @@ pub(super) fn render_diff_header(
                 .on_click(move |event, window, cx| on_stage_selected(event, window, cx))
                 .into_any_element(),
         );
+    }
+
+    if has_diff
+        && !is_multi_file
+        && props.can_switch_encoding
+        && let Some(encoding) = props.encoding
+        && let Some(on_set_encoding) = callbacks.on_set_encoding.clone()
+    {
+        trailing.push(render_encoding_picker_button(
+            "diff-encoding-picker",
+            encoding,
+            on_set_encoding,
+        ));
     }
 
     if has_diff

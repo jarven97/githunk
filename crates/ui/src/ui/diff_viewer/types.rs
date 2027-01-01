@@ -46,6 +46,8 @@ pub struct DiffViewerProps {
     pub decorations: Vec<DiffDecoration>,
     pub selected_range: Option<DiffLineRange>,
     pub search_overlays: Vec<AnyElement>,
+    pub encoding: Option<githunk_core::TextEncoding>,
+    pub can_switch_encoding: bool,
     pub annotations: Option<DiffOverlayLayer>,
     pub blame: Option<BlameViewLayer>,
     pub file_history: Option<FileHistoryViewLayer>,
@@ -195,12 +197,15 @@ impl Default for CodePointerCallbacks {
     }
 }
 
+pub type DiffEncodingCallback = Rc<dyn Fn(githunk_core::TextEncoding, &mut Window, &mut App)>;
+
 pub struct DiffViewerCallbacks {
     pub on_set_mode: DiffModeCallback,
     pub on_set_split_ratio: DiffSplitRatioCallback,
     pub on_toggle_markdown_preview: DiffClickCallback,
     pub on_toggle_full_context: DiffStateCallback,
     pub on_set_inline_mode: DiffInlineModeCallback,
+    pub on_set_encoding: Option<DiffEncodingCallback>,
     pub on_toggle_search: DiffClickCallback,
     pub on_toggle_multi_file: DiffClickCallback,
     pub on_text_hover: DiffTextHoverCallback,

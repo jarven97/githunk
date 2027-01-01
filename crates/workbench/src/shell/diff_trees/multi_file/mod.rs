@@ -51,6 +51,9 @@ fn merge_combined_diff_patch(existing: &FileDiff, diff: &FileDiff, ov: &str) -> 
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     })
 }
 

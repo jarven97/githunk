@@ -297,6 +297,9 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_before: None,
+            raw_after: None,
         };
     }
 
@@ -320,6 +323,9 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,
+            encoding: blob.encoding,
+            raw_before: data.old_content.as_deref().map(|s| Arc::new(s.as_bytes().to_vec())),
+            raw_after: data.new_content.as_deref().map(|s| Arc::new(s.as_bytes().to_vec())),
         },
         Err(_) => {
             let fallback = skipped_file_diff(&path, 0, false, false, false);
@@ -338,6 +344,9 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
                 markdown_preview: None,
                 markdown_before: None,
                 conflict_stages: None,
+                encoding: githunk_core::TextEncoding::Utf8,
+                raw_before: None,
+                raw_after: None,
             }
         }
     }

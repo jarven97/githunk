@@ -123,6 +123,9 @@ pub(super) fn build_blob_file_diff(
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: blob_diff.encoding,
+        raw_before: None,
+        raw_after: None,
     })
 }
 
@@ -155,6 +158,9 @@ pub(super) fn build_file_diff(
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     }
 }
 

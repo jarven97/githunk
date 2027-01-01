@@ -108,6 +108,7 @@ pub struct FilePreviewCallbacks {
     pub on_save_edit: PreviewClickCallback,
     pub on_cancel_edit: PreviewClickCallback,
     pub on_toggle_search: PreviewClickCallback,
+    pub on_set_encoding: Option<crate::ui::diff_viewer::DiffEncodingCallback>,
     pub pointer: CodePointerCallbacks,
     pub on_copy_path: PreviewPathCallback,
     pub on_open_default: PreviewPathCallback,
@@ -692,6 +693,20 @@ pub fn render_file_preview(
                                 .on_click(move |_, window, cx| on_open(path.clone(), window, cx)),
                         )
                 })
+                .when_some(
+                    props
+                        .preview
+                        .filter(|p| p.can_redecode() && !props.is_editing)
+                        .map(|p| p.encoding)
+                        .zip(callbacks.on_set_encoding.clone()),
+                    |row, (encoding, on_set_encoding)| {
+                        row.child(crate::ui::diff_viewer::header::render_encoding_picker_button(
+                            "file-preview-encoding-picker",
+                            encoding,
+                            on_set_encoding,
+                        ))
+                    },
+                )
                 .child(
                     Button::new("file-preview-close")
                         .icon(Icon::new(AssetIconName::X))

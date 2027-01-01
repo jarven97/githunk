@@ -38,6 +38,9 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     };
     let second = FileDiff {
         path: "src/nested/two.rs".into(),
@@ -74,6 +77,9 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     };
     let target = ActiveDiff::WorkingTree { path: "src".into() };
     let diffs = vec![first, second];
@@ -155,6 +161,9 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
                 markdown_preview: None,
                 markdown_before: None,
                 conflict_stages: None,
+                encoding: githunk_core::TextEncoding::Utf8,
+                raw_before: None,
+                raw_after: None,
             };
             app.update(cx, |app, cx| {
                 app.finish_diff_load_timed(

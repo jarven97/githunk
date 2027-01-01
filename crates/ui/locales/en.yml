@@ -152,6 +152,8 @@ commit.pushing: Pushing…
 diff.no_file_selected: No file selected
 diff.loading: Loading diff…
 diff.loading_multi_file_progress: "Loading diffs (%{loaded}/%{total})…"
+diff.encoding_tooltip: "File encoding — click to switch"
+diff.encoding_auto: "Auto Detect"
 diff.load_failed: "Could not load diff: %{error}"
 diff.select_file_hint: Select a file to review its changes
 diff.close: Close diff

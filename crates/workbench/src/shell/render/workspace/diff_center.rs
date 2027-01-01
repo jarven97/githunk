@@ -400,6 +400,8 @@ impl AppShell {
                 decorations,
                 selected_range,
                 search_overlays,
+                encoding: active_diff.as_ref().map(|d| d.encoding),
+                can_switch_encoding: active_diff.as_ref().is_some_and(|d| d.can_redecode()),
                 annotations: {
                     let mut layers = Vec::new();
                     if !is_working_tree
@@ -463,6 +465,13 @@ impl AppShell {
                         }
                     }),
                 );
+                diff_cb.on_set_encoding = Some(std::rc::Rc::new({
+                    let app = cx.weak_entity();
+                    move |encoding, _, cx| {
+                        app.update(cx, |app, cx| app.set_active_file_encoding(encoding, cx))
+                            .ok();
+                    }
+                }));
                 diff_cb.on_request_redraw = Some(self.diff_center_redraw_callback());
                 if self.detached_diff_host.is_some() {
                     diff_cb.on_pop_out = None;
@@ -641,6 +650,13 @@ impl AppShell {
                             .ok();
                     }
                 }),
+                on_set_encoding: Some(std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |encoding, _, cx| {
+                        app.update(cx, |app, cx| app.set_active_file_encoding(encoding, cx))
+                            .ok();
+                    }
+                })),
                 pointer: Self::code_pointer_callbacks(
                     app_weak.clone(),
                     Some(std::rc::Rc::new({

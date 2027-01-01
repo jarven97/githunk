@@ -501,6 +501,8 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                         path,
                         size_bytes: 0,
                         content: RepoFilePreviewContent::Missing,
+                        encoding: githunk_core::TextEncoding::Utf8,
+                        raw_bytes: None,
                     });
                 }
                 None => {
@@ -534,6 +536,8 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                     line_count,
                     is_markdown,
                 },
+                encoding: githunk_core::TextEncoding::Utf8,
+                raw_bytes: None,
             })
         })
     }

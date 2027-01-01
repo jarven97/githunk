@@ -105,6 +105,12 @@ pub struct FileDiff {
     pub markdown_preview: Option<Arc<String>>,
     pub markdown_before: Option<Arc<String>>,
     pub conflict_stages: Option<ConflictStages>,
+    #[serde(default)]
+    pub encoding: crate::TextEncoding,
+    #[serde(skip)]
+    pub raw_before: Option<Arc<Vec<u8>>>,
+    #[serde(skip)]
+    pub raw_after: Option<Arc<Vec<u8>>>,
 }
 
 impl FileDiff {
@@ -116,6 +122,7 @@ impl FileDiff {
             && self.fingerprint == other.fingerprint
             && self.added == other.added
             && self.removed == other.removed
+            && self.encoding == other.encoding
             && (Arc::ptr_eq(&self.patch, &other.patch) || *self.patch == *other.patch)
             && (Arc::ptr_eq(&self.full_patch, &other.full_patch)
                 || *self.full_patch == *other.full_patch)
@@ -133,6 +140,61 @@ impl FileDiff {
                 _ => false,
             }
             && self.conflict_stages == other.conflict_stages
+    }
+
+    /// Returns `true` when raw source bytes are retained and can be re-decoded
+    /// with a different [`crate::TextEncoding`] in-memory.
+    pub fn can_redecode(&self) -> bool {
+        self.image.is_none()
+            && self.submodule.is_none()
+            && (self.raw_before.is_some() || self.raw_after.is_some())
+    }
+
+    /// Re-decodes and re-diffs the retained raw bytes using `requested` encoding.
+    pub fn redecode(&self, requested: crate::TextEncoding) -> Option<Self> {
+        if !self.can_redecode() {
+            return None;
+        }
+        let before = self.raw_before.as_deref().map(Vec::as_slice);
+        let after = self.raw_after.as_deref().map(Vec::as_slice);
+        let blob =
+            crate::diff_blobs_with_encoding(&self.path, before, after, requested).ok()?;
+        let (markdown_before, markdown_preview) = if crate::is_markdown_path(&self.path) {
+            (
+                before
+                    .and_then(|b| crate::decode_bytes(b, blob.encoding))
+                    .map(|d| Arc::new(d.text)),
+                after
+                    .and_then(|b| crate::decode_bytes(b, blob.encoding))
+                    .map(|d| Arc::new(d.text)),
+            )
+        } else {
+            (None, None)
+        };
+        let binary = if blob.is_binary {
+            self.binary.clone()
+        } else {
+            None
+        };
+        Some(Self {
+            path: self.path.clone(),
+            old_path: self.old_path.clone(),
+            rows: blob.rows,
+            patch: Arc::new(blob.patch),
+            full_patch: Arc::new(blob.full_patch),
+            added: blob.added,
+            removed: blob.removed,
+            fingerprint: self.fingerprint,
+            submodule: self.submodule.clone(),
+            image: self.image.clone(),
+            binary,
+            markdown_preview,
+            markdown_before,
+            conflict_stages: self.conflict_stages.clone(),
+            encoding: blob.encoding,
+            raw_before: self.raw_before.clone(),
+            raw_after: self.raw_after.clone(),
+        })
     }
 }
 
@@ -162,4 +224,49 @@ pub struct RepoFilePreview {
     pub path: PathBuf,
     pub size_bytes: u64,
     pub content: RepoFilePreviewContent,
+    #[serde(default)]
+    pub encoding: crate::TextEncoding,
+    #[serde(skip)]
+    pub raw_bytes: Option<Arc<Vec<u8>>>,
+}
+
+impl RepoFilePreview {
+    pub fn can_redecode(&self) -> bool {
+        self.raw_bytes.is_some()
+            && matches!(
+                self.content,
+                RepoFilePreviewContent::Text { .. } | RepoFilePreviewContent::Binary { .. }
+            )
+    }
+
+    pub fn redecode(&self, requested: crate::TextEncoding) -> Option<Self> {
+        let raw = self.raw_bytes.as_deref()?;
+        let is_markdown = crate::is_markdown_path(&self.path);
+        let (encoding, content) = match crate::decode_bytes(raw, requested) {
+            Some(decoded) => {
+                let line_count = decoded.text.lines().count();
+                (
+                    decoded.encoding,
+                    RepoFilePreviewContent::Text {
+                        text: Arc::new(decoded.text),
+                        line_count,
+                        is_markdown,
+                    },
+                )
+            }
+            None => (
+                crate::TextEncoding::Utf8,
+                RepoFilePreviewContent::Binary {
+                    size_bytes: self.size_bytes,
+                },
+            ),
+        };
+        Some(Self {
+            path: self.path.clone(),
+            size_bytes: self.size_bytes,
+            content,
+            encoding,
+            raw_bytes: self.raw_bytes.clone(),
+        })
+    }
 }

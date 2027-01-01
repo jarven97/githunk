@@ -152,6 +152,8 @@ commit.pushing: 正在推送…
 diff.no_file_selected: 未选择文件
 diff.loading: 正在加载差异…
 diff.loading_multi_file_progress: "正在加载差异 (%{loaded}/%{total})…"
+diff.encoding_tooltip: "文件编码 — 点击切换"
+diff.encoding_auto: "自动检测"
 diff.load_failed: "无法加载差异：%{error}"
 diff.select_file_hint: 选择文件以查看改动
 diff.close: 关闭差异视图

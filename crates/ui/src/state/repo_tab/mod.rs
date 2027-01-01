@@ -208,6 +208,7 @@ struct WorktreeReview {
     file_preview_path: Option<PathBuf>,
     file_preview: Option<githunk_core::RepoFilePreview>,
     file_preview_generation: u64,
+    encoding_overrides: HashMap<PathBuf, githunk_core::TextEncoding>,
     undo_stack: Vec<RepoUndoEntry>,
     redo_stack: Vec<RepoUndoEntry>,
 }
@@ -277,6 +278,7 @@ impl Default for WorktreeReview {
             file_preview_path: None,
             file_preview: None,
             file_preview_generation: 0,
+            encoding_overrides: HashMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -404,7 +406,7 @@ impl RepoTab {
     pub fn apply_file_preview(
         &mut self,
         generation: u64,
-        preview: githunk_core::RepoFilePreview,
+        mut preview: githunk_core::RepoFilePreview,
     ) -> bool {
         let review = self.review_mut();
         if review.file_preview_generation != generation
@@ -412,8 +414,44 @@ impl RepoTab {
         {
             return false;
         }
+        if let Some(&enc) = review.encoding_overrides.get(&preview.path)
+            && let Some(redecoded) = preview.redecode(enc)
+        {
+            preview = redecoded;
+        }
         review.file_preview = Some(preview);
         true
+    }
+
+    pub fn file_encoding_override(&self, path: &Path) -> Option<githunk_core::TextEncoding> {
+        self.reviews
+            .get(&self.active_worktree)
+            .and_then(|review| review.encoding_overrides.get(path).copied())
+    }
+
+    pub fn set_file_encoding(&mut self, path: &Path, encoding: githunk_core::TextEncoding) -> bool {
+        let review = self.review_mut();
+        if encoding == githunk_core::TextEncoding::Auto {
+            review.encoding_overrides.remove(path);
+        } else {
+            review.encoding_overrides.insert(path.to_path_buf(), encoding);
+        }
+        let mut updated = false;
+        if let Some(current_diff) = review.diff.as_ref()
+            && current_diff.path == path
+            && let Some(redecoded) = current_diff.redecode(encoding)
+        {
+            review.diff = Some(redecoded);
+            updated = true;
+        }
+        if let Some(current_preview) = review.file_preview.as_ref()
+            && current_preview.path == path
+            && let Some(redecoded) = current_preview.redecode(encoding)
+        {
+            review.file_preview = Some(redecoded);
+            updated = true;
+        }
+        updated
     }
 
     pub fn update_file_preview_text(&mut self, path: &Path, text: String) -> bool {

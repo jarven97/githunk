@@ -488,6 +488,92 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Switches the text encoding of the currently active Diff or File Preview
+    /// file in-memory and re-renders immediately without re-reading from disk.
+    pub fn set_active_file_encoding(
+        &mut self,
+        encoding: githunk_core::TextEncoding,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (center_view, target, target_path) = {
+            let t = tab.read(cx);
+            let target = t.active_diff_target();
+            let path = match t.center_view() {
+                CenterView::FilePreview => t.file_preview_path().map(Path::to_path_buf),
+                _ => match target.as_ref() {
+                    Some(ActiveDiff::Comparison { .. }) => {
+                        t.comparison_diff().map(|d| d.path.clone())
+                    }
+                    _ => t.diff().map(|d| d.path.clone()),
+                },
+            };
+            (t.center_view(), target, path)
+        };
+        let Some(path) = target_path else {
+            return;
+        };
+        let updated = tab.update(cx, |t, cx| {
+            let changed = t.set_file_encoding(&path, encoding);
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if !updated {
+            return;
+        }
+        if center_view != CenterView::FilePreview {
+            let active_diff = {
+                let t = tab.read(cx);
+                match target.as_ref() {
+                    Some(ActiveDiff::Comparison { .. }) => t.comparison_diff().cloned(),
+                    _ => t.diff().cloned(),
+                }
+            };
+            if let Some(diff) = active_diff {
+                let state = match target.as_ref() {
+                    Some(ActiveDiff::Comparison { comparison, path }) => {
+                        self.comparison_diff_state(&tab, *comparison, path, cx)
+                    }
+                    _ => self.diff_state(&tab, cx),
+                };
+                let parsed_from_full = !diff.full_patch.trim().is_empty();
+                let source = if parsed_from_full {
+                    diff.full_patch.as_str()
+                } else {
+                    diff.patch.as_str()
+                };
+                let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
+                let parsed: Vec<DiffFile> = if source.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    let display_patch = prepare_display_patch(source);
+                    DiffFile::parse(display_patch.as_ref())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|mut file| {
+                            if parsed_from_full {
+                                file.populate_full_lines_from_hunks();
+                            }
+                            file.recompute_inline_highlights(inline_unit);
+                            apply_extra_language_override(file)
+                        })
+                        .collect()
+                };
+                self.apply_diff_state_preferences_preserving_scroll(
+                    &state,
+                    Some(parsed),
+                    source,
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     pub fn set_diff_inline_mode(
         &mut self,
         state: &Entity<DiffState>,

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+encoding_rs.workspace = true
 githunk-util.workspace = true
 gix-imara-diff.workspace = true
 serde.workspace = true

@@ -91,6 +91,9 @@ fn apply_refs_only_snapshot_preserves_worktree_comparison_when_worktree_unchange
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_before: None,
+            raw_after: None,
         }),
     );
     assert!(tab.comparison_files(target).is_some());
@@ -192,6 +195,8 @@ fn update_file_preview_text_updates_matching_text_and_ignores_mismatches() {
                 line_count: 1,
                 is_markdown: false,
             },
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_bytes: None,
         },
     ));
 
@@ -264,6 +269,9 @@ fn apply_snapshot_worktree_edit_preserves_active_comparison_files_and_diff() {
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_before: None,
+            raw_after: None,
         }),
     );
 
@@ -351,6 +359,9 @@ fn apply_history_preserves_commit_diff_when_commit_still_exists() {
             markdown_preview: None,
             markdown_before: None,
             conflict_stages: None,
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_before: None,
+            raw_after: None,
         },
     );
     let patch_ptr_before = Arc::as_ptr(&tab.diff().expect("commit diff").patch);

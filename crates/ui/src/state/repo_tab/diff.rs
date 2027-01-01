@@ -270,11 +270,16 @@ impl RepoTab {
         self.set_active_diff(ActiveDiff::WorkingTree { path });
     }
 
-    pub fn apply_diff(&mut self, target: ActiveDiff, diff: FileDiff) {
+    pub fn apply_diff(&mut self, target: ActiveDiff, mut diff: FileDiff) {
         if !self.accepts_diff_target(&target) || target.path() != diff.path {
             return;
         }
         let review = self.review_mut();
+        if let Some(&enc) = review.encoding_overrides.get(&diff.path)
+            && let Some(redecoded) = diff.redecode(enc)
+        {
+            diff = redecoded;
+        }
         review.diff_target = Some(target);
         review.diff = Some(diff);
     }

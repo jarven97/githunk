@@ -346,17 +346,27 @@ pub fn load_repo_file_content(
     path: &Path,
 ) -> Result<RepoFilePreview, DiffError> {
     let source = read_worktree(&context.work_dir, path)?;
-    let (size_bytes, content) = match source {
-        BlobSource::Missing => (0, RepoFilePreviewContent::Missing),
-        BlobSource::TooLarge { size, .. } => {
-            (size, RepoFilePreviewContent::TooLarge { size_bytes: size })
-        }
+    let (size_bytes, content, encoding, raw_bytes) = match source {
+        BlobSource::Missing => (
+            0,
+            RepoFilePreviewContent::Missing,
+            githunk_core::TextEncoding::Utf8,
+            None,
+        ),
+        BlobSource::TooLarge { size, .. } => (
+            size,
+            RepoFilePreviewContent::TooLarge { size_bytes: size },
+            githunk_core::TextEncoding::Utf8,
+            None,
+        ),
         BlobSource::Gitlink { id, dirty } => (
             0,
             RepoFilePreviewContent::Submodule {
                 oid: id.map(|oid| oid.to_string()),
                 dirty,
             },
+            githunk_core::TextEncoding::Utf8,
+            None,
         ),
         BlobSource::Content { content, .. } => {
             let size_bytes = content.len() as u64;
@@ -368,24 +378,32 @@ pub fn load_repo_file_content(
                         bytes: Arc::new(content),
                         size_bytes,
                     }),
+                    githunk_core::TextEncoding::Utf8,
+                    None,
                 )
-            } else if content.contains(&0) {
-                (size_bytes, RepoFilePreviewContent::Binary { size_bytes })
             } else {
-                match String::from_utf8(content) {
-                    Ok(text) => {
-                        let line_count = text.lines().count();
+                let raw = Arc::new(content);
+                match githunk_core::decode_bytes(raw.as_slice(), githunk_core::TextEncoding::Auto) {
+                    Some(decoded) => {
+                        let line_count = decoded.text.lines().count();
                         let is_markdown = is_markdown_path(path);
                         (
                             size_bytes,
                             RepoFilePreviewContent::Text {
-                                text: Arc::new(text),
+                                text: Arc::new(decoded.text),
                                 line_count,
                                 is_markdown,
                             },
+                            decoded.encoding,
+                            Some(raw),
                         )
                     }
-                    Err(_) => (size_bytes, RepoFilePreviewContent::Binary { size_bytes }),
+                    None => (
+                        size_bytes,
+                        RepoFilePreviewContent::Binary { size_bytes },
+                        githunk_core::TextEncoding::Utf8,
+                        Some(raw),
+                    ),
                 }
             }
         }
@@ -394,6 +412,8 @@ pub fn load_repo_file_content(
         path: path.to_path_buf(),
         size_bytes,
         content,
+        encoding,
+        raw_bytes,
     })
 }
 
@@ -567,24 +587,29 @@ fn diff_sources(
     diff.patch = patch_with_modes(diff.patch, before, after);
     diff.full_patch = patch_with_modes(diff.full_patch, before, after);
     let image = extract_image_diff(path, before, after);
-    let is_binary_payload = image.is_some()
-        || before.as_deref().is_some_and(|b| b.contains(&0))
-        || after.as_deref().is_some_and(|b| b.contains(&0));
+    let is_binary_payload = image.is_some() || diff.is_binary;
     let binary = extract_binary_diff_ref(before, after, is_binary_payload);
     let (markdown_before, markdown_preview) = if is_markdown_path(path) {
         (
             before
                 .as_deref()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .map(|s| Arc::new(s.to_owned())),
+                .and_then(|bytes| githunk_core::decode_bytes(bytes, diff.encoding))
+                .map(|d| Arc::new(d.text)),
             after
                 .as_deref()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .map(|s| Arc::new(s.to_owned())),
+                .and_then(|bytes| githunk_core::decode_bytes(bytes, diff.encoding))
+                .map(|d| Arc::new(d.text)),
         )
     } else {
         (None, None)
     };
+    let retain_raw = image.is_none();
+    let raw_before = retain_raw
+        .then(|| before.as_deref().map(|b| Arc::new(b.to_vec())))
+        .flatten();
+    let raw_after = retain_raw
+        .then(|| after.as_deref().map(|b| Arc::new(b.to_vec())))
+        .flatten();
     Ok(FileDiff {
         path: path.to_path_buf(),
         old_path: None,
@@ -600,6 +625,9 @@ fn diff_sources(
         markdown_preview,
         markdown_before,
         conflict_stages: None,
+        encoding: diff.encoding,
+        raw_before,
+        raw_after,
     })
 }
 
@@ -668,6 +696,9 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     }
 }
 
@@ -745,6 +776,9 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
         markdown_preview: None,
         markdown_before: None,
         conflict_stages: None,
+        encoding: githunk_core::TextEncoding::Utf8,
+        raw_before: None,
+        raw_after: None,
     }
 }
 

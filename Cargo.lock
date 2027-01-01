@@ -2597,6 +2597,7 @@ dependencies = [
 name = "githunk-core"
 version = "0.0.1-beta.1"
 dependencies = [
+ "encoding_rs",
  "githunk-util",
  "gix-imara-diff",
  "serde",

@@ -89,6 +89,9 @@ pub async fn load_worktree_changes_diff(
                     markdown_preview: None,
                     markdown_before: None,
                     conflict_stages: stages,
+                    encoding: githunk_core::TextEncoding::Utf8,
+                    raw_before: None,
+                    raw_after: None,
                 },
                 vec![diff_file],
             ));
@@ -273,6 +276,9 @@ pub fn combine_change_diffs(
             markdown_preview,
             markdown_before,
             conflict_stages: None,
+            encoding: githunk_core::TextEncoding::Utf8,
+            raw_before: None,
+            raw_after: None,
         },
         files,
     ))
