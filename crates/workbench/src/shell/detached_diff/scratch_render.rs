@@ -76,11 +76,14 @@ impl ScratchCompareWindowView {
         };
         let prev_change_label = t!("compare.prev_change").to_string();
         let next_change_label = t!("compare.next_change").to_string();
+        let split_label = t!("diff.split").to_string();
+        let unified_label = t!("diff.unified").to_string();
+        let full_context_label = t!("diff.full_context").to_string();
         let view_weak = cx.weak_entity();
 
         div()
             .id("scratch-compare-toolbar")
-            .h_9()
+            .h_11()
             .px_3()
             .flex_shrink_0()
             .flex()
@@ -89,17 +92,16 @@ impl ScratchCompareWindowView {
             .gap_2()
             .border_b_1()
             .border_color(colors.border)
-            .bg(colors.background)
+            .bg(colors.sidebar)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_2()
                     .child(
                         Button::new("scratch-lang-picker")
                             .label(format!("{}: {lang_label}", t!("compare.language")))
                             .ghost()
-                            .xsmall()
                             .dropdown_menu(move |mut menu, _, _| {
                                 for &lang in CompareLanguage::ALL {
                                     let weak = view_weak.clone();
@@ -119,7 +121,6 @@ impl ScratchCompareWindowView {
                     .child(
                         Button::new("scratch-format-json")
                             .label(t!("diff.json_format").to_string())
-                            .xsmall()
                             .when(format_json, |b| b.secondary().toggled(true))
                             .when(!format_json, |b| b.ghost())
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -129,7 +130,6 @@ impl ScratchCompareWindowView {
                     .child(
                         Button::new("scratch-sort-keys")
                             .label(t!("diff.json_sort_keys").to_string())
-                            .xsmall()
                             .when(sort_keys, |b| b.secondary().toggled(true))
                             .when(!sort_keys, |b| b.ghost())
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -139,7 +139,6 @@ impl ScratchCompareWindowView {
                     .child(
                         Button::new("scratch-ignore-ws")
                             .label(t!("diff.ignore_whitespace").to_string())
-                            .xsmall()
                             .when(ignore_ws, |b| b.secondary().toggled(true))
                             .when(!ignore_ws, |b| b.ghost())
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -150,7 +149,6 @@ impl ScratchCompareWindowView {
                         Button::new("scratch-swap")
                             .icon(Icon::new(AssetIconName::ArrowLeftRight))
                             .ghost()
-                            .xsmall()
                             .tooltip(swap_label.clone())
                             .accessibility_label(swap_label)
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -162,14 +160,14 @@ impl ScratchCompareWindowView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_2()
                     .when(is_diff && (added > 0 || removed > 0), |el| {
                         el.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_1p5()
-                                .text_xs()
+                                .gap_2()
+                                .text_sm()
                                 .child(div().text_color(colors.success).child(format!("+{added}")))
                                 .child(div().text_color(colors.danger).child(format!("−{removed}"))),
                         )
@@ -180,12 +178,11 @@ impl ScratchCompareWindowView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_0p5()
+                                .gap_1()
                                 .child(
                                     Button::new("scratch-prev-hunk")
-                                        .icon(Icon::new(AssetIconName::ChevronUp).size_3p5())
+                                        .icon(Icon::new(AssetIconName::ArrowUp))
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(prev_change_label.clone())
                                         .accessibility_label(prev_change_label)
                                         .on_click(cx.listener(|view, _, _, cx| {
@@ -195,15 +192,14 @@ impl ScratchCompareWindowView {
                                 .child(
                                     div()
                                         .px_1()
-                                        .text_xs()
+                                        .text_sm()
                                         .text_color(colors.muted_foreground)
                                         .child(format!("{current_display} / {hunk_count}")),
                                 )
                                 .child(
                                     Button::new("scratch-next-hunk")
-                                        .icon(Icon::new(AssetIconName::ChevronDown).size_3p5())
+                                        .icon(Icon::new(AssetIconName::ArrowDown))
                                         .ghost()
-                                        .xsmall()
                                         .tooltip(next_change_label.clone())
                                         .accessibility_label(next_change_label)
                                         .on_click(cx.listener(|view, _, _, cx| {
@@ -214,29 +210,34 @@ impl ScratchCompareWindowView {
                     })
                     .when(is_diff, |el| {
                         el.child(
-                            Button::new("scratch-split-unified")
-                                .label(if is_split {
-                                    t!("diff.split").to_string()
-                                } else {
-                                    t!("diff.unified").to_string()
-                                })
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    let next = if is_split {
-                                        DiffMode::Unified
-                                    } else {
-                                        DiffMode::Split
-                                    };
-                                    view.set_diff_mode(next, cx);
+                            Button::new("scratch-mode-split")
+                                .icon(Icon::new(AssetIconName::Columns2))
+                                .when(is_split, |b| b.secondary().toggled(true))
+                                .when(!is_split, |b| b.ghost())
+                                .tooltip(split_label.clone())
+                                .accessibility_label(split_label)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.set_diff_mode(DiffMode::Split, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("scratch-mode-unified")
+                                .icon(Icon::new(AssetIconName::Rows3))
+                                .when(!is_split, |b| b.secondary().toggled(true))
+                                .when(is_split, |b| b.ghost())
+                                .tooltip(unified_label.clone())
+                                .accessibility_label(unified_label)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.set_diff_mode(DiffMode::Unified, cx);
                                 })),
                         )
                         .child(
                             Button::new("scratch-full-context")
-                                .label(t!("diff.full_context").to_string())
-                                .xsmall()
+                                .icon(Icon::new(AssetIconName::ChevronsUpDown))
                                 .when(full_context, |b| b.secondary().toggled(true))
                                 .when(!full_context, |b| b.ghost())
+                                .tooltip(full_context_label.clone())
+                                .accessibility_label(full_context_label)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.toggle_full_context(cx);
                                 })),
@@ -246,7 +247,6 @@ impl ScratchCompareWindowView {
                                 Button::new("scratch-copy-patch")
                                     .icon(Icon::new(AssetIconName::Copy))
                                     .ghost()
-                                    .xsmall()
                                     .disabled(!can_copy_patch)
                                     .tooltip(copy_label.clone())
                                     .accessibility_label(copy_label)
@@ -283,8 +283,8 @@ impl ScratchCompareWindowView {
 
         div()
             .id(format!("{id_prefix}-header-{side_key}"))
-            .h_8()
-            .px_2p5()
+            .h_9()
+            .px_3()
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -306,7 +306,7 @@ impl ScratchCompareWindowView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_xs()
+                            .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .child(label.to_owned()),
                     )
@@ -318,13 +318,13 @@ impl ScratchCompareWindowView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_0p5()
+                    .gap_1()
                     .when(!cfg!(target_family = "wasm"), |el| {
                         el.child(
                             Button::new(format!("{id_prefix}-open-{side_key}"))
                                 .icon(Icon::new(AssetIconName::FolderOpen))
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .tooltip(open_label.clone())
                                 .accessibility_label(open_label)
                                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -336,7 +336,7 @@ impl ScratchCompareWindowView {
                         Button::new(format!("{id_prefix}-paste-{side_key}"))
                             .icon(Icon::new(AssetIconName::Clipboard))
                             .ghost()
-                            .xsmall()
+                            .small()
                             .tooltip(paste_label.clone())
                             .accessibility_label(paste_label)
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -347,7 +347,7 @@ impl ScratchCompareWindowView {
                         Button::new(format!("{id_prefix}-copy-{side_key}"))
                             .icon(Icon::new(AssetIconName::Copy))
                             .ghost()
-                            .xsmall()
+                            .small()
                             .disabled(!has_text)
                             .tooltip(copy_all_label.clone())
                             .accessibility_label(copy_all_label)
@@ -360,7 +360,7 @@ impl ScratchCompareWindowView {
                             Button::new(format!("{id_prefix}-save-{side_key}"))
                                 .icon(Icon::new(AssetIconName::Save))
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .disabled(!has_text)
                                 .tooltip(save_label.clone())
                                 .accessibility_label(save_label)
@@ -373,7 +373,7 @@ impl ScratchCompareWindowView {
                         Button::new(format!("{id_prefix}-clear-{side_key}"))
                             .icon(Icon::new(AssetIconName::Trash))
                             .ghost()
-                            .xsmall()
+                            .small()
                             .disabled(!has_text)
                             .tooltip(clear_label.clone())
                             .accessibility_label(clear_label)
@@ -498,7 +498,7 @@ impl ScratchCompareWindowView {
                         cx,
                     )),
             )
-            .child(div().w(px(1.0)).h_8().bg(colors.border))
+            .child(div().w(px(1.0)).h_9().bg(colors.border))
             .child(
                 div()
                     .flex_1()
@@ -534,7 +534,6 @@ impl ScratchCompareWindowView {
                                 .icon(Icon::new(AssetIconName::Clipboard))
                                 .label(t!("compare.paste").to_string())
                                 .secondary()
-                                .small()
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.paste_scratch_side(true, window, cx);
                                 })),
@@ -545,7 +544,6 @@ impl ScratchCompareWindowView {
                                     .icon(Icon::new(AssetIconName::FolderOpen))
                                     .label(t!("compare.open_file").to_string())
                                     .secondary()
-                                    .small()
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.pick_file_for_side(true, window, cx);
                                     })),
@@ -555,7 +553,6 @@ impl ScratchCompareWindowView {
                             Button::new("scratch-empty-edit")
                                 .label(t!("compare.edit_mode").to_string())
                                 .ghost()
-                                .small()
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.set_scratch_view_state(ScratchViewState::Edit, window, cx);
                                 })),

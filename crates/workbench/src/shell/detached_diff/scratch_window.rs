@@ -222,11 +222,11 @@ impl ScratchCompareWindowView {
             .id("scratch-titlebar-tabs")
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .min_w_0()
             .child(
                 Icon::new(AssetIconName::Columns2)
-                    .size_3p5()
+                    .size_4()
                     .text_color(colors.muted_foreground),
             )
             .children(self.sessions.iter().enumerate().map(|(ix, s)| {
@@ -234,13 +234,13 @@ impl ScratchCompareWindowView {
                 let close_label = t!("common.close").to_string();
                 div()
                     .id(("scratch-tab", s.id))
-                    .h_6()
-                    .px_2()
+                    .h_7()
+                    .px_2p5()
                     .rounded_sm()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .text_xs()
+                    .gap_1p5()
+                    .text_sm()
                     .cursor_pointer()
                     .when(is_active, |el| {
                         el.bg(colors.background)
@@ -262,9 +262,9 @@ impl ScratchCompareWindowView {
                     .when(can_close, |el| {
                         el.child(
                             Button::new(("scratch-tab-close", s.id))
-                                .icon(Icon::new(AssetIconName::X).size_3())
+                                .icon(Icon::new(AssetIconName::X).size_3p5())
                                 .ghost()
-                                .xsmall()
+                                .small()
                                 .tooltip(close_label.clone())
                                 .accessibility_label(close_label)
                                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -277,7 +277,7 @@ impl ScratchCompareWindowView {
                 Button::new("scratch-new-session")
                     .icon(Icon::new(AssetIconName::Plus))
                     .ghost()
-                    .xsmall()
+                    .small()
                     .tooltip(new_label.clone())
                     .accessibility_label(new_label)
                     .on_click(cx.listener(|view, _, window, cx| {
@@ -288,12 +288,12 @@ impl ScratchCompareWindowView {
         let right_mode_toggle = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .flex_shrink_0()
             .child(
                 Button::new("scratch-mode-edit")
                     .label(t!("compare.edit_mode").to_string())
-                    .xsmall()
+                    .small()
                     .when(is_edit, |b| b.secondary().toggled(true))
                     .when(!is_edit, |b| b.ghost())
                     .tooltip(t!("compare.toggle_mode_tooltip").to_string())
@@ -304,7 +304,7 @@ impl ScratchCompareWindowView {
             .child(
                 Button::new("scratch-mode-diff")
                     .label(t!("compare.diff_mode").to_string())
-                    .xsmall()
+                    .small()
                     .when(is_diff, |b| b.primary())
                     .when(!is_diff, |b| b.ghost())
                     .tooltip(t!("compare.toggle_mode_tooltip").to_string())
