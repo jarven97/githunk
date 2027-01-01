@@ -8,16 +8,18 @@ use githunk_backend::AsyncTerminalExecutor;
 use githunk_plugin_api::{
     GitOperationKind, ServiceRegistryView, WorkbenchDiffHostKey, WorkbenchEvent,
 };
-use githunk_shell_services::HostTerminalExecutorKey;
+use githunk_shell_services::{BuiltinPanelNavigatorKey, HostTerminalExecutorKey};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, EntityId, Focusable, IntoElement as _, ScrollHandle,
-    Subscription, Task, Window,
+    App, AppContext as _, Entity, EntityId, Focusable, ScrollHandle, Subscription, Task, Window,
 };
 use web_time::Instant;
 
-use crate::backend::{TerminalBackendFactory, TerminalPidInspector};
+use crate::backend::TerminalBackendFactory;
 use crate::panel::{TerminalDragSide, TerminalPanelUiState, TerminalTabItem};
+use crate::split_layout::{SplitAxis, SplitNode, SplitTree};
 use crate::{TerminalView, TerminalViewEvent};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::runtime_lifecycle::{TerminalTestService, TerminalTestServiceKey};
 
 /// Scoped key identifying a repository tab/worktree terminal session group.
 /// `None` identifies the fallback (non-repo / Hub) session group.
@@ -25,41 +27,78 @@ pub type TerminalScope = Option<(u64, PathBuf)>;
 
 const TERMINAL_COMMAND_ALERT_COOLDOWN: Duration = Duration::from_secs(15);
 
-struct TerminalInstance {
-    id: u64,
+struct TerminalPane {
     view: Entity<TerminalView>,
     _subscription: Subscription,
     _event_subscription: Subscription,
 }
 
-#[derive(Default)]
-struct TerminalSessionGroup {
-    instances: Vec<TerminalInstance>,
-    active_index: usize,
+pub(crate) struct TerminalInstance {
+    pub(crate) id: u64,
+    custom_title: Option<String>,
+    panes: HashMap<u64, TerminalPane>,
+    layout: SplitTree,
+    active_pane_id: u64,
 }
 
-impl TerminalSessionGroup {
-    fn active_view(&self) -> Option<Entity<TerminalView>> {
-        self.instances
-            .get(self.active_index)
-            .or_else(|| self.instances.first())
-            .map(|instance| instance.view.clone())
+impl TerminalInstance {
+    pub(crate) fn active_view(&self) -> Entity<TerminalView> {
+        self.panes
+            .get(&self.active_pane_id)
+            .or_else(|| self.panes.values().next())
+            .expect("terminal instance always has at least one pane")
+            .view
+            .clone()
+    }
+
+    fn display_title(&self, cx: &App) -> String {
+        if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.trim().is_empty()) {
+            return custom.to_owned();
+        }
+        self.active_view().read(cx).display_title().to_owned()
+    }
+
+    pub(crate) fn all_views(&self) -> impl Iterator<Item = Entity<TerminalView>> + '_ {
+        self.panes.values().map(|pane| pane.view.clone())
     }
 }
 
 #[derive(Default)]
-struct TerminalRuntimeState {
-    sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
-    fallback: TerminalSessionGroup,
+pub(crate) struct TerminalSessionGroup {
+    pub(crate) instances: Vec<TerminalInstance>,
+    pub(crate) active_index: usize,
+}
+
+impl TerminalSessionGroup {
+    pub(crate) fn active_instance(&self) -> Option<&TerminalInstance> {
+        self.instances
+            .get(self.active_index)
+            .or_else(|| self.instances.first())
+    }
+
+    fn active_instance_mut(&mut self) -> Option<&mut TerminalInstance> {
+        let idx = self.active_index.min(self.instances.len().saturating_sub(1));
+        self.instances.get_mut(idx)
+    }
+
+    pub(crate) fn active_view(&self) -> Option<Entity<TerminalView>> {
+        self.active_instance().map(TerminalInstance::active_view)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TerminalRuntimeState {
+    pub(crate) sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
+    pub(crate) fallback: TerminalSessionGroup,
     next_id: u64,
-    last_scope: TerminalScope,
-    last_visible_id: Option<EntityId>,
-    visibility_dirty: bool,
-    executor: Option<Rc<dyn AsyncTerminalExecutor>>,
+    pub(crate) last_scope: TerminalScope,
+    pub(crate) last_visible_ids: HashSet<EntityId>,
+    pub(crate) visibility_dirty: bool,
+    pub(crate) executor: Option<Rc<dyn AsyncTerminalExecutor>>,
 }
 
 impl TerminalRuntimeState {
-    fn group(&self, scope: Option<&(u64, PathBuf)>) -> Option<&TerminalSessionGroup> {
+    pub(crate) fn group(&self, scope: Option<&(u64, PathBuf)>) -> Option<&TerminalSessionGroup> {
         match scope {
             Some(key) => self.sessions.get(key),
             None => Some(&self.fallback),
@@ -73,21 +112,26 @@ impl TerminalRuntimeState {
         }
     }
 
-    fn all_views(&self) -> Vec<Entity<TerminalView>> {
+    pub(crate) fn all_views(&self) -> Vec<Entity<TerminalView>> {
         self.sessions
             .values()
             .chain(std::iter::once(&self.fallback))
-            .flat_map(|group| group.instances.iter().map(|inst| inst.view.clone()))
+            .flat_map(|group| {
+                group
+                    .instances
+                    .iter()
+                    .flat_map(TerminalInstance::all_views)
+            })
             .collect()
     }
 }
 
 pub(crate) struct TerminalRuntimeController {
-    backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
+    pub(crate) backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
     services: ServiceRegistryView,
     last_command_alert: Rc<Cell<Option<Instant>>>,
-    state: RefCell<TerminalRuntimeState>,
-    ui: RefCell<TerminalPanelUiState>,
+    pub(crate) state: RefCell<TerminalRuntimeState>,
+    pub(crate) ui: RefCell<TerminalPanelUiState>,
 }
 
 pub(crate) fn should_emit_terminal_command_alert(
@@ -197,7 +241,7 @@ impl TerminalRuntimeController {
         self.ui.borrow_mut().drag_cursor_x = x;
     }
 
-    fn spawn_instance(&self, dir: PathBuf, cx: &mut App) -> TerminalInstance {
+    fn spawn_pane(&self, dir: PathBuf, cx: &mut App) -> (u64, TerminalPane) {
         let (id, executor) = {
             let mut state = self.state.borrow_mut();
             let id = state.next_id;
@@ -211,10 +255,13 @@ impl TerminalRuntimeController {
             let mut tv = TerminalView::new_with_factory(factory, dir, executor, cx);
             tv.set_link_opener(Rc::new(move |target, working_dir, cx| {
                 if let crate::links::TerminalLinkTarget::FilePath { path, line, .. } = target
-                    && let Some(nav) = services_for_links.get::<githunk_plugin_api::ShellNavigatorKey>()
+                    && let Some(nav) =
+                        services_for_links.get::<githunk_plugin_api::ShellNavigatorKey>()
                 {
                     let rel = path.to_string_lossy().to_string();
-                    let _ = nav.0.open_repo_file_at(working_dir.to_path_buf(), rel, line, cx);
+                    let _ = nav
+                        .0
+                        .open_repo_file_at(working_dir.to_path_buf(), rel, line, cx);
                 }
             }));
             tv
@@ -261,15 +308,30 @@ impl TerminalRuntimeController {
                     }
                 });
             });
-        TerminalInstance {
+        (
             id,
-            view,
-            _subscription,
-            _event_subscription,
+            TerminalPane {
+                view,
+                _subscription,
+                _event_subscription,
+            },
+        )
+    }
+
+    fn spawn_instance(&self, dir: PathBuf, cx: &mut App) -> TerminalInstance {
+        let (pane_id, pane) = self.spawn_pane(dir, cx);
+        let mut panes = HashMap::new();
+        panes.insert(pane_id, pane);
+        TerminalInstance {
+            id: pane_id,
+            custom_title: None,
+            panes,
+            layout: SplitTree::new(pane_id),
+            active_pane_id: pane_id,
         }
     }
 
-    fn ensure_group_active(
+    pub(crate) fn ensure_group_active(
         &self,
         scope: &TerminalScope,
         dir: PathBuf,
@@ -285,7 +347,7 @@ impl TerminalRuntimeController {
             return view;
         }
         let instance = self.spawn_instance(dir, cx);
-        let view = instance.view.clone();
+        let view = instance.active_view();
         let mut state = self.state.borrow_mut();
         let group = match scope {
             Some(key) => state.sessions.entry(key.clone()).or_default(),
@@ -296,29 +358,258 @@ impl TerminalRuntimeController {
         view
     }
 
-    pub(crate) fn active_tabs_and_view(
+    pub(crate) fn active_tabs_and_layout(
         &self,
         scope: TerminalScope,
         dir: PathBuf,
         cx: &mut App,
-    ) -> (Vec<TerminalTabItem>, usize, AnyElement) {
-        let view = self.ensure_group_active(&scope, dir, cx);
+    ) -> (
+        Vec<TerminalTabItem>,
+        usize,
+        SplitNode,
+        u64,
+        HashMap<u64, Entity<TerminalView>>,
+    ) {
+        let fallback_view = self.ensure_group_active(&scope, dir, cx);
         let state = self.state.borrow();
         let Some(group) = state.group(scope.as_ref()) else {
-            return (Vec::new(), 0, view.into_any_element());
+            let mut map = HashMap::new();
+            map.insert(0, fallback_view);
+            return (Vec::new(), 0, SplitNode::Leaf { pane_id: 0 }, 0, map);
         };
         let items = group
             .instances
             .iter()
             .map(|inst| TerminalTabItem {
                 id: inst.id,
-                title: inst.view.read(cx).display_title().to_owned(),
+                title: inst.display_title(cx),
             })
             .collect();
         let active_index = group
             .active_index
             .min(group.instances.len().saturating_sub(1));
-        (items, active_index, view.into_any_element())
+        let active_inst = &group.instances[active_index];
+        let views = active_inst
+            .panes
+            .iter()
+            .map(|(&pid, pane)| (pid, pane.view.clone()))
+            .collect();
+        (
+            items,
+            active_index,
+            active_inst.layout.root().clone(),
+            active_inst.active_pane_id,
+            views,
+        )
+    }
+
+    pub(crate) fn toggle_panel_maximized(&self, cx: &mut App) {
+        if let Some(nav) = self.services.get::<BuiltinPanelNavigatorKey>() {
+            nav.0.toggle_bottom_panel_maximized(cx);
+        }
+    }
+
+    pub(crate) fn is_panel_maximized(&self, cx: &App) -> bool {
+        self.services
+            .get::<BuiltinPanelNavigatorKey>()
+            .is_some_and(|nav| nav.0.is_bottom_panel_maximized(cx))
+    }
+
+    pub(crate) fn split_active_in_last_scope(
+        &self,
+        axis: SplitAxis,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scope = self.state.borrow().last_scope.clone();
+        let _ = self.ensure_group_active(&scope, dir.clone(), cx);
+        let (new_pane_id, pane) = self.spawn_pane(dir, cx);
+        let new_view = pane.view.clone();
+        {
+            let mut state = self.state.borrow_mut();
+            if let Some(group) = state.group_mut(scope.as_ref())
+                && let Some(inst) = group.active_instance_mut()
+            {
+                let target = inst.active_pane_id;
+                if inst.layout.split_pane(target, axis, new_pane_id) {
+                    inst.panes.insert(new_pane_id, pane);
+                    inst.active_pane_id = new_pane_id;
+                    state.visibility_dirty = true;
+                }
+            }
+        }
+        window.focus(&new_view.read(cx).focus_handle(cx), cx);
+        self.sync_visibility(true, scope, cx);
+        self.notify(cx);
+    }
+
+    pub(crate) fn focus_pane_in_last_scope(&self, pane_id: u64, window: &mut Window, cx: &mut App) {
+        let view = {
+            let mut state = self.state.borrow_mut();
+            let scope = state.last_scope.clone();
+            state
+                .group_mut(scope.as_ref())
+                .and_then(TerminalSessionGroup::active_instance_mut)
+                .and_then(|inst| {
+                    let pane = inst.panes.get(&pane_id)?;
+                    inst.active_pane_id = pane_id;
+                    Some(pane.view.clone())
+                })
+        };
+        if let Some(view) = view {
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+            self.notify(cx);
+        }
+    }
+
+    pub(crate) fn close_active_pane_in_last_scope(&self, window: &mut Window, cx: &mut App) -> bool {
+        let scope = self.state.borrow().last_scope.clone();
+        let next_view = {
+            let mut state = self.state.borrow_mut();
+            let Some(group) = state.group_mut(scope.as_ref()) else {
+                return false;
+            };
+            let Some(inst) = group.active_instance_mut() else {
+                return false;
+            };
+            let current = inst.active_pane_id;
+            let Some(next_id) = inst.layout.close_pane(current) else {
+                return false;
+            };
+            inst.panes.remove(&current);
+            inst.active_pane_id = next_id;
+            let view = inst.panes.get(&next_id).map(|p| p.view.clone());
+            state.visibility_dirty = true;
+            view
+        };
+        if let Some(view) = next_view {
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+        }
+        self.sync_visibility(true, scope, cx);
+        self.notify(cx);
+        true
+    }
+
+    pub(crate) fn rename_session_in_last_scope(
+        &self,
+        session_id: u64,
+        name: Option<String>,
+        cx: &mut App,
+    ) {
+        let normalized = name
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let scope = state.last_scope.clone();
+            state
+                .group_mut(scope.as_ref())
+                .and_then(|group| group.instances.iter_mut().find(|i| i.id == session_id))
+                .map(|inst| {
+                    inst.custom_title = normalized;
+                    true
+                })
+                .unwrap_or(false)
+        };
+        if changed {
+            self.notify(cx);
+        }
+    }
+
+    pub(crate) fn close_other_sessions_in_last_scope(
+        &self,
+        keep_id: u64,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scope = self.state.borrow().last_scope.clone();
+        let active_view = {
+            let mut state = self.state.borrow_mut();
+            let Some(group) = state.group_mut(scope.as_ref()) else {
+                return;
+            };
+            if group.instances.len() <= 1 || !group.instances.iter().any(|i| i.id == keep_id) {
+                return;
+            }
+            group.instances.retain(|i| i.id == keep_id);
+            group.active_index = 0;
+            let view = group.active_view();
+            state.visibility_dirty = true;
+            view
+        };
+        if let Some(view) = active_view {
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+        }
+        self.sync_visibility(true, scope, cx);
+        self.notify(cx);
+    }
+
+    pub(crate) fn start_renaming_tab(
+        self: &Rc<Self>,
+        session_id: u64,
+        current_title: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        use gpui_kit::component::input::{InputEvent, InputState};
+
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(current_title));
+        let rt = Rc::clone(self);
+        let window_handle = window.window_handle();
+        let sub = cx.subscribe(&input, move |input, event, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let val = input.read(cx).value().to_string();
+                rt.ui.borrow_mut().renaming_tab = None;
+                rt.rename_session_in_last_scope(session_id, Some(val), cx);
+                let active = {
+                    let state = rt.state.borrow();
+                    state
+                        .group(state.last_scope.as_ref())
+                        .and_then(TerminalSessionGroup::active_view)
+                };
+                if let Some(view) = active {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        window.focus(&view.read(cx).focus_handle(cx), cx);
+                    });
+                }
+            }
+            InputEvent::Blur => {
+                let val = input.read(cx).value().to_string();
+                let still_same = rt
+                    .ui
+                    .borrow()
+                    .renaming_tab
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| *id == session_id);
+                if still_same {
+                    rt.ui.borrow_mut().renaming_tab = None;
+                    rt.rename_session_in_last_scope(session_id, Some(val), cx);
+                }
+            }
+            _ => {}
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.ui.borrow_mut().renaming_tab = Some((session_id, input, sub));
+        self.notify(cx);
+    }
+
+    pub(crate) fn cancel_renaming_tab(&self, cx: &mut App) {
+        if self.ui.borrow_mut().renaming_tab.take().is_some() {
+            self.notify(cx);
+        }
+    }
+
+    pub(crate) fn renaming_tab_input(
+        &self,
+        session_id: u64,
+    ) -> Option<Entity<gpui_kit::component::input::InputState>> {
+        self.ui
+            .borrow()
+            .renaming_tab
+            .as_ref()
+            .filter(|(id, _, _)| *id == session_id)
+            .map(|(_, input, _)| input.clone())
     }
 
     fn focus_active(&self, scope: TerminalScope, dir: PathBuf, window: &mut Window, cx: &mut App) {
@@ -335,7 +626,7 @@ impl TerminalRuntimeController {
     ) -> usize {
         let _ = self.ensure_group_active(&scope, dir.clone(), cx);
         let instance = self.spawn_instance(dir, cx);
-        let view = instance.view.clone();
+        let view = instance.active_view();
         let active_index = {
             let mut state = self.state.borrow_mut();
             let group = match scope {
@@ -374,7 +665,7 @@ impl TerminalRuntimeController {
         }
     }
 
-    fn close_session(&self, scope: TerminalScope, index: usize, window: &mut Window, cx: &mut App) {
+    pub(crate) fn close_session(&self, scope: TerminalScope, index: usize, window: &mut Window, cx: &mut App) {
         let view = {
             let mut state = self.state.borrow_mut();
             let Some(group) = state.group_mut(scope.as_ref()) else {
@@ -517,136 +808,6 @@ impl TerminalRuntimeController {
         true
     }
 
-    fn close_session_by_id(
-        &self,
-        scope: TerminalScope,
-        instance_id: u64,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let idx = {
-            let state = self.state.borrow();
-            state.group(scope.as_ref()).and_then(|group| {
-                group
-                    .instances
-                    .iter()
-                    .position(|inst| inst.id == instance_id)
-            })
-        };
-        if let Some(index) = idx {
-            self.close_session(scope.clone(), index, window, cx);
-            self.sync_visibility(true, scope, cx);
-            self.notify(cx);
-        }
-    }
-
-    fn open_close_session_confirm_dialog(
-        self: &Rc<Self>,
-        scope: TerminalScope,
-        instance_id: u64,
-        commands: Vec<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        use gpui_kit::Styled as _;
-        use gpui_kit::assets::IconName as AssetIconName;
-        use gpui_kit::component::button::ButtonVariant;
-        use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _};
-
-        let runtime = Rc::clone(self);
-        let cmds = commands.join(", ");
-        let title = rust_i18n::t!("terminal.close_confirm_title").to_string();
-        let description = rust_i18n::t!("terminal.close_confirm_desc", commands = cmds).to_string();
-        let ok_text = rust_i18n::t!("terminal.close_anyway").to_string();
-        let cancel_text = rust_i18n::t!("terminal.cancel").to_string();
-        let danger = cx.theme().colors.danger;
-
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let runtime = Rc::clone(&runtime);
-            let scope = scope.clone();
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(danger))
-                .confirm()
-                .ok_text(ok_text.clone())
-                .cancel_text(cancel_text.clone())
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, window, cx| {
-                    runtime.close_session_by_id(scope.clone(), instance_id, window, cx);
-                    true
-                })
-        });
-    }
-
-    pub(crate) fn request_close_session_in_last_scope(
-        self: &Rc<Self>,
-        index: usize,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let (scope, instance_id, view) = {
-            let state = self.state.borrow();
-            let scope = state.last_scope.clone();
-            let Some(group) = state.group(scope.as_ref()) else {
-                return;
-            };
-            if group.instances.len() <= 1 || index >= group.instances.len() {
-                return;
-            }
-            let inst = &group.instances[index];
-            (scope, inst.id, inst.view.clone())
-        };
-
-        if cfg!(any(test, feature = "test-support")) {
-            let commands = view.read(cx).running_child_commands();
-            if commands.is_empty() {
-                self.close_session_by_id(scope, instance_id, window, cx);
-            } else {
-                self.open_close_session_confirm_dialog(scope, instance_id, commands, window, cx);
-            }
-            return;
-        }
-
-        let shell_pid = view.read(cx).shell_pid();
-        let Some(pid) = shell_pid else {
-            let commands = view.read(cx).running_child_commands();
-            if commands.is_empty() {
-                self.close_session_by_id(scope, instance_id, window, cx);
-            } else {
-                self.open_close_session_confirm_dialog(scope, instance_id, commands, window, cx);
-            }
-            return;
-        };
-
-        let Some(inspector) = self.pid_inspector() else {
-            self.close_session_by_id(scope, instance_id, window, cx);
-            return;
-        };
-
-        let runtime = Rc::clone(self);
-        let window_handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            let commands = cx
-                .background_executor()
-                .spawn(async move { inspector(&[pid]) })
-                .await;
-            let _ = window_handle.update(cx, |_, window, cx| {
-                if commands.is_empty() {
-                    runtime.close_session_by_id(scope, instance_id, window, cx);
-                } else {
-                    runtime.open_close_session_confirm_dialog(
-                        scope,
-                        instance_id,
-                        commands,
-                        window,
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
-    }
 
     #[allow(dead_code)]
     pub(crate) fn close_session_in_last_scope(
@@ -723,297 +884,6 @@ impl TerminalRuntimeController {
         }
     }
 
-    pub(crate) fn close_active_session_if_multiple(
-        self: &Rc<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> bool {
-        let (count, active_index) = {
-            let state = self.state.borrow();
-            let scope = state.last_scope.clone();
-            let count = state.group(scope.as_ref()).map_or(0, |g| g.instances.len());
-            let active_index = state.group(scope.as_ref()).map_or(0, |g| g.active_index);
-            (count, active_index)
-        };
-        if count <= 1 {
-            return false;
-        }
-        self.request_close_session_in_last_scope(active_index, window, cx);
-        true
-    }
-
-    pub(crate) fn clear_all(&self) {
-        let mut state = self.state.borrow_mut();
-        state.sessions.clear();
-        state.fallback.instances.clear();
-        state.fallback.active_index = 0;
-        state.last_scope = None;
-        state.last_visible_id = None;
-        state.visibility_dirty = false;
-        self.ui.borrow_mut().clear_drag();
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn session_count_for_scope(&self, scope: Option<&(u64, PathBuf)>) -> usize {
-        self.state
-            .borrow()
-            .group(scope)
-            .map_or(0, |group| group.instances.len())
-    }
-
-    pub(crate) fn active_index_for_scope(&self, scope: Option<&(u64, PathBuf)>) -> usize {
-        self.state
-            .borrow()
-            .group(scope)
-            .map_or(0, |group| group.active_index)
-    }
-
-    pub(crate) fn shell_pids_for_tabs(
-        &self,
-        tab_ids: &HashSet<u64>,
-        include_fallback: bool,
-        cx: &App,
-    ) -> Vec<u32> {
-        let state = self.state.borrow();
-        let mut pids = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for inst in &group.instances {
-                if let Some(pid) = inst.view.read(cx).shell_pid()
-                    && !pids.contains(&pid)
-                {
-                    pids.push(pid);
-                }
-            }
-        };
-        for ((tab_id, _), group) in &state.sessions {
-            if tab_ids.contains(tab_id) {
-                collect(group);
-            }
-        }
-        if include_fallback {
-            collect(&state.fallback);
-        }
-        pids
-    }
-
-    pub(crate) fn running_commands_sync_for_tabs(
-        &self,
-        tab_ids: &HashSet<u64>,
-        include_fallback: bool,
-        cx: &App,
-    ) -> Vec<String> {
-        let state = self.state.borrow();
-        let mut commands = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for inst in &group.instances {
-                for cmd in inst.view.read(cx).running_child_commands() {
-                    if !commands.contains(&cmd) {
-                        commands.push(cmd);
-                    }
-                }
-            }
-        };
-        for ((tab_id, _), group) in &state.sessions {
-            if tab_ids.contains(tab_id) {
-                collect(group);
-            }
-        }
-        if include_fallback {
-            collect(&state.fallback);
-        }
-        commands
-    }
-
-    pub(crate) fn running_commands_for_scope(&self, has_repo: bool, cx: &App) -> Vec<String> {
-        let state = self.state.borrow();
-        let mut commands = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for inst in &group.instances {
-                for cmd in inst.view.read(cx).running_child_commands() {
-                    if !commands.contains(&cmd) {
-                        commands.push(cmd);
-                    }
-                }
-            }
-        };
-        if has_repo {
-            for group in state.sessions.values() {
-                collect(group);
-            }
-        } else {
-            collect(&state.fallback);
-        }
-        commands
-    }
-
-    pub(crate) fn shell_pids_for_scope(&self, has_repo: bool, cx: &App) -> Vec<u32> {
-        let state = self.state.borrow();
-        let mut pids = Vec::new();
-        let mut collect = |group: &TerminalSessionGroup| {
-            for inst in &group.instances {
-                if let Some(pid) = inst.view.read(cx).shell_pid()
-                    && !pids.contains(&pid)
-                {
-                    pids.push(pid);
-                }
-            }
-        };
-        if has_repo {
-            for group in state.sessions.values() {
-                collect(group);
-            }
-        } else {
-            collect(&state.fallback);
-        }
-        pids
-    }
-
-    pub(crate) fn pid_inspector(&self) -> Option<TerminalPidInspector> {
-        self.backend_factory.as_ref().map(|f| f.pid_inspector())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_active_view(
-        &self,
-        scope: TerminalScope,
-        dir: PathBuf,
-        cx: &mut App,
-    ) -> Entity<TerminalView> {
-        self.ensure_group_active(&scope, dir, cx)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_view_for_scope(
-        &self,
-        scope: Option<&(u64, PathBuf)>,
-    ) -> Option<Entity<TerminalView>> {
-        self.state
-            .borrow()
-            .group(scope)
-            .and_then(TerminalSessionGroup::active_view)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_total_sessions(&self) -> usize {
-        let state = self.state.borrow();
-        state
-            .sessions
-            .values()
-            .map(|g| g.instances.len())
-            .sum::<usize>()
-            + state.fallback.instances.len()
-    }
-    pub(crate) fn set_executor(
-        &self,
-        executor: Option<Rc<dyn AsyncTerminalExecutor>>,
-        cx: &mut App,
-    ) {
-        let views = {
-            let mut state = self.state.borrow_mut();
-            state.executor = executor.clone();
-            state.all_views()
-        };
-        for view in views {
-            let exec = executor.clone();
-            view.update(cx, |view, cx| view.set_executor(exec, cx));
-        }
-    }
-
-    pub(crate) fn sync_visibility(&self, visible: bool, scope: TerminalScope, cx: &mut App) {
-        let (visible_id, views) = {
-            let mut state = self.state.borrow_mut();
-            state.last_scope = scope.clone();
-            let visible_id = if visible {
-                state
-                    .group(scope.as_ref())
-                    .and_then(TerminalSessionGroup::active_view)
-                    .map(|view| view.entity_id())
-            } else {
-                None
-            };
-            if !state.visibility_dirty && state.last_visible_id == visible_id {
-                return;
-            }
-            state.last_visible_id = visible_id;
-            state.visibility_dirty = false;
-            (visible_id, state.all_views())
-        };
-        for view in views {
-            let target_visible = Some(view.entity_id()) == visible_id;
-            if view.read(cx).is_visible() != target_visible {
-                view.update(cx, |view, cx| view.set_visible(target_visible, cx));
-            }
-        }
-    }
-
-    pub(crate) fn retain_open_tabs(&self, open_tab_ids: &HashSet<u64>) {
-        let mut state = self.state.borrow_mut();
-        state
-            .sessions
-            .retain(|(id, _), _| open_tab_ids.contains(id));
-        state.visibility_dirty = true;
-    }
-
-    pub(crate) fn clear_all_repo_sessions(&self) {
-        let mut state = self.state.borrow_mut();
-        state.sessions.clear();
-        state.last_visible_id = None;
-        state.visibility_dirty = true;
-    }
-
-    pub(crate) fn clear_fallback_sessions(&self) {
-        let mut state = self.state.borrow_mut();
-        state.fallback.instances.clear();
-        state.fallback.active_index = 0;
-        state.last_visible_id = None;
-        state.visibility_dirty = true;
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub trait TerminalTestService: 'static {
-    fn active_view(&self, scope: TerminalScope, dir: PathBuf, cx: &mut App)
-    -> Entity<TerminalView>;
-    fn view_for_scope(&self, scope: Option<&(u64, PathBuf)>) -> Option<Entity<TerminalView>>;
-    fn total_sessions(&self) -> usize;
-    fn session_count(&self, scope: Option<&(u64, PathBuf)>) -> usize;
-    fn active_index(&self, scope: Option<&(u64, PathBuf)>) -> usize;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl TerminalTestService for TerminalRuntimeController {
-    fn active_view(
-        &self,
-        scope: TerminalScope,
-        dir: PathBuf,
-        cx: &mut App,
-    ) -> Entity<TerminalView> {
-        self.test_active_view(scope, dir, cx)
-    }
-
-    fn view_for_scope(&self, scope: Option<&(u64, PathBuf)>) -> Option<Entity<TerminalView>> {
-        self.test_view_for_scope(scope)
-    }
-
-    fn total_sessions(&self) -> usize {
-        self.test_total_sessions()
-    }
-
-    fn session_count(&self, scope: Option<&(u64, PathBuf)>) -> usize {
-        self.session_count_for_scope(scope)
-    }
-
-    fn active_index(&self, scope: Option<&(u64, PathBuf)>) -> usize {
-        self.active_index_for_scope(scope)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub struct TerminalTestServiceKey;
-
-#[cfg(any(test, feature = "test-support"))]
-impl githunk_plugin_api::ServiceKey for TerminalTestServiceKey {
-    type Service = dyn TerminalTestService;
 }
 
 #[cfg(test)]

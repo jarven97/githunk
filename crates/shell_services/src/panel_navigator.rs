@@ -29,6 +29,14 @@ pub trait BuiltinPanelNavigator {
     /// Closes the bottom panel if it is currently open on `tab_id` (routing
     /// through the standard close-guard pipeline).
     fn close_bottom_panel_if_tab(&self, _tab_id: &str, _cx: &mut App) {}
+
+    /// Toggles the bottom panel between normal height and maximized height.
+    fn toggle_bottom_panel_maximized(&self, _cx: &mut App) {}
+
+    /// Returns whether the bottom panel is currently maximized.
+    fn is_bottom_panel_maximized(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 /// Service wrapper exposing [`BuiltinPanelNavigator`] through `ServiceRegistry`.

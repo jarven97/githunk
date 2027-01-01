@@ -13,6 +13,14 @@ terminal.search_case_sensitive: Match Case
 terminal.search_regex: Use Regular Expression
 terminal.search_prev: Previous Match
 terminal.search_next: Next Match
+terminal.split_right: Split Right
+terminal.split_down: Split Down
+terminal.close_pane: Close Pane
+terminal.maximize_panel: Maximize Panel
+terminal.restore_panel: Restore Panel
+terminal.rename: Rename
+terminal.duplicate: Duplicate
+terminal.close_others: Close Others
 terminal.scroll_to_bottom: Scroll to bottom
 terminal.exited: "Shell exited with status %{code}"
 terminal.exited_unknown: Shell exited

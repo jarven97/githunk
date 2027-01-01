@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -5,14 +6,18 @@ use std::time::Duration;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, DragMoveEvent, ElementId, Pixels, Point, Render, ScrollHandle, Task,
-    Window, div, px,
+    AnyElement, App, Bounds, DragMoveEvent, ElementId, Entity, KeyDownEvent, MouseButton, Pixels,
+    Point, Render, ScrollHandle, Subscription, Task, Window, div, px,
 };
 
+use crate::TerminalView;
 use crate::runtime::TerminalRuntimeController;
+use crate::split_layout::{SplitAxis, SplitNode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalDragSide {
@@ -56,6 +61,7 @@ pub(crate) struct TerminalPanelUiState {
     pub(crate) drag_indicator: Option<(u64, TerminalDragSide)>,
     pub(crate) drag_cursor_x: Option<f32>,
     pub(crate) drag_auto_scroll_task: Option<Task<()>>,
+    pub(crate) renaming_tab: Option<(u64, Entity<InputState>, Subscription)>,
 }
 
 impl Default for TerminalPanelUiState {
@@ -65,6 +71,7 @@ impl Default for TerminalPanelUiState {
             drag_indicator: None,
             drag_cursor_x: None,
             drag_auto_scroll_task: None,
+            renaming_tab: None,
         }
     }
 }
@@ -184,6 +191,69 @@ pub(crate) fn update_drag_auto_scroll(
     }
 }
 
+fn render_split_node(
+    node: &SplitNode,
+    active_pane_id: u64,
+    multi_pane: bool,
+    views: &HashMap<u64, Entity<TerminalView>>,
+    runtime: &Rc<TerminalRuntimeController>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    match node {
+        SplitNode::Leaf { pane_id } => {
+            let is_active = *pane_id == active_pane_id;
+            let rt_focus = Rc::clone(runtime);
+            let pid = *pane_id;
+            let Some(view) = views.get(pane_id).cloned() else {
+                return div().flex_1().min_w_0().min_h_0().into_any_element();
+            };
+            div()
+                .id(("terminal-split-pane", pid))
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .relative()
+                .when(multi_pane, |d| {
+                    d.border_1().border_color(if is_active {
+                        colors.primary.opacity(0.65)
+                    } else {
+                        colors.border.opacity(0.45)
+                    })
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if multi_pane {
+                        rt_focus.focus_pane_in_last_scope(pid, window, cx);
+                    }
+                })
+                .child(view)
+                .into_any_element()
+        }
+        SplitNode::Split {
+            axis,
+            first,
+            second,
+            ..
+        } => {
+            let left_or_top = render_split_node(first, active_pane_id, multi_pane, views, runtime, cx);
+            let right_or_bottom =
+                render_split_node(second, active_pane_id, multi_pane, views, runtime, cx);
+            let container = match axis {
+                SplitAxis::Horizontal => div().flex().flex_row().gap(px(2.0)),
+                SplitAxis::Vertical => div().flex().flex_col().gap(px(2.0)),
+            };
+            container
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .size_full()
+                .child(left_or_top)
+                .child(right_or_bottom)
+                .into_any_element()
+        }
+    }
+}
+
 pub(crate) fn render_terminal_panel(
     runtime: Rc<TerminalRuntimeController>,
     dir: PathBuf,
@@ -193,8 +263,10 @@ pub(crate) fn render_terminal_panel(
         runtime.clear_drag_state();
     }
     let scope = runtime.last_scope();
-    let (terminal_tabs, active_index, terminal) =
-        runtime.active_tabs_and_view(scope, dir.clone(), cx);
+    let (terminal_tabs, active_index, layout_root, active_pane_id, pane_views) =
+        runtime.active_tabs_and_layout(scope, dir.clone(), cx);
+    let multi_pane = pane_views.len() > 1;
+    let maximized = runtime.is_panel_maximized(cx);
     let terminal_tabs_scroll = runtime.tabs_scroll();
     let drag_indicator = runtime.drag_indicator();
     let colors = cx.theme().colors;
@@ -251,12 +323,18 @@ pub(crate) fn render_terminal_panel(
             let selected = ix == active_index;
             let rt_select = Rc::clone(&runtime);
             let rt_close = Rc::clone(&runtime);
+            let rt_mid_close = Rc::clone(&runtime);
             let rt_indicator = Rc::clone(&runtime);
             let rt_drop = Rc::clone(&runtime);
+            let rt_menu = Rc::clone(&runtime);
+            let rt_cancel_rename = Rc::clone(&runtime);
+            let dir_menu = dir.clone();
             let id = item.id;
             let is_last = ix + 1 == total_tabs;
             let drag_label = item.title.clone();
+            let title_for_menu = item.title.clone();
             let tab_ids_for_move = tab_ids.clone();
+            let renaming_input = runtime.renaming_tab_input(id);
             let indicator_side = drag_indicator
                 .filter(|&(target, _)| target == id)
                 .map(|(_, side)| side);
@@ -277,6 +355,12 @@ pub(crate) fn render_terminal_panel(
                 .when(!selected, |d| {
                     d.text_color(colors.muted_foreground)
                         .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                })
+                .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+                    if can_close {
+                        cx.stop_propagation();
+                        rt_mid_close.request_close_session_in_last_scope(ix, window, cx);
+                    }
                 })
                 .on_drag(DraggedTerminalTab(id), move |_, _, _, cx| {
                     cx.new(|_| DraggedTerminalTabLabel(drag_label.clone()))
@@ -344,7 +428,28 @@ pub(crate) fn render_terminal_panel(
                     rt_select.select_session_in_last_scope(ix, window, cx);
                 })
                 .child(Icon::new(AssetIconName::Terminal).size_3().flex_shrink_0())
-                .child(div().text_xs().min_w_0().truncate().child(item.title))
+                .child(if let Some(input) = renaming_input {
+                    div()
+                        .w(px(96.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" {
+                                rt_cancel_rename.cancel_renaming_tab(cx);
+                                cx.stop_propagation();
+                            }
+                        })
+                        .child(Input::new(&input).xsmall())
+                        .into_any_element()
+                } else {
+                    div()
+                        .text_xs()
+                        .min_w_0()
+                        .truncate()
+                        .child(item.title)
+                        .into_any_element()
+                })
                 .when(can_close, |d| {
                     d.child(
                         div()
@@ -365,6 +470,75 @@ pub(crate) fn render_terminal_panel(
                                     rt_close.request_close_session_in_last_scope(ix, window, cx);
                                 }),
                             ),
+                    )
+                })
+                .context_menu(move |menu, _window, _cx| {
+                    let rt_rename = Rc::clone(&rt_menu);
+                    let rt_split_h = Rc::clone(&rt_menu);
+                    let rt_split_v = Rc::clone(&rt_menu);
+                    let rt_dup = Rc::clone(&rt_menu);
+                    let rt_close_tab = Rc::clone(&rt_menu);
+                    let rt_close_others = Rc::clone(&rt_menu);
+                    let title_rename = title_for_menu.clone();
+                    let dir_h = dir_menu.clone();
+                    let dir_v = dir_menu.clone();
+                    let dir_dup = dir_menu.clone();
+                    menu.item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.rename").to_string())
+                            .icon(Icon::new(AssetIconName::Pencil))
+                            .on_click(move |_, window, cx| {
+                                rt_rename.start_renaming_tab(id, title_rename.clone(), window, cx);
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.duplicate").to_string())
+                            .icon(Icon::new(AssetIconName::Copy))
+                            .on_click(move |_, window, cx| {
+                                rt_dup.add_session_in_last_scope(dir_dup.clone(), window, cx);
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.split_right").to_string())
+                            .icon(Icon::new(AssetIconName::Columns2))
+                            .on_click(move |_, window, cx| {
+                                rt_split_h.select_session_in_last_scope(ix, window, cx);
+                                rt_split_h.split_active_in_last_scope(
+                                    SplitAxis::Horizontal,
+                                    dir_h.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.split_down").to_string())
+                            .icon(Icon::new(AssetIconName::Rows2))
+                            .on_click(move |_, window, cx| {
+                                rt_split_v.select_session_in_last_scope(ix, window, cx);
+                                rt_split_v.split_active_in_last_scope(
+                                    SplitAxis::Vertical,
+                                    dir_v.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.close").to_string())
+                            .icon(Icon::new(AssetIconName::X))
+                            .disabled(!can_close)
+                            .on_click(move |_, window, cx| {
+                                rt_close_tab.request_close_session_in_last_scope(ix, window, cx);
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("terminal.close_others").to_string())
+                            .disabled(!can_close)
+                            .on_click(move |_, window, cx| {
+                                rt_close_others.close_other_sessions_in_last_scope(id, window, cx);
+                            }),
                     )
                 })
         }));
@@ -433,6 +607,12 @@ pub(crate) fn render_terminal_panel(
         );
 
     let rt_drop_toolbar = Rc::clone(&runtime);
+    let rt_split_h = Rc::clone(&runtime);
+    let dir_split_h = dir.clone();
+    let rt_split_v = Rc::clone(&runtime);
+    let dir_split_v = dir.clone();
+    let rt_close_pane = Rc::clone(&runtime);
+    let rt_max = Rc::clone(&runtime);
     let rt_restart = Rc::clone(&runtime);
     let dir_restart = dir.clone();
     let rt_clear = Rc::clone(&runtime);
@@ -457,6 +637,72 @@ pub(crate) fn render_terminal_panel(
                 .flex()
                 .items_center()
                 .gap_1()
+                .child(
+                    Button::new("terminal-panel-split-right")
+                        .icon(Icon::new(AssetIconName::Columns2).size_3p5())
+                        .small()
+                        .ghost()
+                        .tooltip(rust_i18n::t!("terminal.split_right").to_string())
+                        .on_click(move |_, window, cx| {
+                            rt_split_h.split_active_in_last_scope(
+                                SplitAxis::Horizontal,
+                                dir_split_h.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .child(
+                    Button::new("terminal-panel-split-down")
+                        .icon(Icon::new(AssetIconName::Rows2).size_3p5())
+                        .small()
+                        .ghost()
+                        .tooltip(rust_i18n::t!("terminal.split_down").to_string())
+                        .on_click(move |_, window, cx| {
+                            rt_split_v.split_active_in_last_scope(
+                                SplitAxis::Vertical,
+                                dir_split_v.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .when(multi_pane, |d| {
+                    d.child(
+                        Button::new("terminal-panel-close-pane")
+                            .icon(Icon::new(AssetIconName::X).size_3p5())
+                            .small()
+                            .ghost()
+                            .tooltip(rust_i18n::t!("terminal.close_pane").to_string())
+                            .on_click(move |_, window, cx| {
+                                rt_close_pane.close_active_pane_in_last_scope(window, cx);
+                            }),
+                    )
+                })
+                .child(
+                    Button::new("terminal-panel-maximize")
+                        .icon(
+                            Icon::new(if maximized {
+                                AssetIconName::Minimize2
+                            } else {
+                                AssetIconName::Maximize2
+                            })
+                            .size_3p5(),
+                        )
+                        .small()
+                        .ghost()
+                        .tooltip(
+                            if maximized {
+                                rust_i18n::t!("terminal.restore_panel")
+                            } else {
+                                rust_i18n::t!("terminal.maximize_panel")
+                            }
+                            .to_string(),
+                        )
+                        .on_click(move |_, _, cx| {
+                            rt_max.toggle_panel_maximized(cx);
+                        }),
+                )
                 .child(
                     div()
                         .debug_selector(|| "terminal-panel-restart".into())
@@ -491,13 +737,22 @@ pub(crate) fn render_terminal_panel(
                 ),
         );
 
+    let body = render_split_node(
+        &layout_root,
+        active_pane_id,
+        multi_pane,
+        &pane_views,
+        &runtime,
+        cx,
+    );
+
     div()
         .size_full()
         .flex()
         .flex_col()
         .min_h_0()
         .child(toolbar)
-        .child(div().flex_1().min_h_0().relative().child(terminal))
+        .child(div().flex_1().min_h_0().relative().child(body))
         .into_any_element()
 }
 

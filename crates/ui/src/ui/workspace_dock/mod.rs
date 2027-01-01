@@ -493,11 +493,16 @@ impl WorkspaceDock {
         self.area.read(cx).dock_size(effective)
     }
 
-    pub fn set_bottom_height_for_test(&self, height: Pixels, window: &mut Window, cx: &mut App) {
+    pub fn set_bottom_height(&self, height: Pixels, window: &mut Window, cx: &mut App) {
+        let clamped = height.max(PANEL_MIN_SIZE);
         self.area.update(cx, |area, cx| {
-            area.set_dock_size(DockPlacement::Bottom, height, window, cx);
+            area.set_dock_size(DockPlacement::Bottom, clamped, window, cx);
             cx.emit(DockEvent::LayoutChanged);
         });
+    }
+
+    pub fn set_bottom_height_for_test(&self, height: Pixels, window: &mut Window, cx: &mut App) {
+        self.set_bottom_height(height, window, cx);
     }
 
     pub fn set_bottom_state(&self, open: bool, minimized: bool, window: &mut Window, cx: &mut App) {

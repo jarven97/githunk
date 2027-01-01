@@ -9,7 +9,9 @@ pub mod plugin;
 #[cfg(all(feature = "pty", not(target_family = "wasm")))]
 pub mod pty_host;
 mod runtime;
+mod runtime_lifecycle;
 mod search;
+pub mod split_layout;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +26,7 @@ pub use plugin::{TerminalNewSessionCommand, TerminalPlugin, TerminalToggleComman
 #[cfg(all(feature = "pty", not(target_family = "wasm")))]
 pub use pty_host::PtyTerminalFactory;
 #[cfg(any(test, feature = "test-support"))]
-pub use runtime::{TerminalTestService, TerminalTestServiceKey};
+pub use runtime_lifecycle::{TerminalTestService, TerminalTestServiceKey};
 
 rust_i18n::i18n!("locales", fallback = "en");
 

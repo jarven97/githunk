@@ -13,6 +13,14 @@ terminal.search_case_sensitive: 区分大小写
 terminal.search_regex: 使用正则表达式
 terminal.search_prev: 上一个匹配项
 terminal.search_next: 下一个匹配项
+terminal.split_right: 向右分屏
+terminal.split_down: 向下分屏
+terminal.close_pane: 关闭分屏
+terminal.maximize_panel: 最大化面板
+terminal.restore_panel: 还原面板大小
+terminal.rename: 重命名
+terminal.duplicate: 复制终端
+terminal.close_others: 关闭其他标签
 terminal.scroll_to_bottom: 回到底部
 terminal.exited: "终端已退出（状态码 %{code}）"
 terminal.exited_unknown: 终端已退出

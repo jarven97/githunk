@@ -558,6 +558,28 @@ impl githunk_shell_services::BuiltinPanelNavigator for AppShellNavigator {
             }
         });
     }
+
+    fn toggle_bottom_panel_maximized(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx
+                .active_window()
+                .or_else(|| cx.windows().into_iter().next())
+            {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.toggle_log_panel_maximized(window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn is_bottom_panel_maximized(&self, cx: &App) -> bool {
+        self.app
+            .upgrade()
+            .is_some_and(|entity| entity.read(cx).is_active_log_panel_maximized())
+    }
 }
 
 pub(crate) fn parse_hex_oid(hex: &str) -> Option<[u8; 20]> {

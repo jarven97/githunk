@@ -517,6 +517,8 @@ pub type BottomPanelVisibilitySnapshot = (bool, String, Option<(u64, PathBuf)>);
 pub struct BottomPanelState {
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
+    pub log_panel_maximized: bool,
+    pub log_panel_restore_height: Option<Pixels>,
     pub bottom_panel_tab: BottomPanelTab,
     pub last_bottom_panel_visibility: Option<BottomPanelVisibilitySnapshot>,
     pub last_handled_repo_error: Option<(u64, String)>,
