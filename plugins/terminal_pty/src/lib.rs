@@ -6,6 +6,7 @@
 
 mod keymap;
 mod mouse;
+mod osc133;
 mod session;
 
 use std::borrow::Cow;
@@ -28,6 +29,9 @@ use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _,
 
 pub use keymap::indexed_ansi_rgb;
 pub use mouse::{PtyMouseButton, PtyMouseEventKind, encode_mouse_report};
+pub use osc133::{
+    CommandMarkTracker, Osc133Event, Osc133Scanner, PtyCommandMark, looks_like_shell_prompt,
+};
 pub use session::{PtyEventReceiver, running_child_commands_for_pids};
 
 use keymap::*;
@@ -132,6 +136,7 @@ pub enum PtySelectionMode {
     Simple,
     Word,
     Line,
+    Block,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,7 +217,10 @@ pub struct PtyEngine {
     title: Option<String>,
     last_cell_size: Option<(f32, f32)>,
     last_grid_size: (u16, u16),
-    selection_anchor: Option<(TermPoint, Side)>,
+    selection_anchor: Option<(TermPoint, Side, bool)>,
+    osc133_scanner: Osc133Scanner,
+    command_marks: CommandMarkTracker,
+    last_prompt_jump_line: Option<i32>,
 }
 
 impl PtyEngine {
@@ -228,6 +236,9 @@ impl PtyEngine {
             last_cell_size: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selection_anchor: None,
+            osc133_scanner: Osc133Scanner::new(),
+            command_marks: CommandMarkTracker::default(),
+            last_prompt_jump_line: None,
         };
         let rx = engine.start_session();
         (engine, rx)
@@ -630,7 +641,11 @@ impl PtyEngine {
                 }
                 PtySelectionMode::Simple => {
                     term.selection = None;
-                    self.selection_anchor = Some((point, side));
+                    self.selection_anchor = Some((point, side, false));
+                }
+                PtySelectionMode::Block => {
+                    term.selection = None;
+                    self.selection_anchor = Some((point, side, true));
                 }
             }
         }
@@ -649,10 +664,15 @@ impl PtyEngine {
             selection.update(point, side);
             return true;
         }
-        if let Some((anchor_point, anchor_side)) = self.selection_anchor
+        if let Some((anchor_point, anchor_side, is_block)) = self.selection_anchor
             && (anchor_point != point || anchor_side != side)
         {
-            let mut selection = Selection::new(SelectionType::Simple, anchor_point, anchor_side);
+            let sel_type = if is_block {
+                SelectionType::Block
+            } else {
+                SelectionType::Simple
+            };
+            let mut selection = Selection::new(sel_type, anchor_point, anchor_side);
             selection.update(point, side);
             term.selection = Some(selection);
             return true;
@@ -762,6 +782,8 @@ impl PtyEngine {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
+        self.command_marks.clear();
+        self.last_prompt_jump_line = None;
         self.write_bytes(vec![0x0C]);
     }
 
@@ -770,7 +792,62 @@ impl PtyEngine {
         self.exited = None;
         self.spawn_error = None;
         self.selection_anchor = None;
+        self.command_marks.clear();
+        self.last_prompt_jump_line = None;
         self.start_session()
+    }
+
+    pub fn process_osc133_bytes(&mut self, bytes: &[u8]) {
+        let mut events = Vec::new();
+        self.osc133_scanner.feed(bytes, &mut events);
+        if events.is_empty() {
+            return;
+        }
+        let line = self
+            .session
+            .as_ref()
+            .map(|s| s.term.lock().grid().cursor.point.line.0)
+            .unwrap_or(0);
+        let now = Instant::now();
+        for ev in events {
+            self.command_marks.record(ev, line, now);
+        }
+    }
+
+    pub fn command_marks(&self) -> &[PtyCommandMark] {
+        self.command_marks.marks()
+    }
+
+    pub fn jump_to_adjacent_prompt(&mut self, delta: i32) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let current_line = self
+            .last_prompt_jump_line
+            .unwrap_or_else(|| -(self.display_offset() as i32));
+        let target = if !self.command_marks.marks().is_empty() {
+            self.command_marks.adjacent_prompt_line(current_line, delta)
+        } else {
+            let prompt_lines: Vec<i32> = self
+                .searchable_lines()
+                .into_iter()
+                .filter(|(_, text)| looks_like_shell_prompt(text))
+                .map(|(line, _)| line)
+                .collect();
+            if delta < 0 {
+                prompt_lines
+                    .into_iter()
+                    .rev()
+                    .find(|&line| line < current_line)
+            } else {
+                prompt_lines.into_iter().find(|&line| line > current_line)
+            }
+        };
+        let Some(target_line) = target else {
+            return false;
+        };
+        self.last_prompt_jump_line = Some(target_line);
+        self.scroll_to_line(target_line)
     }
 
     pub fn searchable_lines(&self) -> Vec<(i32, String)> {

@@ -304,6 +304,23 @@ impl TerminalView {
                 cx.stop_propagation();
                 return;
             }
+
+            let is_prompt_nav_mod = (modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift)
+                || (modifiers.control
+                    && modifiers.shift
+                    && !modifiers.alt
+                    && !modifiers.platform);
+            if is_prompt_nav_mod && matches!(key, "up" | "down") {
+                let delta = if key == "up" { -1 } else { 1 };
+                if self.backend.jump_to_prompt(delta) {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
         }
 
         if key == "escape" && self.search.is_open() {
@@ -387,6 +404,7 @@ impl TerminalView {
         let mode = match event.click_count {
             2 => TerminalSelectionMode::Word,
             3 => TerminalSelectionMode::Line,
+            _ if event.modifiers.alt => TerminalSelectionMode::Block,
             _ => TerminalSelectionMode::Simple,
         };
         self.backend.start_selection(row, col, right_half, mode);

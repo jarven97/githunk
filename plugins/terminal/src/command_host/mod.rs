@@ -464,7 +464,7 @@ impl TerminalBackend for CommandTerminalBackend {
                 state.grid.select_line_at(point);
                 state.selection_anchor = None;
             }
-            TerminalSelectionMode::Simple => {
+            TerminalSelectionMode::Simple | TerminalSelectionMode::Block => {
                 state.grid.clear_selection();
                 state.selection_anchor = Some(point);
             }

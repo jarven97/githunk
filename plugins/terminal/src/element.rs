@@ -40,6 +40,7 @@ pub(super) struct ScrollbarPaint {
     pub(super) thumb_bounds: Bounds<Pixels>,
     pub(super) track_color: Option<Hsla>,
     pub(super) thumb_color: Hsla,
+    pub(super) markers: Vec<(Pixels, Hsla)>,
 }
 
 pub(super) struct TerminalPrepaint {
@@ -424,17 +425,38 @@ impl Element for TerminalElement {
                 }
             });
 
+        let command_marks = self.view.read(cx).backend().command_marks();
         let scrollbar =
             compute_scrollbar_geometry(bounds, history_size, screen_lines, display_offset).map(
-                |geom| ScrollbarPaint {
-                    track_bounds: geom.track_bounds,
-                    thumb_bounds: geom.thumb_bounds,
-                    track_color: scrollbar_active.then_some(colors.border.opacity(0.25)),
-                    thumb_color: if scrollbar_active {
-                        colors.muted_foreground.opacity(0.72)
-                    } else {
-                        colors.muted_foreground.opacity(0.35)
-                    },
+                |geom| {
+                    let total = (history_size + screen_lines).max(1) as f32;
+                    let track_top = f32::from(geom.track_bounds.top());
+                    let track_h = f32::from(geom.track_bounds.size.height);
+                    let markers = command_marks
+                        .iter()
+                        .map(|mark| {
+                            let pos = (mark.line + history_size as i32).max(0) as f32;
+                            let ratio = (pos / total).clamp(0.0, 1.0);
+                            let y = px(track_top + ratio * track_h);
+                            let color = match mark.exit_code {
+                                Some(0) => colors.green,
+                                Some(_) => colors.red,
+                                None => colors.muted_foreground,
+                            };
+                            (y, color)
+                        })
+                        .collect();
+                    ScrollbarPaint {
+                        track_bounds: geom.track_bounds,
+                        thumb_bounds: geom.thumb_bounds,
+                        track_color: scrollbar_active.then_some(colors.border.opacity(0.25)),
+                        thumb_color: if scrollbar_active {
+                            colors.muted_foreground.opacity(0.72)
+                        } else {
+                            colors.muted_foreground.opacity(0.35)
+                        },
+                        markers,
+                    }
                 },
             );
 
@@ -534,6 +556,13 @@ impl Element for TerminalElement {
         if let Some(scrollbar) = &prepaint.scrollbar {
             if let Some(track_color) = scrollbar.track_color {
                 window.paint_quad(fill(scrollbar.track_bounds, track_color));
+            }
+            for &(marker_y, marker_color) in &scrollbar.markers {
+                let marker_bounds = Bounds::new(
+                    point(scrollbar.track_bounds.left() + px(1.0), marker_y),
+                    size(scrollbar.track_bounds.size.width - px(2.0), px(2.0)),
+                );
+                window.paint_quad(fill(marker_bounds, marker_color.opacity(0.85)));
             }
             window.paint_quad(quad(
                 scrollbar.thumb_bounds,

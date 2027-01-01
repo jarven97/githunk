@@ -87,6 +87,15 @@ pub enum TerminalSelectionMode {
     Simple,
     Word,
     Line,
+    Block,
+}
+
+/// Recorded shell command boundary (OSC 133 or command-host prompt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalCommandMark {
+    pub line: i32,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<u64>,
 }
 
 /// Mouse button reported to terminal applications when mouse tracking is active.
@@ -218,6 +227,12 @@ pub trait TerminalBackend: 'static {
     }
     fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
         self.screen_text().lines().nth(viewport_row).map(ToOwned::to_owned)
+    }
+    fn command_marks(&self) -> Vec<TerminalCommandMark> {
+        Vec::new()
+    }
+    fn jump_to_prompt(&mut self, _delta: i32) -> bool {
+        false
     }
     fn screen_text(&self) -> String {
         String::new()

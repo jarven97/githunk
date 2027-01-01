@@ -399,6 +399,7 @@ impl TerminalBackend for PtyTerminalBackend {
             TerminalSelectionMode::Simple => PtySelectionMode::Simple,
             TerminalSelectionMode::Word => PtySelectionMode::Word,
             TerminalSelectionMode::Line => PtySelectionMode::Line,
+            TerminalSelectionMode::Block => PtySelectionMode::Block,
         };
         self.engine
             .start_selection(viewport_row, col, right_half, mapped);
@@ -485,6 +486,22 @@ impl TerminalBackend for PtyTerminalBackend {
 
     fn viewport_line_text(&self, viewport_row: usize) -> Option<String> {
         self.engine.viewport_line_text(viewport_row)
+    }
+
+    fn command_marks(&self) -> Vec<crate::backend::TerminalCommandMark> {
+        self.engine
+            .command_marks()
+            .iter()
+            .map(|m| crate::backend::TerminalCommandMark {
+                line: m.line,
+                exit_code: m.exit_code,
+                duration_ms: m.duration_ms,
+            })
+            .collect()
+    }
+
+    fn jump_to_prompt(&mut self, delta: i32) -> bool {
+        self.engine.jump_to_adjacent_prompt(delta)
     }
 
     fn screen_text(&self) -> String {
