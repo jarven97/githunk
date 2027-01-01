@@ -371,7 +371,7 @@ pub fn unique_staging(target: &Path) -> PathBuf {
     with_suffix(target, &format!(".{}-{nonce}.part", std::process::id()))
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "windows", test))]
 pub fn work_dir(version: &str) -> Result<PathBuf> {
     let base = std::env::temp_dir();
     loop {
@@ -394,17 +394,20 @@ pub fn work_dir(version: &str) -> Result<PathBuf> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn download_dir() -> PathBuf {
-    if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join("Downloads"))
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(std::env::temp_dir)
-    } else {
-        std::env::temp_dir()
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+    {
+        return dir;
     }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join("Downloads"))
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn platform_extension(name: &str) -> String {
@@ -416,6 +419,12 @@ pub fn platform_extension(name: &str) -> String {
     #[cfg(target_os = "windows")]
     if !name.to_ascii_lowercase().ends_with(".exe") {
         return format!("{name}.exe");
+    }
+    #[cfg(target_os = "linux")]
+    if !name.to_ascii_lowercase().ends_with(".tar.gz")
+        && !name.to_ascii_lowercase().ends_with(".appimage")
+    {
+        return format!("{name}.tar.gz");
     }
     name.to_string()
 }

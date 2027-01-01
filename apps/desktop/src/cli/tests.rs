@@ -221,7 +221,6 @@ fn unix_ipc_server_receives_forwarded_paths_and_synchronous_command_replies() {
         Some("workspace not found: ghost")
     );
 
-
     // 5. When the host environment permits AF_UNIX bind, exercise full socket lifecycle
     let socket_dir = PathBuf::from(format!(
         "/tmp/gh-ipc-t-{}-{}",
@@ -324,6 +323,27 @@ fn unix_cli_install_and_uninstall_round_trip() {
     );
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn default_unix_cli_target_respects_platform_and_home() {
+    let home = PathBuf::from("/home/tester");
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        default_unix_cli_target_with_home(Some(home.as_path())),
+        PathBuf::from("/home/tester/.local/bin/githunk")
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(
+        default_unix_cli_target_with_home(Some(home.as_path())),
+        PathBuf::from("/usr/local/bin/githunk")
+    );
+
+    assert_eq!(
+        default_unix_cli_target_with_home(None),
+        PathBuf::from("/usr/local/bin/githunk")
+    );
 }
 
 #[test]

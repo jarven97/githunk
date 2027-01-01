@@ -94,8 +94,28 @@ pub(crate) fn cli_install_status_at(target: &Path) -> CliInstallStatus {
 }
 
 #[cfg(unix)]
+pub(crate) fn default_unix_cli_target_with_home(home: Option<&Path>) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = home;
+        PathBuf::from(DEFAULT_UNIX_CLI_TARGET)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        home.map(|h| h.join(".local/bin/githunk"))
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_UNIX_CLI_TARGET))
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn default_unix_cli_target() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    default_unix_cli_target_with_home(home.as_deref())
+}
+
+#[cfg(unix)]
 pub(crate) fn cli_install_status() -> CliInstallStatus {
-    cli_install_status_at(Path::new(DEFAULT_UNIX_CLI_TARGET))
+    cli_install_status_at(&default_unix_cli_target())
 }
 
 #[cfg(target_os = "macos")]
@@ -197,12 +217,14 @@ pub(crate) fn uninstall_cli_at(target: &Path) -> Result<PathBuf, String> {
 pub(crate) fn install_cli() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("failed to locate GitHunk executable: {error}"))?;
-    install_cli_at(&exe, Path::new(DEFAULT_UNIX_CLI_TARGET))
+    let target = default_unix_cli_target();
+    install_cli_at(&exe, &target)
 }
 
 #[cfg(unix)]
 pub(crate) fn uninstall_cli() -> Result<PathBuf, String> {
-    uninstall_cli_at(Path::new(DEFAULT_UNIX_CLI_TARGET))
+    let target = default_unix_cli_target();
+    uninstall_cli_at(&target)
 }
 
 #[cfg(windows)]

@@ -19,12 +19,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use download::download_dir;
 #[cfg(any(target_os = "windows", test))]
 pub use download::verify_file;
 use download::with_suffix;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "windows", test))]
 pub use download::work_dir;
 pub use download::{
     CancelToken, Cancelled, download, platform_extension, unique_staging, url_file_name,

@@ -387,6 +387,7 @@ update.not_now: 暂不
 update.update_now: 立即更新
 update.download_prerelease: 下载预发布版
 update.reveal_finder: 在 Finder 中显示
+update.open_download_folder: 打开下载目录
 update.install_restart: 安装并重启
 update.open_release_page: 打开发布页面
 update.checking: 正在检查 GitHub 发布…
@@ -401,6 +402,7 @@ update.prerelease_warning: "%{version} 为预发布版，可能不稳定。"
 update.downloading: "正在下载 — %{downloaded} MB / %{total} MB（%{percent}%）"
 update.download_complete: 下载完成并已验证。
 update.finder_handoff: "将在 Finder 中显示安装包，请手动安装。"
+update.linux_handoff: "解压下载的归档包并运行 install.sh 即可完成更新。"
 update.waiting_installer: 正在等待安装程序…
 update.failed: "更新失败：%{error}"
 update.no_release_notes: 未提供发布说明。

@@ -387,6 +387,7 @@ update.not_now: Not now
 update.update_now: Update now
 update.download_prerelease: Download prerelease
 update.reveal_finder: Reveal in Finder
+update.open_download_folder: Open download folder
 update.install_restart: Install and restart
 update.open_release_page: Open release page
 update.checking: Checking GitHub releases…
@@ -401,6 +402,7 @@ update.prerelease_warning: "%{version} is a prerelease and may be unstable."
 update.downloading: "Downloading — %{downloaded} MB of %{total} MB (%{percent}%)"
 update.download_complete: Download complete and verified.
 update.finder_handoff: "Disk image will open in Finder for manual installation."
+update.linux_handoff: "Extract the downloaded archive and run install.sh to update."
 update.waiting_installer: Waiting for the installer…
 update.failed: "Update failed: %{error}"
 update.no_release_notes: No release notes were provided.

@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
@@ -339,9 +339,9 @@ pub(crate) fn start_update(cx: &mut App) {
             .background_executor()
             .spawn(async move {
                 let name = platform_extension(&url_file_name(&asset.url));
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 let (target, work) = (githunk_updater::download_dir().join(name), None);
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
                 let (target, work) = {
                     let work = githunk_updater::work_dir(release.version())?;
                     (work.join(name), Some(work))
@@ -489,6 +489,34 @@ pub(crate) fn reveal_ready(cx: &mut App) {
         .spawn()
     {
         let message = format!("Could not reveal {}: {error}", archive.display());
+        log::warn!("{message}");
+        cx.global_mut::<UpdateState>().error = Some(message);
+        cx.refresh_windows();
+    }
+}
+
+/// Linux opens the folder containing the verified tarball via `xdg-open`.
+#[cfg(target_os = "linux")]
+pub(crate) fn reveal_ready(cx: &mut App) {
+    let archive = {
+        let state = cx.global::<UpdateState>();
+        let job = state.job();
+        if !job.is_some_and(|job| matches!(job.phase, Phase::Ready)) {
+            return;
+        }
+        job.and_then(|job| job.archive.clone())
+    };
+    let Some(archive) = archive else {
+        return;
+    };
+    if !archive.is_file() {
+        cx.global_mut::<UpdateState>().job = None;
+        cx.refresh_windows();
+        return;
+    }
+    let target = archive.parent().unwrap_or(archive.as_path());
+    if let Err(error) = Command::new("xdg-open").arg(target).spawn() {
+        let message = format!("Could not open {}: {error}", target.display());
         log::warn!("{message}");
         cx.global_mut::<UpdateState>().error = Some(message);
         cx.refresh_windows();

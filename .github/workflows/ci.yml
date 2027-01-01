@@ -28,10 +28,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Install Linux desktop system dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev libasound2-dev libfontconfig1-dev \
+            libxdo-dev pkg-config xvfb
       - name: Install pinned Rust toolchain
         shell: bash
         run: |
@@ -50,7 +59,13 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Test
-        run: cargo test --locked --workspace
+        shell: bash
+        run: |
+          if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
+            xvfb-run -a cargo test --locked --workspace
+          else
+            cargo test --locked --workspace
+          fi
       - name: Architecture dependency audit
         if: matrix.os == 'macos-latest'
         run: cargo run --locked -p githunk-xtask -- dep-audit

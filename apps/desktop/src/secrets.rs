@@ -307,21 +307,152 @@ pub(crate) fn delete_secret(key: &str) -> Result<(), PlatformError> {
     win_cred::delete_secret(key)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_secret_label(key: &str) -> Result<String, PlatformError> {
+    if key.is_empty() || key.chars().any(|ch| ch == '\0' || ch == '\r' || ch == '\n') {
+        return Err(PlatformError::Failed(
+            "secret key must be non-empty and must not contain NUL or newline characters".into(),
+        ));
+    }
+    Ok(format!("GitHunk ({key})"))
+}
+
+#[cfg(target_os = "linux")]
+mod linux_secret {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    use githunk_platform::PlatformError;
+
+    use super::linux_secret_label;
+
+    const SECRET_SERVICE_ATTR: &str = "dev.GitHunk.GitHunk";
+
+    fn map_spawn_error(err: std::io::Error) -> PlatformError {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            PlatformError::Unsupported(
+                "secret-tool not found (install libsecret-tools for Linux keyring support)".into(),
+            )
+        } else {
+            PlatformError::Failed(err.to_string())
+        }
+    }
+
+    pub(super) fn get_secret(key: &str) -> Result<Option<String>, PlatformError> {
+        let _ = linux_secret_label(key)?;
+        let output = Command::new("secret-tool")
+            .args(["lookup", "service", SECRET_SERVICE_ATTR, "account", key])
+            .output()
+            .map_err(map_spawn_error)?;
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            Ok((!value.is_empty()).then_some(value))
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr_trimmed = stderr.trim();
+            if output.status.code() == Some(1) && stderr_trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Err(PlatformError::Failed(if stderr_trimmed.is_empty() {
+                    format!("secret-tool lookup failed ({})", output.status)
+                } else {
+                    stderr_trimmed.to_owned()
+                }))
+            }
+        }
+    }
+
+    pub(super) fn set_secret(key: &str, value: &str) -> Result<(), PlatformError> {
+        let label = linux_secret_label(key)?;
+        if value.contains('\0') {
+            return Err(PlatformError::Failed(
+                "secret value must not contain NUL characters".into(),
+            ));
+        }
+        let mut child = Command::new("secret-tool")
+            .args([
+                "store",
+                "--label",
+                &label,
+                "service",
+                SECRET_SERVICE_ATTR,
+                "account",
+                key,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(map_spawn_error)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(value.as_bytes())
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|err| PlatformError::Failed(err.to_string()))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            Err(PlatformError::Failed(if stderr.is_empty() {
+                format!("secret-tool store failed ({})", output.status)
+            } else {
+                stderr
+            }))
+        }
+    }
+
+    pub(super) fn delete_secret(key: &str) -> Result<(), PlatformError> {
+        let _ = linux_secret_label(key)?;
+        let output = Command::new("secret-tool")
+            .args(["clear", "service", SECRET_SERVICE_ATTR, "account", key])
+            .output()
+            .map_err(map_spawn_error)?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            Err(PlatformError::Failed(if stderr.is_empty() {
+                format!("secret-tool clear failed ({})", output.status)
+            } else {
+                stderr
+            }))
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn get_secret(key: &str) -> Result<Option<String>, PlatformError> {
+    linux_secret::get_secret(key)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_secret(key: &str, value: &str) -> Result<(), PlatformError> {
+    linux_secret::set_secret(key, value)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn delete_secret(key: &str) -> Result<(), PlatformError> {
+    linux_secret::delete_secret(key)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub(crate) fn get_secret(_key: &str) -> Result<Option<String>, PlatformError> {
     Err(PlatformError::Unsupported(
         "secret store unavailable".into(),
     ))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub(crate) fn set_secret(_key: &str, _value: &str) -> Result<(), PlatformError> {
     Err(PlatformError::Unsupported(
         "secret store unavailable".into(),
     ))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub(crate) fn delete_secret(_key: &str) -> Result<(), PlatformError> {
     Err(PlatformError::Unsupported(
         "secret store unavailable".into(),
@@ -341,5 +472,16 @@ mod tests {
         let wide = encode_utf16_nul("abc").unwrap();
         assert_eq!(wide, vec![b'a' as u16, b'b' as u16, b'c' as u16, 0]);
         assert!(encode_utf16_nul("bad\0val").is_err());
+    }
+
+    #[test]
+    fn linux_secret_label_formats_and_validates_key() {
+        assert_eq!(
+            linux_secret_label("forge.github.token").unwrap(),
+            "GitHunk (forge.github.token)"
+        );
+        assert!(linux_secret_label("").is_err());
+        assert!(linux_secret_label("bad\nkey").is_err());
+        assert!(linux_secret_label("bad\0key").is_err());
     }
 }

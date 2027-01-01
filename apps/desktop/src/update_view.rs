@@ -88,12 +88,19 @@ impl UpdateView {
                         .label(crate::t!("update.reveal_finder").to_string())
                         .on_click(|_, _, cx| updater::reveal_ready(cx))
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
                 {
                     Button::new("update-install")
                         .primary()
                         .label(crate::t!("update.install_restart").to_string())
                         .on_click(|_, _, cx| updater::install_ready(cx))
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    Button::new("update-reveal")
+                        .primary()
+                        .label(crate::t!("update.open_download_folder").to_string())
+                        .on_click(|_, _, cx| updater::reveal_ready(cx))
                 }
             };
             return Some(
@@ -217,6 +224,13 @@ impl UpdateView {
                                 div()
                                     .text_color(muted)
                                     .child(crate::t!("update.finder_handoff").to_string()),
+                            )
+                        })
+                        .when(cfg!(target_os = "linux"), |this| {
+                            this.child(
+                                div()
+                                    .text_color(muted)
+                                    .child(crate::t!("update.linux_handoff").to_string()),
                             )
                         })
                         .into_any_element(),

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Write GitHunk's updater manifest and checksums for packaged release assets.
 
-Asset contract (all six keys are required):
-  macos-aarch64 / macos-x86_64       -> ZIP fallback
+Asset contract (all eight keys are required):
+  macos-aarch64 / macos-x86_64         -> ZIP fallback
   macos-aarch64-dmg / macos-x86_64-dmg -> preferred macOS disk image
-  windows-x86_64 / windows-aarch64   -> NSIS setup.exe
+  windows-x86_64 / windows-aarch64     -> NSIS setup.exe
+  linux-x86_64 / linux-aarch64         -> Linux desktop tar.gz
 """
 
 from __future__ import annotations
@@ -19,13 +20,14 @@ import sys
 
 PACKAGE = re.compile(
     r"^GitHunk-{version}-"
-    r"(?P<platform>macos-(?:aarch64|x86_64)|windows-(?:x86_64|aarch64))"
-    r"(?P<suffix>-setup|-dmg)?\.(?P<ext>zip|exe|dmg)$"
+    r"(?P<platform>macos-(?:aarch64|x86_64)|windows-(?:x86_64|aarch64)|linux-(?:x86_64|aarch64))"
+    r"(?P<suffix>-setup|-dmg)?\.(?P<ext>zip|exe|dmg|tar\.gz)$"
 )
 EXPECTED_KEYS = {
     "macos-aarch64", "macos-aarch64-dmg",
     "macos-x86_64", "macos-x86_64-dmg",
     "windows-x86_64", "windows-aarch64",
+    "linux-x86_64", "linux-aarch64",
 }
 
 
@@ -39,6 +41,8 @@ def asset_key(name: str, pattern: re.Pattern[str]) -> str | None:
         if suffix == "-dmg" or extension == "dmg":
             return f"{platform}-dmg"
         return platform if extension == "zip" and suffix is None else None
+    if platform.startswith("linux-"):
+        return platform if suffix is None and extension == "tar.gz" else None
     return platform if suffix == "-setup" and extension == "exe" else None
 
 

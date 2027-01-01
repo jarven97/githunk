@@ -65,6 +65,7 @@ class PackagingTests(unittest.TestCase):
             "macos-aarch64.zip", "macos-aarch64.dmg",
             "macos-x86_64.zip", "macos-x86_64.dmg",
             "windows-x86_64-setup.exe", "windows-aarch64-setup.exe",
+            "linux-x86_64.tar.gz", "linux-aarch64.tar.gz",
         ]
         for suffix in suffixes:
             (self.directory / f"GitHunk-1.2.3-beta.1-{suffix}").write_bytes(b"package\x00" + suffix.encode())
@@ -172,11 +173,41 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(arm.group(1).strip(), "windows-11-arm")
         self.assertEqual(arm.group(2).strip(), "aarch64-pc-windows-msvc")
 
+    def test_linux_staging_and_archive(self):
+        import struct
+        import tarfile
+        elf = bytearray(64)
+        elf[:4] = b"\x7fELF"
+        elf[4] = 2
+        elf[5] = 1
+        struct.pack_into("<H", elf, 18, 183)
+        executable = self.directory / "githunk"
+        executable.write_bytes(elf)
+        executable.chmod(0o755)
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle-linux.sh"), "--bin", str(executable),
+             "--out", str(self.directory / "stage"), "--archive-out", str(self.directory / "out")],
+            text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "stage/GitHunk/bin/githunk").read_bytes(), bytes(elf))
+        self.assertTrue((self.directory / "stage/GitHunk/share/applications/dev.githunk.GitHunk.desktop").is_file())
+        self.assertTrue((self.directory / "stage/GitHunk/share/icons/hicolor/512x512/apps/githunk.png").is_file())
+        self.assertTrue((self.directory / "stage/GitHunk/install.sh").is_file())
+        self.assertTrue((self.directory / "stage/GitHunk/uninstall.sh").is_file())
+        workspace_version = read_workspace_version()
+        archive = self.directory / f"out/GitHunk-{workspace_version}-linux-aarch64.tar.gz"
+        self.assertTrue(archive.is_file())
+        with tarfile.open(archive, "r:gz") as tar:
+            names = set(tar.getnames())
+        self.assertIn("GitHunk/bin/githunk", names)
+        self.assertIn("GitHunk/install.sh", names)
+
     def test_version_comes_from_cargo_and_failures_propagate(self):
         fake_bin = self.directory / "bin"
         fake_bin.mkdir()
         cargo = fake_bin / "cargo"
-        scripts = ["bundle-macos.sh", "package-macos.sh", "bundle-windows.sh", "bundle-web.sh"]
+        scripts = ["bundle-macos.sh", "package-macos.sh", "bundle-windows.sh", "bundle-linux.sh", "bundle-web.sh"]
         cargo.write_text('#!/usr/bin/env python3\nprint(\'{"packages":[{"name":"githunk","version":"9.8.7-beta.1"},{"name":"githunk-web","version":"9.8.7-beta.1"}]}\')\n')
         cargo.chmod(0o755)
         environment = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
@@ -193,13 +224,16 @@ class PackagingTests(unittest.TestCase):
             result = subprocess.run(["bash", str(SCRIPTS / script), "--version"], env=environment, capture_output=True)
             self.assertNotEqual(result.returncode, 0, script)
 
-    def test_release_workflow_packages_web_and_server(self):
+    def test_release_workflow_packages_linux_web_and_server(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("quality-linux:", workflow)
+        self.assertIn("build-linux:", workflow)
+        self.assertIn("scripts/bundle-linux.sh", workflow)
         self.assertIn("build-web:", workflow)
         self.assertIn("scripts/bundle-web.sh", workflow)
         self.assertIn("build-server:", workflow)
         self.assertIn("githunk-server", workflow)
-        self.assertIn("needs: [prepare, build-macos, build-windows, build-web, build-server]", workflow)
+        self.assertIn("needs: [prepare, build-macos, build-windows, build-linux, build-web, build-server]", workflow)
 
     def test_nsis_checks_running_process_before_prompt_and_respects_silent(self):
         nsi = (SCRIPTS / "windows" / "githunk.nsi").read_text(encoding="utf-8")
