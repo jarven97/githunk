@@ -283,9 +283,21 @@ fn render_split_cell(
     cx: &mut App,
 ) -> AnyElement {
     let Some(cell) = cell else {
+        let state_spacer = ctx.state.clone();
         return div()
             .size_full()
             .bg(ctx.colors.muted.opacity(0.32))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if !state_spacer.read(cx).is_editable() {
+                    return;
+                }
+                cx.stop_propagation();
+                state_spacer.update(cx, |s, cx| {
+                    s.focus_editable_side(side, None, None, cx);
+                });
+                let fh = state_spacer.read(cx).focus_handle().clone();
+                fh.focus(window, cx);
+            })
             .into_any_element();
     };
     let pos = DiffLinePosition::new(file.path.as_str(), side, cell.line_no);

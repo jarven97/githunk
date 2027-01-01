@@ -3,6 +3,7 @@ pub mod projection;
 pub mod search;
 pub mod selection;
 pub mod style_merge;
+mod two_texts;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -29,6 +30,9 @@ pub use search::{
 };
 pub use selection::{DiffSelection, DiffTextAnchor, extract_selected_text, word_range};
 pub use style_merge::{StyleLayer, merge_line_intervals};
+pub use two_texts::{
+    build_editable_diff_file, build_unified_patch_from_texts, copy_hunk_between_texts,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

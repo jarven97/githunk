@@ -63,6 +63,7 @@ pub use document::{
     DiffDocument, DiffDocumentFile, DiffFileStatus, DiffHunk, DiffSearchMatch, DiffSearchOptions,
     DiffSelection, DiffSourceLine, DiffTextAnchor, DisplayRow, DisplayRowKind, ExpandDirection,
     ExpandedGap, InHunkFoldState, ProjectedDiff, ProjectionOptions, SplitCell, StyleLayer,
+    build_editable_diff_file, build_unified_patch_from_texts, copy_hunk_between_texts,
     extract_selected_text, has_word_boundaries, is_word_char, merge_line_intervals,
     parse_hunk_header, parse_unified_patch, project_document, search_document, search_line,
     search_lines, word_range,
@@ -112,7 +113,7 @@ pub use search::{
 };
 pub use state::{
     CustomSyntaxHighlighterFn, DEFAULT_DIFF_SPLIT_RATIO, DIFF_SPLIT_RATIO_MAX,
-    DIFF_SPLIT_RATIO_MIN, NativeDiffEvent, NativeDiffState,
+    DIFF_SPLIT_RATIO_MIN, EditableCaretMotion, NativeDiffEvent, NativeDiffState,
 };
 pub use syntax_highlighter::{SyntaxHighlighter, highlight_source};
 pub use toolbar::{DiffToolbarCallbacks, DiffToolbarLabels, DiffToolbarProps, render_diff_toolbar};

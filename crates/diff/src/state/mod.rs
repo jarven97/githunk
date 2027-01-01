@@ -1,7 +1,12 @@
 mod accessors;
+mod editing;
+#[cfg(test)]
+mod editing_tests;
 mod folding;
 mod interaction;
 mod projection;
+
+pub use editing::EditableCaretMotion;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -85,6 +90,11 @@ pub enum NativeDiffEvent {
         viewed: bool,
     },
     GutterAddCommentRange(DiffLineRange),
+    BuffersChanged {
+        side: DiffSide,
+        left_text: String,
+        right_text: String,
+    },
 }
 
 /// Retained state owner for GitHunk's native variable-height diff viewer.
@@ -136,6 +146,7 @@ pub struct NativeDiffState {
     pub(crate) focus_sub_window: Option<WindowId>,
     pub(crate) focus_subscriptions: Vec<Subscription>,
     pub(crate) window_active_override: bool,
+    pub(crate) editable: Option<editing::EditableDiffState>,
     _blink_policy_sub: Subscription,
 }
 
@@ -238,6 +249,7 @@ impl NativeDiffState {
             focus_sub_window: None,
             focus_subscriptions: Vec::new(),
             window_active_override: true,
+            editable: None,
             _blink_policy_sub: blink_policy_sub,
         }
     }

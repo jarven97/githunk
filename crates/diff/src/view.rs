@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::document::DisplayRowKind;
 use crate::labels::DiffLabels;
 use crate::overlay::{DiffDecoration, DiffOverlayLayer, DiffSpanHighlight};
-use crate::types::{DiffMode, InlineSlotLayout};
+use crate::types::{DiffMode, DiffSide, InlineSlotLayout};
 use crate::viewport::{
     LINE_NUMBER_PAD_X, line_number_column_width, unified_line_number_column_width,
 };
@@ -15,8 +15,8 @@ use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, Empty, Entity, HitboxBehavior,
-    MouseButton, Pixels, ScrollEvent, Window, canvas, div, list, px, relative,
+    App, Axis, Bounds, ClipboardItem, DispatchPhase, ElementId, ElementInputHandler, Empty, Entity,
+    HitboxBehavior, MouseButton, Pixels, ScrollEvent, Window, canvas, div, list, px, relative,
 };
 
 use super::auto_scroll::selection_auto_scroll;
@@ -31,7 +31,7 @@ use super::row_chrome::{
     ListRowAutoscrollGuard, NativeDiffRowContext, SearchByLineMap, render_collapsed_context,
     render_file_header, render_hunk_header, render_inline_widget_row, render_notice_row,
 };
-use super::state::NativeDiffState;
+use super::state::{EditableCaretMotion, NativeDiffState};
 
 /// Stateless `RenderOnce` element backed by retained [`NativeDiffState`].
 ///
@@ -267,6 +267,7 @@ impl RenderOnce for NativeDiff {
             )
         };
         let caret_visible = focus_handle.is_focused(window) && caret_blink_visible;
+        let is_editable = self.state.read(cx).is_editable();
 
         let mut decorations = self.decorations;
         let mut marker_set = HashSet::new();
@@ -614,8 +615,12 @@ impl RenderOnce for NativeDiff {
             });
 
         let state_wheel = self.state.clone();
+        let state_for_input = self.state.clone();
+        let focus_handle_for_input = focus_handle.clone();
         let h_scroll_for_canvas = h_scroll.clone();
         let state_up = self.state.clone();
+        let state_root_down = self.state.clone();
+        let split_bounds_root_down = Rc::clone(&split_bounds);
         let state_root_move = self.state.clone();
         let state_key = self.state.clone();
         let on_gutter_add = effective_gutter_add;
@@ -635,7 +640,7 @@ impl RenderOnce for NativeDiff {
 
         div()
             .id("native-diff-root")
-            .key_context("Diff")
+            .key_context(if is_editable { "Diff EditableDiff" } else { "Diff" })
             .track_focus(&focus_handle)
             .relative()
             .flex()
@@ -645,14 +650,36 @@ impl RenderOnce for NativeDiff {
             .min_w_0()
             .bg(colors.background)
             .text_color(colors.foreground)
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                if !is_editable {
+                    return;
+                }
+                let side = if mode == DiffMode::Split {
+                    let bounds = split_bounds_root_down.get();
+                    let divider_x = bounds.left() + bounds.size.width * split_ratio;
+                    if event.position.x <= divider_x {
+                        DiffSide::Original
+                    } else {
+                        DiffSide::Modified
+                    }
+                } else {
+                    DiffSide::Modified
+                };
+                state_root_down.update(cx, |s, cx| {
+                    s.focus_editable_side(side, None, None, cx);
+                });
+                let fh = state_root_down.read(cx).focus_handle().clone();
+                fh.focus(window, cx);
+            })
             .on_key_down(move |event, _, cx| {
                 let mods = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
+                let primary_mod = mods.platform || mods.control;
                 if key == "escape" && state_key.update(cx, |s, cx| s.cancel_gutter_drag(cx)) {
                     cx.stop_propagation();
                     return;
                 }
-                if (mods.platform || mods.control) && !mods.alt && key.eq_ignore_ascii_case("c") {
+                if primary_mod && !mods.alt && key.eq_ignore_ascii_case("c") {
                     let text = state_key.read(cx).selected_text();
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -660,9 +687,143 @@ impl RenderOnce for NativeDiff {
                     }
                     return;
                 }
-                if (mods.platform || mods.control) && !mods.alt && key.eq_ignore_ascii_case("a") {
+                if primary_mod && !mods.alt && key.eq_ignore_ascii_case("a") {
                     state_key.update(cx, |s, cx| s.select_all_active_side(cx));
                     cx.stop_propagation();
+                    return;
+                }
+                if !is_editable {
+                    return;
+                }
+                if primary_mod && !mods.alt {
+                    if key.eq_ignore_ascii_case("v") {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            state_key.update(cx, |s, cx| {
+                                s.editable_insert_text(&text, cx);
+                            });
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    if key.eq_ignore_ascii_case("x") {
+                        let cut = state_key.update(cx, |s, cx| s.editable_cut(cx));
+                        if let Some(text) = cut {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    if key.eq_ignore_ascii_case("z") {
+                        state_key.update(cx, |s, cx| {
+                            if mods.shift {
+                                s.editable_redo(cx);
+                            } else {
+                                s.editable_undo(cx);
+                            }
+                        });
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key.eq_ignore_ascii_case("y") {
+                        state_key.update(cx, |s, cx| { s.editable_redo(cx); });
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                match key {
+                    "backspace" => {
+                        let word = mods.alt || mods.control;
+                        state_key.update(cx, |s, cx| {
+                            s.editable_delete_backward(word, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "delete" => {
+                        let word = mods.alt || mods.control;
+                        state_key.update(cx, |s, cx| {
+                            s.editable_delete_forward(word, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        state_key.update(cx, |s, cx| { s.editable_insert_text("\n", cx); });
+                        cx.stop_propagation();
+                    }
+                    "tab" if !mods.shift && !primary_mod && !mods.alt => {
+                        state_key.update(cx, |s, cx| { s.editable_insert_text("  ", cx); });
+                        cx.stop_propagation();
+                    }
+                    "left" => {
+                        let motion = if mods.platform {
+                            EditableCaretMotion::LineStart
+                        } else if mods.alt || mods.control {
+                            EditableCaretMotion::WordLeft
+                        } else {
+                            EditableCaretMotion::Left
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "right" => {
+                        let motion = if mods.platform {
+                            EditableCaretMotion::LineEnd
+                        } else if mods.alt || mods.control {
+                            EditableCaretMotion::WordRight
+                        } else {
+                            EditableCaretMotion::Right
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "up" => {
+                        let motion = if mods.platform {
+                            EditableCaretMotion::DocumentStart
+                        } else {
+                            EditableCaretMotion::Up
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "down" => {
+                        let motion = if mods.platform {
+                            EditableCaretMotion::DocumentEnd
+                        } else {
+                            EditableCaretMotion::Down
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "home" => {
+                        let motion = if primary_mod {
+                            EditableCaretMotion::DocumentStart
+                        } else {
+                            EditableCaretMotion::LineStart
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    "end" => {
+                        let motion = if primary_mod {
+                            EditableCaretMotion::DocumentEnd
+                        } else {
+                            EditableCaretMotion::LineEnd
+                        };
+                        state_key.update(cx, |s, cx| {
+                            s.editable_move_caret(motion, mods.shift, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                    _ => {}
                 }
             })
             .on_hover(move |hovered, window, cx| {
@@ -769,6 +930,13 @@ impl RenderOnce for NativeDiff {
                                 window.insert_hitbox(bounds, HitboxBehavior::Normal)
                             },
                             move |bounds, hitbox, window, cx| {
+                                if is_editable {
+                                    window.handle_input(
+                                        &focus_handle_for_input,
+                                        ElementInputHandler::new(bounds, state_for_input.clone()),
+                                        cx,
+                                    );
+                                }
                                 let width_changed = bounds.size.width > px(0.0)
                                     && (last_list_width - bounds.size.width).abs() > px(0.5);
                                 let height_changed = bounds.size.height > px(0.0)
