@@ -661,7 +661,13 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
 
     fn close_commit_detail(&self, cx: &mut App) {
         self.app
-            .update(cx, |app, cx| app.select_working_tree(cx))
+            .update(cx, |app, cx| {
+                if app.detached_diff_host.is_some() {
+                    app.toggle_detached_inspector(cx);
+                } else {
+                    app.select_working_tree(cx);
+                }
+            })
             .ok();
     }
 

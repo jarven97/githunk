@@ -198,6 +198,7 @@ fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
         repo_name: "githunk-detached-test-repo".into(),
         parent: parent_weak,
         tab_snapshot,
+        initial_diff_files: None,
         settings: AppSettings::default(),
         keymap: githunk_ui::keymap::KeymapStore::default(),
         workspaces: WorkspaceStore::default(),
@@ -230,19 +231,27 @@ fn detached_app_shell_reuses_full_diff_stack_and_navigates_files(
     detached_vcx.update(|_window, cx| {
         detached_shell.update(cx, |app, cx| {
             assert!(app.detached_diff_host.is_some());
-            assert!(app.detached_diff_host.as_ref().unwrap().tree_open);
+            assert!(app.detached_diff_host.as_ref().unwrap().inspector_open);
             assert_eq!(app.tab_state.tabs.len(), 1);
             assert_eq!(
                 app.active_tab().unwrap().read(cx).center_view(),
                 CenterView::Diff
+            );
+            assert!(
+                app.file_tree_diff
+                    .unstaged_file_tree
+                    .read(cx)
+                    .selected_index()
+                    .is_some(),
+                "originally selected file should be highlighted in the file tree on open"
             );
 
             let (files, active_idx) = app.detached_file_list(cx);
             assert_eq!(files.len(), 2);
             assert_eq!(active_idx, Some(0));
 
-            app.toggle_detached_tree(cx);
-            assert!(!app.detached_diff_host.as_ref().unwrap().tree_open);
+            app.toggle_detached_inspector(cx);
+            assert!(!app.detached_diff_host.as_ref().unwrap().inspector_open);
 
             app.step_detached_file(1, cx);
             let (_, next_idx) = app.detached_file_list(cx);

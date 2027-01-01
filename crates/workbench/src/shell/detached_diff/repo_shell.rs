@@ -1,10 +1,10 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_core::{FileBlame, oid_hex};
-use githunk_diff::DiffMode;
+use githunk_diff::{DiffDocumentFile as DiffFile, DiffMode};
 use githunk_plugin_api::ServiceKey;
 use githunk_ui::settings::AppSettings;
 use githunk_ui::state::repo_tab::{ActiveDiff, Comparison, RepoTab};
@@ -15,18 +15,49 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-fn short_oid(oid: &[u8; 20]) -> String {
-    let hex = oid_hex(oid);
-    hex.chars().take(7).collect()
-}
-
 use crate::shell::{
     AppBootstrapPaths, AppShell, AppTab, BlameCacheEntry, CloseDiff, CloseDiffSearch,
     CodeCursorDown, CodeCursorUp, ConflictRedo, ConflictUndo, DiffNextHunk, DiffPrevHunk,
     DiffSelectNextMatch, EditorSearchTarget, FocusCommitSearch, NextDiffSearchMatch,
     PreviousDiffSearchMatch, SaveResolvedConflict, StartupConfig, ZoomIn, ZoomOut, ZoomReset,
-    settings, state, ui,
+    settings, ui,
 };
+
+fn short_oid(oid: &[u8; 20]) -> String {
+    let hex = oid_hex(oid);
+    hex.chars().take(7).collect()
+}
+
+fn expand_ancestors_for_working_tree(
+    expanded: &mut HashSet<SharedString>,
+    path: &Path,
+    staged: bool,
+) {
+    expanded.insert(if staged {
+        SharedString::from("group:staged")
+    } else {
+        SharedString::from("group:unstaged")
+    });
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        expanded.insert(ui::selected_item_id_for_section(dir, staged, true));
+        cur = dir.parent();
+    }
+}
+
+fn expand_ancestors_for_commit_tree(expanded: &mut HashSet<SharedString>, path: &Path) {
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        expanded.insert(ui::selected_tree_item_id(dir, true));
+        cur = dir.parent();
+    }
+}
 
 /// Shared plugin service handles copied from the main window's `AppShell` so a
 /// detached `AppShell` renders custom diff/preview renderers (Markdown, Image,
@@ -49,7 +80,7 @@ pub struct DetachedDiffHostContext {
     pub source_tab_id: u64,
     pub repo_name: String,
     pub parent: WeakEntity<AppShell>,
-    pub tree_open: bool,
+    pub inspector_open: bool,
     pub is_native_window: bool,
 }
 
@@ -61,6 +92,7 @@ pub struct DetachedDiffInit {
     pub repo_name: String,
     pub parent: WeakEntity<AppShell>,
     pub tab_snapshot: RepoTab,
+    pub initial_diff_files: Option<Vec<DiffFile>>,
     pub settings: AppSettings,
     pub keymap: githunk_ui::keymap::KeymapStore,
     pub workspaces: githunk_core::workspace::WorkspaceStore,
@@ -82,8 +114,9 @@ pub struct DetachedDiffInit {
 impl AppShell {
     /// Constructs a lightweight, isolated [`AppShell`] configured for a
     /// detached Repository Diff window, reusing 100% of the main window's
-    /// Diff, Blame, File History, Custom Renderer, Conflict, Multi-File, File
-    /// Tree, Context Menu, and Search stack.
+    /// Diff, Blame, File History, Custom Renderer, Conflict, Multi-File,
+    /// Commit Detail, Changed Files, Review Verdict, Context Menu, and Search
+    /// stack.
     pub fn new_detached_diff(
         init: DetachedDiffInit,
         window: &mut Window,
@@ -94,7 +127,7 @@ impl AppShell {
             source_tab_id: init.source_tab_id,
             repo_name: init.repo_name,
             parent: init.parent,
-            tree_open: true,
+            inspector_open: true,
             is_native_window: init.is_native_window,
         };
         let mut app = Self::build_shell_core(
@@ -135,7 +168,7 @@ impl AppShell {
         let tab_entity = cx.new(|_| init.tab_snapshot);
         app.tab_state
             .tabs
-            .push(AppTab::repository(init.source_tab_id, tab_entity));
+            .push(AppTab::repository(init.source_tab_id, tab_entity.clone()));
         app.tab_state.active_tab = Some(0);
 
         app.file_tree_diff.diff_mode = init.diff_mode;
@@ -148,10 +181,68 @@ impl AppShell {
         app.file_tree_diff.commit_file_tree_view = init.commit_file_tree_view;
         app.file_tree_diff.expanded_tree_items = init.expanded_tree_items;
 
+        // Guarantee ancestor directories of the originally selected file are
+        // expanded so `sync_file_tree` / `sync_commit_file_tree` immediately
+        // reveal and highlight the active file on window open.
+        let initial_target = tab_entity.read(cx).active_diff_target();
+        let initial_staged = tab_entity.read(cx).selected_change_is_staged();
+        match initial_target.as_ref() {
+            Some(ActiveDiff::WorkingTree { path }) => {
+                expand_ancestors_for_working_tree(
+                    &mut app.file_tree_diff.expanded_tree_items,
+                    path,
+                    initial_staged,
+                );
+            }
+            Some(ActiveDiff::Commit { path, .. } | ActiveDiff::Comparison { path, .. }) => {
+                expand_ancestors_for_commit_tree(
+                    &mut app.file_tree_diff.expanded_tree_items,
+                    path,
+                );
+            }
+            None => {}
+        }
+
         app.sync_file_tree(cx);
         app.sync_commit_file_tree(cx);
+
         if app.file_tree_diff.diff_multi_file {
             app.load_active_multi_file_diff(cx);
+        } else if let (Some(target), Some(files)) = (initial_target, init.initial_diff_files) {
+            let overview_patch = {
+                let tab_ref = tab_entity.read(cx);
+                let diff = match &target {
+                    ActiveDiff::Comparison { .. } => tab_ref.comparison_diff(),
+                    _ => tab_ref.diff(),
+                };
+                diff.map(|d| {
+                    if !d.full_patch.is_empty() {
+                        Arc::clone(&d.full_patch)
+                    } else {
+                        Arc::clone(&d.patch)
+                    }
+                })
+                .unwrap_or_default()
+            };
+            let state = match &target {
+                ActiveDiff::Comparison { comparison, path } => {
+                    if let Some(diff) = tab_entity.read(cx).comparison_diff().cloned() {
+                        let tab_ref = tab_entity.read(cx);
+                        let key = (
+                            tab_ref.id,
+                            tab_ref.active_worktree.clone(),
+                            path.clone(),
+                            *comparison,
+                        );
+                        app.file_tree_diff.comparison_diffs.put(key, Arc::new(diff));
+                    }
+                    app.comparison_diff_state(&tab_entity, *comparison, path, cx)
+                }
+                _ => app.diff_state_for_target(&tab_entity, &target, cx),
+            };
+            app.apply_diff_state_preferences(&state, Some(files), overview_patch.as_str(), cx);
+        } else {
+            app.load_active_diff(tab_entity, cx);
         }
         app
     }
@@ -167,9 +258,9 @@ impl AppShell {
             })
     }
 
-    pub fn toggle_detached_tree(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_detached_inspector(&mut self, cx: &mut Context<Self>) {
         if let Some(ctx) = self.detached_diff_host.as_mut() {
-            ctx.tree_open = !ctx.tree_open;
+            ctx.inspector_open = !ctx.inspector_open;
             cx.notify();
         }
     }
@@ -214,9 +305,7 @@ impl AppShell {
         let target = tab_ref.active_diff_target();
         match target {
             Some(ActiveDiff::WorkingTree { path }) => {
-                let selected_staged = tab_ref
-                    .selected_change()
-                    .is_some_and(|c| c.is_staged());
+                let selected_staged = tab_ref.selected_change_is_staged();
                 let entries: Vec<(PathBuf, bool)> = tab_ref
                     .changes()
                     .iter()
@@ -299,7 +388,7 @@ impl AppShell {
             return div().into_any_element();
         };
         let repo_name = ctx.repo_name.clone();
-        let tree_open = ctx.tree_open;
+        let inspector_open = ctx.inspector_open;
         let is_native = ctx.is_native_window;
         let context_badge = self.detached_context_badge(cx);
         let active_path = self
@@ -318,15 +407,6 @@ impl AppShell {
             .gap_1p5()
             .min_w_0()
             .overflow_hidden()
-            .child(
-                Button::new("detached-toggle-tree")
-                    .icon(Icon::new(AssetIconName::PanelLeft))
-                    .tooltip(t!("compare.toggle_tree"))
-                    .small()
-                    .ghost()
-                    .when(tree_open, |b| b.primary())
-                    .on_click(cx.listener(|app, _, _, cx| app.toggle_detached_tree(cx))),
-            )
             .child(
                 Icon::new(AssetIconName::FolderGit2)
                     .size_3p5()
@@ -408,6 +488,15 @@ impl AppShell {
                     .xsmall()
                     .with_variant(ButtonVariant::Ghost)
                     .on_click(cx.listener(|app, _, _, cx| app.dock_back_self(cx))),
+            )
+            .child(
+                Button::new("detached-toggle-inspector")
+                    .icon(Icon::new(AssetIconName::PanelRight))
+                    .tooltip(t!("compare.toggle_tree"))
+                    .small()
+                    .ghost()
+                    .when(inspector_open, |b| b.primary())
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_detached_inspector(cx))),
             );
 
         if is_native {
@@ -442,240 +531,37 @@ impl AppShell {
         }
     }
 
-    fn render_detached_file_tree_sidebar(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(tab) = self.active_tab() else {
-            return div().into_any_element();
-        };
-        let target = tab.read(cx).active_diff_target();
-        let is_working_tree = matches!(target, Some(ActiveDiff::WorkingTree { .. }) | None);
-
-        if is_working_tree {
-            let tab_ref = tab.read(cx);
-            let changes = tab_ref.changes();
-            let busy = tab_ref.busy.is_some();
-            let active_op = tab_ref.active_toolbar_op;
-            let working_tree_loading = tab_ref.is_working_tree_loading();
-            let index = Arc::clone(&self.file_tree_diff.changed_files_index);
-            let submodules = tab_ref
-                .snapshot
-                .as_ref()
-                .map(|s| s.submodules.as_slice())
-                .unwrap_or(&[]);
-            let in_conflict = tab_ref.merge_head().is_some()
-                || tab_ref
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.rebase_in_progress)
-                || changes.iter().any(|c| c.is_conflict());
-            let app_weak = cx.weak_entity();
-            let props = ui::FileTreeProps {
-                changes,
-                submodules,
-                in_conflict,
-                index,
-                busy,
-                staging_all: active_op == Some(state::ActiveToolbarOperation::StageAll),
-                unstaging_all: active_op == Some(state::ActiveToolbarOperation::UnstageAll),
-                discarding_all: active_op == Some(state::ActiveToolbarOperation::DiscardAll),
-                working_tree_loading,
-                tree: Some(self.file_tree_diff.file_tree.clone()),
-                view: self.file_tree_diff.file_tree_view,
-                expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-            };
-            let callbacks = self.host_adapter.file_tree_callbacks();
-            let toolbar = ui::render_changed_files_toolbar(&props, &callbacks, cx);
-            let unstaged_expanded = !self.file_tree_diff.wt_unstaged_collapsed;
-            let staged_expanded = !self.file_tree_diff.wt_staged_collapsed;
-            let unstaged_header = ui::render_change_section_header(
-                ui::ChangeSection::Unstaged,
-                unstaged_expanded,
-                Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.file_tree_diff.wt_unstaged_collapsed =
-                                !app.file_tree_diff.wt_unstaged_collapsed;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                &props,
-                &callbacks,
-                cx,
-            );
-            let staged_header = ui::render_change_section_header(
-                ui::ChangeSection::Staged,
-                staged_expanded,
-                Rc::new({
-                    let app = app_weak;
-                    move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.file_tree_diff.wt_staged_collapsed =
-                                !app.file_tree_diff.wt_staged_collapsed;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                &props,
-                &callbacks,
-                cx,
-            );
-            let panes = vec![
-                ui::AccordionPane {
-                    id: "detached-wt-unstaged",
-                    header: unstaged_header,
-                    body: Some(
-                        div()
-                            .size_full()
-                            .child(self.file_tree_diff.unstaged_section_view.clone())
-                            .into_any_element(),
-                    ),
-                    expanded: unstaged_expanded,
-                    min_height: 80.0,
-                    max_height: None,
-                },
-                ui::AccordionPane {
-                    id: "detached-wt-staged",
-                    header: staged_header,
-                    body: Some(
-                        div()
-                            .size_full()
-                            .child(self.file_tree_diff.staged_section_view.clone())
-                            .into_any_element(),
-                    ),
-                    expanded: staged_expanded,
-                    min_height: 80.0,
-                    max_height: None,
-                },
-            ];
-            return div()
-                .size_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(toolbar)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(ui::render_accordion_pane_stack(
-                            "detached-working-tree-pane-stack",
-                            self.file_tree_diff.wt_pane_stack.clone(),
-                            panes,
-                            window,
-                            cx,
-                        )),
-                )
-                .into_any_element();
-        }
-
-        // Commit or Comparison file tree: reuse `CommitDetailFilesView` directly.
-        let colors = cx.theme().colors;
-        let file_count = self.detached_file_list(cx).0.len();
-        let is_tree = self.file_tree_diff.commit_file_tree_view == ui::FileTreeView::Tree;
-        let all_expanded = self.file_tree_diff.commit_files_all_expanded;
-        let header = div()
-            .h(rems(2.0))
-            .px_2()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_1()
-            .border_b_1()
-            .border_color(colors.border)
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.muted_foreground)
-                    .child(format!("{} ({})", t!("diff.files"), file_count)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_0p5()
-                    .when(is_tree, |el| {
-                        el.child(
-                            Button::new("detached-commit-expand-all")
-                                .icon(Icon::new(if all_expanded {
-                                    AssetIconName::ChevronsDownUp
-                                } else {
-                                    AssetIconName::ChevronsUpDown
-                                }))
-                                .xsmall()
-                                .ghost()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.set_all_commit_file_items_expanded(!all_expanded, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("detached-commit-tree-toggle")
-                            .icon(Icon::new(if is_tree {
-                                AssetIconName::List
-                            } else {
-                                AssetIconName::FolderTree
-                            }))
-                            .xsmall()
-                            .ghost()
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                let next = if is_tree {
-                                    ui::FileTreeView::List
-                                } else {
-                                    ui::FileTreeView::Tree
-                                };
-                                app.set_commit_file_tree_view(next, cx);
-                            })),
-                    ),
-            );
-        div()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(self.file_tree_diff.commit_detail_files_view.clone()),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn render_detached_diff_window(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let colors = cx.theme().colors;
-        let tree_open = self
+        let inspector_open = self
             .detached_diff_host
             .as_ref()
-            .is_some_and(|ctx| ctx.tree_open);
+            .is_some_and(|ctx| ctx.inspector_open);
         let titlebar = self.render_detached_titlebar(cx);
-        let sidebar = tree_open.then(|| {
+        let center = self.render_workspace_center(window, cx);
+        let inspector_width = self
+            .settings_form
+            .settings
+            .dock
+            .right_width
+            .map(px)
+            .unwrap_or_else(|| rems(ui::INSPECTOR_DEFAULT_WIDTH).to_pixels(window.rem_size()));
+        let inspector = inspector_open.then(|| {
             div()
-                .w(rems(16.0))
+                .w(inspector_width)
                 .h_full()
                 .flex_shrink_0()
                 .min_h_0()
                 .overflow_hidden()
                 .bg(colors.sidebar)
-                .border_r_1()
+                .border_l_1()
                 .border_color(colors.border)
-                .child(self.render_detached_file_tree_sidebar(window, cx))
+                .child(self.render_workspace_inspector(window, cx))
         });
-        let center = self.render_workspace_center(window, cx);
 
         div()
             .relative()
@@ -823,7 +709,6 @@ impl AppShell {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when_some(sidebar, |row, s| row.child(s))
                     .child(
                         div()
                             .flex_1()
@@ -833,7 +718,8 @@ impl AppShell {
                             .overflow_hidden()
                             .key_context("Workspace")
                             .child(center),
-                    ),
+                    )
+                    .when_some(inspector, |row, panel| row.child(panel)),
             )
     }
 }

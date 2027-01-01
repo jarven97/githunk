@@ -213,12 +213,19 @@ impl AppShell {
                 .get::<githunk_plugin_api::AuthorIdentityServiceKey>(),
         };
 
+        let initial_diff_files = (!self.file_tree_diff.diff_multi_file)
+            .then(|| self.peek_active_diff_state(cx))
+            .flatten()
+            .map(|state| state.read(cx).files().to_vec())
+            .filter(|files| !files.is_empty());
+
         let init = DetachedDiffInit {
             window_id,
             source_tab_id: tab_id,
             repo_name: repo_name.clone(),
             parent: cx.weak_entity(),
             tab_snapshot,
+            initial_diff_files,
             settings: self.settings_form.settings.clone(),
             keymap: self.settings_form.keymap.clone(),
             workspaces: self.tab_state.workspaces.clone(),

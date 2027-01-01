@@ -371,8 +371,20 @@ impl AppShell {
             }
             (tab_ref.id, tab_ref.active_worktree.clone(), oids)
         };
-        let plugin_revision = self.plugins.lifecycle_revision();
-        let locale = self.plugins.current_locale().to_owned();
+        let (plugin_revision, locale) = if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let p = parent.read(cx);
+            (
+                p.plugins.lifecycle_revision(),
+                p.plugins.current_locale().to_owned(),
+            )
+        } else {
+            (
+                self.plugins.lifecycle_revision(),
+                self.plugins.current_locale().to_owned(),
+            )
+        };
         let cached_lines = {
             let cache_ref = self.file_tree_diff.commit_detail_decorations_cache.borrow();
             cache_ref.as_ref().and_then(|c| {
@@ -388,21 +400,23 @@ impl AppShell {
             lines
         } else {
             let mut map: HashMap<String, Vec<crate::plugin::TextDecoration>> = HashMap::new();
-            let tab_ref = tab.read(cx);
-            let read_ctx = self.plugin_read_context(cx);
-            for &oid in &oids {
-                if let Some(commit) = tab_ref.commit_by_oid(oid) {
-                    let subject = commit.subject.as_ref();
-                    let decs = self.plugins.decorate_text(subject, &read_ctx);
-                    if !decs.is_empty() {
-                        map.insert(subject.to_owned(), decs);
-                    }
-                    for line in commit.body.trim().lines() {
-                        let decs = self.plugins.decorate_text(line, &read_ctx);
-                        if !decs.is_empty() {
-                            map.insert(line.to_owned(), decs);
+            let lines_to_decorate: Vec<String> = {
+                let tab_ref = tab.read(cx);
+                let mut collected = Vec::new();
+                for &oid in &oids {
+                    if let Some(commit) = tab_ref.commit_by_oid(oid) {
+                        collected.push(commit.subject.as_ref().to_owned());
+                        for line in commit.body.trim().lines() {
+                            collected.push(line.to_owned());
                         }
                     }
+                }
+                collected
+            };
+            for text in lines_to_decorate {
+                let decs = self.decorate_text(&text, cx);
+                if !decs.is_empty() {
+                    map.insert(text, decs);
                 }
             }
             let rc = std::rc::Rc::new(map);
@@ -424,30 +438,80 @@ impl AppShell {
                 decorated_lines.get(text).cloned().unwrap_or_default()
             }));
         }
-        let inspector_views =
-            self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx);
         let mut plugin_panes: Vec<ui::AccordionPane> = Vec::new();
         let mut extra_plugin_sections: Vec<(gpui_kit::SharedString, AnyElement)> = Vec::new();
-        if !inspector_views.is_empty() {
-            let _diff_host_lease = self.lease_diff_host(cx);
-            let read_ctx = self.plugin_read_context(cx);
-            for view in inspector_views {
-                if view.pane_render.is_some() {
-                    if let Some(parts) = view.render_pane_isolated(&read_ctx, window, cx) {
-                        plugin_panes.push(ui::AccordionPane {
-                            id: view.id,
-                            header: parts.header,
-                            body: Some(parts.body),
-                            expanded: parts.expanded,
-                            min_height: parts.min_height,
-                            max_height: None,
-                        });
+        if let Some(detached) = self.detached_diff_host.as_ref()
+            && let Some(parent) = detached.parent.upgrade()
+        {
+            let tab_for_lease = Some(tab.clone());
+            let diff_state = self.peek_active_diff_state(cx);
+            let blame_file = self.active_loaded_blame_file(cx);
+            let code_path = self.active_code_file_path(cx);
+            let (panes, extras) = parent.update(cx, |parent, cx| {
+                let _lease = parent.diff_host.enter_detached_lease_for_tab(
+                    parent,
+                    tab_for_lease.as_ref(),
+                    diff_state,
+                    blame_file,
+                    code_path,
+                    cx,
+                );
+                let inspector_views = parent.visible_plugin_views_for_slot(
+                    crate::plugin::ViewSlot::InspectorSection,
+                    cx,
+                );
+                let mut panes: Vec<ui::AccordionPane> = Vec::new();
+                let mut extras: Vec<(gpui_kit::SharedString, AnyElement)> = Vec::new();
+                if !inspector_views.is_empty() {
+                    let read_ctx = parent.plugin_read_context(cx);
+                    for view in inspector_views {
+                        if view.pane_render.is_some() {
+                            if let Some(parts) = view.render_pane_isolated(&read_ctx, window, cx) {
+                                panes.push(ui::AccordionPane {
+                                    id: view.id,
+                                    header: parts.header,
+                                    body: Some(parts.body),
+                                    expanded: parts.expanded,
+                                    min_height: parts.min_height,
+                                    max_height: None,
+                                });
+                            }
+                        } else {
+                            extras.push((
+                                gpui_kit::SharedString::from(view.id),
+                                view.render_isolated(&read_ctx, window, cx),
+                            ));
+                        }
                     }
-                } else {
-                    extra_plugin_sections.push((
-                        gpui_kit::SharedString::from(view.id),
-                        view.render_isolated(&read_ctx, window, cx),
-                    ));
+                }
+                (panes, extras)
+            });
+            plugin_panes = panes;
+            extra_plugin_sections = extras;
+        } else {
+            let inspector_views =
+                self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection, cx);
+            if !inspector_views.is_empty() {
+                let _diff_host_lease = self.lease_diff_host(cx);
+                let read_ctx = self.plugin_read_context(cx);
+                for view in inspector_views {
+                    if view.pane_render.is_some() {
+                        if let Some(parts) = view.render_pane_isolated(&read_ctx, window, cx) {
+                            plugin_panes.push(ui::AccordionPane {
+                                id: view.id,
+                                header: parts.header,
+                                body: Some(parts.body),
+                                expanded: parts.expanded,
+                                min_height: parts.min_height,
+                                max_height: None,
+                            });
+                        }
+                    } else {
+                        extra_plugin_sections.push((
+                            gpui_kit::SharedString::from(view.id),
+                            view.render_isolated(&read_ctx, window, cx),
+                        ));
+                    }
                 }
             }
         }
