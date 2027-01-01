@@ -515,14 +515,18 @@ impl AppShell {
     }
 
     /// Collects the Code Review / plugin diff annotation overlay for a specific
-    /// detached Repository Diff window using a window-scoped diff-host lease.
+    /// detached Repository Diff window using its already-borrowed snapshot and
+    /// `DiffState` so GPUI never re-entrantly reads the view being rendered.
     pub fn detached_repo_annotation_layer(
         &self,
-        window_id: u64,
+        snapshot: &DetachedRepoSnapshot,
+        diff_state: Entity<githunk_diff::NativeDiffState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<githunk_ui::ui::DiffOverlayLayer> {
-        let _diff_host_lease = self.diff_host.enter_detached_lease(self, window_id, cx);
+        let _diff_host_lease =
+            self.diff_host
+                .enter_detached_lease_with_snapshot(self, snapshot, diff_state, cx);
         self.plugins.collect_diff_overlay(window, cx)
     }
 

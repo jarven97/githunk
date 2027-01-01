@@ -154,6 +154,36 @@ impl WorkbenchDiffHostImpl {
         })
     }
 
+    /// Enters a synchronous lease using an already-borrowed detached window
+    /// snapshot and `DiffState`, avoiding any re-entrant `Entity::read(cx)` on
+    /// `DetachedRepoDiffWindowView` while it is being rendered or updated.
+    pub(crate) fn enter_detached_lease_with_snapshot(
+        &self,
+        shell: &AppShell,
+        detached: &DetachedRepoSnapshot,
+        diff_state: Entity<DiffState>,
+        cx: &App,
+    ) -> DiffHostLeaseGuard {
+        if self.leased.borrow().is_some() {
+            return self.inactive_lease();
+        }
+        let active_tab = shell.repository_tab(detached.tab_id, cx);
+        let active_diff_context = active_tab
+            .as_ref()
+            .and_then(|tab| Self::diff_context_for_detached(shell, tab, detached, cx));
+        let active_workspace_info = active_tab
+            .as_ref()
+            .and_then(|tab| Self::workspace_info_for_tab(shell, tab, cx));
+        self.lease_with(LeasedShellSnapshot {
+            active_diff_context,
+            active_workspace_info,
+            active_code_file_path: detached.path.as_ref().map(|p| p.display().to_string()),
+            active_diff_state: Some(diff_state),
+            active_blame_file: None,
+            active_tab,
+        })
+    }
+
     pub(crate) fn enter_detached_lease(
         &self,
         shell: &AppShell,
@@ -163,32 +193,21 @@ impl WorkbenchDiffHostImpl {
         if self.leased.borrow().is_some() {
             return self.inactive_lease();
         }
-        let slot = shell.detached_diff.repo_window(window_id);
-        let active_tab = slot.and_then(|s| shell.repository_tab(s.tab_id, cx));
-        let (active_diff_context, active_code_file_path, active_diff_state) =
-            match (slot, &active_tab) {
-                (Some(s), Some(tab)) => {
-                    let v = s.view.read(cx);
-                    let snap = v.snapshot();
-                    (
-                        Self::diff_context_for_detached(shell, tab, snap, cx),
-                        snap.path.as_ref().map(|p| p.display().to_string()),
-                        Some(v.diff_state_entity()),
-                    )
-                }
-                _ => (None, None, None),
-            };
-        let active_workspace_info = active_tab
-            .as_ref()
-            .and_then(|tab| Self::workspace_info_for_tab(shell, tab, cx));
-        self.lease_with(LeasedShellSnapshot {
-            active_diff_context,
-            active_workspace_info,
-            active_code_file_path,
-            active_diff_state,
-            active_blame_file: None,
-            active_tab,
-        })
+        let Some(slot) = shell.detached_diff.repo_window(window_id) else {
+            return self.lease_with(LeasedShellSnapshot {
+                active_diff_context: None,
+                active_workspace_info: None,
+                active_code_file_path: None,
+                active_diff_state: None,
+                active_blame_file: None,
+                active_tab: None,
+            });
+        };
+        let (snap, diff_state) = {
+            let v = slot.view.read(cx);
+            (v.snapshot().clone(), v.diff_state_entity())
+        };
+        self.enter_detached_lease_with_snapshot(shell, &snap, diff_state, cx)
     }
 
     fn is_leased(&self) -> bool {
@@ -850,28 +869,45 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     }
 
     fn notify_shell(&self, cx: &mut App) {
-        let notify_all = |app: &WeakEntity<AppShell>, cx: &mut App| {
-            let detached_views: Vec<Entity<crate::shell::detached_diff::DetachedRepoDiffWindowView>> =
-                app.update(cx, |shell, cx| {
-                    cx.notify();
-                    shell
-                        .detached_diff
-                        .repo_windows
-                        .iter()
-                        .map(|slot| slot.view.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            for view in detached_views {
-                view.update(cx, |_, cx| cx.notify());
+        let app = self.app.clone();
+        let notify_detached = move |views: Vec<Entity<crate::shell::detached_diff::DetachedRepoDiffWindowView>>, cx: &mut App| {
+            if !views.is_empty() {
+                cx.defer(move |cx| {
+                    for view in views {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
             }
         };
         if self.is_leased() {
-            let app = self.app.clone();
-            cx.defer(move |cx| notify_all(&app, cx));
+            cx.defer(move |cx| {
+                let views = app
+                    .update(cx, |shell, cx| {
+                        cx.notify();
+                        shell
+                            .detached_diff
+                            .repo_windows
+                            .iter()
+                            .map(|slot| slot.view.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                notify_detached(views, cx);
+            });
             return;
         }
-        notify_all(&self.app, cx);
+        let views = app
+            .update(cx, |shell, cx| {
+                cx.notify();
+                shell
+                    .detached_diff
+                    .repo_windows
+                    .iter()
+                    .map(|slot| slot.view.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        notify_detached(views, cx);
     }
 
     fn can_edit_working_tree_file(&self, _rel_path: &str, cx: &App) -> bool {

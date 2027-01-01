@@ -116,9 +116,11 @@ impl DetachedRepoDiffWindowView {
         };
 
         let annotations = if !self.snapshot.is_working_tree {
+            let snap_ref = &self.snapshot;
+            let diff_state_entity = self.diff_state.clone();
             app_weak.upgrade().and_then(|app| {
                 app.update(cx, |app, cx| {
-                    app.detached_repo_annotation_layer(window_id, window, cx)
+                    app.detached_repo_annotation_layer(snap_ref, diff_state_entity, window, cx)
                 })
             })
         } else {
